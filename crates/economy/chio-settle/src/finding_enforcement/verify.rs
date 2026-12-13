@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use chio_core::crypto::{PublicKey, SigningAlgorithm};
+use chio_core::crypto::{KeyId, RoleKeyResolver};
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_finding::{
-    derive_seller_impair_intent_id, signed_envelope_sha256, verify_pinned_envelope,
-    verify_signed_authority_status, verify_signed_challenge_enforcement,
-    verify_signed_finalized_bond_snapshot, FindingChallengeEnforcement, FindingEffectIntentKind,
-    FindingFinalizedBondSnapshot, FindingObservedFinality, SignedFindingAuthorityStatus,
-    SignedFindingChallengeEnforcement, SignedFindingFinalizedBondSnapshot,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    derive_seller_impair_intent_id, verify_pinned_envelope, verify_signed_authority_status,
+    verify_signed_challenge_enforcement, verify_signed_finalized_bond_snapshot,
+    FindingChallengeEnforcement, FindingEffectIntentKind, FindingFinalizedBondSnapshot,
+    FindingObservedFinality, SignedFindingAuthorityStatus, SignedFindingChallengeEnforcement,
+    SignedFindingFinalizedBondSnapshot, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use chio_open_market::evidence::OpenMarketEvidenceKind;
 use chio_open_market::fee_schedule::OpenMarketBondClass;
@@ -17,7 +17,7 @@ use chio_open_market::penalty::{
     OpenMarketAbuseClass, OpenMarketPenaltyAction, OpenMarketPenaltyState, SignedOpenMarketPenalty,
 };
 
-use super::{parse_evm_address, reject};
+use super::{parse_evm_address, reject, require_authenticated_allocation_hold};
 use crate::SettlementError;
 
 /// Finality policy naming deterministic chain finality.
@@ -36,14 +36,14 @@ const CONFIRMATION_FINALITY_PREFIX: &str = "confirmations>=";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingEnforcementPins {
     /// The only key that may sign an enforcement instruction.
-    pub finalization_authority: PublicKey,
+    pub finalization_authority: KeyId,
     /// The only key that may sign a finalized bond snapshot.
-    pub settlement_observer: PublicKey,
+    pub settlement_observer: KeyId,
     /// Seller whose allocation this liability may impair, taken from the
     /// liability head. The enforcement instruction names the allocation but
     /// not its owner, so the owner is pinned here and checked against the
     /// snapshot rather than inferred.
-    pub seller: PublicKey,
+    pub seller: KeyId,
     /// Chain finality the deployment requires before collateral may be
     /// impaired. This is operator configuration, never a value selected by
     /// the observer signing the snapshot.
@@ -61,9 +61,6 @@ impl FindingEnforcementPins {
     /// holding two roles would let a single compromise both observe the
     /// collateral and authorize spending it.
     pub fn validate(&self) -> Result<(), SettlementError> {
-        require_signing_key(&self.finalization_authority, "finalization_authority")?;
-        require_signing_key(&self.settlement_observer, "settlement_observer")?;
-        require_signing_key(&self.seller, "seller")?;
         let roles = [
             (
                 &self.finalization_authority,
@@ -105,7 +102,7 @@ impl FindingEnforcementPins {
 pub struct FindingDispatchPolicy {
     /// Independently retained lifecycle policy that assigned the penalty
     /// signer its role. This must come from durable governance state keyed by
-    /// the presented penalty envelope, never from the enforcement itself.
+    /// the authenticated penalty statement, never from the enforcement itself.
     pub penalty_authority: FindingPenaltyAuthorityPolicy,
     /// Independently retained lifecycle policy that assigned the
     /// finalization signer its role. The enforcement repeats these fields,
@@ -119,7 +116,7 @@ pub struct FindingDispatchPolicy {
     pub settlement_observer_status: SignedFindingAuthorityStatus,
     /// Independent authority that signs revocation-source readings for the
     /// historical penalty key named by the enforcement.
-    pub authority_status_authority: PublicKey,
+    pub authority_status_authority: KeyId,
     /// Oldest authenticated penalty-authority status reading this choke point
     /// accepts, in seconds.
     pub max_authority_status_age_secs: u64,
@@ -140,7 +137,7 @@ pub struct FindingDispatchPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingPenaltyAuthorityPolicy {
     pub authority_id: String,
-    pub key: PublicKey,
+    pub key: KeyId,
     pub key_epoch: u64,
     pub valid_from: u64,
     pub valid_until: u64,
@@ -153,7 +150,9 @@ pub struct FindingPenaltyAuthorityPolicy {
 pub struct FindingSettlementObserverEvidence<'a> {
     pub retained_policy: &'a FindingPenaltyAuthorityPolicy,
     pub signed_status: &'a SignedFindingAuthorityStatus,
-    pub status_authority: &'a PublicKey,
+    pub status_authority: &'a KeyId,
+    /// Seller selected by the authenticated allocation, independently of the snapshot.
+    pub seller: &'a KeyId,
     pub max_status_age_secs: u64,
 }
 
@@ -164,7 +163,6 @@ impl FindingPenaltyAuthorityPolicy {
                 "{role} authority id must be non-empty"
             )));
         }
-        require_signing_key(&self.key, role)?;
         if self.key_epoch == 0 {
             return Err(SettlementError::InvalidInput(format!(
                 "{role} authority key epoch must be nonzero"
@@ -226,10 +224,6 @@ impl FindingDispatchPolicy {
                 )));
             }
         }
-        require_signing_key(
-            &self.authority_status_authority,
-            "authority_status_authority",
-        )?;
         if self.authority_status_authority == self.penalty_authority.key
             || self.authority_status_authority == self.finalization_authority.key
         {
@@ -285,15 +279,6 @@ impl FindingDispatchPolicy {
     }
 }
 
-fn require_signing_key(key: &PublicKey, field: &str) -> Result<(), SettlementError> {
-    if key.algorithm() != SigningAlgorithm::Ed25519 || key.is_weak_ed25519() {
-        return Err(SettlementError::InvalidInput(format!(
-            "{field} must be a non-weak Ed25519 key"
-        )));
-    }
-    Ok(())
-}
-
 /// An enforcement instruction and bond snapshot that verified together.
 ///
 /// There is no public constructor: the only way to hold one is to have run
@@ -303,8 +288,8 @@ fn require_signing_key(key: &PublicKey, field: &str) -> Result<(), SettlementErr
 pub struct VerifiedFindingEnforcement {
     enforcement: FindingChallengeEnforcement,
     snapshot: FindingFinalizedBondSnapshot,
-    enforcement_envelope_sha256: String,
-    bond_snapshot_envelope_sha256: String,
+    enforcement_body_ref: SignedBodyRef,
+    bond_snapshot_body_ref: SignedBodyRef,
     live_allocated_collateral: u64,
     seller_impair_intent_id: String,
     root_intent_id: String,
@@ -324,21 +309,19 @@ impl VerifiedFindingEnforcement {
         &self.snapshot
     }
 
-    /// Canonical digest of the exact signed enforcement envelope.
+    /// Verified enforcement statement, independent of its signature bytes.
     #[must_use]
-    pub fn enforcement_envelope_sha256(&self) -> &str {
-        &self.enforcement_envelope_sha256
+    pub const fn enforcement_body_ref(&self) -> SignedBodyRef {
+        self.enforcement_body_ref
     }
 
-    /// Canonical digest of the exact signed bond snapshot envelope, equal to
-    /// the binding the enforcement carries.
+    /// Verified snapshot statement bound by the enforcement.
     #[must_use]
-    pub fn bond_snapshot_envelope_sha256(&self) -> &str {
-        &self.bond_snapshot_envelope_sha256
+    pub const fn bond_snapshot_body_ref(&self) -> SignedBodyRef {
+        self.bond_snapshot_body_ref
     }
 
-    /// Collateral the snapshot proved was still impairable: locked minus what
-    /// is already held or slashed.
+    /// Collateral remaining after independently checked holds and slashing.
     #[must_use]
     pub const fn live_allocated_collateral(&self) -> u64 {
         self.live_allocated_collateral
@@ -421,37 +404,45 @@ pub fn verify_finding_enforcement(
     pins: &FindingEnforcementPins,
     dispatch_policy: &FindingDispatchPolicy,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedFindingEnforcement, SettlementError> {
     verify_finding_enforcement_inner(
         signed_enforcement,
         signed_snapshot,
         pins,
         trusted_now_secs,
-        true,
-        Some((
+        Some(DispatchEvidence {
             signed_penalty,
             penalty_authority_status,
             finalization_authority_status,
-            dispatch_policy,
-        )),
+            policy: dispatch_policy,
+        }),
+        keys,
     )
 }
 
-/// Authenticate the live collateral input used to size a finding penalty.
+/// Validate the observer's evidence before using collateral to size a penalty.
 ///
-/// The coordinator separately binds the returned snapshot body to the
-/// admitted allocation and currency. This function establishes the observer
-/// signature, pinned finality policy, freshness, and checked live balance so
-/// no bare request number can enter the penalty calculation.
+/// The allocation's seller and the observer must be pinned independently.
+/// A signed snapshot alone never proves the allocation hold, including zero.
+/// Until settlement can authenticate that hold, this returns a typed refusal.
 pub fn verify_finding_collateral_snapshot(
     signed_snapshot: &SignedFindingFinalizedBondSnapshot,
-    settlement_observer: &PublicKey,
+    settlement_observer: &KeyId,
     observer_evidence: FindingSettlementObserverEvidence<'_>,
     finality_requirement: FindingFinalityRequirement,
     max_snapshot_age_secs: u64,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<u64, SettlementError> {
-    verify_signed_finalized_bond_snapshot(signed_snapshot, settlement_observer)
+    finality_requirement.validate()?;
+    if max_snapshot_age_secs == 0 {
+        return Err(SettlementError::InvalidInput(
+            "max_snapshot_age_secs must be nonzero".to_owned(),
+        ));
+    }
+    observer_evidence.validate_pins(signed_snapshot, settlement_observer)?;
+    verify_signed_finalized_bond_snapshot(signed_snapshot, settlement_observer, keys)
         .map_err(|error| reject(format!("finalized bond snapshot rejected: {error}")))?;
     ensure_snapshot_is_fresh(
         &signed_snapshot.body,
@@ -460,22 +451,24 @@ pub fn verify_finding_collateral_snapshot(
     )?;
     verify_settlement_observer_lifecycle(
         &signed_snapshot.body,
-        settlement_observer,
-        observer_evidence.retained_policy,
-        observer_evidence.signed_status,
-        observer_evidence.status_authority,
-        observer_evidence.max_status_age_secs,
+        observer_evidence,
         trusted_now_secs,
+        keys,
     )?;
     ensure_observed_finality_satisfies_policy(&signed_snapshot.body, finality_requirement)?;
-    signed_snapshot
+    let available = signed_snapshot
         .body
         .live_allocated_collateral()
         .map_err(|error| {
             reject(format!(
                 "bond snapshot collateral is not computable: {error}"
             ))
-        })
+        })?;
+    let snapshot_ref = signed_snapshot
+        .body_ref()
+        .map_err(|error| reject(format!("bond snapshot reference failed: {error}")))?;
+    require_authenticated_allocation_hold(snapshot_ref)?;
+    Ok(available)
 }
 
 /// Verify a previously dispatched enforcement for post-dispatch recovery.
@@ -483,23 +476,76 @@ pub fn verify_finding_collateral_snapshot(
 /// Once the exact seller impairment is durably confirmed, an aged
 /// pre-dispatch snapshot cannot authorize another dispatch. Recovery still
 /// authenticates and binds that snapshot, rejects a future observation, and
-/// lets the caller re-read its block and operator qualification before
-/// clearing quarantine.
+/// requires the original authority pins and historical role resolver.
+/// The caller must supply both from the retained disposition. A historical
+/// match cannot clear quarantine while the allocation hold is unavailable.
 pub fn verify_finding_enforcement_for_reconciliation(
     signed_enforcement: &SignedFindingChallengeEnforcement,
     signed_snapshot: &SignedFindingFinalizedBondSnapshot,
     pins: &FindingEnforcementPins,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<ReconciledFindingEnforcement, SettlementError> {
     verify_finding_enforcement_inner(
         signed_enforcement,
         signed_snapshot,
         pins,
         trusted_now_secs,
-        false,
         None,
+        keys,
     )
     .map(|verified| ReconciledFindingEnforcement { verified })
+}
+
+/// The dispatch-only witnesses are inseparable from the retained policy.
+/// Recovery cannot supply a partial set or opt into fresh dispatch.
+#[derive(Clone, Copy)]
+struct DispatchEvidence<'a> {
+    signed_penalty: &'a SignedOpenMarketPenalty,
+    penalty_authority_status: &'a SignedFindingAuthorityStatus,
+    finalization_authority_status: &'a SignedFindingAuthorityStatus,
+    policy: &'a FindingDispatchPolicy,
+}
+
+impl DispatchEvidence<'_> {
+    fn observer<'a>(
+        &'a self,
+        pins: &'a FindingEnforcementPins,
+    ) -> FindingSettlementObserverEvidence<'a> {
+        FindingSettlementObserverEvidence {
+            retained_policy: &self.policy.settlement_observer,
+            signed_status: &self.policy.settlement_observer_status,
+            status_authority: &self.policy.authority_status_authority,
+            seller: &pins.seller,
+            max_status_age_secs: self.policy.max_authority_status_age_secs,
+        }
+    }
+
+    fn validate_pins(
+        &self,
+        pins: &FindingEnforcementPins,
+        enforcement: &FindingChallengeEnforcement,
+        snapshot: &SignedFindingFinalizedBondSnapshot,
+    ) -> Result<(), SettlementError> {
+        self.policy.validate(pins)?;
+        let penalty_pin = self.policy.penalty_authority.key;
+        if self.signed_penalty.signer != penalty_pin || enforcement.penalty_key != penalty_pin {
+            return Err(reject(
+                "market penalty does not match the retained penalty authority",
+            ));
+        }
+        if self.penalty_authority_status.signer != self.policy.authority_status_authority
+            || self.finalization_authority_status.signer != self.policy.authority_status_authority
+            || self.penalty_authority_status.body.key != penalty_pin
+            || self.finalization_authority_status.body.key != pins.finalization_authority
+        {
+            return Err(reject(
+                "dispatch status does not match its independent authority pins",
+            ));
+        }
+        self.observer(pins)
+            .validate_pins(snapshot, &pins.settlement_observer)
+    }
 }
 
 fn verify_finding_enforcement_inner(
@@ -507,67 +553,77 @@ fn verify_finding_enforcement_inner(
     signed_snapshot: &SignedFindingFinalizedBondSnapshot,
     pins: &FindingEnforcementPins,
     trusted_now_secs: u64,
-    require_fresh_snapshot: bool,
-    penalty_evidence: Option<(
-        &SignedOpenMarketPenalty,
-        &SignedFindingAuthorityStatus,
-        &SignedFindingAuthorityStatus,
-        &FindingDispatchPolicy,
-    )>,
+    dispatch: Option<DispatchEvidence<'_>>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedFindingEnforcement, SettlementError> {
     pins.validate()?;
-
-    verify_signed_challenge_enforcement(signed_enforcement, &pins.finalization_authority)
-        .map_err(|error| reject(format!("challenge enforcement rejected: {error}")))?;
-    verify_signed_finalized_bond_snapshot(signed_snapshot, &pins.settlement_observer)
-        .map_err(|error| reject(format!("finalized bond snapshot rejected: {error}")))?;
-
     let enforcement = &signed_enforcement.body;
     let snapshot = &signed_snapshot.body;
+    // A substituted participant anywhere in the bundle must fail before the
+    // first key lookup, including a penalty presented under a different key.
+    if signed_enforcement.signer != pins.finalization_authority
+        || enforcement.finalization_key != pins.finalization_authority
+    {
+        return Err(reject(
+            "enforcement does not match the pinned finalization authority",
+        ));
+    }
+    if signed_snapshot.signer != pins.settlement_observer {
+        return Err(reject(
+            "bond snapshot does not match the pinned settlement observer",
+        ));
+    }
+    if snapshot.seller != pins.seller {
+        return Err(reject(
+            "bond snapshot seller does not match the pinned seller",
+        ));
+    }
+    if let Some(evidence) = dispatch {
+        evidence.validate_pins(pins, enforcement, signed_snapshot)?;
+    }
+
+    verify_signed_challenge_enforcement(signed_enforcement, &pins.finalization_authority, keys)
+        .map_err(|error| reject(format!("challenge enforcement rejected: {error}")))?;
+    verify_signed_finalized_bond_snapshot(signed_snapshot, &pins.settlement_observer, keys)
+        .map_err(|error| reject(format!("finalized bond snapshot rejected: {error}")))?;
     ensure_snapshot_is_not_from_future(snapshot, trusted_now_secs)?;
 
-    if let Some((
-        signed_penalty,
-        penalty_authority_status,
-        finalization_authority_status,
-        dispatch_policy,
-    )) = penalty_evidence
-    {
-        dispatch_policy.validate(pins)?;
+    if let Some(evidence) = dispatch {
         verify_settlement_observer_lifecycle(
             snapshot,
-            &pins.settlement_observer,
-            &dispatch_policy.settlement_observer,
-            &dispatch_policy.settlement_observer_status,
-            &dispatch_policy.authority_status_authority,
-            dispatch_policy.max_authority_status_age_secs,
+            evidence.observer(pins),
             trusted_now_secs,
+            keys,
         )?;
         verify_finalization_dispatch_authority(
             enforcement,
-            finalization_authority_status,
-            dispatch_policy,
+            evidence.finalization_authority_status,
+            evidence.policy,
             trusted_now_secs,
+            keys,
         )?;
         verify_penalty_dispatch_authority(
             enforcement,
-            signed_penalty,
-            penalty_authority_status,
-            dispatch_policy,
+            evidence.signed_penalty,
+            evidence.penalty_authority_status,
+            evidence.policy,
             trusted_now_secs,
+            keys,
         )?;
-        ensure_destinations_allowed(enforcement, &dispatch_policy.allowed_destinations)?;
+        ensure_destinations_allowed(enforcement, &evidence.policy.allowed_destinations)?;
     }
 
-    let bond_snapshot_envelope_sha256 = signed_envelope_sha256(signed_snapshot)
-        .map_err(|error| reject(format!("bond snapshot envelope digest failed: {error}")))?;
-    if bond_snapshot_envelope_sha256 != enforcement.bond_snapshot_envelope_sha256 {
+    let bond_snapshot_body_ref = signed_snapshot
+        .body_ref()
+        .map_err(|error| reject(format!("bond snapshot reference failed: {error}")))?;
+    if bond_snapshot_body_ref != enforcement.bond_snapshot_ref {
         return Err(reject(
-            "enforcement bond_snapshot_envelope_sha256 does not bind the presented snapshot",
+            "enforcement bond_snapshot_ref does not bind the presented snapshot",
         ));
     }
-    let enforcement_envelope_sha256 = signed_envelope_sha256(signed_enforcement)
-        .map_err(|error| reject(format!("enforcement envelope digest failed: {error}")))?;
+    let enforcement_body_ref = signed_enforcement
+        .body_ref()
+        .map_err(|error| reject(format!("enforcement reference failed: {error}")))?;
 
     if snapshot.vault() != enforcement.vault {
         return Err(reject(
@@ -577,11 +633,6 @@ fn verify_finding_enforcement_inner(
     if snapshot.allocation_id != enforcement.seller_allocation_id {
         return Err(reject(
             "bond snapshot allocation_id does not match the enforcement seller_allocation_id",
-        ));
-    }
-    if snapshot.seller != pins.seller {
-        return Err(reject(
-            "bond snapshot seller does not match the pinned seller",
         ));
     }
 
@@ -603,7 +654,7 @@ fn verify_finding_enforcement_inner(
         ));
     }
     ensure_destinations_sum_exactly(enforcement)?;
-    if require_fresh_snapshot {
+    if dispatch.is_some() {
         ensure_snapshot_is_fresh(snapshot, pins.max_snapshot_age_secs, trusted_now_secs)?;
     }
 
@@ -624,11 +675,14 @@ fn verify_finding_enforcement_inner(
     let root_intent_id = bound_intent_id(enforcement, FindingEffectIntentKind::RootIntent)
         .ok_or_else(|| reject("enforcement carries no enforcement-root effect intent"))?;
 
+    // A historical match is also insufficient to confirm settlement. No
+    // verified capability may escape without the independently observed hold.
+    require_authenticated_allocation_hold(bond_snapshot_body_ref)?;
     Ok(VerifiedFindingEnforcement {
         enforcement: enforcement.clone(),
         snapshot: snapshot.clone(),
-        enforcement_envelope_sha256,
-        bond_snapshot_envelope_sha256,
+        enforcement_body_ref,
+        bond_snapshot_body_ref,
         live_allocated_collateral,
         seller_impair_intent_id,
         root_intent_id,
@@ -636,33 +690,60 @@ fn verify_finding_enforcement_inner(
     })
 }
 
+impl FindingSettlementObserverEvidence<'_> {
+    fn validate_pins(
+        &self,
+        snapshot: &SignedFindingFinalizedBondSnapshot,
+        observer: &KeyId,
+    ) -> Result<(), SettlementError> {
+        self.retained_policy.validate("settlement observer")?;
+        if self.status_authority == observer
+            || self.seller == observer
+            || self.status_authority == self.seller
+        {
+            return Err(SettlementError::InvalidInput(
+                "settlement observer, seller and status signer must be distinct keys".to_owned(),
+            ));
+        }
+        if self.max_status_age_secs == 0 {
+            return Err(SettlementError::InvalidInput(
+                "max_authority_status_age_secs must be nonzero".to_owned(),
+            ));
+        }
+        if self.retained_policy.key != *observer || snapshot.signer != *observer {
+            return Err(reject(
+                "settlement observer does not match retained governance policy",
+            ));
+        }
+        if snapshot.body.seller != *self.seller {
+            return Err(reject(
+                "bond snapshot seller does not match the pinned seller",
+            ));
+        }
+        if self.signed_status.signer != *self.status_authority
+            || self.signed_status.body.key != *observer
+        {
+            return Err(reject(
+                "settlement observer status does not match its authority pins",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Authenticate the observer policy and current lifecycle reading behind a
 /// snapshot before it can grant fresh dispatch authority.
-#[allow(clippy::too_many_arguments)]
 fn verify_settlement_observer_lifecycle(
     snapshot: &FindingFinalizedBondSnapshot,
-    settlement_observer: &PublicKey,
-    retained: &FindingPenaltyAuthorityPolicy,
-    signed_status: &SignedFindingAuthorityStatus,
-    authority_status_authority: &PublicKey,
-    max_status_age_secs: u64,
+    evidence: FindingSettlementObserverEvidence<'_>,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), SettlementError> {
-    retained.validate("settlement observer")?;
-    require_signing_key(authority_status_authority, "authority_status_authority")?;
-    if authority_status_authority == settlement_observer {
-        return Err(SettlementError::InvalidInput(
-            "settlement observer and authority status signer must be distinct keys".to_owned(),
-        ));
-    }
-    if max_status_age_secs == 0 {
-        return Err(SettlementError::InvalidInput(
-            "max_authority_status_age_secs must be nonzero".to_owned(),
-        ));
-    }
-    if retained.key != *settlement_observer {
+    let retained = evidence.retained_policy;
+    let signed_status = evidence.signed_status;
+    if trusted_now_secs < retained.valid_from || trusted_now_secs >= retained.valid_until {
         return Err(reject(
-            "settlement observer does not match retained governance policy",
+            "settlement observer is outside its retained validity window",
         ));
     }
     if snapshot.observed_at < retained.valid_from || snapshot.observed_at >= retained.valid_until {
@@ -670,7 +751,7 @@ fn verify_settlement_observer_lifecycle(
             "bond snapshot was signed outside the retained settlement observer window",
         ));
     }
-    verify_signed_authority_status(signed_status, authority_status_authority)
+    verify_signed_authority_status(signed_status, evidence.status_authority, keys)
         .map_err(|error| reject(format!("settlement observer status rejected: {error}")))?;
     let status = &signed_status.body;
     if status.schema != FINDING_AUTHORITY_STATUS_SCHEMA_V1
@@ -688,7 +769,7 @@ fn verify_settlement_observer_lifecycle(
             "settlement observer status is not a post-snapshot trusted-time reading",
         ));
     }
-    if trusted_now_secs.saturating_sub(status.observed_at) > max_status_age_secs {
+    if trusted_now_secs.saturating_sub(status.observed_at) > evidence.max_status_age_secs {
         return Err(reject(
             "settlement observer status is older than the configured maximum age",
         ));
@@ -709,6 +790,7 @@ fn verify_penalty_dispatch_authority(
     penalty_authority_status: &SignedFindingAuthorityStatus,
     dispatch_policy: &FindingDispatchPolicy,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), SettlementError> {
     let retained = &dispatch_policy.penalty_authority;
     if enforcement.penalty_authority_id != retained.authority_id
@@ -726,13 +808,14 @@ fn verify_penalty_dispatch_authority(
         .body
         .validate()
         .map_err(|error| reject(format!("market penalty rejected: {error}")))?;
-    verify_pinned_envelope(signed_penalty, &enforcement.penalty_key, "market penalty")
+    verify_pinned_envelope(signed_penalty, &retained.key, "market penalty", keys)
         .map_err(|error| reject(format!("market penalty rejected: {error}")))?;
-    let penalty_digest = signed_envelope_sha256(signed_penalty)
-        .map_err(|error| reject(format!("market penalty envelope digest failed: {error}")))?;
-    if penalty_digest != enforcement.penalty_envelope_sha256 {
+    let penalty_ref = signed_penalty
+        .body_ref()
+        .map_err(|error| reject(format!("market penalty reference failed: {error}")))?;
+    if penalty_ref != enforcement.penalty_ref {
         return Err(reject(
-            "enforcement penalty_envelope_sha256 does not bind the presented penalty",
+            "enforcement penalty_ref does not bind the presented penalty",
         ));
     }
     let penalty = &signed_penalty.body;
@@ -760,9 +843,16 @@ fn verify_penalty_dispatch_authority(
             "finding penalty must carry exactly one challenge-outcome reference",
         ));
     };
+    // This external evidence field carries the canonical signed statement
+    // reference for the adjudicated outcome. No physical envelope digest
+    // or alternate spelling is accepted.
+    let outcome_ref = evidence
+        .sha256
+        .as_deref()
+        .and_then(|text| SignedBodyRef::from_hex(text).ok());
     if evidence.kind != OpenMarketEvidenceKind::External
         || evidence.reference_id != enforcement.outcome_id
-        || evidence.sha256.as_deref() != Some(enforcement.outcome_envelope_sha256.as_str())
+        || outcome_ref != Some(enforcement.outcome_ref)
     {
         return Err(reject(
             "finding penalty does not bind the adjudicated challenge outcome",
@@ -785,6 +875,7 @@ fn verify_penalty_dispatch_authority(
     verify_signed_authority_status(
         penalty_authority_status,
         &dispatch_policy.authority_status_authority,
+        keys,
     )
     .map_err(|error| reject(format!("penalty authority status rejected: {error}")))?;
     let status = &penalty_authority_status.body;
@@ -828,6 +919,7 @@ fn verify_finalization_dispatch_authority(
     finalization_authority_status: &SignedFindingAuthorityStatus,
     dispatch_policy: &FindingDispatchPolicy,
     trusted_now_secs: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), SettlementError> {
     let retained = &dispatch_policy.finalization_authority;
     if enforcement.finalization_authority_id != retained.authority_id
@@ -851,6 +943,7 @@ fn verify_finalization_dispatch_authority(
     verify_signed_authority_status(
         finalization_authority_status,
         &dispatch_policy.authority_status_authority,
+        keys,
     )
     .map_err(|error| reject(format!("finalization authority status rejected: {error}")))?;
     let status = &finalization_authority_status.body;
@@ -1109,6 +1202,8 @@ pub struct FindingBondObservationRecheck {
 pub enum FindingBondObservationVerdict {
     /// The observed block and the operator qualification are unchanged.
     Qualified,
+    /// The legacy observation cannot prove an independent matching allocation hold.
+    AllocationHoldUnavailable,
     /// The block the snapshot observed is no longer the canonical block at
     /// that height, so the collateral state it reported is unknown.
     Reorged {
@@ -1147,6 +1242,7 @@ impl FindingBondObservationVerdict {
     pub const fn reason(&self) -> &'static str {
         match self {
             Self::Qualified => "observation still qualifies",
+            Self::AllocationHoldUnavailable => "authenticated allocation hold is unavailable",
             Self::Reorged { .. } => "the block the bond snapshot observed is no longer canonical",
             Self::FinalityRegressed { .. } => {
                 "the bond snapshot block no longer meets the pinned finality requirement"
@@ -1195,18 +1291,17 @@ pub trait FindingBondObservationSource: Send + Sync {
     /// authority.
     fn observe_reconciliation(
         &self,
-        reconciled: &ReconciledFindingEnforcement,
+        _reconciled: &ReconciledFindingEnforcement,
     ) -> Result<FindingBondObservationRecheck, SettlementError> {
-        self.observe(reconciled.verified())
+        // Passing the wrapped dispatch type to observe would let an external
+        // implementation clone it and obtain fresh planning authority.
+        Err(SettlementError::FindingAllocationHoldUnavailable)
     }
 }
 
-/// Recheck the observed block hash and the operator qualification behind a
-/// verified snapshot.
-///
-/// The coordinator runs this before anchoring and again after the impairment
-/// receipt reaches finality. A reorg or a rotation is a reconciliation
-/// verdict, never an assumed slash.
+/// Check the observed block and finality for reconciliation diagnostics.
+/// The legacy observation cannot establish a bond operator or allocation hold,
+/// so matching those two fields never qualifies a dispatch or confirmation.
 #[must_use]
 pub fn recheck_finding_bond_observation(
     verified: &VerifiedFindingEnforcement,
@@ -1228,27 +1323,10 @@ pub fn recheck_finding_bond_observation(
             observed: observed.observed_finality,
         };
     }
-    if !observed.operator_active {
-        return FindingBondObservationVerdict::OperatorNotActive;
-    }
-    if observed.identity_registry_record != snapshot.identity_registry_record {
-        return FindingBondObservationVerdict::OperatorRotated {
-            field: FindingOperatorQualification::IdentityRegistryRecord,
-        };
-    }
-    if normalize_chain_hash(&observed.operator_key_hash)
-        != normalize_chain_hash(&snapshot.operator_key_hash)
-    {
-        return FindingBondObservationVerdict::OperatorRotated {
-            field: FindingOperatorQualification::OperatorKeyHash,
-        };
-    }
-    if observed.operator_key_epoch != snapshot.operator_key_epoch {
-        return FindingBondObservationVerdict::OperatorRotated {
-            field: FindingOperatorQualification::OperatorKeyEpoch,
-        };
-    }
-    FindingBondObservationVerdict::Qualified
+    // The legacy registry fields are not a verified bond operator or hold.
+    // In particular, never map an unknown operator to OperatorRotated:
+    // confirmed recovery accepts that verdict for policy-only rotations.
+    FindingBondObservationVerdict::AllocationHoldUnavailable
 }
 
 /// Recheck the live observation behind a previously dispatched enforcement.
@@ -1268,7 +1346,507 @@ pub fn recheck_reconciled_finding_bond_observation(
 /// artifact shape, so two renderings of the same hash must compare equal.
 fn normalize_chain_hash(value: &str) -> String {
     value
-        .trim_start_matches("0x")
-        .trim_start_matches("0X")
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value)
         .to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod trusted_roles {
+    use super::*;
+    use chio_core::capability::scope::MonetaryAmount;
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer,
+    };
+    use chio_finding::{
+        compute_enforcement_id, compute_snapshot_id, FindingAuthorityStatus,
+        FindingEffectIntentBinding, FindingEnforcementDestination,
+        FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1, FINDING_FINALIZED_BOND_SNAPSHOT_SCHEMA_V1,
+    };
+    use chio_open_market::evidence::OpenMarketEvidenceReference;
+    use chio_open_market::penalty::{
+        OpenMarketPenaltyArtifact, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
+    };
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    const NOW: u64 = 100;
+    const DESTINATION: &str = "0x1000000000000000000000000000000000000006";
+
+    struct CountingKeys<'a> {
+        keys: &'a DisjointRoleKeys,
+        lookups: Cell<usize>,
+    }
+
+    impl RoleKeyResolver for CountingKeys<'_> {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.lookups.set(self.lookups.get() + 1);
+            self.keys.resolve(role, id)
+        }
+    }
+
+    struct Bundle {
+        keys: DisjointRoleKeys,
+        pins: FindingEnforcementPins,
+        policy: FindingDispatchPolicy,
+        finalizer: RoleSigner,
+        penalty_signer: RoleSigner,
+        alternative_penalty_signer: RoleSigner,
+        enforcement: SignedFindingChallengeEnforcement,
+        penalty: SignedOpenMarketPenalty,
+        snapshot: SignedFindingFinalizedBondSnapshot,
+        penalty_status: SignedFindingAuthorityStatus,
+        finalization_status: SignedFindingAuthorityStatus,
+    }
+
+    impl Bundle {
+        fn verify(
+            &self,
+            keys: &dyn RoleKeyResolver,
+        ) -> Result<VerifiedFindingEnforcement, SettlementError> {
+            verify_finding_enforcement(
+                &self.enforcement,
+                &self.penalty,
+                &self.penalty_status,
+                &self.finalization_status,
+                &self.snapshot,
+                &self.pins,
+                &self.policy,
+                NOW,
+                keys,
+            )
+        }
+
+        fn verify_collateral(&self, keys: &dyn RoleKeyResolver) -> Result<u64, SettlementError> {
+            verify_finding_collateral_snapshot(
+                &self.snapshot,
+                &self.pins.settlement_observer,
+                FindingSettlementObserverEvidence {
+                    retained_policy: &self.policy.settlement_observer,
+                    signed_status: &self.policy.settlement_observer_status,
+                    status_authority: &self.policy.authority_status_authority,
+                    seller: &self.pins.seller,
+                    max_status_age_secs: self.policy.max_authority_status_age_secs,
+                },
+                self.pins.finality_requirement,
+                self.pins.max_snapshot_age_secs,
+                NOW,
+                keys,
+            )
+        }
+
+        fn sign_enforcement(&mut self) -> TestResult {
+            let mut body = self.enforcement.body.clone();
+            body.enforcement_id = compute_enforcement_id(&body)?;
+            self.enforcement = SignedFindingChallengeEnforcement::sign(body, &self.finalizer)?;
+            Ok(())
+        }
+    }
+
+    fn policy(authority: &str, key: KeyId) -> FindingPenaltyAuthorityPolicy {
+        FindingPenaltyAuthorityPolicy {
+            authority_id: authority.to_owned(),
+            key,
+            key_epoch: 1,
+            valid_from: 1,
+            valid_until: 200,
+            revocation_status_ref: format!("status/{authority}"),
+        }
+    }
+
+    fn status(
+        retained: &FindingPenaltyAuthorityPolicy,
+        status_authority: &RoleSigner,
+    ) -> TestResult<SignedFindingAuthorityStatus> {
+        Ok(SignedFindingAuthorityStatus::sign(
+            FindingAuthorityStatus {
+                schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
+                status_ref: retained.revocation_status_ref.clone(),
+                authority_id: retained.authority_id.clone(),
+                key: retained.key,
+                key_epoch: retained.key_epoch,
+                revoked_from: None,
+                observed_at: NOW,
+            },
+            status_authority,
+        )?)
+    }
+
+    fn fixture(held_amount: u64) -> TestResult<Bundle> {
+        let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+        let finalizer = signer(AuthorityRole::Subject);
+        let observer = signer(AuthorityRole::Subject);
+        let status_authority = signer(AuthorityRole::Subject);
+        let seller = signer(AuthorityRole::Subject);
+        let penalty_signer = signer(AuthorityRole::GovernanceAuthority);
+        let alternative_penalty_signer = signer(AuthorityRole::GovernanceAuthority);
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, finalizer.public_key()?),
+            (AuthorityRole::Subject, observer.public_key()?),
+            (AuthorityRole::Subject, status_authority.public_key()?),
+            (AuthorityRole::Subject, seller.public_key()?),
+            (
+                AuthorityRole::GovernanceAuthority,
+                penalty_signer.public_key()?,
+            ),
+            (
+                AuthorityRole::GovernanceAuthority,
+                alternative_penalty_signer.public_key()?,
+            ),
+        ])?;
+        let pins = FindingEnforcementPins {
+            finalization_authority: finalizer.public_key()?.id(),
+            settlement_observer: observer.public_key()?.id(),
+            seller: seller.public_key()?.id(),
+            finality_requirement: FindingFinalityRequirement::Deterministic,
+            max_snapshot_age_secs: 20,
+        };
+        let observer_policy = policy("observer", pins.settlement_observer);
+        let policy = FindingDispatchPolicy {
+            penalty_authority: policy("penalty", penalty_signer.public_key()?.id()),
+            finalization_authority: policy("finalizer", pins.finalization_authority),
+            settlement_observer_status: status(&observer_policy, &status_authority)?,
+            settlement_observer: observer_policy,
+            authority_status_authority: status_authority.public_key()?.id(),
+            max_authority_status_age_secs: 10,
+            expected_sanction_case_id: "case".into(),
+            expected_held_penalty_id: "hold".into(),
+            allowed_destinations: BTreeSet::from([DESTINATION.to_owned()]),
+        };
+        let mut snapshot = FindingFinalizedBondSnapshot {
+            schema: FINDING_FINALIZED_BOND_SNAPSHOT_SCHEMA_V1.into(),
+            snapshot_id: String::new(),
+            chain_id: "chain".into(),
+            vault_contract: "0x2000000000000000000000000000000000000002".into(),
+            vault_id: "a2".repeat(32),
+            seller: pins.seller,
+            allocation_id: "a3".repeat(32),
+            locked_amount: 100,
+            held_amount,
+            slashed_amount: 0,
+            currency: "USD".into(),
+            block_number: 3,
+            block_hash: "a4".repeat(32),
+            finality_policy: "finalized".into(),
+            observed_finality: FindingObservedFinality::Finalized,
+            // Legacy fields are present only to exercise the existing producer.
+            identity_registry_record: "legacy".into(),
+            operator_key_hash: "a5".repeat(32),
+            operator_key_epoch: 1,
+            observed_at: 90,
+        };
+        snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
+        let snapshot = SignedFindingFinalizedBondSnapshot::sign(snapshot, &observer)?;
+        let amount = MonetaryAmount {
+            units: 10,
+            currency: "USD".into(),
+        };
+        let outcome_id = "ab".repeat(32);
+        let outcome_ref = SignedBodyRef::from_hex(&"bc".repeat(32))?;
+        let penalty = SignedOpenMarketPenalty::sign(
+            OpenMarketPenaltyArtifact {
+                schema: OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA.into(),
+                penalty_id: "penalty".into(),
+                fee_schedule_id: "fees".into(),
+                charter_id: "charter".into(),
+                case_id: policy.expected_sanction_case_id.clone(),
+                governing_operator_id: "operator".into(),
+                namespace: "market".into(),
+                listing_id: "listing".into(),
+                activation_id: None,
+                subject_operator_id: None,
+                abuse_class: OpenMarketAbuseClass::FraudulentListing,
+                bond_class: OpenMarketBondClass::Listing,
+                action: OpenMarketPenaltyAction::SlashBond,
+                state: OpenMarketPenaltyState::Enforced,
+                penalty_amount: amount.clone(),
+                opened_at: 80,
+                updated_at: 91,
+                expires_at: None,
+                evidence_refs: vec![OpenMarketEvidenceReference {
+                    kind: OpenMarketEvidenceKind::External,
+                    reference_id: outcome_id.clone(),
+                    uri: None,
+                    sha256: Some(outcome_ref.to_hex()),
+                }],
+                supersedes_penalty_id: Some(policy.expected_held_penalty_id.clone()),
+                issued_by: policy.penalty_authority.authority_id.clone(),
+                note: None,
+            },
+            &penalty_signer,
+        )?;
+        let liability_key = "c1".repeat(32);
+        let deterministic_allocation_digest = "c2".repeat(32);
+        let seller_intent = derive_seller_impair_intent_id(
+            &snapshot.body.chain_id,
+            &snapshot.body.vault_contract,
+            &liability_key,
+            &deterministic_allocation_digest,
+        );
+        let finalization = &policy.finalization_authority;
+        let historical = &policy.penalty_authority;
+        let mut enforcement = FindingChallengeEnforcement {
+            schema: FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1.into(),
+            enforcement_id: String::new(),
+            liability_key,
+            finding_id: "c3".repeat(32),
+            listing_id: penalty.body.listing_id.clone(),
+            outcome_id,
+            outcome_ref,
+            penalty_ref: penalty.body_ref()?,
+            bond_snapshot_ref: snapshot.body_ref()?,
+            purchase_snapshot_digest: "c4".repeat(32),
+            deterministic_allocation_digest,
+            seller_allocation_id: snapshot.body.allocation_id.clone(),
+            vault: snapshot.body.vault(),
+            amount: amount.clone(),
+            destinations: vec![FindingEnforcementDestination {
+                destination: DESTINATION.to_string(),
+                amount,
+            }],
+            effect_intents: vec![
+                FindingEffectIntentBinding {
+                    kind: FindingEffectIntentKind::SellerImpair,
+                    intent_id: seller_intent,
+                },
+                FindingEffectIntentBinding {
+                    kind: FindingEffectIntentKind::RootIntent,
+                    intent_id: "c5".repeat(32),
+                },
+                FindingEffectIntentBinding {
+                    kind: FindingEffectIntentKind::Retraction,
+                    intent_id: "c6".repeat(32),
+                },
+            ],
+            penalty_authority_id: historical.authority_id.clone(),
+            penalty_key: historical.key,
+            penalty_key_epoch: historical.key_epoch,
+            penalty_valid_from: historical.valid_from,
+            penalty_valid_until: historical.valid_until,
+            penalty_revocation_status_ref: historical.revocation_status_ref.clone(),
+            finalization_authority_id: finalization.authority_id.clone(),
+            finalization_key: finalization.key,
+            finalization_key_epoch: finalization.key_epoch,
+            finalization_valid_from: finalization.valid_from,
+            finalization_valid_until: finalization.valid_until,
+            finalization_revocation_status_ref: finalization.revocation_status_ref.clone(),
+            finalized_at: 95,
+        };
+        enforcement.enforcement_id = compute_enforcement_id(&enforcement)?;
+        let enforcement = SignedFindingChallengeEnforcement::sign(enforcement, &finalizer)?;
+        Ok(Bundle {
+            keys,
+            pins,
+            finalizer,
+            penalty_signer,
+            alternative_penalty_signer,
+            enforcement,
+            penalty,
+            snapshot,
+            penalty_status: status(historical, &status_authority)?,
+            finalization_status: status(finalization, &status_authority)?,
+            policy,
+        })
+    }
+
+    #[test]
+    fn enforcement_body_ref_is_signature_independent() -> TestResult {
+        let mut bundle = fixture(0)?;
+        let original = bundle.enforcement.clone();
+        bundle.sign_enforcement()?;
+        for value in [&original, &bundle.enforcement] {
+            verify_signed_challenge_enforcement(
+                value,
+                &bundle.pins.finalization_authority,
+                &bundle.keys,
+            )?;
+        }
+        assert_ne!(original.signature, bundle.enforcement.signature);
+        assert_eq!(original.body_ref()?, bundle.enforcement.body_ref()?);
+        assert!(matches!(
+            bundle.verify(&bundle.keys),
+            Err(SettlementError::FindingAllocationHoldUnavailable)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn enforcement_with_tampered_body_is_refused() -> TestResult {
+        let mut bundle = fixture(0)?;
+        bundle.enforcement.body.finding_id = "da".repeat(32);
+        bundle.enforcement.body.enforcement_id = compute_enforcement_id(&bundle.enforcement.body)?;
+        bundle.enforcement.body.validate()?;
+        assert!(matches!(
+            bundle.verify(&bundle.keys),
+            Err(SettlementError::Verification(_))
+        ));
+        bundle.sign_enforcement()?;
+        assert!(matches!(
+            bundle.verify(&bundle.keys),
+            Err(SettlementError::FindingAllocationHoldUnavailable)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn penalty_from_wrong_authority_key_id_is_refused_before_signature_verification() -> TestResult
+    {
+        let mut bundle = fixture(0)?;
+        bundle.penalty = SignedOpenMarketPenalty::sign(
+            bundle.penalty.body.clone(),
+            &bundle.alternative_penalty_signer,
+        )?;
+        bundle.penalty.clone().verify(&bundle.keys)?;
+        bundle.enforcement.body.penalty_ref = bundle.penalty.body_ref()?;
+        bundle.sign_enforcement()?;
+        let counting = CountingKeys {
+            keys: &bundle.keys,
+            lookups: Cell::new(0),
+        };
+        assert!(matches!(
+            bundle.verify(&counting),
+            Err(SettlementError::Verification(_))
+        ));
+        assert_eq!(counting.lookups.get(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn role_disjoint_pins_refuse_a_shared_key_id() -> TestResult {
+        let bundle = fixture(0)?;
+        let pins = &bundle.pins;
+        pins.validate()?;
+        for invalid in [
+            FindingEnforcementPins {
+                seller: pins.finalization_authority,
+                ..pins.clone()
+            },
+            FindingEnforcementPins {
+                seller: pins.settlement_observer,
+                ..pins.clone()
+            },
+            FindingEnforcementPins {
+                settlement_observer: pins.finalization_authority,
+                ..pins.clone()
+            },
+        ] {
+            assert!(matches!(
+                invalid.validate(),
+                Err(SettlementError::InvalidInput(_))
+            ));
+        }
+        let mut policy = bundle.policy;
+        policy.penalty_authority.key = pins.seller;
+        assert!(matches!(
+            policy.validate(pins),
+            Err(SettlementError::InvalidInput(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn unproven_allocation_hold_blocks_collateral_dispatch_and_recovery_even_at_zero() -> TestResult
+    {
+        for held in [0, 15] {
+            let bundle = fixture(held)?;
+            let counting = CountingKeys {
+                keys: &bundle.keys,
+                lookups: Cell::new(0),
+            };
+            assert!(matches!(
+                bundle.verify(&counting),
+                Err(SettlementError::FindingAllocationHoldUnavailable)
+            ));
+            // Enforcement, snapshot, penalty and their three lifecycle readings.
+            assert_eq!(counting.lookups.get(), 6);
+            assert!(matches!(
+                bundle.verify_collateral(&bundle.keys),
+                Err(SettlementError::FindingAllocationHoldUnavailable)
+            ));
+            assert!(matches!(
+                verify_finding_enforcement_for_reconciliation(
+                    &bundle.enforcement,
+                    &bundle.snapshot,
+                    &bundle.pins,
+                    NOW + 200,
+                    &bundle.keys,
+                ),
+                Err(SettlementError::FindingAllocationHoldUnavailable)
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_collateral_refuses_a_substituted_seller_before_lookup() -> TestResult {
+        let mut bundle = fixture(0)?;
+        bundle.pins.seller = Keypair::generate().public_key().id();
+        let counting = CountingKeys {
+            keys: &bundle.keys,
+            lookups: Cell::new(0),
+        };
+        assert!(matches!(
+            bundle.verify_collateral(&counting),
+            Err(SettlementError::Verification(_))
+        ));
+        assert_eq!(counting.lookups.get(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn signed_penalty_requires_the_exact_canonical_outcome_reference() -> TestResult {
+        let mut bundle = fixture(0)?;
+        for replacement in [
+            None,
+            Some(
+                bundle
+                    .enforcement
+                    .body
+                    .outcome_ref
+                    .to_hex()
+                    .to_ascii_uppercase(),
+            ),
+            Some(bundle.snapshot.body_ref()?.to_hex()),
+        ] {
+            let mut penalty = bundle.penalty.body.clone();
+            penalty
+                .evidence_refs
+                .first_mut()
+                .ok_or("missing evidence")?
+                .sha256 = replacement;
+            // The market accepts these spellings generically. Finding
+            // enforcement requires the exact outcome statement reference.
+            penalty.validate()?;
+            bundle.penalty = SignedOpenMarketPenalty::sign(penalty, &bundle.penalty_signer)?;
+            bundle.enforcement.body.penalty_ref = bundle.penalty.body_ref()?;
+            bundle.sign_enforcement()?;
+            assert!(matches!(
+                bundle.verify(&bundle.keys),
+                Err(SettlementError::Verification(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signed_enforcement_cannot_substitute_its_snapshot_or_penalty_reference() -> TestResult {
+        let mut bundle = fixture(0)?;
+        let genuine = bundle.enforcement.body.clone();
+        bundle.enforcement.body.bond_snapshot_ref = genuine.penalty_ref;
+        bundle.sign_enforcement()?;
+        assert!(matches!(
+            bundle.verify(&bundle.keys),
+            Err(SettlementError::Verification(_))
+        ));
+        bundle.enforcement.body = genuine;
+        bundle.enforcement.body.penalty_ref = bundle.enforcement.body.bond_snapshot_ref;
+        bundle.sign_enforcement()?;
+        assert!(matches!(
+            bundle.verify(&bundle.keys),
+            Err(SettlementError::Verification(_))
+        ));
+        Ok(())
+    }
 }
