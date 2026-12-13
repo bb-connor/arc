@@ -135,10 +135,13 @@ impl SqliteToolOutcomeStore {
     ) -> Result<ToolOutcomeInsertResultV1, ToolOutcomeStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, active_fence, trusted_now_unix_ms)?;
-        let stored_operation =
-            load_operation_for_participant_tx(&transaction, operation.binding().operation_id())
-                .map_err(admission_error)?
-                .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let stored_operation = load_operation_for_participant_tx(
+            &transaction,
+            operation.binding().operation_id(),
+            self.serving_owner.original_authorities(),
+        )
+        .map_err(admission_error)?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
         if let Some(existing) = load_outcome_tx(&transaction, operation.binding().operation_id())? {
             let stored_blob = load_blob_state_tx(&transaction, existing.raw_output_digest())?
                 .ok_or_else(|| invariant("tool outcome lost its canonical blob"))?;
@@ -238,9 +241,13 @@ impl SqliteToolOutcomeStore {
     ) -> Result<(PostReturnEvaluationRecordV1, AdmissionRecoveryLease), ToolOutcomeStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, active_fence, trusted_now_unix_ms)?;
-        let operation = load_operation_for_participant_tx(&transaction, record.operation_id())
-            .map_err(admission_error)?
-            .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let operation = load_operation_for_participant_tx(
+            &transaction,
+            record.operation_id(),
+            self.serving_owner.original_authorities(),
+        )
+        .map_err(admission_error)?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
         let outcome = load_outcome_tx(&transaction, record.operation_id())?
             .ok_or(ToolOutcomeStoreError::NotFound)?;
         require_finalizing_operation(&operation, &outcome)?;
@@ -585,9 +592,13 @@ impl SqliteToolOutcomeStore {
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<PostReturnEvaluationRecordV1, ToolOutcomeStoreError> {
-        let operation = load_operation_for_participant_tx(transaction, operation_id)
-            .map_err(admission_error)?
-            .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let operation = load_operation_for_participant_tx(
+            transaction,
+            operation_id,
+            self.serving_owner.original_authorities(),
+        )
+        .map_err(admission_error)?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
         let outcome =
             load_outcome_tx(transaction, operation_id)?.ok_or(ToolOutcomeStoreError::NotFound)?;
         require_finalizing_operation(&operation, &outcome)?;
@@ -641,9 +652,13 @@ impl SqliteToolOutcomeStore {
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<(PostReturnEvaluationRecordV1, ToolOutcomeRecordV1), ToolOutcomeStoreError> {
-        let operation = load_operation_for_participant_tx(transaction, operation_id)
-            .map_err(admission_error)?
-            .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let operation = load_operation_for_participant_tx(
+            transaction,
+            operation_id,
+            self.serving_owner.original_authorities(),
+        )
+        .map_err(admission_error)?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
         let current_outcome =
             load_outcome_tx(transaction, operation_id)?.ok_or(ToolOutcomeStoreError::NotFound)?;
         require_finalizing_operation(&operation, &current_outcome)?;
