@@ -1719,7 +1719,7 @@ impl ChioKernel {
                 );
             }
         };
-        let mut obligation = crate::kernel::effect_obligation::PostEffectObligation::enter(
+        let mut obligation = match crate::kernel::effect_obligation::PostEffectObligation::enter(
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
                 snapshot,
@@ -1742,7 +1742,19 @@ impl ChioKernel {
                 parent_context: Some(parent_context),
                 prepared: prepared_post_effect,
             },
-        );
+        ) {
+            Ok(obligation) => obligation,
+            Err(refusal) => {
+                return self.refuse_unarmed_dispatch(
+                    *refusal,
+                    request,
+                    (snapshot, &verified),
+                    now,
+                    matched_grant_index,
+                    budget_lease_acquired,
+                );
+            }
+        };
         let nested_interaction_observed = std::sync::atomic::AtomicBool::new(false);
         let dispatch_is_durable = obligation.admission().is_some();
         let dispatch_call = async {

@@ -706,7 +706,8 @@ fn retain_unsigned<T>(
     before_drop: impl FnOnce() -> T,
 ) -> (String, T) {
     with_post_effect_inputs(kernel, dispatch, |owner, inputs| {
-        let obligation = PostEffectObligation::enter(owner, inputs);
+        let obligation = PostEffectObligation::enter(owner, inputs)
+            .unwrap_or_else(|_| panic!("verified ordinary dispatch"));
         let transition = before_drop();
         drop(obligation);
         transition
@@ -1066,7 +1067,8 @@ fn submit_unknown_terminal(
         )
         .unwrap();
         assert_eq!(original.key().as_bytes(), dispatch.pin.as_bytes());
-        let obligation = PostEffectObligation::enter(owner, inputs);
+        let obligation = PostEffectObligation::enter(owner, inputs)
+            .unwrap_or_else(|_| panic!("verified ordinary dispatch"));
         let receipt = signed_evidence(
             original,
             verified.subject(),

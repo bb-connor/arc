@@ -118,30 +118,33 @@ pub(super) fn drop_owned_post_effect(
             admission: None,
             evaluation_started_at: now,
         })?;
-        drop(PostEffectObligation::enter(
-            kernel,
-            PostEffectInputs {
-                snapshot,
-                tenant: ReceiptTenant::LocalSystem,
-                verified: &verified,
-                request,
-                matched_grant_index: 0,
-                budget: mutation,
-                payment: None,
-                metadata,
-                evidence: crate::kernel::PreInvocationGuardOutput::default(),
-                validated_governed_admission: None,
-                admission: None,
-                return_context: None,
-                credentials,
-                security_outcome: None,
-                security_lifecycle: None,
-                finding: Default::default(),
-                security_context: None,
-                parent_context: None,
-                prepared,
-            },
-        ));
+        drop(
+            PostEffectObligation::enter(
+                kernel,
+                PostEffectInputs {
+                    snapshot,
+                    tenant: ReceiptTenant::LocalSystem,
+                    verified: &verified,
+                    request,
+                    matched_grant_index: 0,
+                    budget: mutation,
+                    payment: None,
+                    metadata,
+                    evidence: crate::kernel::PreInvocationGuardOutput::default(),
+                    validated_governed_admission: None,
+                    admission: None,
+                    return_context: None,
+                    credentials,
+                    security_outcome: None,
+                    security_lifecycle: None,
+                    finding: Default::default(),
+                    security_context: None,
+                    parent_context: None,
+                    prepared,
+                },
+            )
+            .map_err(|refusal| refusal.error)?,
+        );
         Ok::<(), KernelError>(())
     }))?;
     wait_for_post_effect_evidence(kernel);

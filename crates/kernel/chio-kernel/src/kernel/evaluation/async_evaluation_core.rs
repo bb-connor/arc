@@ -2121,7 +2121,7 @@ impl ChioKernel {
             // crossed this boundary. Keep native Allow custody closed.
             prepared_post_effect.hold_native_allow();
         }
-        let obligation = crate::kernel::effect_obligation::PostEffectObligation::enter(
+        let obligation = match crate::kernel::effect_obligation::PostEffectObligation::enter(
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
                 snapshot,
@@ -2144,7 +2144,19 @@ impl ChioKernel {
                 parent_context: None,
                 prepared: prepared_post_effect,
             },
-        );
+        ) {
+            Ok(obligation) => obligation,
+            Err(refusal) => {
+                return self.refuse_unarmed_dispatch(
+                    *refusal,
+                    request,
+                    (snapshot, &initial),
+                    now,
+                    matched_grant_index,
+                    budget_lease_acquired,
+                );
+            }
+        };
         let dispatch = self.dispatch_resolved_server_within_budget(
             server,
             request,

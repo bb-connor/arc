@@ -61,6 +61,9 @@ pub(super) fn payment_metadata(authorization: &PaymentAuthorization) -> Value {
 }
 
 struct OriginalEconomics {
+    // Invocation-only holds have no financial block. Preserve their original
+    // kind and reservation as well as the payment state and public projection.
+    mutation: String,
     budget: Option<Value>,
     payment: Option<(String, PaymentAuthorizationState)>,
 }
@@ -71,6 +74,27 @@ impl OriginalEconomics {
         budget: &PreExecutionBudgetMutation,
         payment: Option<&PaymentAuthorization>,
     ) -> Result<Self, KernelError> {
+        let kind = match budget {
+            PreExecutionBudgetMutation::None => "none",
+            PreExecutionBudgetMutation::Invocation { .. } => "invocation",
+            PreExecutionBudgetMutation::InvocationHold(_) => "invocation_hold",
+            PreExecutionBudgetMutation::Charge(_) => "charge",
+        };
+        let hold = budget.durable_hold_result().map(|charge| {
+            (
+                charge.grant_index,
+                &charge.budget_hold_id,
+                &charge.authorize_metadata.event_id,
+                charge.authorize_metadata.budget_commit_index,
+                charge.cost_charged,
+                &charge.currency,
+                charge.budget_total,
+                charge.new_committed_cost_units,
+            )
+        });
+        let mutation = chio_core::canonical_json_bytes(&(kind, hold))
+            .map(|bytes| chio_core::crypto::sha256_hex(&bytes))
+            .map_err(|_| RecoveryBinding::mismatch())?;
         let budget = budget
             .charge_result()
             .map(|charge| {
@@ -91,7 +115,11 @@ impl OriginalEconomics {
                 Ok((payment.authorization_id.clone(), payment.state))
             })
             .transpose()?;
-        Ok(Self { budget, payment })
+        Ok(Self {
+            mutation,
+            budget,
+            payment,
+        })
     }
 
     fn payment(&self) -> Option<NativeCancellationPayment<'_>> {
@@ -102,7 +130,7 @@ impl OriginalEconomics {
     }
 
     fn digest(&self) -> Result<chio_core::Hash, KernelError> {
-        chio_core::canonical_json_bytes(&(&self.budget, &self.payment))
+        chio_core::canonical_json_bytes(&(&self.mutation, &self.budget, &self.payment))
             .map(|bytes| chio_core::sha256(&bytes))
             .map_err(|_| RecoveryBinding::mismatch())
     }
@@ -216,21 +244,34 @@ impl Reservation {
 // Only the dispatch owner can move a reservation into the fault queue.
 // A hand-built recovery binding remains verification-only.
 impl PostEffectInputs<'_> {
-    pub(super) fn arm_cancellation(&mut self, kernel: &ChioKernel) {
-        let Some(reserved) = self.prepared.cancellation.take() else {
-            return;
-        };
-        if self.original_binding().is_err()
-            || !OriginalEconomics::capture(kernel, &self.budget, self.payment.as_ref())
-                .and_then(|holds| holds.digest())
-                .is_ok_and(|digest| digest == reserved.holds)
-        {
-            return;
+    pub(super) fn arm_cancellation(&mut self, kernel: &ChioKernel) -> Result<(), KernelError> {
+        let mismatch = RecoveryBinding::mismatch;
+        if let Some(admission) = self.admission.as_ref() {
+            // This effect belongs to the already committed durable operation.
+            // It must not acquire an ordinary cancellation slot.
+            if self.return_context.is_none()
+                || self.prepared.binding.operation_id.as_deref() != Some(admission.operation_id())
+                || self.prepared.cancellation.is_some()
+                || self.prepared.original.cancellation.is_some()
+            {
+                return Err(mismatch());
+            }
+            return Ok(());
         }
+        self.original_binding()?;
+        let reserved = self.prepared.cancellation.as_ref().ok_or_else(mismatch)?;
+        if self.prepared.original.cancellation.is_some()
+            || OriginalEconomics::capture(kernel, &self.budget, self.payment.as_ref())?.digest()?
+                != reserved.holds
+        {
+            return Err(mismatch());
+        }
+        let reserved = self.prepared.cancellation.take().ok_or_else(mismatch)?;
         self.prepared.original.cancellation = Some(ArmedCancellation {
             reserved,
             failure: None,
         });
+        Ok(())
     }
 }
 

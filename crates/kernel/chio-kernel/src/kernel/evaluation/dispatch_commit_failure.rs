@@ -5,6 +5,47 @@ use super::*;
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
 
 impl ChioKernel {
+    /// Keep the resources and original verification together if arming fails.
+    /// Durable dispatch was already committed and can only resume its own saga.
+    pub(super) fn refuse_unarmed_dispatch(
+        &self,
+        refusal: crate::kernel::effect_obligation::EntryRefusal<'_>,
+        request: &ToolCallRequest,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
+        timestamp: u64,
+        matched_grant_index: usize,
+        budget_lease_acquired: bool,
+    ) -> Result<ToolCallResponse, KernelError> {
+        let inputs = refusal.inputs;
+        if let Some(admission) = inputs.admission.as_ref() {
+            return Err(KernelError::DurableOutcomePending {
+                operation_id: admission.operation_id().to_owned(),
+            });
+        }
+        let denial = Denial::from_error(&refusal.error);
+        self.build_pre_commit_credential_rejection_response(
+            PreDispatchCleanupDeny {
+                request,
+                denial: &denial,
+                timestamp,
+                matched_grant_index,
+                cap: &request.capability,
+                budget_mutation: &inputs.budget,
+                payment_authorization: inputs.payment.as_ref(),
+                durable_operation: None,
+                runtime_admission_metadata: inputs.metadata,
+                validated_governed_admission: inputs.validated_governed_admission.as_ref(),
+                original_signing,
+                budget_lease_acquired,
+            },
+            inputs.credentials,
+            &inputs.evidence,
+        )
+    }
+
     /// A rejected security or local-freeze decision never authorizes a tool
     /// effect. Resolve this attempt's reversible credentials before signing the
     /// denial, preserving prior payment or irreversible nonce retention.

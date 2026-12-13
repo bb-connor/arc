@@ -51,6 +51,13 @@ pub(in crate::kernel) struct PostEffectInputs<'a> {
     pub prepared: PreparedPostEffect,
 }
 
+/// Refusal before marking dispatch. The caller still owns every resource
+/// needed for the same pre-dispatch cleanup as a preparation failure.
+pub(in crate::kernel) struct EntryRefusal<'a> {
+    pub inputs: PostEffectInputs<'a>,
+    pub error: KernelError,
+}
+
 struct ObligationParts<'a> {
     inputs: PostEffectInputs<'a>,
     children: Vec<PendingChildReceipt>,
@@ -255,12 +262,14 @@ impl<'a> PostEffectObligation<'a> {
     pub(in crate::kernel) fn enter(
         kernel: &'a ChioKernel,
         mut inputs: PostEffectInputs<'a>,
-    ) -> Self {
-        inputs.arm_cancellation(kernel);
+    ) -> Result<Self, Box<EntryRefusal<'a>>> {
+        if let Err(error) = inputs.arm_cancellation(kernel) {
+            return Err(Box::new(EntryRefusal { inputs, error }));
+        }
         if let Some(outcome) = inputs.security_outcome.as_mut() {
             outcome.mark_dispatch_started();
         }
-        Self {
+        Ok(Self {
             kernel,
             binding: inputs.prepared.binding.clone(),
             parts: Some(Box::new(ObligationParts {
@@ -269,7 +278,7 @@ impl<'a> PostEffectObligation<'a> {
                 unknown_child: None,
             })),
             submitted: None,
-        }
+        })
     }
 
     pub(in crate::kernel) fn admission(&self) -> Option<&DurableToolAdmission> {
