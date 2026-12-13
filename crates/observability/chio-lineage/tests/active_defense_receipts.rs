@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::ToolCallAction;
 use chio_core_types::receipt::kinds::{
@@ -184,7 +185,7 @@ fn scheduler_health(prior_evidence_id: &str) -> ActiveDefenseReceiptBody {
     .unwrap_or_else(|error| panic!("scheduler health fixture must be valid: {error}"))
 }
 
-fn signed_native_receipt(body: &ActiveDefenseReceiptBody, keypair: &Keypair) -> ChioReceipt {
+fn signed_native_receipt(body: &ActiveDefenseReceiptBody, keypair: &Arc<Keypair>) -> ChioReceipt {
     let evidence_id = body
         .evidence_id()
         .unwrap_or_else(|error| panic!("derive evidence id: {error}"));
@@ -235,16 +236,17 @@ fn signed_native_receipt(body: &ActiveDefenseReceiptBody, keypair: &Keypair) -> 
         })),
         trust_level,
         tenant_id: Some(body.header().tenant_id.as_str().to_string()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(receipt_body, keypair)
+    let signer = RoleSigner::new(AuthorityRole::Receipt, keypair.clone());
+    ChioReceipt::sign(receipt_body, &signer)
         .unwrap_or_else(|error| panic!("sign native receipt: {error}"))
 }
 
 #[test]
 fn active_defense_lineage_links_every_transition_to_its_plan_trigger_and_prior_receipts() {
-    let keypair = Keypair::from_seed(&[41; 32]);
+    let keypair = Arc::new(Keypair::from_seed(&[41; 32]));
     let plan = response_plan();
     let plan_evidence_id = plan
         .evidence_id()
@@ -369,7 +371,7 @@ fn active_defense_lineage_links_every_transition_to_its_plan_trigger_and_prior_r
 
 #[test]
 fn response_plan_preserves_prior_and_trigger_relationships_when_ids_coincide() {
-    let keypair = Keypair::from_seed(&[42; 32]);
+    let keypair = Arc::new(Keypair::from_seed(&[42; 32]));
     let plan = response_plan();
     let plan_evidence_id = plan
         .evidence_id()
@@ -412,10 +414,11 @@ fn response_plan_preserves_prior_and_trigger_relationships_when_ids_coincide() {
 #[test]
 fn active_defense_statement_from_unknown_key_is_refused() -> Result<(), Box<dyn std::error::Error>>
 {
-    let signer = Keypair::generate();
+    let signer = Arc::new(Keypair::generate());
     let receipt = signed_native_receipt(&response_plan(), &signer);
     for keys in [
         DisjointRoleKeys::from_pins([])?,
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, Keypair::generate().public_key())])?,
         DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, signer.public_key())])?,
     ] {
         assert!(matches!(
@@ -423,5 +426,23 @@ fn active_defense_statement_from_unknown_key_is_refused() -> Result<(), Box<dyn 
             Err(chio_lineage::ingest_active_defense::ActiveDefenseIngestError::UntrustedReceipt)
         ));
     }
+    Ok(())
+}
+
+#[test]
+fn active_defense_system_transition_refuses_a_signed_subject(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let key = Arc::new(Keypair::generate());
+    let mut body = signed_native_receipt(&response_plan(), &key).body();
+    body.id.clear();
+    body.subject = Some(Keypair::generate().public_key().id());
+    let signer = RoleSigner::new(AuthorityRole::Receipt, key.clone());
+    let attributed = ChioReceipt::sign(body, &signer)?;
+    assert!(attributed.verify_signature(&key.public_key())?);
+    let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.public_key())])?;
+    assert!(matches!(
+        ActiveDefenseReceiptIngest::new(&trusted).ingest_all(&[attributed]),
+        Err(chio_lineage::ingest_active_defense::ActiveDefenseIngestError::InvalidReceiptBinding)
+    ));
     Ok(())
 }

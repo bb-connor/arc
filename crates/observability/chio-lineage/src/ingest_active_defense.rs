@@ -126,7 +126,7 @@ impl<'a> ActiveDefenseReceiptIngest<'a> {
     ) -> Result<VerifiedActiveDefenseReceipt<'receipt>, ActiveDefenseIngestError> {
         let key = self
             .keys
-            .resolve(AuthorityRole::Receipt, &receipt.kernel_key.id())
+            .resolve(AuthorityRole::Receipt, &receipt.signer)
             .ok_or(ActiveDefenseIngestError::UntrustedReceipt)?;
         if !matches!(receipt.verify_signature(&key), Ok(true))
             || chio_receipt_id(&receipt.body()).ok().as_deref() != Some(receipt.id.as_str())
@@ -191,8 +191,8 @@ impl<'a> ActiveDefenseReceiptIngest<'a> {
             || receipt.trust_level != trust_level
             || !receipt.actor_chain.is_empty()
             || !receipt.evidence.is_empty()
-            || receipt.bbs_projection_version.is_some()
-            || receipt.bbs_signature.is_some()
+            // A system transition has no authenticated capability subject.
+            || receipt.subject.is_some()
             || metadata != &expected_metadata
         {
             return Err(ActiveDefenseIngestError::InvalidReceiptBinding);
