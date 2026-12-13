@@ -194,11 +194,15 @@ impl ApprovalToken {
                 "approval request does not declare any trusted approvers".into(),
             ));
         }
-        if !request.trusted_approvers.contains(&self.approver) {
-            return Err(KernelError::ApprovalRejected(
-                "approval token approver is not trusted for this request".into(),
-            ));
-        }
+        let pinned_approver = request
+            .trusted_approvers
+            .iter()
+            .find(|candidate| *candidate == &self.approver)
+            .ok_or_else(|| {
+                KernelError::ApprovalRejected(
+                    "approval token approver is not trusted for this request".into(),
+                )
+            })?;
         match request.subject_public_key.as_ref() {
             Some(expected_subject) if &self.governed_token.subject != expected_subject => {
                 return Err(KernelError::ApprovalRejected(
@@ -244,7 +248,7 @@ impl ApprovalToken {
 
         let ok = self
             .governed_token
-            .verify_integrity_embedded_key()
+            .verify_signature(pinned_approver)
             .map_err(|e| {
                 KernelError::ApprovalRejected(format!(
                     "approval token signature verification failed: {e}"

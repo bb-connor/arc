@@ -10,6 +10,12 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn request_and_decision() -> Result<(ApprovalRequest, ApprovalDecision), Box<dyn std::error::Error>>
 {
+    signed_decision(GovernedApprovalDecision::Approved)
+}
+
+fn signed_decision(
+    vote: GovernedApprovalDecision,
+) -> Result<(ApprovalRequest, ApprovalDecision), Box<dyn std::error::Error>> {
     let subject = Keypair::generate();
     let approver = Keypair::generate();
     let request = ApprovalRequest {
@@ -40,13 +46,16 @@ fn request_and_decision() -> Result<(ApprovalRequest, ApprovalDecision), Box<dyn
             threshold_proposal_hash: None,
             issued_at: 100,
             expires_at: 400,
-            decision: GovernedApprovalDecision::Approved,
+            decision: vote,
         },
         &approver,
     )?;
     let decision = ApprovalDecision {
         approval_id: request.approval_id.clone(),
-        outcome: ApprovalOutcome::Approved,
+        outcome: match vote {
+            GovernedApprovalDecision::Approved => ApprovalOutcome::Approved,
+            GovernedApprovalDecision::Denied => ApprovalOutcome::Denied,
+        },
         reason: None,
         approver: approver.public_key(),
         token,
@@ -131,5 +140,163 @@ fn resolution_without_retained_artifacts_is_refused() -> TestResult {
         matches!(refused, Err(ApprovalStoreError::Serialization(ref reason)) if reason == "resolved approval ap23-persisted has no retained request and signed decision"),
         "{refused:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn retained_resolution_checks_the_signed_outcome_before_counting() -> TestResult {
+    let (request, decision) = signed_decision(GovernedApprovalDecision::Denied)?;
+    let store = SqliteApprovalStore::open_in_memory()?;
+    store.store_pending(&request)?;
+    store.resolve(&request.approval_id, &decision)?;
+    let count = || store.count_approved(&request.subject_id, &request.policy_id);
+    let read = || store.get_resolution(&request.approval_id);
+    assert_eq!(
+        read()?.ok_or("missing denial")?.outcome,
+        ApprovalOutcome::Denied
+    );
+    assert_eq!(count()?, 0);
+    store
+        .pool
+        .get()?
+        .execute("UPDATE chio_hitl_resolved SET outcome = 'approved'", [])?;
+    assert!(matches!(read(), Err(ApprovalStoreError::Invalid(_))));
+    assert!(matches!(count(), Err(ApprovalStoreError::Invalid(_))));
+    Ok(())
+}
+
+#[test]
+fn retained_decision_rechecks_signature_and_original_approver() -> TestResult {
+    let (request, decision) = request_and_decision()?;
+    let (_, unrelated) = request_and_decision()?;
+    let store = SqliteApprovalStore::open_in_memory()?;
+    store.store_pending(&request)?;
+    store.resolve(&request.approval_id, &decision)?;
+    let read = || store.get_resolution(&request.approval_id);
+    let count = || store.count_approved(&request.subject_id, &request.policy_id);
+    assert_eq!(count()?, 1);
+    let mut substituted = decision.token.clone();
+    substituted.signature = unrelated.token.signature;
+    // A signature-only substitution preserves the body digest, every index
+    // and the consumption row. It must still fail cryptographic verification.
+    assert_eq!(
+        substituted.artifact_digest()?,
+        decision.token.artifact_digest()?
+    );
+    let write_token = |token: &GovernedApprovalToken| -> TestResult {
+        let token = String::from_utf8(chio_core::canonical_json_bytes(token)?)?;
+        store.pool.get()?.execute(
+            "UPDATE chio_hitl_decision_artifacts SET token_json = ?1",
+            [token],
+        )?;
+        Ok(())
+    };
+    write_token(&substituted)?;
+    assert!(matches!(read(), Err(ApprovalStoreError::Invalid(_))));
+    assert!(matches!(count(), Err(ApprovalStoreError::Invalid(_))));
+    write_token(&decision.token)?;
+    assert_eq!(count()?, 1);
+    let mut changed = request.clone();
+    changed.trusted_approvers = vec![unrelated.approver];
+    store.pool.get()?.execute(
+        "UPDATE chio_hitl_decision_artifacts SET request_json = ?1",
+        [serialize_payload(&changed)?],
+    )?;
+    assert!(matches!(read(), Err(ApprovalStoreError::Invalid(_))));
+    assert!(matches!(count(), Err(ApprovalStoreError::Invalid(_))));
+    Ok(())
+}
+
+#[test]
+fn retained_resolution_requires_all_indexes_and_consumption_evidence() -> TestResult {
+    let (request, decision) = request_and_decision()?;
+    for change in [
+        "UPDATE chio_hitl_resolved SET outcome = 'denied'",
+        "UPDATE chio_hitl_resolved SET approver_hex = 'A' || substr(approver_hex, 2)",
+        "UPDATE chio_hitl_resolved SET token_id = 'different'",
+        "UPDATE chio_hitl_resolved SET subject_id = 'different'",
+        "UPDATE chio_hitl_resolved SET policy_id = 'different'",
+        "UPDATE chio_hitl_resolved SET resolved_at = -1",
+        "UPDATE chio_hitl_resolved SET resolved_at = resolved_at + 1",
+        "UPDATE chio_hitl_consumed_tokens SET consumed_at = consumed_at + 1",
+        "UPDATE chio_hitl_consumed_tokens SET parameter_hash = 'different'",
+        "UPDATE chio_hitl_consumed_tokens SET token_digest = lower(hex(zeroblob(32)))",
+        "DELETE FROM chio_hitl_consumed_tokens",
+        "UPDATE chio_hitl_decision_artifacts SET request_json = ' ' || request_json",
+        "UPDATE chio_hitl_decision_artifacts SET token_json = ' ' || token_json",
+    ] {
+        let store = SqliteApprovalStore::open_in_memory()?;
+        store.store_pending(&request)?;
+        store.resolve(&request.approval_id, &decision)?;
+        assert_eq!(store.pool.get()?.execute(change, [])?, 1);
+        assert!(
+            store.get_resolution(&request.approval_id).is_err(),
+            "{change}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pending_index_mismatch_refuses_reads_and_cannot_consume_a_vote() -> TestResult {
+    let (request, decision) = request_and_decision()?;
+    for change in [
+        "UPDATE chio_hitl_pending SET policy_id = 'different'",
+        "UPDATE chio_hitl_pending SET subject_id = 'different'",
+        "UPDATE chio_hitl_pending SET parameter_hash = 'different'",
+        "UPDATE chio_hitl_pending SET tool_server = 'different'",
+        "UPDATE chio_hitl_pending SET tool_name = 'different'",
+        "UPDATE chio_hitl_pending SET created_at = -1",
+        "UPDATE chio_hitl_pending SET expires_at = expires_at + 1",
+    ] {
+        let store = SqliteApprovalStore::open_in_memory()?;
+        store.store_pending(&request)?;
+        assert_eq!(store.pool.get()?.execute(change, [])?, 1);
+        assert!(store.get_pending(&request.approval_id).is_err(), "{change}");
+        assert!(
+            store.list_pending(&ApprovalFilter::default()).is_err(),
+            "{change}"
+        );
+        assert!(store.store_pending(&request).is_err(), "{change}");
+        assert!(
+            matches!(
+                store.resolve(&request.approval_id, &decision),
+                Err(ApprovalStoreError::Invalid(_))
+            ),
+            "{change}"
+        );
+        assert!(store.get_resolution(&request.approval_id)?.is_none());
+        let counts: (i64,i64) = store.pool.get()?.query_row(
+            "SELECT (SELECT COUNT(*) FROM chio_hitl_pending), (SELECT COUNT(*) FROM chio_hitl_consumed_tokens)",
+            [], |row| Ok((row.get(0)?, row.get(1)?))
+        )?;
+        assert_eq!(counts, (1, 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn pending_request_bound_matches_the_retained_read_limit() -> TestResult {
+    let (mut request, decision) = request_and_decision()?;
+    let store = SqliteApprovalStore::open_in_memory()?;
+    let length = serialize_payload(&request)?.len();
+    request
+        .summary
+        .push_str(&"x".repeat(decision::ARTIFACT_LIMIT - length));
+    assert_eq!(serialize_payload(&request)?.len(), decision::ARTIFACT_LIMIT);
+    request.summary.push('x');
+    assert!(matches!(
+        store.store_pending(&request),
+        Err(ApprovalStoreError::Invalid(_))
+    ));
+    assert!(store.get_pending(&request.approval_id)?.is_none());
+    assert_eq!(request.summary.pop(), Some('x'));
+    store.store_pending(&request)?;
+    store.resolve(&request.approval_id, &decision)?;
+    let retained = store
+        .get_resolution(&request.approval_id)?
+        .ok_or("missing approval at the limit")?;
+    assert_eq!(retained.request.summary.len(), request.summary.len());
+    assert_eq!(retained.token, decision.token);
     Ok(())
 }

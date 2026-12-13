@@ -29,6 +29,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 const MAX_PERSISTED_APPROVAL_MEMBERS_JSON_BYTES: usize = 262_144;
 
+mod decision;
 mod threshold_collector;
 
 /// SQLite-backed `ApprovalStore`.
@@ -293,12 +294,6 @@ fn serialize_payload(request: &ApprovalRequest) -> Result<String, ApprovalStoreE
     String::from_utf8(bytes).map_err(|error| ApprovalStoreError::Serialization(error.to_string()))
 }
 
-fn deserialize_payload(raw: &str) -> Result<ApprovalRequest, ApprovalStoreError> {
-    chio_core::canonical::UntrustedJsonText::from_wire((raw).as_bytes(), 64 * 1024 * 1024)
-        .and_then(|input| input.decode_signed())
-        .map_err(ApprovalStoreError::from)
-}
-
 impl ApprovalStore for SqliteApprovalStore {
     fn authority_profile(&self) -> ApprovalStoreProfile {
         ApprovalStoreProfile::SingleNodeDurable
@@ -306,6 +301,11 @@ impl ApprovalStore for SqliteApprovalStore {
 
     fn store_pending(&self, request: &ApprovalRequest) -> Result<(), ApprovalStoreError> {
         let payload = serialize_payload(request)?;
+        if payload.len() > decision::ARTIFACT_LIMIT {
+            return Err(ApprovalStoreError::Invalid(
+                "approval request exceeds storage limit".into(),
+            ));
+        }
         let conn = self
             .pool
             .get()
@@ -313,7 +313,15 @@ impl ApprovalStore for SqliteApprovalStore {
         let returned_payload = conn
             .query_row(
                 r#"
-            INSERT INTO chio_hitl_pending (approval_id, policy_id, subject_id, tool_server, tool_name, parameter_hash, expires_at, created_at, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(approval_id) DO UPDATE SET payload = excluded.payload WHERE chio_hitl_pending.payload = excluded.payload RETURNING payload
+            INSERT INTO chio_hitl_pending (approval_id, policy_id, subject_id, tool_server, tool_name, parameter_hash, expires_at, created_at, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(approval_id) DO UPDATE SET payload = excluded.payload WHERE chio_hitl_pending.payload = excluded.payload
+                AND chio_hitl_pending.policy_id = excluded.policy_id
+                AND chio_hitl_pending.subject_id = excluded.subject_id
+                AND chio_hitl_pending.tool_server = excluded.tool_server
+                AND chio_hitl_pending.tool_name = excluded.tool_name
+                AND chio_hitl_pending.parameter_hash = excluded.parameter_hash
+                AND chio_hitl_pending.created_at = excluded.created_at
+                AND chio_hitl_pending.expires_at = excluded.expires_at
+            RETURNING payload
             "#,
                 params![
                     request.approval_id,
@@ -344,18 +352,7 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let row: Option<String> = conn
-            .query_row(
-                "SELECT payload FROM chio_hitl_pending WHERE approval_id = ?1",
-                params![id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| ApprovalStoreError::Backend(format!("select pending: {e}")))?;
-        match row {
-            Some(raw) => Ok(Some(deserialize_payload(&raw)?)),
-            None => Ok(None),
-        }
+        Ok(decision::pending(&conn, id)?.map(|(request, _)| request))
     }
 
     fn list_pending(
@@ -366,7 +363,7 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let mut sql = String::from("SELECT payload FROM chio_hitl_pending WHERE 1=1");
+        let mut sql = format!("{} WHERE 1=1", decision::PENDING);
         if filter.subject_id.is_some() {
             sql.push_str(" AND subject_id = :subject_id");
         }
@@ -417,13 +414,13 @@ impl ApprovalStore for SqliteApprovalStore {
             .collect();
 
         let rows = stmt
-            .query_map(refs.as_slice(), |row| row.get::<_, String>(0))
+            .query_map(refs.as_slice(), decision::Pending::read)
             .map_err(|e| ApprovalStoreError::Backend(format!("query list: {e}")))?;
 
         let mut out = Vec::new();
         for row in rows {
             let raw = row.map_err(|e| ApprovalStoreError::Backend(format!("row: {e}")))?;
-            out.push(deserialize_payload(&raw)?);
+            out.push(raw.verify()?.0);
         }
         Ok(out)
     }
@@ -438,35 +435,22 @@ impl ApprovalStore for SqliteApprovalStore {
             .map_err(|e| ApprovalStoreError::Backend(format!("begin tx: {e}")))?;
 
         // Pull pending record inside the tx to avoid TOCTOU races.
-        let pending: Option<(String, String, String)> = tx
-            .query_row(
-                "SELECT policy_id, parameter_hash, CASE WHEN typeof(payload) = 'text' AND octet_length(payload) <= 1048576 THEN payload ELSE NULL END FROM chio_hitl_pending WHERE approval_id = ?1",
-                params![id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
-            )
-            .optional()
-            .map_err(|e| ApprovalStoreError::Backend(format!("select: {e}")))?;
-        let (policy_id, parameter_hash, request_json) = match pending {
-            Some(p) => p,
-            None => return Err(ApprovalStoreError::NotFound(id.to_string())),
-        };
-
-        let pending_request = deserialize_payload(&request_json)?;
-        let approval_token = chio_kernel::ApprovalToken::from_decision(decision);
-        let verified = approval_token
-            .verify_against(&pending_request, decision.received_at)
-            .map_err(|error| ApprovalStoreError::Invalid(error.to_string()))?;
-        let approved = matches!(
-            verified,
-            chio_core::capability::governance::GovernedApprovalDecision::Approved
-        );
-        if approved != (decision.outcome == ApprovalOutcome::Approved) {
-            return Err(ApprovalStoreError::Invalid(
-                "signed decision disagrees with resolution".into(),
-            ));
-        }
+        let (pending_request, request_json) = decision::pending(&tx, id)?
+            .ok_or_else(|| ApprovalStoreError::NotFound(id.to_owned()))?;
+        let parameter_hash = &pending_request.parameter_hash;
+        decision::verify_decision(
+            &pending_request,
+            &chio_kernel::ApprovalToken::from_decision(decision),
+            decision.received_at,
+            &decision.outcome,
+        )?;
         let token_json = chio_core::canonical_json_bytes(&decision.token)
             .map_err(|error| ApprovalStoreError::Serialization(error.to_string()))?;
+        if token_json.len() > decision::ARTIFACT_LIMIT {
+            return Err(ApprovalStoreError::Invalid(
+                "approval decision exceeds storage limit".into(),
+            ));
+        }
         let token_json = String::from_utf8(token_json)
             .map_err(|error| ApprovalStoreError::Serialization(error.to_string()))?;
         let token_digest = decision
@@ -541,8 +525,6 @@ impl ApprovalStore for SqliteApprovalStore {
         tx.commit()
             .map_err(|e| ApprovalStoreError::Backend(format!("commit: {e}")))?;
 
-        // policy_id is part of the trait signature but unused on this path.
-        let _ = policy_id;
         Ok(())
     }
 
@@ -551,14 +533,27 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM chio_hitl_resolved WHERE subject_id = ?1 AND policy_id = ?2 AND outcome = 'approved'",
-                params![subject_id, policy_id],
-                |row| row.get(0),
-            )
+        // An indexed outcome alone cannot authorize threshold accounting.
+        // Stream both outcomes so an incorrect denial cannot lower the count.
+        let mut statement = conn
+            .prepare(&format!(
+                "{} WHERE r.subject_id = ?1 AND r.policy_id = ?2",
+                decision::RESOLUTIONS
+            ))
+            .map_err(|e| ApprovalStoreError::Backend(format!("prepare count: {e}")))?;
+        let rows = statement
+            .query_map(params![subject_id, policy_id], decision::Resolution::read)
             .map_err(|e| ApprovalStoreError::Backend(format!("count: {e}")))?;
-        Ok(u64::try_from(count.max(0)).unwrap_or_default())
+        let mut approved = 0_u64;
+        for row in rows {
+            let resolution = row
+                .map_err(|e| ApprovalStoreError::Backend(format!("count row: {e}")))?
+                .verify()?;
+            if resolution.outcome == ApprovalOutcome::Approved {
+                approved += 1;
+            }
+        }
+        Ok(approved)
     }
 
     fn is_consumed(
@@ -586,61 +581,15 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let row: Option<(String, String, i64, String, String)> = conn
-            .query_row(
-                r#"SELECT approval_id, outcome, resolved_at, approver_hex, token_id
-                   FROM chio_hitl_resolved WHERE approval_id = ?1"#,
-                params![id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| ApprovalStoreError::Backend(format!("get_resolution: {e}")))?;
-        match row {
-            Some((approval_id, outcome_str, resolved_at, approver_hex, token_id)) => {
-                let outcome = match outcome_str.as_str() {
-                    "approved" => ApprovalOutcome::Approved,
-                    "denied" => ApprovalOutcome::Denied,
-                    other => {
-                        return Err(ApprovalStoreError::Serialization(format!(
-                            "unknown outcome: {other}"
-                        )))
-                    }
-                };
-                let artifacts: Option<(String, String)> = conn.query_row(
-                    "SELECT CASE WHEN octet_length(request_json) <= 1048576 THEN request_json ELSE NULL END, CASE WHEN octet_length(token_json) <= 1048576 THEN token_json ELSE NULL END FROM chio_hitl_decision_artifacts WHERE approval_id = ?1",
-                    params![id], |row| Ok((row.get(0)?, row.get(1)?)),
-                ).optional().map_err(|error| ApprovalStoreError::Backend(format!("load decision artifacts: {error}")))?;
-                let Some((request, token)) = artifacts else {
-                    return Err(ApprovalStoreError::Serialization(format!(
-                        "resolved approval {approval_id} has no retained request and signed decision"
-                    )));
-                };
-                let request = deserialize_payload(&request)?;
-                let token = chio_core::canonical::UntrustedJsonText::from_wire(
-                    token.as_bytes(),
-                    1024 * 1024,
-                )
-                .and_then(|input| input.decode_signed())?;
-                Ok(Some(ResolvedApproval {
-                    request,
-                    token,
-                    approval_id,
-                    outcome,
-                    resolved_at: u64::try_from(resolved_at.max(0)).unwrap_or_default(),
-                    approver_hex,
-                    token_id,
-                }))
-            }
-            None => Ok(None),
-        }
+        conn.query_row(
+            &format!("{} WHERE r.approval_id = ?1", decision::RESOLUTIONS),
+            params![id],
+            decision::Resolution::read,
+        )
+        .optional()
+        .map_err(|e| ApprovalStoreError::Backend(format!("get_resolution: {e}")))?
+        .map(decision::Resolution::verify)
+        .transpose()
     }
 
     fn supports_classified_approval_reservations(&self) -> bool {
