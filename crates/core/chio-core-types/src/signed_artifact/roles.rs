@@ -180,6 +180,9 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.passport-verifier-policy.v1", Subject),
     ("chio.certify.check.v1", Subject),
     ("chio.key-binding-certificate.v1", Subject),
+    // CR-4: the operator signs both release key offers with its identity key.
+    ("chio.web3-escrow-release-key-offer.v1", Subject),
+    ("chio.web3-bond-release-key-offer.v1", Subject),
     ("chio.clearing.participant-snapshot.v1", Subject),
     (
         "chio.clearing.participant-snapshot-acknowledgement.v1",

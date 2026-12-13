@@ -1268,6 +1268,17 @@ fn deleted_ids_have_no_role_and_every_signer_refuses_them() {
 }
 
 #[test]
+fn subject_signs_the_web3_release_key_offers() {
+    for schema_id in [
+        "chio.web3-escrow-release-key-offer.v1",
+        "chio.web3-bond-release-key-offer.v1",
+    ] {
+        assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
+        assert!(refuses(AuthorityRole::Receipt, schema_id), "{schema_id}");
+    }
+}
+
+#[test]
 fn web3_settlement_dispatch_and_execution_receipt_have_no_role() {
     for schema_id in [
         "chio.web3-settlement-dispatch.v1",
@@ -1395,7 +1406,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 128),
+        (Subject, 130),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1423,7 +1434,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 293);
 }
 
 #[test]
@@ -1686,9 +1697,9 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (291, 2, 0, 105, 40)
+        (293, 2, 0, 105, 40)
     );
-    assert_eq!(registry.len(), 438);
+    assert_eq!(registry.len(), 440);
 }
 
 #[test]

@@ -97,6 +97,7 @@ members = [
     "crates/economy/chio-underwriting",
     "crates/economy/chio-web3",
     "crates/economy/chio-web3-bindings",
+    "crates/economy/chio-web3-release",
     #
     # Supply-chain attestation
     "crates/trust/chio-replay-corpus",
@@ -623,6 +624,7 @@ chio-wall-core = { version = "=0.1.0", path = "crates/products/chio-wall-core" }
 chio-wasm-guards = { version = "=0.1.0", path = "crates/guards/chio-wasm-guards" }
 chio-web3 = { version = "=0.1.0", path = "crates/economy/chio-web3" }
 chio-web3-bindings = { version = "=0.1.0", path = "crates/economy/chio-web3-bindings" }
+chio-web3-release = { version = "=0.1.0", path = "crates/economy/chio-web3-release" }
 chio-weights = { version = "=0.1.0", path = "crates/trust/chio-weights" }
 chio-workflow = { version = "=0.1.0", path = "crates/platform/chio-workflow" }
 chio-workflow-preflight = { version = "=0.1.0", path = "crates/platform/chio-workflow-preflight" }

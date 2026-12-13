@@ -43,6 +43,14 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
     ("chio.authority-recovery.v1", "CR-7: AuthorityRecovery only, offline kernel recovery root"),
     ("chio.channel.reservation-payer.v1", "B3 payer signature under Subject, pending w3e body"),
     ("chio.channel.reservation-authority.v1", "B3 independent ChannelReservation signature, pending w3e body"),
+    (
+        "chio.web3-escrow-release-key-offer.v1",
+        "CR-4 binds the escrow release key to the operator's Subject signature pending body freeze",
+    ),
+    (
+        "chio.web3-bond-release-key-offer.v1",
+        "CR-4 binds the bond release key to the operator's Subject signature pending body freeze",
+    ),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].

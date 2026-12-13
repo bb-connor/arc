@@ -17,4 +17,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.authority-recovery.v1", None),
     ("chio.channel.reservation-payer.v1", None),
     ("chio.channel.reservation-authority.v1", None),
+    ("chio.web3-escrow-release-key-offer.v1", None),
+    ("chio.web3-bond-release-key-offer.v1", None),
 ];
