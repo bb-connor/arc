@@ -252,34 +252,27 @@ pub(crate) fn extract_governed_transaction_metadata(
         }
         return Ok(None);
     };
+    // SQL projections distinguish an absent key from null and require object
+    // evidence. Serde alone may map null to None or accept a positional struct.
+    // Never let a report count evidence that its typed view would discard.
+    for (key, field) in value.as_object().ok_or_else(invalid_governed_metadata)? {
+        match key.as_str() {
+            "intent_id" | "intent_hash" | "purpose" | "server_id" | "tool_name" => {}
+            "max_amount"
+            | "commerce"
+            | "metered_billing"
+            | "approval"
+            | "runtime_assurance"
+            | "call_chain"
+            | "autonomy"
+            | "economic_authorization"
+                if field.is_object() => {}
+            _ => return Err(invalid_governed_metadata()),
+        }
+    }
     let JsonObject(transaction) =
         JsonObject::<GovernedTransactionReceiptMetadata>::deserialize(value)
             .map_err(|_| invalid_governed_metadata())?;
-    // The shared decoder permits unknown outer members. Reject extra evidence
-    // fields here so a projection cannot silently discard them.
-    if value.as_object().is_some_and(|object| {
-        object.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "intent_id"
-                    | "intent_hash"
-                    | "purpose"
-                    | "server_id"
-                    | "tool_name"
-                    | "max_amount"
-                    | "commerce"
-                    | "metered_billing"
-                    | "approval"
-                    | "runtime_assurance"
-                    | "call_chain"
-                    | "autonomy"
-                    | "economic_authorization"
-            )
-        })
-    }) || (value.get("call_chain").is_some() && transaction.call_chain.is_none())
-    {
-        return Err(invalid_governed_metadata());
-    }
     if let (Some(chain), Some(asserted)) = (
         transaction.call_chain.as_ref(),
         diagnostics
@@ -381,5 +374,67 @@ pub(crate) fn authorization_transaction_context_from_governed_metadata(
             .map(|value| value.evidence_sha256.clone()),
         call_chain: governed.call_chain.clone(),
         identity_assertion: None,
+    }
+}
+
+#[cfg(test)]
+mod governed_evidence_shapes {
+    use super::*;
+    use serde_json::json;
+
+    fn with_evidence(name: &str, evidence: Value) -> Value {
+        json!({"governed_transaction": {
+            "intent_id": "i", "intent_hash": "h", "purpose": "audit",
+            "server_id": "s", "tool_name": "t", (name): evidence
+        }})
+    }
+
+    #[test]
+    fn present_evidence_blocks_require_objects() {
+        for name in [
+            "approval",
+            "metered_billing",
+            "economic_authorization",
+            "max_amount",
+            "commerce",
+            "call_chain",
+            "autonomy",
+            "runtime_assurance",
+        ] {
+            for evidence in [Value::Null, json!([]), json!("untrusted text")] {
+                let stored = with_evidence(name, evidence);
+                assert!(
+                    matches!(
+                        extract_governed_transaction_metadata(Some(&stored)),
+                        Err(ReceiptStoreError::Canonical(reason))
+                            if reason == "invalid stored governed transaction metadata"
+                    ),
+                    "expected refusal for {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn approval_projection_requires_named_fields() -> Result<(), ReceiptStoreError> {
+        let key = "a".repeat(64);
+        let named = with_evidence(
+            "approval",
+            json!({
+                "token_id": "token", "approver_key": key, "approved": false
+            }),
+        );
+        let approval = extract_governed_transaction_metadata(Some(&named))?
+            .and_then(|stored| stored.transaction.approval)
+            .ok_or_else(|| ReceiptStoreError::Canonical("missing approval".into()))?;
+        assert!(!approval.approved);
+        assert_eq!(approval.approver_key, key);
+        assert_eq!(approval.token_id, "token");
+        let positional = with_evidence("approval", json!(["token", key, null, false]));
+        assert!(matches!(
+            extract_governed_transaction_metadata(Some(&positional)),
+            Err(ReceiptStoreError::Canonical(_))
+        ));
+        Ok(())
     }
 }
