@@ -80,6 +80,8 @@ pub struct PreparedPaymasterCompatibility {
     pub rejection_reason: Option<String>,
 }
 
+/// Consume the role-verified approval only after the x402 requirements pass
+/// every binding check. A refused request leaves the approval available.
 pub fn build_x402_payment_requirements(
     dispatch: &Web3SettlementDispatchArtifact,
     mut approval: VerifiedApproval,
@@ -151,6 +153,8 @@ pub struct ApprovalBinding {
     pub capability_id: String,
 }
 
+/// Consume the same approval replay identity as x402 only when this policy
+/// selects a payment. An ineligible payment leaves the approval available.
 pub fn evaluate_circle_nanopayment(
     dispatch: &Web3SettlementDispatchArtifact,
     mut approval: VerifiedApproval,

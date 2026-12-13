@@ -1,21 +1,24 @@
 #![cfg(feature = "web3")]
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use chio_core::canonical::CanonicalBytes;
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, GovernedTransactionIntentBody,
 };
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{ExemptFormat, Keypair};
+use chio_core::crypto::{
+    verify_exempt, AuthorityRole, DisjointRoleKeys, ExemptFormat, KeyId, Keypair, PublicKey,
+    RoleKeyResolver, RoleSigner,
+};
 use chio_core::web3::settlement::Web3SettlementDispatchArtifact;
 use chio_security_types::clock::{Clock, ClockError, ClockReading, FixedClock};
 use chio_settle::{
     build_x402_payment_requirements, evaluate_circle_nanopayment, verify_governed_approval,
-    ApprovalBinding, CircleNanopaymentPolicy, InMemoryApprovalReplayStore, SettlementError,
-    VerifiedApproval, X402PaymentRequirements, X402SettlementMode,
+    ApprovalBinding, ApprovalWitnessPins, CircleNanopaymentPolicy, InMemoryApprovalReplayStore,
+    SettlementError, VerifiedApproval, X402PaymentRequirements, X402SettlementMode,
 };
 use chio_test_support::prelude::*;
 
@@ -33,6 +36,7 @@ impl Clock for TestClock {
 struct Fixture {
     approver: Keypair,
     subject: Keypair,
+    keys: DisjointRoleKeys,
     dispatch: Web3SettlementDispatchArtifact,
     binding: ApprovalBinding,
     clock: Arc<TestClock>,
@@ -49,9 +53,17 @@ impl Fixture {
             .capability_id
             .clone()
             .test_unwrap();
+        let approver = Keypair::from_seed(&[71; 32]);
+        let subject = Keypair::from_seed(&[72; 32]);
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, approver.public_key()),
+            (AuthorityRole::Subject, subject.public_key()),
+        ])
+        .test_unwrap();
         Self {
-            approver: Keypair::from_seed(&[71; 32]),
-            subject: Keypair::from_seed(&[72; 32]),
+            approver,
+            subject,
+            keys,
             binding: ApprovalBinding {
                 schema: "chio.settlement-binding.v1".to_string(),
                 chain_id: 8453,
@@ -89,6 +101,10 @@ impl Fixture {
         }
     }
 
+    fn approver_signer(&self) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Subject, Arc::new(self.approver.clone()))
+    }
+
     fn token(&self, intent: &GovernedTransactionIntent) -> GovernedApprovalToken {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
@@ -102,7 +118,7 @@ impl Fixture {
                 expires_at: 200,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &self.approver,
+            &self.approver_signer(),
         )
         .test_unwrap()
     }
@@ -112,11 +128,24 @@ impl Fixture {
         token: &GovernedApprovalToken,
         intent: &GovernedTransactionIntent,
     ) -> Result<VerifiedApproval, SettlementError> {
+        self.verify_with(token, intent, &self.keys)
+    }
+
+    fn verify_with(
+        &self,
+        token: &GovernedApprovalToken,
+        intent: &GovernedTransactionIntent,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<VerifiedApproval, SettlementError> {
+        let pins = ApprovalWitnessPins {
+            expected_approver: &self.approver.public_key().id(),
+            expected_subject: &self.subject.public_key().id(),
+            keys,
+        };
         verify_governed_approval(
             token,
             intent,
-            &self.approver.public_key(),
-            &self.subject.public_key(),
+            &pins,
             "settlement-request",
             self.clock.clone(),
             self.replay.clone(),
@@ -188,10 +217,19 @@ fn an_unwrapped_approval_signature_is_refused() {
     let f = Fixture::new();
     let intent = f.intent();
     let mut token = f.token(&intent);
-    let canonical = CanonicalBytes::from_serializable(&token.body()).test_unwrap();
+    // A real signature by the trusted key, valid only for the exempt input.
+    let jws = b"eyJhbGciOiJNTC1EU0EtODcifQ.e30";
     token.signature = f
         .approver
-        .sign_exempt(ExemptFormat::JwsSigningInput, canonical.as_bytes());
+        .sign_exempt(ExemptFormat::JwsSigningInput, jws)
+        .test_unwrap();
+    verify_exempt(
+        &f.approver.public_key(),
+        ExemptFormat::JwsSigningInput,
+        jws,
+        &token.signature,
+    )
+    .test_unwrap();
     verification_refused(
         f.verify(&token, &intent),
         "settlement approval signature invalid",
@@ -206,8 +244,11 @@ fn a_valid_signature_from_an_untrusted_approver_is_refused() {
     let other = Keypair::from_seed(&[73; 32]);
     let mut body = f.token(&intent).body();
     body.approver = other.public_key();
-    let token = GovernedApprovalToken::sign(body, &other).test_unwrap();
-    assert!(token.verify_integrity_embedded_key().test_unwrap());
+    let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(other.clone()));
+    let token = GovernedApprovalToken::sign(body, &signer).test_unwrap();
+    assert!(token
+        .verify_signature_at(&other.public_key(), 100)
+        .test_unwrap());
     verification_refused(
         f.verify(&token, &intent),
         "settlement approval approver mismatch",
@@ -228,8 +269,10 @@ fn signed_subject_and_request_bindings_are_enforced() {
             body.request_id.push('x');
             "settlement approval request mismatch"
         };
-        let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
-        assert!(token.verify_integrity_embedded_key().test_unwrap());
+        let token = GovernedApprovalToken::sign(body, &f.approver_signer()).test_unwrap();
+        assert!(token
+            .verify_signature_at(&f.approver.public_key(), 100)
+            .test_unwrap());
         verification_refused(f.verify(&token, &intent), reason);
         f.x402(f.witness()).test_unwrap();
     }
@@ -389,7 +432,7 @@ fn a_signed_denial_cannot_issue_a_witness() {
     let intent = f.intent();
     let mut body = f.token(&intent).body();
     body.decision = GovernedApprovalDecision::Denied;
-    let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+    let token = GovernedApprovalToken::sign(body, &f.approver_signer()).test_unwrap();
     verification_refused(
         f.verify(&token, &intent),
         "settlement approval decision denied",
@@ -403,7 +446,7 @@ fn approval_lifetime_above_one_hour_is_refused() {
     let intent = f.intent();
     let mut body = f.token(&intent).body();
     body.expires_at = body.issued_at + 3601;
-    let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+    let token = GovernedApprovalToken::sign(body, &f.approver_signer()).test_unwrap();
     verification_refused(
         f.verify(&token, &intent),
         "settlement approval lifetime exceeds 3600 seconds",
@@ -444,4 +487,80 @@ fn a_regressing_clock_cannot_extend_a_witness() {
         f.x402(witness),
         "urn:chio:error:kernel:clock-wall-clock-regression",
     );
+}
+
+struct ResolverProbe<'a> {
+    keys: &'a DisjointRoleKeys,
+    substitute: Option<KeyId>,
+    calls: RefCell<Vec<(AuthorityRole, KeyId)>>,
+}
+
+impl RoleKeyResolver for ResolverProbe<'_> {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.calls.borrow_mut().push((role, *id));
+        if self.substitute == Some(*id) {
+            return Some(Keypair::from_seed(&[75; 32]).public_key());
+        }
+        self.keys.resolve(role, id)
+    }
+}
+
+#[test]
+fn approval_pin_mismatches_precede_both_lookups() {
+    let f = Fixture::new();
+    let intent = f.intent();
+    let probe = ResolverProbe {
+        keys: &f.keys,
+        substitute: None,
+        calls: RefCell::default(),
+    };
+    let original = f.token(&intent);
+    let mut altered = original.clone();
+    altered.approver = Keypair::from_seed(&[73; 32]).public_key();
+    verification_refused(
+        f.verify_with(&altered, &intent, &probe),
+        "settlement approval approver mismatch",
+    );
+    let mut altered = original.clone();
+    altered.subject = Keypair::from_seed(&[74; 32]).public_key();
+    verification_refused(
+        f.verify_with(&altered, &intent, &probe),
+        "settlement approval subject mismatch",
+    );
+    assert!(probe.calls.borrow().is_empty());
+    let witness = f.verify_with(&original, &intent, &probe).test_unwrap();
+    assert_eq!(
+        probe.calls.borrow().as_slice(),
+        &[
+            (AuthorityRole::Subject, f.approver.public_key().id()),
+            (AuthorityRole::Subject, f.subject.public_key().id()),
+        ],
+    );
+    f.x402(witness).test_unwrap();
+}
+
+#[test]
+fn approval_rejects_a_resolver_returning_another_key_for_either_pin() {
+    let f = Fixture::new();
+    let intent = f.intent();
+    let token = f.token(&intent);
+    for (id, expected) in [
+        (
+            f.approver.public_key().id(),
+            "settlement approval approver not trusted",
+        ),
+        (
+            f.subject.public_key().id(),
+            "settlement approval subject not trusted",
+        ),
+    ] {
+        let probe = ResolverProbe {
+            keys: &f.keys,
+            substitute: Some(id),
+            calls: RefCell::default(),
+        };
+        verification_refused(f.verify_with(&token, &intent, &probe), expected);
+    }
+    f.x402(f.verify(&token, &intent).test_unwrap())
+        .test_unwrap();
 }
