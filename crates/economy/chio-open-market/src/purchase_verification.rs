@@ -1,28 +1,31 @@
 //! Deterministic verification of a buyer-presented purchase context.
 //!
-//! The reveal-time kernel gate delegates here through its injected
-//! verifier seam. Everything in this module is a pure function of the
-//! carrier bytes plus pinned deployment authorities, so the durable
-//! finalizer can replay it from the frozen request and reach the same
-//! verdict after a crash. Clocked liveness bounds and authoritative
-//! reservation state live with the caller's admission-time check, never
-//! here.
+//! Every key is selected by independent deployment policy or by a previously
+//! authenticated statement. The v1 carrier lacks authenticated status and
+//! separate consent evidence, so it cannot authorize a reveal.
 
 use chio_core_types::canonical::{SharedUntrustedJsonError, UntrustedJsonText};
 use chio_finding::{
     decode_purchase_context_b64, verify_finding, verify_signed_admission,
-    verify_signed_seller_authorization, Finding, FindingPurchaseContext, SignedFindingAdmission,
+    verify_signed_seller_authorization, Finding, FindingAuthorityKeyPolicy, SignedFindingAdmission,
     SignedFindingSellerAuthorization,
 };
+use std::sync::Arc;
 
-use crate::bidding::{
-    SignedAcceptedBid, SignedAskResponse, SignedBidRequest, SignedReservationReceipt,
-    VerifiedReservationReceipt,
-};
-use crate::canonical_json_bytes;
+use crate::authority::{enrolled_key, verify_enrolled};
+use crate::bidding::SellerCapabilityBinding;
 use crate::capability::token::CapabilityToken;
-use crate::crypto::{sha256_hex, PublicKey};
-use crate::listing::{SignedGenericListing, SignedListingPricingHint};
+use crate::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
+use crate::receipt::lineage::{
+    SignedBodyRef, SignedExportEnvelope, SignedExportPayload, VerifiedExport,
+};
+
+mod admission;
+mod handshake;
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod tests;
 
 /// Domain separator for the deterministic purchase-intent identity.
 const PURCHASE_INTENT_DOMAIN: &str = "chio.finding.purchase-intent.v1";
@@ -71,15 +74,23 @@ pub enum PurchaseVerificationError {
     MediaTypeMissing,
     #[error("{0} envelope signature is not verifiable")]
     EnvelopeSignature(&'static str),
+    #[error("{0} signer differs from its independent pin")]
+    SignerMismatch(&'static str),
+    #[error("{0} signer is unavailable for its required role")]
+    UnenrolledSigner(&'static str),
+    #[error("reservation and purchase authority policies differ from the approved deployment")]
+    PurchaseAuthorityMismatch,
+    #[error("v1 lacks a signature-independent ask reference, authenticated authority status and separate buyer and payer consent")]
+    PurchaseEvidenceUnavailable,
     #[error("venue admission rejected: {0}")]
     Admission(#[source] chio_finding::FindingError),
-    #[error("admission does not bind the carried {0} envelope")]
+    #[error("admission does not bind the carried {0} statement")]
     AdmissionBindingMismatch(&'static str),
     #[error("seller authorization rejected: {0}")]
     SellerAuthorization(#[source] chio_finding::FindingError),
     #[error("seller authorization does not cover this sale")]
     SellerAuthorizationScope,
-    #[error("token issuer is neither the finding issuer nor an authorized seller")]
+    #[error("token issuer is not designated by the finding issuer or the authorized seller")]
     UnauthorizedIssuer,
     #[error("handshake envelopes do not cross-bind: {0}")]
     HandshakeBinding(&'static str),
@@ -97,9 +108,16 @@ pub enum PurchaseVerificationError {
 /// against. Every key comes from configuration, never from the carrier.
 #[derive(Clone)]
 pub struct PurchaseVerificationAuthorities {
-    pub venue_authority: PublicKey,
+    pub keys: Arc<dyn RoleKeyResolver + Send + Sync>,
+    pub finding_issuer: KeyId,
+    pub venue_authority: KeyId,
     pub venue_id: String,
-    pub reservation_authority: PublicKey,
+    pub listing_signer: KeyId,
+    pub governance_authority: KeyId,
+    pub collateral_authority: KeyId,
+    pub seller_capability: SellerCapabilityBinding,
+    pub reservation_authority: FindingAuthorityKeyPolicy,
+    pub purchase_authority: FindingAuthorityKeyPolicy,
 }
 
 /// The exact inputs of one pure verification run.
@@ -111,6 +129,9 @@ pub struct PurchaseVerificationInputs<'a> {
     pub expected_output_digest: &'a str,
     /// The base64 purchase-context carrier from the governed intent.
     pub context_b64: &'a str,
+    /// Independently authenticated buyer for this request. Never derive it
+    /// from the presented capability, the bid, or the purchase record.
+    pub caller_subject: KeyId,
     /// The capability presented with the reveal request.
     pub capability: &'a CapabilityToken,
     /// Target server and tool of the reveal request.
@@ -122,22 +143,24 @@ pub struct PurchaseVerificationInputs<'a> {
 
 /// Everything the kernel needs from a verified purchase, plus the parsed
 /// constituents the coordinator re-uses at admission time.
+#[non_exhaustive]
 pub struct PurchaseVerificationOutcome {
     pub finding: Finding,
     pub admission: SignedFindingAdmission,
     pub seller_authorization: SignedFindingSellerAuthorization,
-    pub bid_request_envelope_sha256: String,
-    pub accepted_bid_envelope_sha256: String,
-    pub venue_admission_envelope_sha256: String,
+    pub bid_request_ref: SignedBodyRef,
+    pub accepted_bid_ref: SignedBodyRef,
+    pub venue_admission_ref: SignedBodyRef,
     pub reservation_id: String,
     pub reservation_store_key: String,
     pub purchase_intent_id: String,
     pub authoritative_payment_operation_id: String,
-    pub payer_key_hex: String,
+    /// A separately authenticated debit principal, including for self-payment.
+    pub payer: KeyId,
     pub accepted_price: crate::capability::scope::MonetaryAmount,
 }
 
-fn parse_member<T: serde::de::DeserializeOwned>(
+fn parse_member<T: serde::de::DeserializeOwned + serde::Serialize>(
     text: &str,
     member: &'static str,
 ) -> Result<T, PurchaseVerificationError> {
@@ -145,44 +168,48 @@ fn parse_member<T: serde::de::DeserializeOwned>(
         text.as_bytes(),
         chio_finding::PURCHASE_CONTEXT_MAX_CANONICAL_BYTES,
     )
-    .and_then(|input| input.decode_signed())
+    .and_then(|input| input.decode_canonical())
     .map_err(|error| PurchaseVerificationError::MemberInput {
         member,
         source: error.into(),
     })
 }
 
-fn canonical_digest_of(
-    text: &str,
+fn checked_export<T: SignedExportPayload + Clone>(
+    envelope: SignedExportEnvelope<T>,
+    expected: &KeyId,
+    keys: &dyn RoleKeyResolver,
     member: &'static str,
-) -> Result<String, PurchaseVerificationError> {
-    let value: serde_json::Value = parse_member(text, member)?;
-    let bytes =
-        canonical_json_bytes(&value).map_err(|_| PurchaseVerificationError::Member(member))?;
-    Ok(sha256_hex(&bytes))
+) -> Result<VerifiedExport<T>, PurchaseVerificationError> {
+    verify_enrolled(envelope, expected, keys).map_err(|error| match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => {
+            PurchaseVerificationError::UnenrolledSigner(member)
+        }
+        chio_core_types::Error::SignerKeyMismatch => {
+            PurchaseVerificationError::SignerMismatch(member)
+        }
+        _ => PurchaseVerificationError::EnvelopeSignature(member),
+    })
 }
 
-/// Verify one purchase context deterministically against the marked sale.
+/// Authenticate each original and check the chain of signer-bound references.
 ///
-/// The verification chain follows the signed finding as the anchor: the
-/// finding binds identity to the payload commitment; the venue admission
-/// binds the listing, pricing, terms, backing, profile, and report
-/// envelopes by digest under the pinned venue key; the seller
-/// authorization connects the token issuer to the finding issuer; the
-/// handshake envelopes cross-bind bid, ask, accepted bid, and the exact
-/// token offer; and the reservation receipt binds the funds pointer under
-/// the pinned reservation authority. Liveness bounds and authoritative
-/// reservation state are the caller's admission-time responsibility.
+/// A v1 ask embeds a signed token. Its wire hash would identify a particular
+/// signature, not a stable purchase. The carrier also lacks verified readings
+/// for both authority policies and separate authorizations for acceptance and
+/// debit. A valid set of v1 signatures alone cannot authorize a reveal.
 pub fn verify_purchase_context_pure(
     inputs: &PurchaseVerificationInputs<'_>,
     authorities: &PurchaseVerificationAuthorities,
 ) -> Result<PurchaseVerificationOutcome, PurchaseVerificationError> {
-    let context: FindingPurchaseContext = decode_purchase_context_b64(inputs.context_b64)
+    let context = decode_purchase_context_b64(inputs.context_b64)
         .map_err(PurchaseVerificationError::Carrier)?;
 
     // The anchor: the signed finding binds identity to commitment.
     let finding: Finding = parse_member(&context.finding_json, "finding_json")?;
-    verify_finding(&finding).map_err(PurchaseVerificationError::Finding)?;
+    let keys = authorities.keys.as_ref();
+    let finding_ref = verify_finding(&finding, &authorities.finding_issuer, keys)
+        .map_err(PurchaseVerificationError::Finding)?;
     if finding.finding_id != inputs.marker_finding_id {
         return Err(PurchaseVerificationError::MarkerMismatch);
     }
@@ -200,218 +227,63 @@ pub fn verify_purchase_context_pure(
         return Err(PurchaseVerificationError::ArgumentMismatch);
     }
 
-    // The venue admission, under the pinned venue key, binds every other
-    // authority envelope by digest. Deep constituent validity was proved
-    // at activation and reservation time; the reveal re-proves the exact
-    // envelope identities.
     let admission: SignedFindingAdmission =
         parse_member(&context.venue_admission_envelope_json, "venue_admission")?;
     verify_signed_admission(
         &admission,
         &authorities.venue_authority,
         &authorities.venue_id,
+        keys,
     )
     .map_err(PurchaseVerificationError::Admission)?;
-    if admission.body.finding_id != finding.finding_id
-        || admission.body.listing_id != inputs.marker_listing_id
+    let admitted = &admission.body;
+    if admitted.finding_id != finding.finding_id || admitted.listing_id != inputs.marker_listing_id
     {
         return Err(PurchaseVerificationError::MarkerMismatch);
     }
-    if admission.body.status_feed_operator_ref != finding.status_feed_ref {
+    if admitted.finding_artifact_ref != finding_ref || admitted.server_id != inputs.server_id {
+        return Err(PurchaseVerificationError::AdmissionBindingMismatch(
+            "finding",
+        ));
+    }
+    if admitted.status_feed_operator_ref != finding.status_feed_ref {
         return Err(PurchaseVerificationError::AdmissionBindingMismatch(
             "status_feed",
         ));
     }
-    let venue_admission_envelope_sha256 =
-        canonical_digest_of(&context.venue_admission_envelope_json, "venue_admission")?;
-    for (member, text, bound_digest) in [
-        (
-            "listing",
-            &context.listing_envelope_json,
-            &admission.body.listing_envelope_sha256,
-        ),
-        (
-            "pricing_hint",
-            &context.pricing_hint_envelope_json,
-            &admission.body.pricing_hint_envelope_sha256,
-        ),
-        (
-            "market_terms",
-            &context.market_terms_envelope_json,
-            &admission.body.terms_envelope_sha256,
-        ),
-        (
-            "seller_backing",
-            &context.seller_backing_envelope_json,
-            &admission.body.backing_envelope_sha256,
-        ),
-        (
-            "seller_authorization",
-            &context.seller_authorization_envelope_json,
-            &admission.body.seller_authorization_envelope_sha256,
-        ),
-        (
-            "verifier_profile",
-            &context.verifier_profile_envelope_json,
-            &admission.body.profile_envelope_sha256,
-        ),
-        (
-            "verifier_report",
-            &context.verifier_report_envelope_json,
-            &admission.body.verifier_report_envelope_sha256,
-        ),
-    ] {
-        if &canonical_digest_of(text, "venue_admission")? != bound_digest {
-            return Err(PurchaseVerificationError::AdmissionBindingMismatch(member));
-        }
-    }
 
-    // Listing and pricing identity under the admitted envelopes.
-    let listing: SignedGenericListing = parse_member(&context.listing_envelope_json, "listing")?;
-    if !matches!(listing.verify_signature(&listing.signer_key), Ok(true)) {
-        return Err(PurchaseVerificationError::EnvelopeSignature("listing"));
-    }
-    let pricing: SignedListingPricingHint =
-        parse_member(&context.pricing_hint_envelope_json, "pricing_hint")?;
-    if !matches!(pricing.verify_signature(&pricing.signer_key), Ok(true)) {
-        return Err(PurchaseVerificationError::EnvelopeSignature("pricing_hint"));
-    }
-    if pricing.body.listing_id != inputs.marker_listing_id
-        || pricing.body.capability_scope != format!("finding:{}", finding.finding_id)
-    {
-        return Err(PurchaseVerificationError::HandshakeBinding("pricing_scope"));
-    }
-
-    // The seller authorization connects every economic party to the
-    // finding issuer, scoped to exactly this sale surface.
     let authorization: SignedFindingSellerAuthorization = parse_member(
         &context.seller_authorization_envelope_json,
         "seller_authorization",
     )?;
-    verify_signed_seller_authorization(&authorization)
+    verify_signed_seller_authorization(&authorization, &finding.issuer, keys)
         .map_err(PurchaseVerificationError::SellerAuthorization)?;
-    if authorization.body.finding_id != finding.finding_id
-        || authorization.body.listing_id != inputs.marker_listing_id
-        || authorization.body.issuer != finding.issuer
-        || authorization.body.provider_server_id != inputs.server_id
-        || authorization.body.provider_tool != inputs.tool_name
+    if authorization
+        .body_ref()
+        .map_err(|_| PurchaseVerificationError::Member("seller_authorization"))?
+        != admitted.seller_authorization_ref
+    {
+        return Err(PurchaseVerificationError::AdmissionBindingMismatch(
+            "seller_authorization",
+        ));
+    }
+    let sale = &authorization.body;
+    if sale.finding_id != finding.finding_id
+        || sale.finding_artifact_ref != finding_ref
+        || sale.listing_id != inputs.marker_listing_id
+        || sale.issuer != finding.issuer
+        || sale.provider_server_id != inputs.server_id
+        || sale.provider_tool != inputs.tool_name
     {
         return Err(PurchaseVerificationError::SellerAuthorizationScope);
     }
-
-    // Handshake: bid, ask, accepted bid, and the exact token offer.
-    let ask: SignedAskResponse = parse_member(&context.ask_response_envelope_json, "ask_response")?;
-    if !matches!(ask.verify_signature(&ask.signer_key), Ok(true)) {
-        return Err(PurchaseVerificationError::EnvelopeSignature("ask_response"));
-    }
-    if ask.body.token_offer.issuer != ask.signer_key {
-        return Err(PurchaseVerificationError::HandshakeBinding("ask_issuer"));
-    }
-    if ask.signer_key != finding.issuer && ask.signer_key != authorization.body.seller {
-        return Err(PurchaseVerificationError::UnauthorizedIssuer);
-    }
-    let bid: SignedBidRequest = parse_member(&context.bid_request_envelope_json, "bid_request")?;
-    if bid.signer_key != ask.body.token_offer.subject {
-        return Err(PurchaseVerificationError::HandshakeBinding("bid_signer"));
-    }
-    if !matches!(
-        bid.verify_signature(&ask.body.token_offer.subject),
-        Ok(true)
-    ) {
-        return Err(PurchaseVerificationError::EnvelopeSignature("bid_request"));
-    }
-    let bid_request_envelope_sha256 =
-        canonical_digest_of(&context.bid_request_envelope_json, "bid_request")?;
-    let bid_body_digest = canonical_json_bytes(&bid.body)
-        .map(|bytes| sha256_hex(&bytes))
-        .map_err(|_| PurchaseVerificationError::Member("bid_request"))?;
-    if bid_body_digest != ask.body.bid_digest
-        || bid.body.listing_id != inputs.marker_listing_id
-        || bid.body.requested_scope.max_invocations != Some(1)
-        || bid.body.requested_scope.server_id != inputs.server_id
-        || bid.body.requested_scope.tool_name != inputs.tool_name
-    {
-        return Err(PurchaseVerificationError::HandshakeBinding("bid_request"));
-    }
-    let accepted: SignedAcceptedBid =
-        parse_member(&context.accepted_bid_envelope_json, "accepted_bid")?;
-    if !matches!(accepted.verify_signature(&accepted.signer_key), Ok(true)) {
-        return Err(PurchaseVerificationError::EnvelopeSignature("accepted_bid"));
-    }
-    let ask_digest = canonical_json_bytes(&ask.body)
-        .map(|bytes| sha256_hex(&bytes))
-        .map_err(|_| PurchaseVerificationError::Member("ask_response"))?;
-    if accepted.signer_key != ask.body.token_offer.subject
-        || accepted.body.ask_digest != ask_digest
-        || accepted.body.bid_digest != ask.body.bid_digest
-        || accepted.body.listing_id != ask.body.listing_id
-        || accepted.body.agent_id != ask.body.agent_id
-        || accepted.body.quoted_price != ask.body.quoted_price
-        || accepted.body.token_id != ask.body.token_offer.id
-        || accepted.body.token_subject != ask.body.token_offer.subject
-        || accepted.body.token_expires_at != ask.body.token_offer.expires_at
-    {
-        return Err(PurchaseVerificationError::HandshakeBinding("accepted_bid"));
-    }
-
-    // The presented capability must be canonical-byte identical to the
-    // embedded token offer; sharing an id, subject, or expiry is not
-    // enough.
-    let offered_token_bytes = canonical_json_bytes(&ask.body.token_offer)
-        .map_err(|_| PurchaseVerificationError::Member("token_offer"))?;
-    let carried_token: serde_json::Value =
-        parse_member(&context.token_offer_json, "token_offer_json")?;
-    let carried_token_bytes = canonical_json_bytes(&carried_token)
-        .map_err(|_| PurchaseVerificationError::Member("token_offer_json"))?;
-    let presented_token_bytes = canonical_json_bytes(inputs.capability)
-        .map_err(|_| PurchaseVerificationError::Member("capability"))?;
-    if offered_token_bytes != carried_token_bytes || offered_token_bytes != presented_token_bytes {
-        return Err(PurchaseVerificationError::TokenByteMismatch);
-    }
-
-    // The reservation compatibility pointer under the pinned authority.
-    let reservation_signed: SignedReservationReceipt = parse_member(
-        &context.reservation_receipt_envelope_json,
-        "reservation_receipt",
-    )?;
-    let reservation = VerifiedReservationReceipt::from_signed(
-        &reservation_signed,
-        &authorities.reservation_authority,
-    )
-    .map_err(|_| PurchaseVerificationError::ReservationReceipt)?;
-    if reservation_signed.body.agent_id != ask.body.agent_id {
-        return Err(PurchaseVerificationError::ReservationBinding("agent"));
-    }
-    if reservation_signed.body.listing_id != ask.body.listing_id {
-        return Err(PurchaseVerificationError::ReservationBinding("listing"));
-    }
-    if reservation_signed.body.ask_digest != ask_digest {
-        return Err(PurchaseVerificationError::ReservationBinding("ask_digest"));
-    }
-    if reservation_signed.body.receipt_id != accepted.body.bid_receipt_id {
-        return Err(PurchaseVerificationError::ReservationBinding("receipt_id"));
-    }
-    if reservation_signed.body.reserved_amount != ask.body.quoted_price {
-        return Err(PurchaseVerificationError::ReservationBinding("amount"));
-    }
-
-    let reservation_id = reservation.receipt_id().to_owned();
-    let accepted_bid_envelope_sha256 =
-        canonical_digest_of(&context.accepted_bid_envelope_json, "accepted_bid")?;
-    Ok(PurchaseVerificationOutcome {
-        purchase_intent_id: derive_purchase_intent_id(&reservation_id),
-        authoritative_payment_operation_id: derive_payment_operation_id(&reservation_id),
-        payer_key_hex: ask.body.token_offer.subject.to_hex(),
-        accepted_price: ask.body.quoted_price.clone(),
-        reservation_store_key: context.reservation_store_key.clone(),
-        bid_request_envelope_sha256,
-        accepted_bid_envelope_sha256,
-        venue_admission_envelope_sha256,
-        reservation_id,
-        finding,
-        admission,
-        seller_authorization: authorization,
-    })
+    authorities
+        .seller_capability
+        .verify_for_finding(&finding.issuer, &sale.seller, keys)
+        .map_err(|_| PurchaseVerificationError::UnauthorizedIssuer)?;
+    let pricing = admission::verify_constituents(&context, admitted, sale, authorities)?;
+    handshake::verify_handshake(&context, inputs, authorities, pricing.body())?;
+    Err(PurchaseVerificationError::PurchaseEvidenceUnavailable)
 }
 
 #[cfg(test)]
@@ -419,9 +291,9 @@ mod original_input_tests {
     use super::*;
     #[test]
     fn original_purchase_member_cannot_normalize_duplicate_fields() {
-        let valid = canonical_digest_of(r#"{"units":18446744073709551615}"#, "test");
+        let valid = parse_member::<serde_json::Value>(r#"{"units":18446744073709551615}"#, "test");
         assert!(valid.is_ok(), "native integer positive control");
-        let error = match canonical_digest_of(
+        let error = match parse_member::<serde_json::Value>(
             r#"{"nested":{"private-marker":1,"private-marker":2}}"#,
             "test",
         ) {

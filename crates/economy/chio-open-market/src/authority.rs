@@ -1,4 +1,6 @@
-use crate::crypto::{KeyId, RoleKeyResolver};
+use crate::crypto::{
+    registered_wrapper_schema_role, AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver,
+};
 use crate::fee_schedule::{OpenMarketFeeScheduleArtifact, SignedOpenMarketFeeSchedule};
 use crate::governance::generic::{
     GenericGovernanceCaseArtifact, GenericGovernanceCharterArtifact, SignedGenericGovernanceCase,
@@ -35,6 +37,38 @@ pub(crate) enum AuthorityError {
     InvalidBody(String),
 }
 
+/// Check both role enrollment and the key bytes returned for a deployment pin.
+pub(crate) fn enrolled_key(
+    keys: &dyn RoleKeyResolver,
+    role: AuthorityRole,
+    expected: &KeyId,
+) -> chio_core_types::Result<PublicKey> {
+    let key = keys
+        .resolve(role, expected)
+        .ok_or(chio_core_types::Error::UnresolvedSigner { role })?;
+    if key.id() != *expected {
+        return Err(chio_core_types::Error::SignerKeyMismatch);
+    }
+    Ok(key)
+}
+
+/// The expected identity comes from enrollment or an authenticated predecessor.
+/// The signed schema fixes the role. The side table contains only its resolved pin.
+pub(crate) fn verify_enrolled<T: SignedExportPayload + Clone>(
+    envelope: SignedExportEnvelope<T>,
+    expected: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> chio_core_types::Result<VerifiedExport<T>> {
+    if envelope.signer != *expected {
+        return Err(chio_core_types::Error::SignerKeyMismatch);
+    }
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID)
+        .ok_or_else(|| chio_core_types::Error::UnregisteredSchemaId(T::SCHEMA_ID.into()))?;
+    let pin = enrolled_key(keys, role, expected)?;
+    let selected = KeySet::from_untrusted_entries([(*expected, pin)])?;
+    envelope.verify_as(expected, &selected)
+}
+
 fn verify<T: SignedExportPayload + Clone>(
     envelope: &SignedExportEnvelope<T>,
     keys: &dyn RoleKeyResolver,
@@ -44,9 +78,7 @@ fn verify<T: SignedExportPayload + Clone>(
     if &envelope.signer != expected {
         return Err(AuthorityError::UnexpectedSigner(label));
     }
-    envelope
-        .clone()
-        .verify(keys)
+    verify_enrolled(envelope.clone(), expected, keys)
         .map_err(|error| AuthorityError::Verification(label, error))
 }
 
