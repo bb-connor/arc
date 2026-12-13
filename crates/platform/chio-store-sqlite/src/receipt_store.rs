@@ -466,7 +466,8 @@ struct ReceiptCommitRequest {
     raw_json: String,
     /// When true, `ensure_receipt_lineage_statement_for_receipt_id_tx` runs
     /// inside the same batch transaction as the receipt insert (trait-append
-    /// paths). Canonical inherent paths pass `false`.
+    /// paths). Canonical inherent paths defer lineage only. The shared insert
+    /// validates governed metadata and diagnostics regardless of this flag.
     ensure_lineage: bool,
     response: mpsc::SyncSender<Result<u64, ReceiptStoreError>>,
 }

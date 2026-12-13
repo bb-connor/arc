@@ -16,6 +16,9 @@ pub(super) fn append_chio_receipt_tx_with_insert_status(
     receipt: &ChioReceipt,
     raw_json: &str,
 ) -> Result<(u64, bool), ReceiptStoreError> {
+    // Canonical appends can defer lineage, but every stored receipt must
+    // have decodable governed evidence before the insert and its triggers.
+    let _ = extract_governed_transaction_metadata(receipt.metadata.as_ref())?;
     let cost = receipt_cost_projection(receipt)?;
     let attribution = extract_receipt_attribution(receipt);
     let mut subject_key = attribution.subject_key;

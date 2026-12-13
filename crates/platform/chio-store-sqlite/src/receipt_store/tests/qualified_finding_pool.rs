@@ -239,6 +239,206 @@ fn qualified_receipt_sink_rejects_anchor_on_the_database_snapshot_device(
     Ok(())
 }
 
+type GovernedAppendResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn signed_governed_append_receipt(
+    timestamp: u64,
+    metadata: serde_json::Value,
+) -> GovernedAppendResult<(ChioReceipt, Arc<CanonicalBytes>)> {
+    let key = receipt_test_keypair();
+    let pinned = key.public_key();
+    let receipt = ChioReceipt::sign(
+        ChioReceiptBody {
+            id: String::new(),
+            timestamp,
+            capability_id: "cap-governed-append".into(),
+            tool_server: "server".into(),
+            tool_name: "tool".into(),
+            action: ToolCallAction::from_parameters(serde_json::json!({}))?,
+            decision: Some(Decision::Allow),
+            receipt_kind: Default::default(),
+            boundary_class: Default::default(),
+            observation_outcome: None,
+            tool_origin: Default::default(),
+            redaction_mode: Default::default(),
+            actor_chain: Vec::new(),
+            content_hash: sha256_hex(b"result"),
+            policy_hash: sha256_hex(b"policy"),
+            evidence: Vec::new(),
+            metadata: Some(metadata),
+            trust_level: Default::default(),
+            tenant_id: None,
+            signer: pinned.id(),
+            subject: None,
+        },
+        &key,
+    )?;
+    let canonical = Arc::new(CanonicalBytes::from_serializable(&receipt)?);
+    let decoded = decode_canonical_chio_receipt(canonical.as_ref())?;
+    assert!(decoded.verify_signature(&pinned)?);
+    assert!(decoded.action.verify_hash()?);
+    Ok((receipt, canonical))
+}
+
+fn assert_governed_append_state(
+    store: &SqliteReceiptStore,
+    rows: i64,
+    lineage: i64,
+) -> Result<(), ReceiptStoreError> {
+    // Compare both durable sequences and their next-id counters. A rolled-back
+    // projection must not leave a gap for the following valid append.
+    let state: [i64; 7] = store.connection()?.query_row(
+        "SELECT
+            (SELECT COUNT(*) FROM chio_tool_receipts),
+            (SELECT COALESCE(MAX(seq), 0) FROM chio_tool_receipts),
+            COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chio_tool_receipts'), 0),
+            (SELECT COUNT(*) FROM claim_receipt_log_entries),
+            (SELECT COALESCE(MAX(entry_seq), 0) FROM claim_receipt_log_entries),
+            COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'claim_receipt_log_entries'), 0),
+            (SELECT COUNT(*) FROM receipt_lineage_statements)",
+        [],
+        |row| {
+            Ok([
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ])
+        },
+    )?;
+    assert_eq!(state, [rows, rows, rows, rows, rows, rows, lineage]);
+    Ok(())
+}
+
+fn check_governed_append(
+    append: impl Fn(
+        &SqliteReceiptStore,
+        &ChioReceipt,
+        Arc<CanonicalBytes>,
+    ) -> Result<(), ReceiptStoreError>,
+    materializes_lineage: bool,
+) -> GovernedAppendResult {
+    use serde_json::{json, Value};
+
+    let (_directory, path) = temp_db("governed-append")?;
+    let store = SqliteReceiptStore::open(&path)?;
+    let valid = json!({
+        "governed_transaction": {
+            "intent_id": "intent",
+            "intent_hash": "hash",
+            "purpose": "audit",
+            "server_id": "server",
+            "tool_name": "tool",
+            "call_chain": {
+                "chainId": "chain",
+                "parentRequestId": "parent",
+                "originSubject": "origin",
+                "delegatorSubject": "delegator",
+                "evidenceClass": "observed",
+                "evidenceSources": ["session_parent_request_lineage"]
+            }
+        },
+        "governed_transaction_diagnostics": {
+            "lineageReferences": {"sessionAnchorId": "anchor"}
+        }
+    });
+    let lineage = sqlite_bool(materializes_lineage);
+    let (first, canonical) = signed_governed_append_receipt(1, valid.clone())?;
+    append(&store, &first, canonical)?;
+    assert_governed_append_state(&store, 1, lineage)?;
+
+    let mut retired = valid.clone();
+    retired["governed_transaction"]["call_chain"]["evidenceSources"] =
+        json!(["session_parent_request_lineage", "upstream_delegator_proof"]);
+    let mut null_proof = valid.clone();
+    null_proof["governed_transaction"]["call_chain"]["upstreamProof"] = Value::Null;
+    let mut retired_continuation = valid.clone();
+    retired_continuation["governed_transaction"]["call_chain"]["continuationTokenId"] =
+        json!("private-token-must-not-appear-in-errors");
+    let mut bad_diagnostics = valid.clone();
+    bad_diagnostics["governed_transaction_diagnostics"]["assertedCallChain"] = json!({
+        "chainId": "chain",
+        "parentRequestId": "parent",
+        "originSubject": "origin",
+        "delegatorSubject": "delegator",
+        "evidenceClass": "asserted",
+        "evidenceSources": ["private-source-must-not-appear-in-errors"]
+    });
+    let metadata_error = "invalid stored governed transaction metadata";
+    let diagnostics_error = "invalid stored governed transaction diagnostics";
+    for (invalid, expected) in [
+        (json!({"governed_transaction": null}), metadata_error),
+        (retired, metadata_error),
+        (null_proof, metadata_error),
+        (retired_continuation, metadata_error),
+        (bad_diagnostics, diagnostics_error),
+        (
+            json!({"governed_transaction_diagnostics": null}),
+            diagnostics_error,
+        ),
+    ] {
+        let (receipt, canonical) = signed_governed_append_receipt(2, invalid)?;
+        assert!(matches!(
+            append(&store, &receipt, canonical),
+            Err(ReceiptStoreError::Canonical(message)) if message == expected
+        ));
+        assert_governed_append_state(&store, 1, lineage)?;
+    }
+
+    let (last, canonical) = signed_governed_append_receipt(3, valid)?;
+    append(&store, &last, Arc::clone(&canonical))?;
+    assert_governed_append_state(&store, 2, 2 * lineage)?;
+    if !materializes_lineage {
+        // A trait retry of the same valid bytes fills in deferred lineage.
+        chio_kernel::ReceiptStore::append_chio_receipt_canonical(
+            &store,
+            &last,
+            canonical.as_ref(),
+        )?;
+        let count: i64 = store.connection()?.query_row(
+            "SELECT COUNT(*) FROM receipt_lineage_statements WHERE receipt_id = ?1",
+            [last.id.as_str()],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 1);
+        assert_eq!(store.max_tool_receipt_seq()?, 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn governed_canonical_and_bytes_appends_validate_before_deferred_lineage() -> GovernedAppendResult {
+    check_governed_append(
+        |store, _, canonical| store.append_chio_receipt_canonical(canonical),
+        false,
+    )?;
+    check_governed_append(
+        |store, _, canonical| store.append_chio_receipt_canonical_bytes(canonical),
+        false,
+    )
+}
+
+#[test]
+fn governed_trait_appends_validate_before_materializing_lineage() -> GovernedAppendResult {
+    check_governed_append(
+        |store, receipt, canonical| {
+            chio_kernel::ReceiptStore::append_chio_receipt_canonical(
+                store,
+                receipt,
+                canonical.as_ref(),
+            )
+        },
+        true,
+    )?;
+    check_governed_append(
+        |store, receipt, _| chio_kernel::ReceiptStore::append_chio_receipt(store, receipt),
+        true,
+    )
+}
+
 #[test]
 fn qualified_receipt_sink_anchors_lineage_only_duplicate_mutations(
 ) -> Result<(), Box<dyn std::error::Error>> {
