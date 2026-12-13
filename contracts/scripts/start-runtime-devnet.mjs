@@ -191,17 +191,20 @@ async function main() {
   console.log(`CHIO_DEVNET_READY ${deploymentPath}`);
 }
 
-function shutdown(code = 0) {
-  Promise.resolve()
-    .then(async () => {
-      provider?.destroy?.();
-      await new Promise((resolve) => server?.close(() => resolve()));
-    })
-    .finally(() => process.exit(code));
+// Register before READY so a caller can stop as soon as the manifest exists.
+// Ganache 7.9 returns a promise from close(). Let a rejected close fail the run.
+const stopped = new Promise((resolve) => {
+  process.once("SIGINT", resolve);
+  process.once("SIGTERM", resolve);
+});
+
+try {
+  await main();
+  await stopped;
+} finally {
+  try {
+    provider?.destroy?.();
+  } finally {
+    await server?.close();
+  }
 }
-
-process.on("SIGINT", () => shutdown(0));
-process.on("SIGTERM", () => shutdown(0));
-
-await main();
-await new Promise(() => {});
