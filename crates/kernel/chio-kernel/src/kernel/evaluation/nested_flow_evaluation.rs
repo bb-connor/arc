@@ -474,6 +474,7 @@ impl ChioKernel {
         self.reconcile_durable_admission_startup()?;
         let mut durable_admission = match self.begin_durable_tool_admission_for_transport(
             snapshot,
+            &verified,
             authority.tenant,
             request,
             &matching_grants,
@@ -503,7 +504,9 @@ impl ChioKernel {
         };
 
         if let Some(admission) = durable_admission.as_mut() {
-            if let Some(response) = self.recover_durable_tool_admission(admission, request)? {
+            if let Some(response) =
+                self.recover_durable_tool_admission(snapshot, &verified, admission, request)?
+            {
                 return Ok(response);
             }
         }
@@ -1483,6 +1486,8 @@ impl ChioKernel {
             durable_admission.as_mut(),
             &mut budget_mutation,
             NativeCaptureCheckpointContext {
+                snapshot,
+                admitted: &dispatch_verified,
                 request,
                 security_context,
                 timestamp: now,
@@ -1570,6 +1575,8 @@ impl ChioKernel {
 
         let durable_return_context = if let Some(admission) = durable_admission.as_mut() {
             let commit = self.freeze_and_commit_evaluation_dispatch(
+                snapshot,
+                &dispatch_verified,
                 admission,
                 &mut budget_mutation,
                 &mut credential_reservation,
@@ -1682,6 +1689,8 @@ impl ChioKernel {
         let mut obligation = crate::kernel::effect_obligation::PostEffectObligation::enter(
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
+                snapshot,
+                verified: &dispatch_verified,
                 request,
                 matched_grant_index,
                 budget: budget_mutation,

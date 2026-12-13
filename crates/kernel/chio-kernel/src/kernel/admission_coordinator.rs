@@ -607,6 +607,7 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
         tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
@@ -614,6 +615,7 @@ impl ChioKernel {
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         self.begin_durable_tool_admission_for_transport(
             snapshot,
+            verified,
             tenant,
             request,
             matching_grants,
@@ -627,6 +629,7 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
         tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
@@ -637,6 +640,9 @@ impl ChioKernel {
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         let mut receipt_disposition = Some(IdentityDisposition::Reusable);
         let result = (|| -> Result<_, KernelError> {
+            if !verified.matches_verified_token_body(&request.capability) {
+                return Err(DurableAdmissionRuntime::authority_mismatch());
+            }
             let admitted_receipt_metadata = admitted_receipt_metadata
                 .map(|metadata| {
                     metadata.as_object().ok_or_else(|| {
@@ -1218,7 +1224,11 @@ impl ChioKernel {
                     &operation,
                     trusted_now_unix_ms / 1_000,
                 ) {
-                    if self.retire_expired_parked_admission(&operation, trusted_now_unix_ms)? {
+                    if self.retire_expired_parked_admission(
+                        &operation,
+                        trusted_now_unix_ms,
+                        (snapshot, verified),
+                    )? {
                         let operation = runtime
                             .store
                             .load_by_operation_id(operation.binding().operation_id())

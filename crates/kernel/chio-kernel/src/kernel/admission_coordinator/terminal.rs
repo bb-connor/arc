@@ -788,6 +788,12 @@ impl ChioKernel {
             {
                 self.append_memory_provenance_for_write(store, key, request, &receipt)?;
             }
+        } else if request.federated_origin_kernel_id.is_some() {
+            // Exact settlement and a concurrent winner never authorize another
+            // co-sign. A cache hit or a statement naming this receipt cannot
+            // prove both original federation signers. Until those independent
+            // pins and the verified signed artifact are retained, withhold it.
+            return Err(KernelError::OutputWithheld);
         }
         // Exact replays remain subject to the independent live output gate.
         let (verdict, reason, terminal_state) =

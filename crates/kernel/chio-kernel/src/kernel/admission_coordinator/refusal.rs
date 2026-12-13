@@ -283,20 +283,21 @@ impl ChioKernel {
         let timestamp = context.trusted_time_unix_ms / 1_000;
         // After dispatch, attempt-scoped launch evidence names the attempt
         // that committed dispatch rather than the one that admitted the call.
-        let admitted = original
-            .admitted_receipt_metadata()
-            .cloned()
-            .map(|mut admitted| {
-                if let Some(commit) = operation.dispatch_commit() {
-                    commit.dispatch_launch.apply_to(&mut admitted);
-                }
-                admitted
-            });
+        let admitted_metadata =
+            original
+                .admitted_receipt_metadata()
+                .cloned()
+                .map(|mut admitted| {
+                    if let Some(commit) = operation.dispatch_commit() {
+                        commit.dispatch_launch.apply_to(&mut admitted);
+                    }
+                    admitted
+                });
         let client_denial = Some(serde_json::json!({
             "chio_kernel": { CLIENT_DENIAL_CODE_FIELD: response.denial.code().code() }
         }));
         let extra = merge_metadata_objects(
-            admitted.map(serde_json::Value::Object),
+            admitted_metadata.map(serde_json::Value::Object),
             merge_metadata_objects(
                 merge_metadata_objects(response.metadata, client_denial),
                 Some(serde_json::json!({ ADMISSION_RECEIPT_METADATA_KEY: metadata })),

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::admission_operation::RetainedToolAdmissionRequestV1;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::delivery_contract;
+use chio_kernel_core::VerifiedCapability;
 
 #[path = "return_context/caller.rs"]
 mod caller;
@@ -153,8 +155,29 @@ impl DurableToolReturnContext {
 }
 
 impl ChioKernel {
+    pub(super) fn require_fresh_return_authority(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+    ) -> Result<(), KernelError> {
+        self.durable_runtime()?.terminal_authority(
+            snapshot,
+            admitted,
+            admission,
+            request,
+            AdmissionAuthorityUse::Fresh,
+        )?;
+        Ok(())
+    }
+
+    /// Carry the authenticated admission snapshot through both frame creation
+    /// and committed readback, even if the active selection changes.
     pub(crate) fn freeze_and_commit_durable_dispatch(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &mut DurableToolAdmission,
         capability: &CapabilityToken,
         budget_mutation: &mut PreExecutionBudgetMutation,
@@ -168,10 +191,10 @@ impl ChioKernel {
         let now = input.trusted_now_unix_ms;
         let request = input.request;
         let context = self
-            .freeze_durable_tool_return_context(admission, input)
+            .freeze_durable_tool_return_context(snapshot, admitted, admission, input)
             .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         let caller_context = self
-            .frame_caller_return_context(admission, request, &context, now)
+            .frame_caller_return_context(snapshot, admission, request, &context, now)
             .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         if caller_context.is_some() && budget_mutation.durable_hold_result().is_none() {
             return Err(DurableDispatchCommitError::RejectedBeforeCommit(
@@ -180,6 +203,9 @@ impl ChioKernel {
                 ),
             ));
         }
+        // Frame construction may call participants. Recheck before mutation.
+        self.require_fresh_return_authority(snapshot, admitted, admission, request)
+            .map_err(DurableDispatchCommitError::RejectedBeforeCommit)?;
         if budget_mutation.durable_hold_result().is_some() {
             self.capture_and_commit_durable_dispatch(
                 admission,
@@ -197,7 +223,7 @@ impl ChioKernel {
             .validate_binding(admission, request)
             .map_err(DurableDispatchCommitError::CommitUnconfirmed)?;
         if let Some(expected) = caller_context.as_ref() {
-            self.restore_caller_return_context(admission, expected, now)
+            self.restore_caller_return_context(snapshot, admission, expected, now)
                 .map_err(DurableDispatchCommitError::CommitUnconfirmed)
         } else {
             Ok(context)
@@ -206,6 +232,8 @@ impl ChioKernel {
 
     pub(crate) fn freeze_durable_tool_return_context(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admitted: &VerifiedCapability,
         admission: &DurableToolAdmission,
         input: DurableToolReturnContextInput<'_>,
     ) -> Result<DurableToolReturnContext, KernelError> {
@@ -230,6 +258,14 @@ impl ChioKernel {
             input.matched_grant_index,
             input.security_invocation_context,
         )?;
+        // The retained identity is evidence only after the operation-bound
+        // provider and the original request selection agree on both roles.
+        self.require_fresh_return_authority(snapshot, admitted, admission, input.request)?;
+        let receipt_signing_identity = admission
+            .original_retained_request()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?
+            .frozen_receipt_signing_identity()
+            .clone();
         if input.security_release_required {
             self.durable_runtime()?
                 .outcome_store
@@ -299,7 +335,7 @@ impl ChioKernel {
                 request,
                 trusted_now_unix_ms,
             )?,
-            receipt_signing_identity: self.freeze_receipt_signing_identity()?,
+            receipt_signing_identity,
             participants: Box::new(FrozenDispatchParticipants::from_operation(
                 &admission.operation,
             )?),

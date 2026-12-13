@@ -277,8 +277,10 @@ fn chio_post_effect_owner_retains_non_monetary_runtime_reservations(
         }
     });
 
+    let snapshot = kernel.authority_snapshot();
     drop_owned_post_effect(
         &kernel,
+        &snapshot,
         &request,
         PreExecutionBudgetMutation::None,
         Some(metadata),

@@ -8,9 +8,10 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
 {
     let (kernel, mut request, store, invocations) =
         durable_admission_fixture("cancelled-replayed-invocation");
+    let snapshot = kernel.authority_snapshot();
     let mut body = request.capability.body();
     body.scope.grants[0].max_invocations = Some(3);
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair)?;
+    request.capability = CapabilityToken::sign(body, snapshot.authorities().capability())?;
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -19,10 +20,16 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
         request.model_metadata.as_ref(),
     )?;
     let now = kernel.read_authority_time()?.get();
-    let snapshot = kernel.authority_snapshot();
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        request.federated_origin_kernel_id.as_deref(),
+        now / 1_000,
+    )?;
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,

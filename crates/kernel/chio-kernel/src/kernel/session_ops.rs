@@ -303,10 +303,55 @@ impl ChioKernel {
         &self,
         snapshot: &KernelAuthoritySnapshot,
         verified: &VerifiedCapability,
-        request_id: &str,
+        entry: &SessionAnchorSnapshot,
+        context: &OperationContext,
         operation: &ReadResourceOperation,
         reason: &str,
     ) -> Result<ChioReceipt, KernelError> {
+        let request_id = context.request_id.as_str();
+        let tenant = extract_tenant_id_from_auth_context(&entry.auth_context)
+            .filter(|tenant| entry.auth_context.is_authenticated() && !tenant.trim().is_empty())
+            .ok_or_else(|| {
+                KernelError::GuardDenied(
+                    "resource refusal requires an authenticated session tenant".into(),
+                )
+            })?;
+        let corroborate = || {
+            self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                let lineage = session
+                    .request_lineage(&context.request_id)
+                    .ok_or_else(|| {
+                        KernelError::GuardDenied("resource refusal has no request lineage".into())
+                    })?;
+                let current = session.session_anchor_snapshot();
+                if entry.session_id != context.session_id
+                    || entry.agent_id != context.agent_id
+                    || current.session_anchor != entry.session_anchor
+                    || !current.auth_context.is_authenticated()
+                    || extract_tenant_id_from_auth_context(&current.auth_context).as_ref()
+                        != Some(&tenant)
+                    || lineage.operation_kind != OperationKind::ReadResource
+                    || lineage.request_id != context.request_id
+                    || lineage.parent_request_id != context.parent_request_id
+                    || lineage.session_anchor_id != entry.session_anchor.id()
+                    || lineage.auth_epoch != entry.session_anchor.auth_epoch()
+                    || lineage.terminal_state.is_some()
+                    || self
+                        .receipt_tenant_id_for_request(Some(request_id))
+                        .as_ref()
+                        != Some(&tenant)
+                    || self.receipt_session_anchor_for_request(Some(request_id))
+                        != Some(entry.session_anchor.reference())
+                {
+                    return Err(KernelError::GuardDenied(
+                        "resource refusal does not match the original session binding".into(),
+                    ));
+                }
+                Ok(())
+            })
+        };
+        corroborate()?;
         let receipt_content = receipt_content_for_output(None, None)?;
         let action = ToolCallAction::from_parameters(serde_json::json!({
             "uri": &operation.uri,
@@ -331,6 +376,8 @@ impl ChioKernel {
             content_hash: receipt_content.content_hash,
             canonical_content: receipt_content.canonical_content,
             metadata: self.prepare_refusal_receipt_metadata(
+                snapshot,
+                ReceiptTenant::Authenticated(&tenant),
                 request_id,
                 RefusalReceiptMetadata::new(
                     merge_metadata_objects(
@@ -346,8 +393,10 @@ impl ChioKernel {
             )?,
             timestamp: self.read_authority_time()?.as_secs(),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
+            tenant_id: Some(tenant.clone()),
         };
+        // Namespace occupancy and clock callbacks can race an auth refresh.
+        corroborate()?;
         let receipt = self.build_and_sign_receipt(snapshot, Some(verified), params)?;
 
         self.record_chio_receipt(&receipt)?;
@@ -816,6 +865,16 @@ impl ChioKernel {
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
+        // Capture tenant and anchor together before the request is registered.
+        // A later lookup can corroborate this selection but cannot replace it.
+        let read_entry = if matches!(operation, SessionOperation::ReadResource(_)) {
+            Some(self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                Ok(session.session_anchor_snapshot())
+            })?)
+        } else {
+            None
+        };
         let (tool_anchor, tenant_id) = if let SessionOperation::ToolCall(tool_call) = operation {
             validate_caller_receipt_metadata(tool_call.extra_metadata.as_ref())?;
             self.with_session(&context.session_id, |session| {
@@ -824,6 +883,11 @@ impl ChioKernel {
                 let tenant = extract_tenant_id_from_auth_context(&entry.auth_context);
                 Ok((Some(entry.session_anchor), tenant))
             })?
+        } else if let Some(entry) = &read_entry {
+            (
+                None,
+                extract_tenant_id_from_auth_context(&entry.auth_context),
+            )
         } else {
             (
                 None,
@@ -985,8 +1049,14 @@ impl ChioKernel {
                     .collect();
                 Ok(SessionOperationResponse::ResourceList { resources })
             }
-            SessionOperation::ReadResource(resource_read) => non_tool_snapshot()
-                .and_then(|snapshot| self.evaluate_resource_read(snapshot, context, resource_read)),
+            SessionOperation::ReadResource(resource_read) => {
+                non_tool_snapshot().and_then(|snapshot| {
+                    let entry = read_entry.as_ref().ok_or_else(|| {
+                        KernelError::Internal("missing resource session selection".into())
+                    })?;
+                    self.evaluate_resource_read(snapshot, entry, context, resource_read)
+                })
+            }
             SessionOperation::ListResourceTemplates => {
                 let templates = self.list_resource_templates_for_session(&context.session_id)?;
                 Ok(SessionOperationResponse::ResourceTemplateList { templates })
@@ -1118,6 +1188,7 @@ impl ChioKernel {
     pub(crate) fn evaluate_resource_read(
         &self,
         snapshot: &KernelAuthoritySnapshot,
+        entry: &SessionAnchorSnapshot,
         context: &OperationContext,
         operation: &ReadResourceOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
@@ -1139,11 +1210,7 @@ impl ChioKernel {
             Ok(()) => {}
             Err(KernelError::ResourceRootDenied { reason, .. }) => {
                 let receipt = self.build_resource_read_deny_receipt(
-                    snapshot,
-                    &verified,
-                    context.request_id.as_str(),
-                    operation,
-                    &reason,
+                    snapshot, &verified, entry, context, operation, &reason,
                 )?;
                 return Ok(SessionOperationResponse::ResourceReadDenied { receipt });
             }
