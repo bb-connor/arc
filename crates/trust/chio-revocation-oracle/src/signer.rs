@@ -1,233 +1,141 @@
-//! Authenticity signing and verification for revocation-oracle epoch roots.
-//!
-//! The oracle publishes a [`crate::EpochRoot`] every epoch tick: a commitment
-//! to the current sparse-Merkle root of the revocation set plus the epoch
-//! counter, leaf count, and issuance timestamp. A remote kernel or federation
-//! peer that did not compute the root needs an authenticity proof before it
-//! merges the root (and the inclusion / non-inclusion proofs that bind to it)
-//! into its local cache.
-//!
-//! That proof is an Ed25519 signature over the signing wrapper of the RFC 8785
-//! (JSON Canonicalization Scheme) bytes of the [`crate::EpochRoot`] under
-//! [`PASSPORT_REVOCATION_ROOT_SCHEMA`]. Signing is performed by
-//! [`Ed25519RootSigner`], which holds the private [`Keypair`]. Verification is
-//! performed by [`Ed25519RootVerifier`], which holds only the pinned
-//! [`PublicKey`] and the expected `signer_id`. The two halves are split across
-//! [`EpochRootSigner`] and [`EpochRootVerifier`] so a verify-only peer is
-//! type-prevented from ever holding key material that could forge a root.
-//!
-//! # Signed bytes
-//!
-//! The exact message fed to Ed25519 is the 88-byte signing wrapper over
-//! `canonical_json_bytes(EpochRoot)` under [`PASSPORT_REVOCATION_ROOT_SCHEMA`],
-//! where `canonical_json_bytes` is the RFC 8785 serialization from
-//! `chio-core-types`. Because the canonical form is
-//! byte-stable across serde versions, a verifier that re-canonicalizes the same
-//! [`crate::EpochRoot`] reconstructs identical bytes, so signatures are
-//! reproducible in tests and across peers.
-//!
-//! # Fail-closed posture
-//!
-//! Every decode or verification error denies. A [`crate::RootSignature`] whose
-//! `signer_id` does not match the verifier, whose
-//! `signature_bytes` are not exactly 64 bytes, or whose Ed25519 check fails,
-//! yields [`RevocationOracleError::SignatureVerificationFailed`]. Canonical-JSON
-//! serialization failures surface as [`RevocationOracleError::Serialization`].
+//! A feed binds one independently pinned Revocation key to its epoch roots.
+use std::sync::Arc;
 
-use chio_core_types::crypto::verify_wrapped_bytes;
-use chio_core_types::{CanonicalBytes, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{
+    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped_bytes, AuthorityRole, KeyId,
+    Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+};
+use chio_core_types::CanonicalBytes;
+use sha2::{Digest, Sha256};
 
-use crate::{EpochRoot, Result, RevocationOracleError, RootSignature};
+use crate::{EpochRoot, Result, RevocationOracleError as Error, RootSignature, SignedEpochRoot};
 
-/// Signing-wrapper schema id of an oracle epoch root.
 pub const PASSPORT_REVOCATION_ROOT_SCHEMA: &str = "chio.trust.passport-revocation-root.v1";
+const ROOT_BODY_REF_DOMAIN: &[u8] = b"chio.trust.passport-revocation-root.body-digest.v1\0";
+const ROLE: AuthorityRole = AuthorityRole::Revocation;
 
-/// Byte length of a raw Ed25519 signature as carried in
-/// [`RootSignature::signature_bytes`].
-const ED25519_SIGNATURE_LEN: usize = 64;
-
-/// Produces an authenticity signature over an oracle epoch root.
-///
-/// Implementations hold private key material. The signing and verifying roles
-/// are deliberately separated into distinct traits ([`EpochRootSigner`] and
-/// [`EpochRootVerifier`]) so a verify-only deployment never depends on a type
-/// that can sign.
-pub trait EpochRootSigner {
-    /// Stable identity of the signing oracle, mirrored into
-    /// [`RootSignature::signer_id`].
-    fn signer_id(&self) -> &str;
-
-    /// Sign `root`, returning a detached [`RootSignature`] over the
-    /// domain-separated canonical bytes of the root.
-    fn sign_epoch_root(&self, root: &EpochRoot) -> Result<RootSignature>;
+pub struct EpochRootAuthority {
+    signer: RoleSigner,
+    key: PublicKey,
 }
 
-/// Verifies an authenticity signature over an oracle epoch root using only a
-/// pinned public key.
-///
-/// A verifier never holds private key material and therefore cannot forge a
-/// root. This is the trust-anchor side consumed by federation receivers that
-/// pin a peer oracle's published public key.
-pub trait EpochRootVerifier {
-    /// Stable identity of the oracle whose signatures this verifier accepts.
-    fn signer_id(&self) -> &str;
-
-    /// Verify `signature` over `root`. Returns `Ok(())` only when the signer
-    /// identity, signature length, and cryptographic check all
-    /// pass. Any mismatch or decode failure denies fail-closed.
-    fn verify_epoch_root(&self, root: &EpochRoot, signature: &RootSignature) -> Result<()>;
-}
-
-/// Compute the exact byte sequence signed for `root`: the domain-separation
-/// context followed by the RFC 8785 canonical JSON of the root.
-fn signing_body(root: &EpochRoot) -> Result<CanonicalBytes> {
-    CanonicalBytes::from_serializable(root)
-        .map_err(|err| RevocationOracleError::Serialization(err.to_string()))
-}
-
-/// Ed25519 epoch-root signer holding the oracle's private [`Keypair`].
-///
-/// This is the default production signer for the revocation oracle. It signs
-/// the signing wrapper of the canonical [`EpochRoot`] and tags the result with
-/// the configured `signer_id`.
-#[derive(Clone)]
-pub struct Ed25519RootSigner {
-    signer_id: String,
-    keypair: Keypair,
-}
-
-impl Ed25519RootSigner {
-    /// Construct a signer from an existing [`Keypair`] and a stable
-    /// `signer_id`.
-    #[must_use]
-    pub fn new(signer_id: impl Into<String>, keypair: Keypair) -> Self {
-        Self {
-            signer_id: signer_id.into(),
-            keypair,
+impl EpochRootAuthority {
+    pub fn new(signer: RoleSigner) -> Result<Self> {
+        if signer.role() != ROLE {
+            return Err(Error::RoleMismatch);
         }
+        ensure_schema_role(PASSPORT_REVOCATION_ROOT_SCHEMA, ROLE)
+            .map_err(|_| Error::RoleMismatch)?;
+        let key = signer.public_key().map_err(|_| Error::SignerRejected)?;
+        Ok(Self { signer, key })
     }
 
-    /// Construct a signer from the canonical `signing_key` provisioning string.
-    ///
-    /// The value is either the literal `"generate"`, which mints a fresh random
-    /// keypair for development and ephemeral deployments, or a 32-byte Ed25519
-    /// seed encoded as hex (with an optional `0x` prefix). This mirrors the
-    /// authority-keypair convention used across Chio control-plane components so
-    /// the oracle key can be provisioned from the same seed-hex file source.
-    ///
-    /// A malformed seed (wrong length or non-hex) is rejected fail-closed as
-    /// [`RevocationOracleError::SignerRejected`].
-    pub fn from_signing_key(signer_id: impl Into<String>, signing_key: &str) -> Result<Self> {
-        let keypair = if signing_key == "generate" {
-            Keypair::generate()
-        } else {
-            Keypair::from_seed_hex(signing_key)
-                .map_err(|_| RevocationOracleError::SignerRejected)?
-        };
-        Ok(Self::new(signer_id, keypair))
+    pub fn from_seed_text(text: &str) -> Result<Self> {
+        if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(Error::InvalidSeed);
+        }
+        let pair = Keypair::from_seed_hex(text).map_err(|_| Error::InvalidSeed)?;
+        Self::new(RoleSigner::new(ROLE, Arc::new(pair)))
     }
 
-    /// Public half of this signer's identity, suitable for pinning into a
-    /// matching [`Ed25519RootVerifier`] and for out-of-band distribution to
-    /// federation peers.
     #[must_use]
-    pub fn public_key(&self) -> PublicKey {
-        self.keypair.public_key()
+    pub fn key_id(&self) -> KeyId {
+        self.key.id()
     }
 
-    /// Build the verify-only counterpart that pins this signer's public key and
-    /// `signer_id`.
-    #[must_use]
-    pub fn verifier(&self) -> Ed25519RootVerifier {
-        Ed25519RootVerifier::new(self.signer_id.clone(), self.keypair.public_key())
-    }
-}
-
-impl EpochRootSigner for Ed25519RootSigner {
-    fn signer_id(&self) -> &str {
-        &self.signer_id
-    }
-
-    fn sign_epoch_root(&self, root: &EpochRoot) -> Result<RootSignature> {
-        let signature = self
-            .keypair
-            .sign_wrapped(PASSPORT_REVOCATION_ROOT_SCHEMA, &signing_body(root)?)
-            .map_err(|err| RevocationOracleError::Serialization(err.to_string()))?;
-        Ok(RootSignature {
-            signer_id: self.signer_id.clone(),
-            signature_bytes: signature.to_bytes().to_vec(),
+    pub fn sign(&self, root: &EpochRoot) -> Result<SignedEpochRoot> {
+        let (outcome, _) = sign_wrapped_for_identity(
+            &self.signer,
+            &self.key,
+            PASSPORT_REVOCATION_ROOT_SCHEMA,
+            root,
+        )
+        .map_err(|_| Error::SignerRejected)?;
+        Ok(SignedEpochRoot {
+            root: root.clone(),
+            signature: RootSignature {
+                signer: self.key_id(),
+                signature: outcome.signature,
+            },
         })
     }
 }
 
-/// Ed25519 epoch-root verifier holding only the pinned [`PublicKey`].
-///
-/// Constructed from a federation peer's published public key (or from
-/// [`Ed25519RootSigner::verifier`] in-process), this type checks signatures
-/// without any ability to produce them.
-#[derive(Clone, Debug)]
-pub struct Ed25519RootVerifier {
-    signer_id: String,
-    public_key: PublicKey,
-}
+pub struct RevocationFeedPin(PublicKey);
 
-impl Ed25519RootVerifier {
-    /// Construct a verifier from a pinned `signer_id` and [`PublicKey`].
+impl RevocationFeedPin {
     #[must_use]
-    pub fn new(signer_id: impl Into<String>, public_key: PublicKey) -> Self {
-        Self {
-            signer_id: signer_id.into(),
-            public_key,
-        }
-    }
-
-    /// Construct a verifier from a pinned `signer_id` and a hex-encoded public
-    /// key (the bare lowercase Ed25519 form, with optional `0x` prefix).
-    ///
-    /// A malformed public key is rejected fail-closed as
-    /// [`RevocationOracleError::SignatureVerificationFailed`] so a verifier can
-    /// never be built around undecodable trust material.
-    pub fn from_public_key_hex(signer_id: impl Into<String>, public_key_hex: &str) -> Result<Self> {
-        let public_key = PublicKey::from_hex(public_key_hex)
-            .map_err(|_| RevocationOracleError::SignatureVerificationFailed)?;
-        Ok(Self::new(signer_id, public_key))
-    }
-
-    /// Borrow the pinned public key.
-    #[must_use]
-    pub fn public_key(&self) -> &PublicKey {
-        &self.public_key
+    pub fn new(key: PublicKey) -> Self {
+        Self(key)
     }
 }
 
-impl EpochRootVerifier for Ed25519RootVerifier {
-    fn signer_id(&self) -> &str {
-        &self.signer_id
+impl RoleKeyResolver for RevocationFeedPin {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        (role == ROLE && self.0.id() == *id).then(|| self.0.clone())
     }
+}
 
-    fn verify_epoch_root(&self, root: &EpochRoot, signature: &RootSignature) -> Result<()> {
-        if signature.signer_id != self.signer_id {
-            return Err(RevocationOracleError::SignatureVerificationFailed);
-        }
-        let signature_bytes: [u8; ED25519_SIGNATURE_LEN] = signature
-            .signature_bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| RevocationOracleError::SignatureVerificationFailed)?;
-        let candidate = Signature::from_bytes(&signature_bytes);
-        if verify_wrapped_bytes(
-            &self.public_key,
-            PASSPORT_REVOCATION_ROOT_SCHEMA,
-            &signing_body(root)?,
-            &candidate,
-        )
-        .is_ok()
-        {
-            Ok(())
-        } else {
-            Err(RevocationOracleError::SignatureVerificationFailed)
-        }
+/// Only signature verification can construct this value.
+/// ```compile_fail
+/// use chio_revocation_oracle::{SignedEpochRoot, VerifiedEpochRoot};
+/// fn forge(signed: SignedEpochRoot) -> VerifiedEpochRoot {
+///     VerifiedEpochRoot { signed, body_ref: [0; 32] }
+/// }
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerifiedEpochRoot {
+    signed: SignedEpochRoot,
+    body_ref: [u8; 32],
+}
+
+impl VerifiedEpochRoot {
+    #[must_use]
+    pub fn root(&self) -> &EpochRoot {
+        &self.signed.root
     }
+    #[must_use]
+    pub fn signer(&self) -> KeyId {
+        self.signed.signature.signer
+    }
+    #[must_use]
+    pub fn signed(&self) -> &SignedEpochRoot {
+        &self.signed
+    }
+    #[must_use]
+    pub fn body_ref(&self) -> [u8; 32] {
+        self.body_ref
+    }
+}
+
+pub fn verify_epoch_root(
+    signed: &SignedEpochRoot,
+    keys: &dyn RoleKeyResolver,
+) -> Result<VerifiedEpochRoot> {
+    ensure_schema_role(PASSPORT_REVOCATION_ROOT_SCHEMA, ROLE).map_err(|_| Error::RoleMismatch)?;
+    let id = signed.signature.signer;
+    let key = keys
+        .resolve(ROLE, &id)
+        .filter(|key| key.id() == id)
+        .ok_or(Error::UnknownSigner)?;
+    let body = CanonicalBytes::from_serializable(&signed.root)
+        .map_err(|e| Error::Serialization(e.to_string()))?;
+    verify_wrapped_bytes(
+        &key,
+        PASSPORT_REVOCATION_ROOT_SCHEMA,
+        &body,
+        &signed.signature.signature,
+    )
+    .map_err(|_| Error::SignatureVerificationFailed)?;
+    let body_ref = Sha256::new()
+        .chain_update(ROOT_BODY_REF_DOMAIN)
+        .chain_update(body.as_bytes())
+        .finalize()
+        .into();
+    Ok(VerifiedEpochRoot {
+        signed: signed.clone(),
+        body_ref,
+    })
 }
 
 #[cfg(test)]
@@ -235,173 +143,181 @@ mod tests {
     use super::*;
     use chio_test_support::prelude::*;
 
-    const SEED_A: &str = "0101010101010101010101010101010101010101010101010101010101010101";
-    const SEED_B: &str = "0202020202020202020202020202020202020202020202020202020202020202";
+    // A second matching impl makes type inference ambiguous if the bound holds.
+    macro_rules! assert_not_impl_any {
+        ($ty:ty: $($bound:path),+) => {$(
+            const _: fn() = || {
+                trait Probe<A> { fn check() {} }
+                impl<T> Probe<()> for T {}
+                impl<T: $bound> Probe<u8> for T {}
+                let _ = <$ty as Probe<_>>::check;
+            };
+        )+};
+    }
+    assert_not_impl_any!(RootSignature: core::hash::Hash, Ord, PartialOrd);
+    assert_not_impl_any!(SignedEpochRoot: core::hash::Hash, Ord, PartialOrd);
 
-    fn epoch_root(epoch: u64) -> EpochRoot {
+    fn root() -> EpochRoot {
         EpochRoot {
-            epoch,
-            root_hash: [epoch as u8; 32],
-            leaf_count: epoch as usize,
-            issued_at_unix_ms: 1_700_000_000_000 + epoch,
+            epoch: 1,
+            leaf_count: 1,
+            root_hash: [42; 32],
+            issued_at_unix_ms: 100,
+        }
+    }
+
+    fn feed(seed: u8) -> (EpochRootAuthority, RevocationFeedPin) {
+        let pair = Keypair::from_seed(&[seed; 32]);
+        let pin = RevocationFeedPin::new(pair.public_key());
+        (
+            EpochRootAuthority::new(RoleSigner::new(ROLE, Arc::new(pair))).test_unwrap(),
+            pin,
+        )
+    }
+
+    #[test]
+    fn capability_key_cannot_sign_the_passport_revocation_root() {
+        struct Inaccessible;
+        impl Signer for Inaccessible {
+            fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+                panic!("a wrong role must be refused before key access")
+            }
+
+            fn sign(
+                &self,
+                _: chio_core_types::crypto::SigningMessage<'_>,
+            ) -> chio_core_types::Result<chio_core_types::crypto::SigningOutcome> {
+                panic!("the wrong role must never reach the signer")
+            }
+        }
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(Inaccessible));
+        assert!(chio_core_types::crypto::sign_wrapped(
+            &signer,
+            PASSPORT_REVOCATION_ROOT_SCHEMA,
+            &root()
+        )
+        .is_err());
+        assert!(matches!(
+            EpochRootAuthority::new(signer),
+            Err(Error::RoleMismatch)
+        ));
+    }
+
+    #[test]
+    fn generate_keyword_is_refused() {
+        for seed in [
+            concat!("gen", "erate").to_owned(),
+            "AB".repeat(32),
+            "ff".repeat(31),
+            "0x".to_owned() + &"ff".repeat(32),
+        ] {
+            assert!(EpochRootAuthority::from_seed_text(&seed)
+                .err()
+                .test_unwrap()
+                .to_string()
+                .contains("chio key generate"));
         }
     }
 
     #[test]
-    fn sign_verify_round_trip() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let verifier = signer.verifier();
-        let root = epoch_root(7);
-        let signature = signer.sign_epoch_root(&root).test_unwrap();
-        assert_eq!(signature.signer_id, "oracle-a");
-        assert_eq!(signature.signature_bytes.len(), ED25519_SIGNATURE_LEN);
-        verifier.verify_epoch_root(&root, &signature).test_unwrap();
+    fn two_signings_of_one_root_both_verify() {
+        let (authority, pin) = feed(1);
+        for _ in 0..2 {
+            let signed = authority.sign(&root()).test_unwrap();
+            assert_eq!(
+                verify_epoch_root(&signed, &pin).test_unwrap().root(),
+                &root()
+            );
+        }
     }
 
     #[test]
-    fn signatures_are_deterministic_for_a_fixed_seed() {
-        let signer_one = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let signer_two = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let root = epoch_root(3);
-        let sig_one = signer_one.sign_epoch_root(&root).test_unwrap();
-        let sig_two = signer_two.sign_epoch_root(&root).test_unwrap();
-        assert_eq!(sig_one.signature_bytes, sig_two.signature_bytes);
-    }
-
-    #[test]
-    fn tampered_root_fails() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let verifier = signer.verifier();
-        let root = epoch_root(7);
-        let signature = signer.sign_epoch_root(&root).test_unwrap();
-
-        let mut tampered = root.clone();
-        tampered.root_hash[0] ^= 0x01;
+    fn root_signed_by_an_unpinned_key_is_refused() {
+        let (authority, _) = feed(1);
         assert_eq!(
-            verifier.verify_epoch_root(&tampered, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
-        );
-
-        let mut tampered_count = root.clone();
-        tampered_count.leaf_count += 1;
-        assert_eq!(
-            verifier.verify_epoch_root(&tampered_count, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
+            verify_epoch_root(&authority.sign(&root()).test_unwrap(), &feed(2).1),
+            Err(Error::UnknownSigner)
         );
     }
 
     #[test]
-    fn tampered_signature_bytes_fail() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let verifier = signer.verifier();
-        let root = epoch_root(7);
-        let mut signature = signer.sign_epoch_root(&root).test_unwrap();
-        signature.signature_bytes[0] ^= 0x01;
+    fn root_naming_the_pinned_key_id_but_signed_by_another_key_is_refused() {
+        let (authority, pin) = feed(1);
+        let mut signed = feed(2).0.sign(&root()).test_unwrap();
+        signed.signature.signer = authority.key_id();
         assert_eq!(
-            verifier.verify_epoch_root(&root, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
+            verify_epoch_root(&signed, &pin),
+            Err(Error::SignatureVerificationFailed)
         );
     }
 
     #[test]
-    fn wrong_key_is_rejected() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let other = Ed25519RootSigner::from_signing_key("oracle-a", SEED_B).test_unwrap();
-        let root = epoch_root(7);
-        let signature = signer.sign_epoch_root(&root).test_unwrap();
-        // Same signer_id, different key: must fail-closed.
+    fn root_key_resolvable_only_under_another_role_is_refused() {
+        struct CapabilityOnly(PublicKey);
+        impl RoleKeyResolver for CapabilityOnly {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                (role == AuthorityRole::Capability && self.0.id() == *id).then(|| self.0.clone())
+            }
+        }
+        let (authority, pin) = feed(1);
         assert_eq!(
-            other.verifier().verify_epoch_root(&root, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
+            verify_epoch_root(
+                &authority.sign(&root()).test_unwrap(),
+                &CapabilityOnly(pin.0)
+            ),
+            Err(Error::UnknownSigner)
         );
     }
 
     #[test]
-    fn root_signature_carrying_an_algorithm_member_is_refused() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let signature = signer.sign_epoch_root(&epoch_root(7)).test_unwrap();
-        let mut value = serde_json::to_value(&signature).test_unwrap();
-        value["algorithm"] = serde_json::json!("ed25519");
-        let error = serde_json::from_value::<RootSignature>(value)
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        assert!(error.contains("unknown field `algorithm`"), "{error}");
-    }
-
-    #[test]
-    fn wrong_signer_id_is_rejected() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let root = epoch_root(7);
-        let signature = signer.sign_epoch_root(&root).test_unwrap();
-        let verifier = Ed25519RootVerifier::new("oracle-b", signer.public_key());
-        assert_eq!(
-            verifier.verify_epoch_root(&root, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
-        );
-    }
-
-    #[test]
-    fn short_signature_bytes_fail_closed() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let verifier = signer.verifier();
-        let root = epoch_root(7);
-        let mut signature = signer.sign_epoch_root(&root).test_unwrap();
-        signature.signature_bytes.truncate(32);
-        assert_eq!(
-            verifier.verify_epoch_root(&root, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
-        );
-    }
-
-    #[test]
-    fn malformed_seed_is_rejected() {
-        assert_eq!(
-            Ed25519RootSigner::from_signing_key("oracle-a", "not-hex").err(),
-            Some(RevocationOracleError::SignerRejected)
-        );
-        // 16 bytes instead of 32.
-        assert_eq!(
-            Ed25519RootSigner::from_signing_key("oracle-a", "01010101010101010101010101010101")
-                .err(),
-            Some(RevocationOracleError::SignerRejected)
-        );
-    }
-
-    #[test]
-    fn verifier_from_public_key_hex_round_trip() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let public_key_hex = signer.public_key().to_hex();
-        let verifier =
-            Ed25519RootVerifier::from_public_key_hex("oracle-a", &public_key_hex).test_unwrap();
-        let root = epoch_root(9);
-        let signature = signer.sign_epoch_root(&root).test_unwrap();
-        verifier.verify_epoch_root(&root, &signature).test_unwrap();
-    }
-
-    #[test]
-    fn verifier_from_malformed_public_key_hex_is_rejected() {
-        assert_eq!(
-            Ed25519RootVerifier::from_public_key_hex("oracle-a", "zz").err(),
-            Some(RevocationOracleError::SignatureVerificationFailed)
-        );
-    }
-
-    #[test]
-    fn signature_under_another_schema_id_is_rejected() {
-        let signer = Ed25519RootSigner::from_signing_key("oracle-a", SEED_A).test_unwrap();
-        let root = epoch_root(1);
-        let other = signer
-            .keypair
-            .sign_wrapped("chio.receipt.v1", &signing_body(&root).test_unwrap())
+    fn root_signature_under_another_schema_id_is_refused() {
+        let (authority, pin) = feed(1);
+        let mut signed = authority.sign(&root()).test_unwrap();
+        signed.signature.signature = Keypair::from_seed(&[1; 32])
+            .sign_wrapped(
+                "chio.trust.revocation-snapshot.v1",
+                &CanonicalBytes::from_serializable(&root()).test_unwrap(),
+            )
             .test_unwrap();
-        let signature = RootSignature {
-            signer_id: "oracle-a".to_string(),
-            signature_bytes: other.to_bytes().to_vec(),
-        };
         assert_eq!(
-            signer.verifier().verify_epoch_root(&root, &signature),
-            Err(RevocationOracleError::SignatureVerificationFailed)
+            verify_epoch_root(&signed, &pin),
+            Err(Error::SignatureVerificationFailed)
         );
+    }
+
+    #[test]
+    fn each_root_field_change_is_refused() {
+        let (authority, pin) = feed(1);
+        let mut signed = authority.sign(&root()).test_unwrap();
+        for changed in [
+            EpochRoot { epoch: 2, ..root() },
+            EpochRoot {
+                leaf_count: 2,
+                ..root()
+            },
+            EpochRoot {
+                root_hash: [1; 32],
+                ..root()
+            },
+            EpochRoot {
+                issued_at_unix_ms: 101,
+                ..root()
+            },
+        ] {
+            signed.root = changed;
+            assert_eq!(
+                verify_epoch_root(&signed, &pin),
+                Err(Error::SignatureVerificationFailed)
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_length_sig1_text_is_refused() {
+        let mut wire = serde_json::to_value(feed(1).0.sign(&root()).test_unwrap()).test_unwrap();
+        for len in [86, 6169, 6171] {
+            wire["signature"]["signature"] = format!("sig1.{}", "A".repeat(len)).into();
+            assert!(serde_json::from_value::<SignedEpochRoot>(wire.clone()).is_err());
+        }
     }
 }

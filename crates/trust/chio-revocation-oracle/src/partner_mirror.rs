@@ -82,6 +82,8 @@ pub(crate) fn check_history(
 /// A partner root that contradicted the mirror's accepted history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartnerMirrorConflict {
+    pub body_ref: [u8; 32],
+    pub signer: chio_core_types::crypto::KeyId,
     pub observed_at_unix_ms: u64,
     pub reason: String,
     pub accepted_root: Option<SignedEpochRoot>,
@@ -102,7 +104,7 @@ pub enum ConflictRecord {
 mod tests {
     use super::*;
 
-    fn root(epoch: u64, hash: u8, leaf_count: usize, issued_at_unix_ms: u64) -> EpochRoot {
+    fn root(epoch: u64, hash: u8, leaf_count: u64, issued_at_unix_ms: u64) -> EpochRoot {
         EpochRoot {
             epoch,
             root_hash: [hash; 32],

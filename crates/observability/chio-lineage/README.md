@@ -32,7 +32,7 @@ assert!(result.truncated.is_none());
 The example needs no collector, files, or feature flags. `OtelIngest::new()`
 stamps the graph schema; `ingest_line` accepts the flattened frame shape above.
 Replay rows use `ingest_replay_corpus::ingest_corpus`; native active-defense
-receipts use `ActiveDefenseReceiptIngest` with an explicit trusted signer set.
+receipts use `ActiveDefenseReceiptIngest` with an explicit Receipt-role resolver.
 
 ## Guarantees
 
@@ -44,23 +44,21 @@ receipts use `ActiveDefenseReceiptIngest` with an explicit trusted signer set.
   correlation. This path performs no receipt signature or store lookup.
 - `ingest_corpus` checks receipt and optional projection strings for empty or
   padded values. A matching signed lineage statement can mark an edge
-  `Verified`; its signer trust and endpoint receipt verification belong to
-  the caller.
+  `Verified` after Receipt-role verification. Callers verify endpoint receipts.
 - `ActiveDefenseReceiptIngest::ingest_all` checks trusted signers, receipt IDs,
   signatures, action hashes, and exact active-defense body bindings before
   projecting the batch. Missing referenced parents remain `Observed` nodes.
   Their parent edges are labeled `Verified`; callers must resolve and verify
   those parent receipts before relying on protocol receipt-lineage guarantees.
 - `QueryBounds` defaults to depth 20 and 10,000 visited nodes. Traversals mark
-  truncation when either bound is reached; edge count has no separate cap.
-- `verify_frontier_signature` requires a trusted key and a matching frontier
-  digest. The frontier covers schema, node IDs, and edge keys. Evidence labels
-  and other metadata are outside that projection.
+  truncation when either bound is reached. Edge count has no separate cap.
+- `pin_frontier` records an unsigned digest over schema, node IDs, and edge keys.
+  Evidence labels and other metadata are outside that projection.
 
 ## Status
 
 Implemented as a library with unit tests and integration tests for diffs,
-frontier signatures, and active-defense causal links. Graph types are publicly
+frontier digests, and active-defense causal links. Graph types are publicly
 constructible and support cycles; callers must validate externally supplied
 projections before relying on evidence classes. The crate declares no Cargo
 features and is marked `publish = false`.

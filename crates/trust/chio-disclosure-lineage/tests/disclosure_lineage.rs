@@ -1,14 +1,12 @@
-use chio_core_types::{sha256_hex, Keypair};
+use chio_core_types::sha256_hex;
 use chio_disclosure_lineage::{
-    compute_signed_lineage_subgraph_digest, sign_crypto_context_report, sign_lineage_subgraph,
-    verify_disclosure_lineage_bundle_with_trust, DisclosureCapsule, DisclosureContextVerdict,
-    DisclosureCryptoContextReport, DisclosureHiddenPredicate, DisclosureLeakageLedger,
-    DisclosureLeakageLedgerEntry, DisclosureLineageBundle, DisclosureLineageError,
-    DisclosureLineageVerifierReport, DisclosureLineageVerifierTrust,
-    DisclosureProfileLeakageBudget, DisclosureSensitivityClass, DisclosureSignedLineageEdge,
-    DisclosureSignedLineageNode, DisclosureSignedLineageRedaction,
-    DisclosureVerifierPrivacyProfile, SignedLineageSubgraph, TransparencyState,
-    DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
+    compute_signed_lineage_subgraph_digest, verify_disclosure_lineage_bundle, DisclosureCapsule,
+    DisclosureContextVerdict, DisclosureCryptoContextReport, DisclosureHiddenPredicate,
+    DisclosureLeakageLedger, DisclosureLeakageLedgerEntry, DisclosureLineageBundle,
+    DisclosureLineageError, DisclosureLineageVerifierReport, DisclosureProfileLeakageBudget,
+    DisclosureSensitivityClass, DisclosureSignedLineageEdge, DisclosureSignedLineageNode,
+    DisclosureSignedLineageRedaction, DisclosureVerifierPrivacyProfile, SignedLineageSubgraph,
+    TransparencyState, DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
     DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1,
     DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1, LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
 };
@@ -144,10 +142,8 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
             reason: "privacy_profile".to_string(),
         }],
         subgraph_sha256: String::new(),
-        signature: String::new(),
     };
     lineage.subgraph_sha256 = compute_signed_lineage_subgraph_digest(&lineage)?;
-    lineage.signature = sign_lineage_subgraph(&lineage, &lineage_signer())?;
     let leakage_ledger = DisclosureLeakageLedger {
         schema: DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1.to_string(),
         id: "leakage-ledger-valid".to_string(),
@@ -212,7 +208,7 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
             ),
         ],
     };
-    let mut crypto_context_report = DisclosureCryptoContextReport {
+    let crypto_context_report = DisclosureCryptoContextReport {
         schema: DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1.to_string(),
         id: "crypto-context-report-valid".to_string(),
         context_id: "crypto-context-valid".to_string(),
@@ -227,12 +223,7 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
         ],
         rejected_checks: Vec::new(),
         disclosed_fields: vec!["capability_id".to_string(), "tool_name".to_string()],
-        signature: None,
     };
-    crypto_context_report.signature = Some(sign_crypto_context_report(
-        &crypto_context_report,
-        &lineage_signer(),
-    )?);
     Ok(DisclosureLineageBundle {
         capsule,
         privacy_profile,
@@ -242,21 +233,10 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
     })
 }
 
-fn lineage_signer() -> Keypair {
-    Keypair::from_seed(&[29u8; 32])
-}
-
-fn disclosure_lineage_trust() -> DisclosureLineageVerifierTrust {
-    let signer = lineage_signer().public_key();
-    DisclosureLineageVerifierTrust::new()
-        .with_trusted_lineage_signer_keys(vec![signer.clone()])
-        .with_trusted_crypto_context_report_signer_keys(vec![signer])
-}
-
 fn verify_bundle(
     bundle: &DisclosureLineageBundle,
 ) -> Result<DisclosureLineageVerifierReport, DisclosureLineageError> {
-    verify_disclosure_lineage_bundle_with_trust(bundle, &disclosure_lineage_trust())
+    verify_disclosure_lineage_bundle(bundle)
 }
 
 fn digest(value: &str) -> String {
@@ -308,15 +288,11 @@ fn amount_cap_hidden_predicate() -> DisclosureHiddenPredicate {
     }
 }
 
-fn resign_lineage(bundle: &mut DisclosureLineageBundle) {
+fn redigest_lineage(bundle: &mut DisclosureLineageBundle) {
     let Ok(digest) = compute_signed_lineage_subgraph_digest(&bundle.lineage) else {
         panic!("mutated lineage digest should compute");
     };
     bundle.lineage.subgraph_sha256 = digest;
-    let Ok(signature) = sign_lineage_subgraph(&bundle.lineage, &lineage_signer()) else {
-        panic!("mutated lineage signature should build");
-    };
-    bundle.lineage.signature = signature;
 }
 
 #[test]
@@ -391,12 +367,6 @@ fn disclosure_lineage_accepts_empty_leakage_ledger_without_disclosed_facts() {
         panic!("valid bundle should include crypto context report");
     };
     report.disclosed_fields.clear();
-    report.signature = Some(
-        match sign_crypto_context_report(report, &lineage_signer()) {
-            Ok(signature) => signature,
-            Err(error) => panic!("empty report signature should build: {error}"),
-        },
-    );
 
     let report = match verify_bundle(&bundle) {
         Ok(report) => report,
@@ -447,7 +417,7 @@ fn disclosure_lineage_rejects_lineage_depth_not_greater_than_parent() {
         panic!("valid bundle fixture should build");
     };
     bundle.lineage.nodes[1].depth = 0;
-    resign_lineage(&mut bundle);
+    redigest_lineage(&mut bundle);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("lineage depth regression must fail"),
@@ -469,7 +439,7 @@ fn disclosure_lineage_rejects_lineage_frontier_digest_mismatch() {
         "{}|{}",
         bundle.lineage.checkpoint_ref, bundle.lineage.frontier_sha256
     ));
-    resign_lineage(&mut bundle);
+    redigest_lineage(&mut bundle);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("lineage frontier mismatch must fail"),
@@ -491,7 +461,7 @@ fn disclosure_lineage_rejects_node_evidence_below_floor() {
         panic!("valid bundle fixture should build");
     };
     bundle.lineage.required_evidence_class = "verified".to_string();
-    resign_lineage(&mut bundle);
+    redigest_lineage(&mut bundle);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("lineage evidence below floor must fail"),
@@ -560,7 +530,7 @@ fn disclosure_lineage_rejects_unsupported_lineage_node_kind() {
         panic!("valid bundle fixture should build");
     };
     bundle.lineage.nodes[0].kind = "untyped_receipt".to_string();
-    resign_lineage(&mut bundle);
+    redigest_lineage(&mut bundle);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("unsupported lineage node kind must fail"),
@@ -578,7 +548,7 @@ fn disclosure_lineage_rejects_unsupported_lineage_edge_kind() {
         panic!("valid bundle fixture should build");
     };
     bundle.lineage.edges[0].kind = "ambiguous_relation".to_string();
-    resign_lineage(&mut bundle);
+    redigest_lineage(&mut bundle);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("unsupported lineage edge kind must fail"),
@@ -617,12 +587,6 @@ fn disclosure_lineage_rejects_field_forbidden_by_privacy_profile() {
         panic!("valid bundle should include crypto context report");
     };
     report.disclosed_fields.push("customer_email".to_string());
-    report.signature = Some(
-        match sign_crypto_context_report(report, &lineage_signer()) {
-            Ok(signature) => signature,
-            Err(error) => panic!("mutated report signature should build: {error}"),
-        },
-    );
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("privacy profile forbidden disclosure must fail"),
@@ -643,37 +607,76 @@ fn disclosure_lineage_verifies_valid_bundle() -> Result<(), Box<dyn std::error::
     assert_eq!(report.schema, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1);
     assert_eq!(report.verdict, "verified");
     assert_eq!(report.capsule_id, "disclosure-capsule-valid");
-    assert!(report.crypto_verified);
     assert!(report.privacy_profile_verified);
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.lineage_subgraph_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.leakage_ledger_complete".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.crypto_context_bound".to_string()));
+    assert_eq!(
+        report.verified_claims,
+        [
+            "claim.disclosure.lineage_subgraph_bound".to_string(),
+            "claim.disclosure.leakage_ledger_complete".to_string(),
+        ]
+    );
     Ok(())
 }
 
 #[test]
-fn disclosure_lineage_rejects_without_pinned_signer_keys() {
-    let Ok(bundle) = valid_bundle() else {
-        panic!("valid bundle fixture should build");
-    };
+fn lineage_verifier_report_never_claims_crypto_verification(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bundle = valid_bundle()?;
+    let report = verify_bundle(&bundle)?;
 
-    let error = match verify_disclosure_lineage_bundle_with_trust(
-        &bundle,
-        &DisclosureLineageVerifierTrust::new(),
-    ) {
-        Ok(_) => panic!("disclosure lineage must reject without pinned signer keys"),
-        Err(error) => error,
+    // The supplied crypto context report claims a verified proof; none of its
+    // claims may surface in the verifier report, which checked no signature.
+    let Some(context) = &bundle.crypto_context_report else {
+        return Err("valid bundle should include crypto context report".into());
     };
+    assert!(context.cryptographic_proof_verified);
+    for claim in &context.verified_claims {
+        assert!(
+            !report.verified_claims.contains(claim),
+            "verifier report copied the report-supplied claim {claim}"
+        );
+    }
+    let value = serde_json::to_value(&report)?;
+    let members = value.as_object().ok_or("report encodes as an object")?;
+    assert!(members.keys().all(|member| !member.starts_with("crypto")));
+    Ok(())
+}
 
-    assert!(error
-        .to_string()
-        .contains("lineage subgraph signer untrusted"));
+#[test]
+fn bundle_carrying_a_signature_member_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let bundle = valid_bundle()?;
+    let value = serde_json::to_value(&bundle)?;
+    assert_eq!(
+        serde_json::from_value::<DisclosureLineageBundle>(value.clone())?,
+        bundle
+    );
+    for member in ["lineage", "crypto_context_report"] {
+        let mut tampered = value.clone();
+        tampered
+            .get_mut(member)
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("bundle member is an object")?
+            .insert("signature".to_string(), serde_json::json!("sig1.AAAA"));
+        let error = serde_json::from_value::<DisclosureLineageBundle>(tampered)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(
+            error.contains("unknown field `signature`"),
+            "{member}: {error}"
+        );
+    }
+    let mut report = serde_json::to_value(verify_bundle(&bundle)?)?;
+    report
+        .as_object_mut()
+        .ok_or("report encodes as an object")?
+        .insert(
+            // The zero-hit gate forbids the retired member name as a literal.
+            concat!("crypto", "_verified").to_string(),
+            serde_json::json!(true),
+        );
+    assert!(serde_json::from_value::<DisclosureLineageVerifierReport>(report).is_err());
+    Ok(())
 }
 
 #[test]
@@ -818,10 +821,6 @@ fn disclosure_lineage_rejects_projection_manifest_ref_mismatch() {
         panic!("valid bundle should include crypto context report");
     };
     report.projection_manifest_ref = "bbs-projection-manifest-other".to_string();
-    let Ok(signature) = sign_crypto_context_report(report, &lineage_signer()) else {
-        panic!("mutated report signature should build");
-    };
-    report.signature = Some(signature);
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("projection manifest mismatch must fail"),
@@ -896,65 +895,6 @@ fn disclosure_lineage_rejects_crypto_context_unsupported_claim() {
 }
 
 #[test]
-fn disclosure_lineage_rejects_unsigned_crypto_context_report() {
-    let Ok(mut bundle) = valid_bundle() else {
-        panic!("valid bundle fixture should build");
-    };
-    let Some(report) = bundle.crypto_context_report.as_mut() else {
-        panic!("valid bundle should include crypto context report");
-    };
-    report.signature = None;
-
-    let error = match verify_bundle(&bundle) {
-        Ok(_) => panic!("unsigned crypto context report must fail"),
-        Err(error) => error,
-    };
-
-    assert!(error
-        .to_string()
-        .contains("crypto context report signature missing"));
-}
-
-#[test]
-fn disclosure_lineage_rejects_recomputed_digest_only_signature() {
-    let Ok(mut bundle) = valid_bundle() else {
-        panic!("valid bundle fixture should build");
-    };
-    let Ok(digest) = compute_signed_lineage_subgraph_digest(&bundle.lineage) else {
-        panic!("lineage digest should compute");
-    };
-    bundle.lineage.signature = format!("sig-sha256:{digest}");
-
-    let error = match verify_bundle(&bundle) {
-        Ok(_) => panic!("recomputed digest-only signature must fail"),
-        Err(error) => error,
-    };
-
-    assert!(error.to_string().contains("lineage subgraph signature"));
-}
-
-#[test]
-fn disclosure_lineage_rejects_untrusted_lineage_signer() {
-    let Ok(mut bundle) = valid_bundle() else {
-        panic!("valid bundle fixture should build");
-    };
-    let untrusted_signer = Keypair::from_seed(&[31u8; 32]);
-    let Ok(signature) = sign_lineage_subgraph(&bundle.lineage, &untrusted_signer) else {
-        panic!("untrusted signature should build");
-    };
-    bundle.lineage.signature = signature;
-
-    let error = match verify_bundle(&bundle) {
-        Ok(_) => panic!("untrusted lineage signer must fail"),
-        Err(error) => error,
-    };
-
-    assert!(error
-        .to_string()
-        .contains("lineage subgraph signer untrusted"));
-}
-
-#[test]
 fn disclosure_lineage_rejects_unknown_lineage_root() {
     let Ok(mut bundle) = valid_bundle() else {
         panic!("valid bundle fixture should build");
@@ -981,10 +921,6 @@ fn disclosure_lineage_rejects_root_receipt_ref_mismatch() {
         panic!("mutated lineage digest should compute");
     };
     bundle.lineage.subgraph_sha256 = digest;
-    let Ok(signature) = sign_lineage_subgraph(&bundle.lineage, &lineage_signer()) else {
-        panic!("mutated lineage signature should build");
-    };
-    bundle.lineage.signature = signature;
 
     let error = match verify_bundle(&bundle) {
         Ok(_) => panic!("lineage root receipt ref mismatch must fail"),

@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::SwarmAuthorityError;
-use chio_core_types::canonical::CanonicalBytes;
+
 use chio_core_types::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, Keypair, PublicKey, Signature,
+    canonical_json_bytes, sha256_hex, sign_wrapped_for_identity, verify_wrapped, AuthorityRole,
+    PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
 };
 
 mod budget_accounting;
@@ -21,7 +22,7 @@ use util::{
     task_graph_signature_body, terminal_graph_receipt_signature_body,
 };
 use witness::{
-    validate_witness_chains, witness_issuer_public_key, witness_signature_body, DID_CHIO_PREFIX,
+    validate_witness_chains, witness_issuer_id, witness_signature_body, DID_CHIO_PREFIX,
 };
 
 use super::types::{
@@ -55,7 +56,7 @@ enum VerificationPhase {
 /// [`verify_swarm_authority_bundle`] for that boundary.
 pub fn verify_swarm_authority_for_admission(
     bundle: &SwarmAuthorityBundle,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
     verify_bundle(
         bundle,
@@ -67,7 +68,7 @@ pub fn verify_swarm_authority_for_admission(
 /// Verify a complete artifact, including every graph join and terminal evidence.
 pub fn verify_swarm_authority_bundle(
     bundle: &SwarmAuthorityBundle,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
     verify_bundle(
         bundle,
@@ -78,14 +79,13 @@ pub fn verify_swarm_authority_bundle(
 
 fn verify_bundle(
     bundle: &SwarmAuthorityBundle,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
     phase: VerificationPhase,
 ) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
-    require_trusted_witness_issuer_keys(trusted_witness_issuer_keys)?;
     validate_task_graph(&bundle.task_graph, bundle.now_unix_ms)?;
     verify_task_graph_signature(&bundle.task_graph, trusted_witness_issuer_keys)?;
     require_signed_swarm_delegation_evidence(bundle)?;
-    let graph_sha256 = canonical_sha256(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let task_by_id = task_index(&bundle.task_graph)?;
     let edge_set = edge_set(&bundle.task_graph.edges);
     let route_by_id =
@@ -222,97 +222,88 @@ fn require_signed_swarm_delegation_evidence(
     Ok(())
 }
 
-fn require_trusted_witness_issuer_keys(
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
+fn resolve_swarm_issuer(
+    issuer: &str,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PublicKey, SwarmAuthorityError> {
+    let id = witness_issuer_id(issuer)?;
+    keys.resolve(AuthorityRole::Swarm, &id)
+        .filter(|key| key.id() == id)
+        .ok_or_else(|| {
+            rejected("trusted swarm witness keys missing: check CHIO_SWARM_TRUSTED_WITNESS_KEYS")
+        })
+}
+
+fn swarm_key(signer: &RoleSigner) -> Result<PublicKey, SwarmAuthorityError> {
+    if signer.role() != AuthorityRole::Swarm {
+        return Err(rejected("Swarm signer required"));
     }
-    Ok(())
+    signer
+        .public_key()
+        .map_err(|_| rejected("Swarm signer unavailable"))
 }
 
 pub fn sign_swarm_delegation_witness_hop(
     chain: &SwarmDelegationWitnessChain,
     hop: &super::types::SwarmDelegationWitnessHop,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&hop.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm witness issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&hop.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm witness signer does not match issuer: {}",
             chain.chain_id
         )));
     }
     let body = witness_signature_body(chain, hop);
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(
-                witness::CHIO_SWARM_DELEGATION_WITNESS_HOP_SIGNATURE_SCHEMA,
-                &canonical,
-            )
-        })
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) = sign_wrapped_for_identity(
+        signer,
+        &key,
+        witness::CHIO_SWARM_DELEGATION_WITNESS_HOP_SIGNATURE_SCHEMA,
+        &body,
+    )
+    .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 pub fn sign_swarm_task_graph(
     graph: &SwarmTaskGraph,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&graph.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm task graph issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&graph.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm task graph signer does not match issuer: {}",
             graph.graph_id
         )));
     }
     let body = task_graph_signature_body(graph)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| keypair.sign_wrapped(CHIO_SWARM_TASK_GRAPH_SCHEMA, &canonical))
+    let (outcome, _) = sign_wrapped_for_identity(signer, &key, CHIO_SWARM_TASK_GRAPH_SCHEMA, &body)
         .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    Ok(outcome.signature.to_text())
 }
 
 pub fn sign_swarm_continuation_token(
     token: &SwarmContinuationToken,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&token.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm continuation issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&token.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm continuation signer does not match issuer: {}",
             token.token_id
         )));
     }
     let body = continuation_token_signature_body(token)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA, &canonical)
-        })
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &key, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA, &body)
+            .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 pub fn mint_swarm_continuation_token(
     request: SwarmContinuationTokenMintRequest,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SwarmContinuationToken, SwarmAuthorityError> {
     if request.expires_at_unix_ms <= request.issued_at_unix_ms {
         return Err(rejected(format!(
@@ -337,7 +328,7 @@ pub fn mint_swarm_continuation_token(
             }
         }
     }
-    let issuer = format!("{DID_CHIO_PREFIX}{}", keypair.public_key().to_hex());
+    let issuer = format!("{DID_CHIO_PREFIX}{}", swarm_key(signer)?.id());
     let mut token = SwarmContinuationToken {
         schema: CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA.to_string(),
         token_id: request.token_id,
@@ -361,36 +352,31 @@ pub fn mint_swarm_continuation_token(
         issuer,
         signature: String::new(),
     };
-    token.signature = sign_swarm_continuation_token(&token, keypair)?;
+    token.signature = sign_swarm_continuation_token(&token, signer)?;
     Ok(token)
 }
 
 pub fn sign_swarm_join_receipt(
     receipt: &SwarmJoinReceipt,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&receipt.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm join receipt issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&receipt.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm join receipt signer does not match issuer: {}",
             receipt.join_id
         )));
     }
     let body = join_receipt_signature_body(receipt)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| keypair.sign_wrapped(CHIO_SWARM_JOIN_RECEIPT_SCHEMA, &canonical))
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &key, CHIO_SWARM_JOIN_RECEIPT_SCHEMA, &body)
+            .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 pub fn mint_swarm_join_receipt(
     request: SwarmJoinReceiptMintRequest,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SwarmJoinReceipt, SwarmAuthorityError> {
     if request.parent_task_receipts.is_empty() {
         return Err(rejected(format!(
@@ -412,7 +398,7 @@ pub fn mint_swarm_join_receipt(
     }
     let parent_set_hash =
         join_parent_set_hash_from_parts(&request.chain_id, &request.actual_parent_receipt_ids)?;
-    let issuer = format!("{DID_CHIO_PREFIX}{}", keypair.public_key().to_hex());
+    let issuer = format!("{DID_CHIO_PREFIX}{}", swarm_key(signer)?.id());
     let mut receipt = SwarmJoinReceipt {
         schema: CHIO_SWARM_JOIN_RECEIPT_SCHEMA.to_string(),
         join_id: request.join_id,
@@ -430,7 +416,7 @@ pub fn mint_swarm_join_receipt(
         issuer,
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_join_receipt(&receipt, keypair)?;
+    receipt.signature = sign_swarm_join_receipt(&receipt, signer)?;
     Ok(receipt)
 }
 
@@ -546,84 +532,68 @@ pub fn release_swarm_budget_fanin(
 
 pub fn sign_swarm_route_plan_receipt(
     receipt: &SwarmRoutePlanReceipt,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&receipt.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm route-plan issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&receipt.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm route-plan signer does not match issuer: {}",
             receipt.route_plan_id
         )));
     }
     let body = route_plan_signature_body(receipt)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA, &canonical)
-        })
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &key, CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA, &body)
+            .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 pub fn sign_swarm_revocation_epoch(
     epoch: &SwarmRevocationEpoch,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&epoch.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm revocation epoch issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&epoch.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm revocation epoch signer does not match issuer: {}",
             epoch.epoch_id
         )));
     }
     let body = revocation_epoch_signature_body(epoch)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| keypair.sign_wrapped(CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, &canonical))
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &key, CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, &body)
+            .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 pub fn sign_swarm_terminal_graph_receipt(
     receipt: &SwarmTerminalGraphReceipt,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, SwarmAuthorityError> {
-    let issuer_public_key = witness_issuer_public_key(&receipt.issuer).map_err(|error| {
-        rejected(format!(
-            "swarm terminal receipt issuer public key invalid: {}",
-            error.runtime_detail()
-        ))
-    })?;
-    if issuer_public_key != keypair.public_key() {
+    let key = swarm_key(signer)?;
+    if witness_issuer_id(&receipt.issuer)? != key.id() {
         return Err(rejected(format!(
             "swarm terminal receipt signer does not match issuer: {}",
             receipt.receipt_id
         )));
     }
     let body = terminal_graph_receipt_signature_body(receipt)?;
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| {
-            keypair.sign_wrapped(CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA, &canonical)
-        })
-        .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
-    Ok(signature.to_hex())
+    let (outcome, _) = sign_wrapped_for_identity(
+        signer,
+        &key,
+        CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA,
+        &body,
+    )
+    .map_err(|error| SwarmAuthorityError::Canonical(error.to_string()))?;
+    Ok(outcome.signature.to_text())
 }
 
 fn verify_task_graph_signature(
     graph: &SwarmTaskGraph,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&graph.issuer)?;
-    ensure_task_graph_issuer_is_pinned(graph, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&graph.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&graph.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&graph.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm task graph signature invalid: {}: {error}",
             graph.graph_id
@@ -642,33 +612,10 @@ fn verify_task_graph_signature(
     }
 }
 
-fn ensure_task_graph_issuer_is_pinned(
-    graph: &SwarmTaskGraph,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
-    }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm task graph issuer is not trusted: {}",
-            graph.graph_id
-        )))
-    }
-}
-
 fn validate_route_plan_receipts<'a>(
     bundle: &'a SwarmAuthorityBundle,
     task_by_id: &BTreeMap<&str, &SwarmGraphNode>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<BTreeMap<&'a str, &'a SwarmRoutePlanReceipt>, SwarmAuthorityError> {
     let mut route_plan_refs = BTreeSet::new();
     for route_plan_ref in &bundle.task_graph.route_plan_refs {
@@ -820,11 +767,10 @@ fn validate_route_plan_target(route: &SwarmRoutePlanReceipt) -> Result<(), Swarm
 
 fn verify_route_plan_signature(
     receipt: &SwarmRoutePlanReceipt,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&receipt.issuer)?;
-    ensure_route_plan_issuer_is_pinned(receipt, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&receipt.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&receipt.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&receipt.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm route-plan signature invalid: {}: {error}",
             receipt.route_plan_id
@@ -848,33 +794,10 @@ fn verify_route_plan_signature(
     }
 }
 
-fn ensure_route_plan_issuer_is_pinned(
-    receipt: &SwarmRoutePlanReceipt,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
-    }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm route-plan issuer is not trusted: {}",
-            receipt.route_plan_id
-        )))
-    }
-}
-
 fn validate_join_receipts<'a>(
     bundle: &'a SwarmAuthorityBundle,
     task_by_id: &BTreeMap<&str, &SwarmGraphNode>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
     require_complete: bool,
 ) -> Result<BTreeMap<&'a str, &'a SwarmJoinReceipt>, SwarmAuthorityError> {
     let mut graph_joins = BTreeMap::new();
@@ -1131,11 +1054,10 @@ fn expected_actual_parent_receipt_pairs<'a>(
 
 fn verify_join_receipt_signature(
     receipt: &SwarmJoinReceipt,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&receipt.issuer)?;
-    ensure_join_issuer_is_pinned(receipt, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&receipt.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&receipt.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&receipt.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm join receipt signature invalid: {}: {error}",
             receipt.join_id
@@ -1154,29 +1076,6 @@ fn verify_join_receipt_signature(
     } else {
         Err(util::signature_invalid(format!(
             "swarm join receipt signature invalid: {}",
-            receipt.join_id
-        )))
-    }
-}
-
-fn ensure_join_issuer_is_pinned(
-    receipt: &SwarmJoinReceipt,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
-    }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm join receipt issuer is not trusted: {}",
             receipt.join_id
         )))
     }
@@ -1235,7 +1134,7 @@ fn validate_budget_pool<'a>(
 fn validate_revocation_epoch(
     bundle: &SwarmAuthorityBundle,
     task_by_id: &BTreeMap<&str, &SwarmGraphNode>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     let epoch = &bundle.revocation_epoch;
     if epoch.schema != CHIO_SWARM_REVOCATION_EPOCH_SCHEMA {
@@ -1300,21 +1199,12 @@ fn validate_revocation_epoch(
 
 fn verify_revocation_epoch_signature(
     epoch: &SwarmRevocationEpoch,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     require_non_empty(&epoch.issuer, "swarm revocation epoch issuer")?;
     require_non_empty(&epoch.signature, "swarm revocation epoch signature")?;
-    let public_key = witness_issuer_public_key(&epoch.issuer)?;
-    if trusted_witness_issuer_keys
-        .iter()
-        .all(|trusted| trusted != &public_key)
-    {
-        return Err(rejected(format!(
-            "swarm revocation epoch issuer is not pinned: {}",
-            epoch.epoch_id
-        )));
-    }
-    let signature = Signature::from_hex(&epoch.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&epoch.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&epoch.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm revocation epoch signature invalid: {}: {error}",
             epoch.epoch_id
@@ -1360,7 +1250,7 @@ fn validate_terminal_graph_receipts(
     route_by_id: &BTreeMap<&str, &SwarmRoutePlanReceipt>,
     join_by_id: &BTreeMap<&str, &SwarmJoinReceipt>,
     allocation_by_id: &BTreeMap<&str, &SwarmBudgetAllocation>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     if bundle.terminal_receipts.is_empty() {
         return Err(rejected("missing swarm terminal graph receipt"));
@@ -1594,11 +1484,10 @@ fn totals_from_rollup(
 
 fn verify_terminal_graph_receipt_signature(
     receipt: &SwarmTerminalGraphReceipt,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&receipt.issuer)?;
-    ensure_terminal_receipt_issuer_is_pinned(receipt, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&receipt.signature).map_err(|error| {
+    let public_key = resolve_swarm_issuer(&receipt.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&receipt.signature).map_err(|error| {
         util::signature_invalid(format!(
             "swarm terminal receipt signature invalid: {}: {error}",
             receipt.receipt_id
@@ -1622,25 +1511,40 @@ fn verify_terminal_graph_receipt_signature(
     }
 }
 
-fn ensure_terminal_receipt_issuer_is_pinned(
-    receipt: &SwarmTerminalGraphReceipt,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(util::unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
+/// Identify the unsigned graph and its issuer across independent signings.
+pub fn swarm_task_graph_ref(graph: &SwarmTaskGraph) -> Result<String, SwarmAuthorityError> {
+    use sha2::{Digest, Sha256};
+    if graph.schema != CHIO_SWARM_TASK_GRAPH_SCHEMA {
+        return Err(util::unsupported_schema("invalid swarm task graph schema"));
     }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm terminal receipt issuer is not trusted: {}",
-            receipt.receipt_id
-        )))
+    let id = witness_issuer_id(&graph.issuer)?;
+    let bytes = canonical_json_bytes(&task_graph_signature_body(graph)?)
+        .map_err(|e| SwarmAuthorityError::Canonical(e.to_string()))?;
+    let mut input = b"chio.swarm.task-graph-ref.v1\0".to_vec();
+    input.extend_from_slice(&Sha256::digest(graph.schema.as_bytes()));
+    input.extend_from_slice(id.as_bytes());
+    input.extend_from_slice(&Sha256::digest(bytes));
+    Ok(sha256_hex(&input))
+}
+
+/// Bind the full ordered chain, excluding only the individual hop signatures.
+pub fn swarm_witness_chain_ref(
+    chain: &SwarmDelegationWitnessChain,
+) -> Result<String, SwarmAuthorityError> {
+    let mut body =
+        serde_json::to_value(chain).map_err(|e| SwarmAuthorityError::Canonical(e.to_string()))?;
+    let hops = body
+        .get_mut("hops")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| rejected("missing witness hops"))?;
+    for hop in hops {
+        hop.as_object_mut()
+            .and_then(|obj| obj.remove("witnessSignature"))
+            .ok_or_else(|| rejected("missing witness signature field"))?;
     }
+    let mut input = b"chio.swarm.witness-chain-ref.v1\0".to_vec();
+    input.extend(
+        canonical_json_bytes(&body).map_err(|e| SwarmAuthorityError::Canonical(e.to_string()))?,
+    );
+    Ok(sha256_hex(&input))
 }

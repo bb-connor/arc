@@ -8,6 +8,11 @@ use chio_listing::outcome::*;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
+fn subject(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key.clone()))
+}
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const DELIVERED_OUTPUT: &[u8] = br#"{"items":[5],"a/b":{"~key":{"y":2,"x":1}}}"#;
@@ -191,7 +196,7 @@ fn output_provenance(
                 expires_at_unix_ms: 1_800,
             },
         )?,
-        &fixture.kernel,
+        &subject(&fixture.kernel),
     )?;
     let verified = authenticate_outcome_output_provenance(
         &canonical_outcome_bytes(&signed)?,
@@ -226,7 +231,7 @@ fn contractual_zero(
                 expires_at_unix_ms: 1_800,
             },
         )?,
-        &fixture.kernel,
+        &subject(&fixture.kernel),
     )?;
     let verified = authenticate_outcome_contractual_zero(
         &canonical_outcome_bytes(&signed)?,
@@ -275,7 +280,7 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         &trusted_receiver,
     )?;
 
-    let signed_predicate = SignedOutcomePredicateV1::sign(predicate_body()?, &provider)?;
+    let signed_predicate = SignedOutcomePredicateV1::sign(predicate_body()?, &subject(&provider))?;
     let predicate = verify_outcome_predicate(
         &canonical_outcome_bytes(&signed_predicate)?,
         &OutcomePredicateVerificationV1 {
@@ -295,7 +300,7 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
             effective_at_unix_ms: 1_000,
             expires_at_unix_ms: 300_000,
         })?,
-        &provider,
+        &subject(&provider),
     )?;
     let sla = verify_outcome_sla(
         &canonical_outcome_bytes(&signed_sla)?,
@@ -306,13 +311,13 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         OutcomePricingBodyV1::new(OutcomePricingInputV1 {
             provider_id: "provider-1".to_owned(),
             predicate_id: predicate.body().predicate_id().to_owned(),
-            predicate_digest: predicate.envelope_digest().to_owned(),
+            predicate_digest: predicate.body_ref(),
             outcome_price: money(250),
-            sla_digest: Some(sla.envelope_digest().to_owned()),
+            sla_digest: Some(sla.body_ref()),
             issued_at_unix_ms: 1_000,
             expires_at_unix_ms: 2_000,
         })?,
-        &provider,
+        &subject(&provider),
     )?;
     let pricing = verify_outcome_pricing(
         &canonical_outcome_bytes(&signed_pricing)?,
@@ -335,11 +340,11 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
             listing_digest: digest("listing"),
             provider_binding_digest: digest("provider-binding"),
             pricing_id: pricing.body().pricing_id().to_owned(),
-            pricing_digest: pricing.envelope_digest().to_owned(),
+            pricing_digest: pricing.body_ref(),
             predicate_id: predicate.body().predicate_id().to_owned(),
-            predicate_digest: predicate.envelope_digest().to_owned(),
+            predicate_digest: predicate.body_ref(),
             quote_digest: digest("quote"),
-            sla_digest: Some(sla.envelope_digest().to_owned()),
+            sla_digest: Some(sla.body_ref()),
             outcome_price: money(250),
             request_extension_digest: digest("request-extension"),
             pre_action_authority_digest: digest("pre-action-authority"),
@@ -355,7 +360,8 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
             kernel_authority_id: "kernel-1".to_owned(),
             kernel_key_epoch: 6,
         })?;
-    let signed_eligibility = SignedOutcomeEligibilityV1::sign(eligibility_body.clone(), &kernel)?;
+    let signed_eligibility =
+        SignedOutcomeEligibilityV1::sign(eligibility_body.clone(), &subject(&kernel))?;
     let kernel_trust =
         OutcomeSignerTrustV1::new("kernel-1".to_owned(), kernel.public_key(), 6, 1_000)?;
     let eligibility = authenticate_outcome_eligibility(
@@ -408,13 +414,13 @@ fn signed_pending_checkpoint_at(
                 idempotency_key: "delivery-idempotency-1".to_owned(),
                 receiver_queue_id: "receiver-queue-1".to_owned(),
                 request_id: "req-outcome-1".to_owned(),
-                eligibility_digest: fixture.eligibility.envelope_digest().to_owned(),
+                eligibility_digest: fixture.eligibility.body_ref(),
                 provider_acceptance_digest: digest("provider-acceptance"),
                 output_digest: sha256_hex(output),
                 trusted_clock_high_water_unix_ms,
             },
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )
 }
 
@@ -473,7 +479,7 @@ fn acknowledged_delivery_at(
             sha256_hex(output),
             accepted_at_unix_ms,
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )?;
     let checkpoint = authenticate_outcome_delivery_checkpoint(
         &canonical_outcome_bytes(&signed_checkpoint)?,
@@ -489,7 +495,7 @@ fn acknowledged_delivery_at(
                 receiver_key_id: "receiver-key-1".to_owned(),
             },
         )?,
-        &fixture.receiver,
+        &subject(&fixture.receiver),
     )?;
     let ack = authenticate_outcome_delivery_acknowledgement(
         &canonical_outcome_bytes(&signed_ack)?,
@@ -517,7 +523,7 @@ fn cancelled_delivery(
             digest("cancellation-fence"),
             1_550,
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )?;
     let checkpoint = authenticate_outcome_delivery_checkpoint(
         &canonical_outcome_bytes(&signed_checkpoint)?,
@@ -533,7 +539,7 @@ fn cancelled_delivery(
                 receiver_key_id: "receiver-key-1".to_owned(),
             },
         )?,
-        &fixture.receiver,
+        &subject(&fixture.receiver),
     )?;
     let verified = authenticate_outcome_delivery_nonacceptance(
         &canonical_outcome_bytes(&signed)?,
@@ -568,7 +574,7 @@ fn signed_nonacceptance_at(
             digest("cancellation-fence"),
             cancelled_at_unix_ms,
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )?;
     let checkpoint = authenticate_outcome_delivery_checkpoint(
         &canonical_outcome_bytes(&signed_checkpoint)?,
@@ -584,7 +590,7 @@ fn signed_nonacceptance_at(
                 receiver_key_id: "receiver-key-1".to_owned(),
             },
         )?,
-        &fixture.receiver,
+        &subject(&fixture.receiver),
     )?;
     Ok((checkpoint, signed))
 }
@@ -594,13 +600,13 @@ fn alternate_pricing(fixture: &Fixture) -> Result<VerifiedOutcomePricingV1, Outc
         OutcomePricingBodyV1::new(OutcomePricingInputV1 {
             provider_id: "provider-1".to_owned(),
             predicate_id: fixture.predicate.body().predicate_id().to_owned(),
-            predicate_digest: fixture.predicate.envelope_digest().to_owned(),
+            predicate_digest: fixture.predicate.body_ref(),
             outcome_price: money(999),
-            sla_digest: Some(fixture.sla.envelope_digest().to_owned()),
+            sla_digest: Some(fixture.sla.body_ref()),
             issued_at_unix_ms: 1_000,
             expires_at_unix_ms: 2_000,
         })?,
-        &fixture.provider,
+        &subject(&fixture.provider),
     )?;
     verify_outcome_pricing(
         &canonical_outcome_bytes(&signed)?,
@@ -626,11 +632,11 @@ fn alternate_eligibility(
         listing_digest: digest("listing-other"),
         provider_binding_digest: digest("provider-binding"),
         pricing_id: fixture.pricing.body().pricing_id().to_owned(),
-        pricing_digest: fixture.pricing.envelope_digest().to_owned(),
+        pricing_digest: fixture.pricing.body_ref(),
         predicate_id: fixture.predicate.body().predicate_id().to_owned(),
-        predicate_digest: fixture.predicate.envelope_digest().to_owned(),
+        predicate_digest: fixture.predicate.body_ref(),
         quote_digest: digest("quote-other"),
-        sla_digest: Some(fixture.sla.envelope_digest().to_owned()),
+        sla_digest: Some(fixture.sla.body_ref()),
         outcome_price: money(250),
         request_extension_digest: digest("request-extension-other"),
         pre_action_authority_digest: digest("pre-action-authority"),
@@ -646,7 +652,7 @@ fn alternate_eligibility(
         kernel_authority_id: "kernel-1".to_owned(),
         kernel_key_epoch: 6,
     })?;
-    let signed = SignedOutcomeEligibilityV1::sign(body.clone(), &fixture.kernel)?;
+    let signed = SignedOutcomeEligibilityV1::sign(body.clone(), &subject(&fixture.kernel))?;
     authenticate_outcome_eligibility(
         &canonical_outcome_bytes(&signed)?,
         &OutcomeEligibilityAuthenticationV1 {
@@ -671,7 +677,7 @@ fn verdict_fixture(fixture: &Fixture) -> Value {
         "predicateId": fixture.eligibility.body().predicate_id(),
         "predicateDigest": fixture.eligibility.body().predicate_digest(),
         "quoteDigest": fixture.eligibility.body().quote_digest(),
-        "eligibilityDigest": fixture.eligibility.envelope_digest(),
+        "eligibilityDigest": fixture.eligibility.body_ref(),
         "providerAcceptanceDigest": digest("provider-acceptance"),
         "deliveryDisposition": "acknowledged",
         "deliveryAcknowledgementDigest": digest("delivery-acknowledgement"),
@@ -857,7 +863,7 @@ fn json_pointer_rejects_signed_array_indices() -> TestResult {
             issued_at_unix_ms: 1_000,
             expires_at_unix_ms: 2_000,
         })?,
-        &fixture.provider,
+        &subject(&fixture.provider),
     )?;
     let predicate = verify_outcome_predicate(
         &canonical_outcome_bytes(&signed)?,
@@ -923,7 +929,7 @@ fn signed_contracts_and_eligibility_fail_closed() -> TestResult {
             },
             1_200,
         )),
-        OutcomeError::BindingMismatch
+        OutcomeError::AuthorityVerification
     );
     assert_eq!(
         require_error(authenticate_outcome_eligibility(
@@ -949,9 +955,9 @@ fn signed_contracts_and_eligibility_fail_closed() -> TestResult {
                 listing_digest: digest("listing"),
                 provider_binding_digest: digest("provider-binding"),
                 pricing_id: fixture.pricing.body().pricing_id().to_owned(),
-                pricing_digest: fixture.pricing.envelope_digest().to_owned(),
+                pricing_digest: fixture.pricing.body_ref(),
                 predicate_id: fixture.predicate.body().predicate_id().to_owned(),
-                predicate_digest: fixture.predicate.envelope_digest().to_owned(),
+                predicate_digest: fixture.predicate.body_ref(),
                 quote_digest: digest("quote"),
                 sla_digest: None,
                 outcome_price: money(250),
@@ -1034,7 +1040,7 @@ fn evidence_authority_is_bound_to_eligibility_kernel() -> TestResult {
                 expires_at_unix_ms: 1_800,
             },
         )?,
-        &foreign_kernel,
+        &subject(&foreign_kernel),
     )?;
     assert_eq!(
         require_error(authenticate_outcome_output_provenance(
@@ -1061,7 +1067,7 @@ fn evidence_authority_is_bound_to_eligibility_kernel() -> TestResult {
                 expires_at_unix_ms: 1_800,
             },
         )?,
-        &foreign_kernel,
+        &subject(&foreign_kernel),
     )?;
     assert_eq!(
         require_error(authenticate_outcome_contractual_zero(
@@ -1071,6 +1077,74 @@ fn evidence_authority_is_bound_to_eligibility_kernel() -> TestResult {
             1_400,
         )),
         OutcomeError::BindingMismatch
+    );
+    Ok(())
+}
+
+#[test]
+fn outcome_delivery_chain_links_by_body_ref() -> TestResult {
+    let fixture = fixture()?;
+    let trust = anchor_trust(&fixture)?;
+    let binding = receiver_binding(&fixture)?;
+    let signed = signed_pending_checkpoint(&fixture, DELIVERED_OUTPUT)?;
+    let bytes = canonical_outcome_bytes(&signed)?;
+    let pending = authenticate_outcome_delivery_checkpoint(&bytes, &trust, &binding, None)?;
+    let resigned =
+        SignedOutcomeDeliveryCheckpointV1::sign(signed.body().clone(), &subject(&fixture.anchor))?;
+    let replay = authenticate_outcome_delivery_checkpoint(
+        &canonical_outcome_bytes(&resigned)?,
+        &trust,
+        &binding,
+        None,
+    )?;
+    assert_eq!(pending.body_ref(), replay.body_ref());
+    let next = pending.cancellation_assertion(
+        digest("blob-absence"),
+        digest("cancellation-fence"),
+        1_550,
+    )?;
+    let mut value = serde_json::to_value(&next)?;
+    assert_eq!(value["predecessorDigest"], json!(pending.body_ref()));
+    let successor = SignedOutcomeDeliveryCheckpointV1::sign(next, &subject(&fixture.anchor))?;
+    authenticate_outcome_delivery_checkpoint(
+        &canonical_outcome_bytes(&successor)?,
+        &trust,
+        &binding,
+        Some(&replay),
+    )?;
+
+    // A valid signature cannot bless a hash of the old envelope or an unrelated reference.
+    for wrong in [
+        json!(sha256_hex(&bytes)),
+        json!(fixture.eligibility.body_ref()),
+    ] {
+        value["predecessorDigest"] = wrong;
+        let substituted = SignedOutcomeDeliveryCheckpointV1::sign(
+            serde_json::from_value(value.clone())?,
+            &subject(&fixture.anchor),
+        )?;
+        assert_eq!(
+            require_error(authenticate_outcome_delivery_checkpoint(
+                &canonical_outcome_bytes(&substituted)?,
+                &trust,
+                &binding,
+                Some(&pending),
+            )),
+            OutcomeError::IllegalTransition
+        );
+    }
+
+    // Keep the exact body and signer but substitute a signature from another state.
+    let mut forged = serde_json::to_value(&successor)?;
+    forged["signature"] = serde_json::to_value(&signed)?["signature"].clone();
+    assert_eq!(
+        require_error(authenticate_outcome_delivery_checkpoint(
+            &canonical_outcome_bytes(&forged)?,
+            &trust,
+            &binding,
+            Some(&pending),
+        )),
+        OutcomeError::AuthorityVerification
     );
     Ok(())
 }
@@ -1156,7 +1230,7 @@ fn delivery_evidence_is_monotonic_exact_and_trust_bound() -> TestResult {
             digest("cancellation-fence"),
             1_550,
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )?;
     let cancelled = authenticate_outcome_delivery_checkpoint(
         &canonical_outcome_bytes(&signed_cancelled)?,
@@ -1183,7 +1257,7 @@ fn delivery_rejects_inconsistent_blob_and_early_nonacceptance() -> TestResult {
     let mut body = serde_json::to_value(signed_checkpoint.body())?;
     body["blobDigest"] = json!(digest("wrong-output"));
     let body: OutcomeDeliveryCheckpointBodyV1 = serde_json::from_value(body)?;
-    let malformed_checkpoint = SignedExportEnvelope::sign(body, &fixture.anchor)?;
+    let malformed_checkpoint = SignedExportEnvelope::sign(body, &subject(&fixture.anchor))?;
     let pending = pending_checkpoint(&fixture, DELIVERED_OUTPUT)?;
     assert_eq!(
         require_error(authenticate_outcome_delivery_checkpoint(
@@ -1277,13 +1351,13 @@ fn pricing_classification_cross_binds_delivery_and_attribution() -> TestResult {
     assert_eq!(failed.assessed_amount(), &money(0));
 
     let mut failed_verdict = verdict_fixture(&fixture);
-    failed_verdict["deliveryAcknowledgementDigest"] = json!(failed_ack.envelope_digest());
+    failed_verdict["deliveryAcknowledgementDigest"] = json!(failed_ack.body_ref());
     failed_verdict["deliveredOutputDigest"] = json!(sha256_hex(FAILED_OUTPUT));
     failed_verdict["verdict"] = json!("failed");
     failed_verdict["reasonCode"] = json!("assertion_mismatch");
     failed_verdict["assertionIndex"] = json!(1);
     failed_verdict["slaAttribution"] = json!("caller_policy");
-    failed_verdict["attributionEvidenceDigest"] = json!(redacted_provenance.envelope_digest());
+    failed_verdict["attributionEvidenceDigest"] = json!(redacted_provenance.body_ref());
     failed_verdict["chargedAmount"] = json!(money(0));
     let failed_verdict = validated_verdict(failed_verdict, &fixture)?;
 
@@ -1346,7 +1420,7 @@ fn pricing_classification_cross_binds_delivery_and_attribution() -> TestResult {
             "attributionEvidenceDigest",
         ],
     );
-    cancelled_verdict["deliveryNonacceptanceDigest"] = json!(nonacceptance.envelope_digest());
+    cancelled_verdict["deliveryNonacceptanceDigest"] = json!(nonacceptance.body_ref());
     cancelled_verdict["verdict"] = json!("unevaluable");
     cancelled_verdict["reasonCode"] = json!("delivery_cancelled");
     cancelled_verdict["slaAttribution"] = json!("platform");
@@ -1384,7 +1458,7 @@ fn pricing_classification_cross_binds_delivery_and_attribution() -> TestResult {
             "attributionEvidenceDigest",
         ],
     );
-    blocked_verdict["contractualZeroChargeDigest"] = json!(authenticated_zero.envelope_digest());
+    blocked_verdict["contractualZeroChargeDigest"] = json!(authenticated_zero.body_ref());
     blocked_verdict["verdict"] = json!("unevaluable");
     blocked_verdict["reasonCode"] = json!("output_blocked");
     blocked_verdict["slaAttribution"] = json!("caller_policy");
@@ -1430,7 +1504,7 @@ fn pricing_classification_cross_binds_delivery_and_attribution() -> TestResult {
     let wrong_signer = Keypair::from_seed(&[98; 32]);
     let zero_body: OutcomeContractualZeroBodyV1 =
         serde_json::from_value(serde_json::to_value(&signed_zero)?["body"].clone())?;
-    let fabricated = SignedOutcomeContractualZeroV1::sign(zero_body, &wrong_signer)?;
+    let fabricated = SignedOutcomeContractualZeroV1::sign(zero_body, &subject(&wrong_signer))?;
     assert_eq!(
         require_error(authenticate_outcome_contractual_zero(
             &canonical_outcome_bytes(&fabricated)?,
@@ -1542,7 +1616,7 @@ fn representative_artifacts_match_strict_schemas_and_versions() -> TestResult {
         output_provenance(&fixture, DELIVERED_OUTPUT, DELIVERED_OUTPUT, None)?;
     let (signed_zero, _) = contractual_zero(&fixture)?;
     let mut verdict_value = verdict_fixture(&fixture);
-    verdict_value["deliveryAcknowledgementDigest"] = json!(acknowledgement.envelope_digest());
+    verdict_value["deliveryAcknowledgementDigest"] = json!(acknowledgement.body_ref());
     let verdict = validated_verdict(verdict_value.clone(), &fixture)?;
     verdict.validate_against_price(fixture.pricing.body().outcome_price())?;
     let request = VerifiedOutcomeRequestV1 {
@@ -1551,10 +1625,10 @@ fn representative_artifacts_match_strict_schemas_and_versions() -> TestResult {
         listing_digest: digest("listing"),
         provider_binding_digest: digest("provider-binding"),
         pricing_id: fixture.pricing.body().pricing_id().to_owned(),
-        pricing_digest: fixture.pricing.envelope_digest().to_owned(),
+        pricing_digest: fixture.pricing.body_ref().to_hex(),
         predicate_id: fixture.predicate.body().predicate_id().to_owned(),
-        predicate_digest: fixture.predicate.envelope_digest().to_owned(),
-        sla_digest: Some(fixture.sla.envelope_digest().to_owned()),
+        predicate_digest: fixture.predicate.body_ref().to_hex(),
+        sla_digest: Some(fixture.sla.body_ref().to_hex()),
         receiver_binding_digest: receiver_binding(&fixture)?.digest().to_owned(),
     };
     request.validate()?;
@@ -1585,7 +1659,7 @@ fn representative_artifacts_match_strict_schemas_and_versions() -> TestResult {
             digest("cancellation-fence"),
             1_550,
         )?,
-        &fixture.anchor,
+        &subject(&fixture.anchor),
     )?;
     validate_schema("delivery-checkpoint.schema.json", &signed_cancelled)?;
 

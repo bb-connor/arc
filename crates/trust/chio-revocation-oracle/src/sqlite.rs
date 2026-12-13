@@ -215,7 +215,7 @@ impl SqliteRevocationOracle {
         transaction
             .commit()
             .map_err(SqliteRevocationOracleError::from)?;
-        let root = published.oracle.epoch_root();
+        let root = published.oracle.current_root();
         *replayed = published;
         Ok((value, root))
     }
@@ -290,7 +290,7 @@ impl SqliteRevocationOracle {
     }
 
     pub fn current_epoch_root(&self) -> Result<EpochRoot> {
-        Ok(self.current()?.epoch_root())
+        Ok(self.current()?.current_root())
     }
 
     pub fn prove_inclusion(&self, key: &RevocationKey) -> Result<InclusionProof> {
@@ -317,14 +317,8 @@ impl RevocationOracle for SqliteRevocationOracle {
         self.is_revoked(key).unwrap_or(true)
     }
 
-    fn epoch_root(&self) -> EpochRoot {
-        match self.current() {
-            Ok(oracle) => oracle.epoch_root(),
-            Err(_) => match self.lock_replayed() {
-                Ok(replayed) => replayed.oracle.epoch_root(),
-                Err(_) => InMemoryRevocationOracle::new().epoch_root(),
-            },
-        }
+    fn epoch_root(&self) -> crate::api::Result<EpochRoot> {
+        self.current_epoch_root().map_err(to_oracle_error)
     }
 
     fn inclusion_proof(&self, key: &RevocationKey) -> crate::api::Result<InclusionProof> {
@@ -371,7 +365,7 @@ impl RevocationTransaction<'_> {
     /// transaction.
     #[must_use]
     pub fn epoch_root(&self) -> EpochRoot {
-        self.oracle.epoch_root()
+        self.oracle.current_root()
     }
 
     /// Revokes `key` within the transaction. Returns `false` when the key is

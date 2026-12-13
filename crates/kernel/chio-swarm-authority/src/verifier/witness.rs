@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chio_core_types::capability::attenuation::{validate_attenuation_proof, AttenuationWitness};
-use chio_core_types::crypto::{verify_wrapped, PublicKey, Signature};
+use chio_core_types::crypto::{verify_wrapped, KeyId, RoleKeyResolver, Signature};
 use serde::Serialize;
 
 use crate::error::SwarmAuthorityError;
@@ -12,7 +12,7 @@ use crate::types::{
 
 use super::util::{
     rejected, require_non_empty, require_same_graph, require_sha256, signature_invalid,
-    unsupported, unsupported_schema,
+    unsupported_schema,
 };
 
 pub(super) const DID_CHIO_PREFIX: &str = "did:chio:";
@@ -24,7 +24,7 @@ pub(super) fn validate_witness_chains(
     bundle: &SwarmAuthorityBundle,
     task_by_id: &BTreeMap<&str, &SwarmGraphNode>,
     edge_set: &BTreeSet<(&str, &str)>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     let mut witnessed_edges = BTreeSet::new();
     for chain in &bundle.witness_chains {
@@ -58,7 +58,7 @@ fn validate_witness_chain(
     chain: &SwarmDelegationWitnessChain,
     task_by_id: &BTreeMap<&str, &SwarmGraphNode>,
     edge_set: &BTreeSet<(&str, &str)>,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     if chain.schema != CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA {
         return Err(unsupported_schema(format!(
@@ -156,7 +156,7 @@ fn validate_witness_hop(
     bundle: &SwarmAuthorityBundle,
     chain: &SwarmDelegationWitnessChain,
     hop: &SwarmDelegationWitnessHop,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
     require_sha256(
         &hop.parent_capability_digest,
@@ -191,11 +191,10 @@ fn validate_witness_hop(
 fn verify_witness_signature(
     chain: &SwarmDelegationWitnessChain,
     hop: &SwarmDelegationWitnessHop,
-    trusted_witness_issuer_keys: &[PublicKey],
+    trusted_witness_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<(), SwarmAuthorityError> {
-    let public_key = witness_issuer_public_key(&hop.issuer)?;
-    ensure_witness_issuer_is_pinned(chain, &public_key, trusted_witness_issuer_keys)?;
-    let signature = Signature::from_hex(&hop.witness_signature).map_err(|error| {
+    let public_key = super::resolve_swarm_issuer(&hop.issuer, trusted_witness_issuer_keys)?;
+    let signature = Signature::from_text(&hop.witness_signature).map_err(|error| {
         signature_invalid(format!(
             "swarm witness signature invalid: {}: {error}",
             chain.chain_id
@@ -219,46 +218,11 @@ fn verify_witness_signature(
     }
 }
 
-fn ensure_witness_issuer_is_pinned(
-    chain: &SwarmDelegationWitnessChain,
-    public_key: &PublicKey,
-    trusted_witness_issuer_keys: &[PublicKey],
-) -> Result<(), SwarmAuthorityError> {
-    if trusted_witness_issuer_keys.is_empty() {
-        return Err(unsupported(
-            "trusted swarm witness keys missing: CHIO_SWARM_TRUSTED_WITNESS_KEYS must pin trusted swarm witness keys",
-        ));
-    }
-    if trusted_witness_issuer_keys
-        .iter()
-        .any(|trusted_key| trusted_key == public_key)
-    {
-        Ok(())
-    } else {
-        Err(rejected(format!(
-            "swarm witness issuer is not trusted: {}",
-            chain.chain_id
-        )))
-    }
-}
-
-pub(super) fn witness_issuer_public_key(issuer: &str) -> Result<PublicKey, SwarmAuthorityError> {
-    let public_key_hex = if let Some(public_key_hex) = issuer.strip_prefix(DID_CHIO_PREFIX) {
-        if public_key_hex.len() != 64 || !public_key_hex.bytes().all(is_lower_hex_byte) {
-            return Err(rejected(
-                "swarm witness issuer did:chio is not self-certifying",
-            ));
-        }
-        public_key_hex
-    } else {
-        issuer
-    };
-    PublicKey::from_hex(public_key_hex)
-        .map_err(|error| rejected(format!("swarm witness issuer public key invalid: {error}")))
-}
-
-fn is_lower_hex_byte(byte: u8) -> bool {
-    byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
+pub(super) fn witness_issuer_id(issuer: &str) -> Result<KeyId, SwarmAuthorityError> {
+    let text = issuer
+        .strip_prefix(DID_CHIO_PREFIX)
+        .ok_or_else(|| rejected("swarm issuer requires did:chio"))?;
+    KeyId::from_hex(text).map_err(|_| rejected("invalid swarm issuer key id"))
 }
 
 #[derive(Serialize)]

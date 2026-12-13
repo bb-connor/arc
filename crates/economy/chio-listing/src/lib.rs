@@ -9,7 +9,7 @@
 //!
 //! # Modules
 //!
-//! - [`discovery`] -- listing search, comparison, and admissibility
+//! - [`discovery`] -- pricing verification, comparison, and admissibility
 //!   resolution.
 
 #![forbid(unsafe_code)]
@@ -20,10 +20,10 @@ pub use chio_core_types::{canonical_json_bytes, crypto, receipt};
 pub mod discovery;
 pub mod outcome;
 pub use discovery::{
-    compare, provider_signing_key, resolve_admissible_listing, search, Listing, ListingComparison,
-    ListingComparisonRow, ListingPricingHint, ListingQuery, ListingSearchResponse, ListingSla,
-    SignedListingPricingHint, LISTING_COMPARISON_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
-    LISTING_SEARCH_SCHEMA, MAX_MARKETPLACE_SEARCH_LIMIT,
+    compare, provider_signing_key, resolve_admissible_listing, verify_pricing_hint, Listing,
+    ListingComparison, ListingComparisonRow, ListingPricingHint, ListingQuery,
+    ListingSearchResponse, ListingSla, SignedListingPricingHint, LISTING_COMPARISON_SCHEMA,
+    LISTING_PRICING_HINT_SCHEMA, LISTING_SEARCH_SCHEMA, MAX_MARKETPLACE_SEARCH_LIMIT,
 };
 
 mod listing;

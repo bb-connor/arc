@@ -3,25 +3,28 @@ use std::error::Error;
 
 use chio_core_types::capability::attenuation::{compute_attenuation_witness, scope_hash};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner,
+};
 use chio_swarm_authority::{
     mint_swarm_continuation_token, mint_swarm_join_receipt, release_swarm_budget_fanin,
     reserve_swarm_budget_fanout, sign_swarm_continuation_token, sign_swarm_delegation_witness_hop,
     sign_swarm_join_receipt, sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt,
-    sign_swarm_task_graph, sign_swarm_terminal_graph_receipt, verify_swarm_authority_bundle,
-    SwarmAuthorityBundle, SwarmBudgetAllocation, SwarmBudgetAllocationState,
-    SwarmBudgetFanInReleaseRequest, SwarmBudgetFanoutAllocationRequest,
-    SwarmBudgetFanoutReservationRequest, SwarmBudgetPool, SwarmContinuationMode,
-    SwarmContinuationToken, SwarmContinuationTokenMintRequest, SwarmDelegationWitnessChain,
-    SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin, SwarmGraphNode,
-    SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmJoinReceiptMintRequest, SwarmRevocationEpoch,
-    SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
-    CHIO_SWARM_AUTHORITY_VERIFIER_REPORT_SCHEMA, CHIO_SWARM_BUDGET_POOL_SCHEMA,
-    CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA, CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA,
-    CHIO_SWARM_JOIN_RECEIPT_SCHEMA, CHIO_SWARM_REVOCATION_EPOCH_SCHEMA,
-    CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA, CHIO_SWARM_TASK_GRAPH_SCHEMA,
-    CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA, CLAIM_SWARM_ATTENUATION_WITNESS_CHAIN_BOUND,
-    CLAIM_SWARM_BUDGET_POOL_BOUND, CLAIM_SWARM_CONTINUATION_FRESH, CLAIM_SWARM_JOIN_RECEIPT_BOUND,
+    sign_swarm_task_graph, sign_swarm_terminal_graph_receipt, swarm_task_graph_ref,
+    swarm_witness_chain_ref, verify_swarm_authority_bundle, SwarmAuthorityBundle,
+    SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetFanInReleaseRequest,
+    SwarmBudgetFanoutAllocationRequest, SwarmBudgetFanoutReservationRequest, SwarmBudgetPool,
+    SwarmContinuationMode, SwarmContinuationToken, SwarmContinuationTokenMintRequest,
+    SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin,
+    SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmJoinReceiptMintRequest,
+    SwarmRevocationEpoch, SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup,
+    SwarmTerminalGraphReceipt, CHIO_SWARM_AUTHORITY_VERIFIER_REPORT_SCHEMA,
+    CHIO_SWARM_BUDGET_POOL_SCHEMA, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA,
+    CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA, CHIO_SWARM_JOIN_RECEIPT_SCHEMA,
+    CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA,
+    CHIO_SWARM_TASK_GRAPH_SCHEMA, CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA,
+    CLAIM_SWARM_ATTENUATION_WITNESS_CHAIN_BOUND, CLAIM_SWARM_BUDGET_POOL_BOUND,
+    CLAIM_SWARM_CONTINUATION_FRESH, CLAIM_SWARM_JOIN_RECEIPT_BOUND,
     CLAIM_SWARM_REVOCATION_EPOCH_BOUND, CLAIM_SWARM_ROUTE_PLAN_BOUND, CLAIM_SWARM_TASK_GRAPH_BOUND,
     CLAIM_SWARM_TERMINAL_GRAPH_RECEIPT_BOUND,
 };
@@ -41,7 +44,7 @@ mod evolution;
 #[test]
 fn swarm_authority_stage0_verifies_valid_bundle() -> Result<(), Box<dyn Error>> {
     let bundle = sample_swarm_bundle()?;
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
 
     assert_eq!(report.schema, CHIO_SWARM_AUTHORITY_VERIFIER_REPORT_SCHEMA);
     assert_eq!(report.verdict, "verified");
@@ -102,7 +105,7 @@ fn swarm_authority_stage0_verifies_valid_bundle() -> Result<(), Box<dyn Error>> 
 #[test]
 fn swarm_authority_mints_signed_continuation_token() -> Result<(), Box<dyn Error>> {
     let mut bundle = sample_swarm_bundle()?;
-    let graph_sha256 = sha256_hex(&canonical_json_bytes(&bundle.task_graph)?);
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let minted = mint_swarm_continuation_token(
         SwarmContinuationTokenMintRequest {
             token_id: "continuation-child-a".to_string(),
@@ -115,7 +118,7 @@ fn swarm_authority_mints_signed_continuation_token() -> Result<(), Box<dyn Error
             route_plan_receipt_id: "route-child-a".to_string(),
             budget_allocation_id: "budget-child-a".to_string(),
             witness_chain_ref: Some(bundle.witness_chains[0].chain_id.clone()),
-            witness_chain_sha256: Some(canonical_hash(&bundle.witness_chains[0])?),
+            witness_chain_sha256: Some(swarm_witness_chain_ref(&bundle.witness_chains[0])?),
             revocation_epoch_ref: "revocation-epoch-swarm-valid".to_string(),
             revocation_epoch_root_hash: bundle.revocation_epoch.root_hash.clone(),
             session_anchor_ref: "session-anchor-swarm-valid".to_string(),
@@ -124,13 +127,13 @@ fn swarm_authority_mints_signed_continuation_token() -> Result<(), Box<dyn Error
             issued_at_unix_ms: NOW_UNIX_MS - 1_000,
             expires_at_unix_ms: NOW_UNIX_MS + 60_000,
         },
-        &witness_keypair(),
+        &witness_signer(),
     )?;
     assert_eq!(minted.issuer, witness_issuer());
     assert!(!minted.signature.is_empty());
 
     bundle.continuation_tokens[0] = minted;
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
 
     assert_eq!(report.verdict, "verified");
     Ok(())
@@ -168,7 +171,7 @@ fn swarm_authority_mints_signed_join_receipt() -> Result<(), Box<dyn Error>> {
             result_digest: sha256_hex(b"joined-child-results"),
             next_task_id: "task-root".to_string(),
         },
-        &witness_keypair(),
+        &witness_signer(),
     )?;
     assert_eq!(minted.issuer, witness_issuer());
     assert!(!minted.signature.is_empty());
@@ -181,7 +184,7 @@ fn swarm_authority_mints_signed_join_receipt() -> Result<(), Box<dyn Error>> {
     );
 
     bundle.join_receipts[0] = minted;
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
 
     assert_eq!(report.verdict, "verified");
     Ok(())
@@ -279,9 +282,9 @@ fn swarm_authority_releases_budget_on_fanin() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn swarm_authority_stage0_rejects_unpinned_witness_issuer() -> Result<(), Box<dyn Error>> {
+fn empty_witness_resolver_is_refused() -> Result<(), Box<dyn Error>> {
     let bundle = sample_swarm_bundle()?;
-    let error = match verify_swarm_authority_bundle(&bundle, &[]) {
+    let error = match verify_swarm_authority_bundle(&bundle, &DisjointRoleKeys::from_pins([])?) {
         Ok(report) => panic!("unpinned swarm witness verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -296,7 +299,7 @@ fn swarm_authority_stage0_rejects_unpinned_witness_issuer() -> Result<(), Box<dy
 fn swarm_authority_stage0_rejects_root_only_bundle_without_trusted_witness_keys(
 ) -> Result<(), Box<dyn Error>> {
     let bundle = root_only_swarm_bundle()?;
-    let error = match verify_swarm_authority_bundle(&bundle, &[]) {
+    let error = match verify_swarm_authority_bundle(&bundle, &DisjointRoleKeys::from_pins([])?) {
         Ok(report) => panic!("root-only swarm verified without trusted keys: {report:#?}"),
         Err(error) => error,
     };
@@ -311,7 +314,7 @@ fn swarm_authority_stage0_rejects_root_only_bundle_without_trusted_witness_keys(
 fn swarm_authority_stage0_rejects_root_only_bundle_without_signed_swarm_evidence(
 ) -> Result<(), Box<dyn Error>> {
     let bundle = root_only_swarm_bundle()?;
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("root-only swarm verified without signed evidence: {report:#?}"),
         Err(error) => error,
     };
@@ -331,7 +334,7 @@ fn swarm_authority_stage0_rejects_graph_cycle() -> Result<(), Box<dyn Error>> {
         edge_type: "delegates".to_string(),
     });
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("cyclic swarm task graph verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -360,7 +363,7 @@ fn swarm_authority_stage0_rejects_edge_depth_bypass() -> Result<(), Box<dyn Erro
     )?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("understated swarm graph depth verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -374,7 +377,7 @@ fn swarm_authority_stage0_rejects_non_root_task_without_parent() -> Result<(), B
     bundle.task_graph.nodes[1].parent_task_id = None;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("non-root task without parent verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -390,7 +393,7 @@ fn swarm_authority_stage0_rejects_stale_continuation() -> Result<(), Box<dyn Err
     bundle.continuation_tokens[0].expires_at_unix_ms = NOW_UNIX_MS - 1;
     sign_continuation_token(&mut bundle.continuation_tokens[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("stale continuation verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -406,7 +409,7 @@ fn swarm_authority_stage0_rejects_future_task_graph() -> Result<(), Box<dyn Erro
     bundle.task_graph.created_at_unix_ms = NOW_UNIX_MS + 1;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("future swarm task graph verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -454,7 +457,7 @@ fn swarm_authority_stage0_rejects_future_continuation() -> Result<(), Box<dyn Er
     bundle.continuation_tokens[0].issued_at_unix_ms = NOW_UNIX_MS + 1_000;
     sign_continuation_token(&mut bundle.continuation_tokens[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("future continuation verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -470,7 +473,7 @@ fn swarm_authority_stage0_rejects_replayed_continuation_nonce() -> Result<(), Bo
     bundle.continuation_tokens[1].nonce = bundle.continuation_tokens[0].nonce.clone();
     sign_continuation_token(&mut bundle.continuation_tokens[1])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("replayed continuation nonce verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -485,7 +488,7 @@ fn swarm_authority_stage0_rejects_tampered_continuation_signature() -> Result<()
     let mut bundle = sample_swarm_bundle()?;
     bundle.continuation_tokens[0].signature = "00".repeat(64);
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("tampered continuation signature verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -506,7 +509,7 @@ fn swarm_authority_stage0_rejects_join_continuation_parent_receipt_mismatch(
         .task_graph
         .route_plan_refs
         .push("route-join-root".to_string());
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let mut continuation = continuation_token(
         "continuation-join-root",
         "task-root",
@@ -546,7 +549,7 @@ fn swarm_authority_stage0_rejects_join_continuation_parent_receipt_mismatch(
     sign_terminal_graph_receipt(&mut bundle.terminal_receipts[0])?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("join continuation parent receipt mismatch verified: {report:#?}"),
         Err(error) => error,
     };
@@ -564,7 +567,7 @@ fn swarm_authority_stage0_rejects_tampered_join_receipt_signature() -> Result<()
     let mut bundle = sample_swarm_bundle()?;
     bundle.join_receipts[0].signature = "00".repeat(64);
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("tampered join receipt signature verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -581,7 +584,7 @@ fn swarm_authority_stage0_accepts_any_success_join_subset() -> Result<(), Box<dy
     bundle.join_receipts[0].join_predicate = "any_success".to_string();
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
 
     assert_eq!(report.verdict, "verified");
     assert!(report
@@ -597,7 +600,7 @@ fn swarm_authority_stage0_accepts_quorum_join_subset() -> Result<(), Box<dyn Err
     bundle.join_receipts[0].join_predicate = "quorum:1".to_string();
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
 
     assert_eq!(report.verdict, "verified");
     Ok(())
@@ -610,7 +613,7 @@ fn swarm_authority_stage0_rejects_unmet_quorum_join_subset() -> Result<(), Box<d
     bundle.join_receipts[0].join_predicate = "quorum:2".to_string();
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("unmet quorum join verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -625,7 +628,7 @@ fn swarm_authority_stage0_rejects_tampered_route_plan_signature() -> Result<(), 
     let mut bundle = sample_swarm_bundle()?;
     bundle.route_plan_receipts[0].signature = "00".repeat(64);
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("tampered route-plan signature verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -641,7 +644,7 @@ fn swarm_authority_stage0_rejects_continuation_route_ref_mismatch() -> Result<()
     bundle.task_graph.nodes[1].route_plan_ref = Some("route-child-b".to_string());
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("route ref mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -682,7 +685,7 @@ fn swarm_authority_stage0_rejects_continuation_parent_not_declared_on_child(
         .route_plan_refs
         .push("route-grandchild".to_string());
 
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let mut continuation = continuation_token(
         "continuation-grandchild",
         "task-grandchild",
@@ -740,7 +743,7 @@ fn swarm_authority_stage0_rejects_continuation_parent_not_declared_on_child(
     sign_terminal_graph_receipt(&mut bundle.terminal_receipts[0])?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("mismatched continuation parent verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -759,7 +762,7 @@ fn swarm_authority_stage0_rejects_child_without_continuation_ref() -> Result<(),
     bundle.task_graph.nodes[1].continuation_token_ref = None;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("child without continuation ref verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -775,7 +778,7 @@ fn swarm_authority_stage0_rejects_continuation_budget_ref_mismatch() -> Result<(
     bundle.task_graph.nodes[1].budget_allocation_ref = Some("budget-child-b".to_string());
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("budget ref mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -791,7 +794,7 @@ fn swarm_authority_stage0_rejects_witness_child_scope_mismatch() -> Result<(), B
     bundle.witness_chains[0].hops[0].child_scope_hash = sha256_hex(b"wrong-child-scope");
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("witness mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -808,7 +811,7 @@ fn swarm_authority_stage0_rejects_continuation_witness_chain_binding_mismatch(
     bundle.witness_chains[0].chain_id = "witness-child-a-rebound".to_string();
     sign_witness_chain(&mut bundle.witness_chains[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("continuation witness binding mismatch verified: {report:#?}"),
         Err(error) => error,
     };
@@ -828,7 +831,7 @@ fn swarm_authority_stage0_rejects_multi_hop_without_feature_gate() -> Result<(),
     set_child_a_multi_hop_witness(&mut bundle)?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("ungated multi-hop witness verified: {report:#?}"),
         Err(error) => error,
     };
@@ -849,7 +852,7 @@ fn swarm_authority_stage0_accepts_multi_hop_with_feature_gate() -> Result<(), Bo
     set_child_a_multi_hop_witness(&mut bundle)?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
     let hop = report
         .hop_reports
         .iter()
@@ -896,7 +899,7 @@ proptest! {
         refresh_continuation_graph_digests(&mut bundle)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
-        let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+        let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys().map_err(|e|TestCaseError::fail(e.to_string()))?) {
             Ok(report) => {
                 return Err(TestCaseError::fail(format!(
                     "generated widening verified unexpectedly: {report:#?}"
@@ -918,7 +921,7 @@ fn swarm_authority_stage0_rejects_tampered_witness_signature() -> Result<(), Box
     bundle.witness_chains[0].hops[0].witness_signature = "sig-tampered-witness-child-a".to_string();
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("tampered witness signature verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -968,7 +971,7 @@ fn swarm_authority_stage0_rejects_disconnected_witness_hops() -> Result<(), Box<
     sign_witness_chain(&mut bundle.witness_chains[0])?;
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("disconnected witness hops verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -984,7 +987,7 @@ fn swarm_authority_stage0_rejects_stale_route_plan() -> Result<(), Box<dyn Error
     bundle.route_plan_receipts[0].expires_at_unix_ms = NOW_UNIX_MS - 1;
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("stale route plan verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1000,7 +1003,7 @@ fn swarm_authority_stage0_rejects_rejected_route_plan() -> Result<(), Box<dyn Er
     bundle.route_plan_receipts[0].attenuation_decision = "rejected".to_string();
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("rejected route plan verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1017,7 +1020,7 @@ fn swarm_authority_stage0_rejects_empty_route_plan_egress_constraints() -> Resul
     bundle.route_plan_receipts[0].egress_constraints.clear();
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("empty egress constraints verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1034,7 +1037,7 @@ fn swarm_authority_stage0_rejects_unsupported_route_plan_egress_constraint(
     bundle.route_plan_receipts[0].egress_constraints = vec!["allow-private-network".to_string()];
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("unsupported egress constraint verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1055,7 +1058,7 @@ fn swarm_authority_stage0_rejects_route_plan_selected_route_bridge_mismatch(
     bundle.route_plan_receipts[0].selected_route = "a2a:task-child-a".to_string();
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("route bridge mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1072,7 +1075,7 @@ fn swarm_authority_stage0_rejects_route_plan_protocol_target_bridge_mismatch(
     bundle.route_plan_receipts[0].protocol_target = "a2a://provider-a".to_string();
     sign_route_plan_receipt(&mut bundle.route_plan_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("route target mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1089,7 +1092,7 @@ fn swarm_authority_stage0_rejects_join_parent_set_mismatch() -> Result<(), Box<d
     refresh_join_receipt_parent_set_hash(&mut bundle.join_receipts[0])?;
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("join mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1106,7 +1109,7 @@ fn swarm_authority_stage0_rejects_join_parent_task_receipt_mapping_mismatch(
     bundle.join_receipts[0].parent_task_receipts[0].receipt_id = "receipt-unrelated".to_string();
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("join parent task receipt mismatch verified: {report:#?}"),
         Err(error) => error,
     };
@@ -1123,7 +1126,7 @@ fn swarm_authority_stage0_accepts_reordered_join_parent_task_receipts() -> Resul
     bundle.join_receipts[0].parent_task_receipts.swap(0, 1);
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
     assert_eq!(report.verdict, "verified");
     Ok(())
 }
@@ -1136,7 +1139,7 @@ fn swarm_authority_stage0_rejects_single_parent_join() -> Result<(), Box<dyn Err
     bundle.join_receipts[0].actual_parent_receipt_ids.pop();
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("single-parent join verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1159,7 +1162,7 @@ fn swarm_authority_stage0_rejects_join_receipt_parent_count_mismatch() -> Result
     refresh_join_receipt_parent_set_hash(&mut bundle.join_receipts[0])?;
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("extra join parent receipt verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1176,7 +1179,7 @@ fn swarm_authority_stage0_rejects_join_next_task_that_is_parent() -> Result<(), 
     bundle.join_receipts[0].next_task_id = "task-child-a".to_string();
     refresh_continuation_graph_digests(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("self-referential join verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1192,7 +1195,7 @@ fn swarm_authority_stage0_rejects_unsupported_join_predicate() -> Result<(), Box
     bundle.join_receipts[0].join_predicate = "first_success".to_string();
     sign_join_receipt(&mut bundle.join_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("unsupported join predicate verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1208,7 +1211,7 @@ fn swarm_authority_stage0_rejects_budget_allocations_exceeding_pool() -> Result<
     let mut bundle = sample_swarm_bundle()?;
     bundle.budget_pool.total_units = 100;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("overspent budget verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1225,7 +1228,7 @@ fn swarm_authority_stage0_rejects_terminal_budget_rollup_mismatch() -> Result<()
     bundle.terminal_receipts[0].budget_rollups[0].total_units += 1;
     sign_terminal_graph_receipt(&mut bundle.terminal_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("terminal budget rollup mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1248,7 +1251,7 @@ fn swarm_authority_stage0_rejects_released_budget_allocation() -> Result<(), Box
     bundle.terminal_receipts[0].budget_rollups[0].released_units = 2_500;
     sign_terminal_graph_receipt(&mut bundle.terminal_receipts[0])?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("released budget allocation verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1269,7 +1272,7 @@ fn swarm_authority_stage0_rejects_revoked_task() -> Result<(), Box<dyn Error>> {
         .push("task-child-a".to_string());
     refresh_revocation_epoch_root(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("revoked task verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1282,7 +1285,7 @@ fn swarm_authority_stage0_rejects_future_revocation_epoch() -> Result<(), Box<dy
     let mut bundle = sample_swarm_bundle()?;
     bundle.revocation_epoch.issued_at_unix_ms = NOW_UNIX_MS + 1_000;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("future revocation epoch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1297,7 +1300,7 @@ fn swarm_authority_stage0_rejects_revocation_epoch_root_mismatch() -> Result<(),
     let mut bundle = sample_swarm_bundle()?;
     bundle.revocation_epoch.root_hash = sha256_hex(b"different-revocation-root");
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("revocation epoch root mismatch verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1316,7 +1319,7 @@ fn swarm_authority_stage0_rejects_revocation_epoch_list_root_mismatch() -> Resul
         .revoked_subjects
         .push("did:chio:unrelated-subject".to_string());
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => {
             panic!("revocation epoch list root mismatch verified unexpectedly: {report:#?}")
         }
@@ -1339,7 +1342,7 @@ fn swarm_authority_stage0_rejects_unsigned_revocation_epoch_list_reseal(
     refresh_revocation_epoch_root(&mut bundle)?;
     bundle.revocation_epoch.signature = "0".repeat(128);
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("unsigned revocation epoch reseal verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1358,7 +1361,7 @@ fn swarm_authority_stage0_rejects_revoked_authority_subject() -> Result<(), Box<
         .push(witness_issuer());
     refresh_revocation_epoch_root(&mut bundle)?;
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("revoked authority subject verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1373,13 +1376,13 @@ fn swarm_authority_stage0_rejects_task_graph_tampering_after_continuations_are_r
 ) -> Result<(), Box<dyn Error>> {
     let mut bundle = sample_swarm_bundle()?;
     bundle.task_graph.max_fanout += 1;
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     for token in &mut bundle.continuation_tokens {
         token.graph_sha256 = graph_sha256.clone();
         sign_continuation_token(token)?;
     }
 
-    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+    let error = match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => panic!("tampered swarm task graph verified unexpectedly: {report:#?}"),
         Err(error) => error,
     };
@@ -1459,7 +1462,7 @@ fn sample_swarm_bundle() -> Result<SwarmAuthorityBundle, Box<dyn Error>> {
         route_plan_refs: vec!["route-child-a".to_string(), "route-child-b".to_string()],
     };
     sign_task_graph(&mut task_graph)?;
-    let graph_sha256 = canonical_hash(&task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let empty_revoked_subjects = Vec::<String>::new();
     let empty_revoked_task_ids = Vec::<String>::new();
     let revocation_epoch_root_hash =
@@ -1676,7 +1679,7 @@ fn continuation_token(
     witness_chain: Option<&SwarmDelegationWitnessChain>,
 ) -> Result<SwarmContinuationToken, Box<dyn Error>> {
     let witness_chain_ref = witness_chain.map(|chain| chain.chain_id.clone());
-    let witness_chain_sha256 = witness_chain.map(canonical_hash).transpose()?;
+    let witness_chain_sha256 = witness_chain.map(swarm_witness_chain_ref).transpose()?;
     let mut token = SwarmContinuationToken {
         schema: CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA.to_string(),
         token_id: token_id.to_string(),
@@ -1705,34 +1708,34 @@ fn continuation_token(
 }
 
 fn sign_continuation_token(token: &mut SwarmContinuationToken) -> Result<(), Box<dyn Error>> {
-    token.signature = sign_swarm_continuation_token(token, &witness_keypair())?;
+    token.signature = sign_swarm_continuation_token(token, &witness_signer())?;
     Ok(())
 }
 
 fn sign_task_graph(graph: &mut SwarmTaskGraph) -> Result<(), Box<dyn Error>> {
-    graph.signature = sign_swarm_task_graph(graph, &witness_keypair())?;
+    graph.signature = sign_swarm_task_graph(graph, &witness_signer())?;
     Ok(())
 }
 
 fn sign_join_receipt(receipt: &mut SwarmJoinReceipt) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_join_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_join_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 fn sign_route_plan_receipt(receipt: &mut SwarmRoutePlanReceipt) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_route_plan_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_route_plan_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 fn sign_terminal_graph_receipt(
     receipt: &mut SwarmTerminalGraphReceipt,
 ) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_terminal_graph_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_terminal_graph_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 fn sign_revocation_epoch(epoch: &mut SwarmRevocationEpoch) -> Result<(), Box<dyn Error>> {
-    epoch.signature = sign_swarm_revocation_epoch(epoch, &witness_keypair())?;
+    epoch.signature = sign_swarm_revocation_epoch(epoch, &witness_signer())?;
     Ok(())
 }
 
@@ -1834,7 +1837,7 @@ fn set_child_a_multi_hop_witness(bundle: &mut SwarmAuthorityBundle) -> Result<()
 }
 
 fn sign_witness_chain(chain: &mut SwarmDelegationWitnessChain) -> Result<(), Box<dyn Error>> {
-    let keypair = witness_keypair();
+    let keypair = witness_signer();
     for index in 0..chain.hops.len() {
         let signature = sign_swarm_delegation_witness_hop(chain, &chain.hops[index], &keypair)?;
         chain.hops[index].witness_signature = signature;
@@ -1842,16 +1845,25 @@ fn sign_witness_chain(chain: &mut SwarmDelegationWitnessChain) -> Result<(), Box
     Ok(())
 }
 
-fn witness_keypair() -> Keypair {
-    Keypair::from_seed(&[31u8; 32])
+fn witness_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Swarm,
+        std::sync::Arc::new(chio_core_types::crypto::Keypair::from_seed(&[31; 32])),
+    )
 }
-
-fn trusted_witness_keys() -> Vec<PublicKey> {
-    vec![witness_keypair().public_key()]
+fn trusted_witness_keys() -> Result<DisjointRoleKeys, Box<dyn Error>> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Swarm,
+        chio_core_types::crypto::Keypair::from_seed(&[31; 32]).public_key(),
+    )])?)
 }
-
 fn witness_issuer() -> String {
-    format!("did:chio:{}", witness_keypair().public_key().to_hex())
+    format!(
+        "did:chio:{}",
+        chio_core_types::crypto::Keypair::from_seed(&[31; 32])
+            .public_key()
+            .id()
+    )
 }
 
 fn route_plan_receipt(
@@ -1974,12 +1986,12 @@ fn refresh_continuation_graph_digests(
     bundle: &mut SwarmAuthorityBundle,
 ) -> Result<(), Box<dyn Error>> {
     sign_task_graph(&mut bundle.task_graph)?;
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let mut witness_bindings = BTreeMap::new();
     for chain in &bundle.witness_chains {
         witness_bindings.insert(
             (chain.parent_task_id.as_str(), chain.child_task_id.as_str()),
-            (chain.chain_id.clone(), canonical_hash(chain)?),
+            (chain.chain_id.clone(), swarm_witness_chain_ref(chain)?),
         );
     }
     for token in &mut bundle.continuation_tokens {
@@ -1994,5 +2006,91 @@ fn refresh_continuation_graph_digests(
         }
         sign_continuation_token(token)?;
     }
+    Ok(())
+}
+
+#[test]
+fn task_graph_signed_by_non_swarm_signer_is_refused_before_signing() -> Result<(), Box<dyn Error>> {
+    let graph = sample_swarm_bundle()?.task_graph;
+    let wrong = RoleSigner::new(
+        AuthorityRole::Receipt,
+        std::sync::Arc::new(chio_core_types::crypto::Keypair::from_seed(&[31; 32])),
+    );
+    assert!(matches!(
+        sign_swarm_task_graph(&graph, &wrong),
+        Err(chio_swarm_authority::SwarmAuthorityError::Rejected(_))
+    ));
+    Ok(())
+}
+#[test]
+fn issuer_not_a_did_chio_key_id_is_refused() -> Result<(), Box<dyn Error>> {
+    let mut b = sample_swarm_bundle()?;
+    for issuer in [
+        witness_issuer().replace("did:chio:", ""),
+        witness_issuer().to_uppercase(),
+        "did:chio:bad".into(),
+    ] {
+        b.task_graph.issuer = issuer;
+        assert!(sign_swarm_task_graph(&b.task_graph, &witness_signer()).is_err());
+        assert!(verify_swarm_authority_bundle(&b, &trusted_witness_keys()?).is_err());
+    }
+    Ok(())
+}
+#[test]
+fn task_graph_from_unresolved_issuer_is_refused() -> Result<(), Box<dyn Error>> {
+    let b = sample_swarm_bundle()?;
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        chio_core_types::crypto::Keypair::from_seed(&[31; 32]).public_key(),
+    )])?;
+    assert!(matches!(
+        verify_swarm_authority_bundle(&b, &keys),
+        Err(chio_swarm_authority::SwarmAuthorityError::Rejected(_))
+    ));
+    Ok(())
+}
+#[test]
+fn graph_ref_ignores_signature_bytes() -> Result<(), Box<dyn Error>> {
+    let mut graph = sample_swarm_bundle()?.task_graph;
+    let reference = swarm_task_graph_ref(&graph)?;
+    graph.signature.clear();
+    assert_eq!(reference, swarm_task_graph_ref(&graph)?);
+    graph.planner_subject.push('x');
+    assert_ne!(reference, swarm_task_graph_ref(&graph)?);
+    Ok(())
+}
+#[test]
+fn witness_chain_ref_ignores_hop_signatures() -> Result<(), Box<dyn Error>> {
+    let mut b = sample_swarm_bundle()?;
+    let chain = &mut b.witness_chains[0];
+    let reference = swarm_witness_chain_ref(chain)?;
+    for hop in &mut chain.hops {
+        hop.witness_signature.clear();
+    }
+    assert_eq!(reference, swarm_witness_chain_ref(chain)?);
+    chain.hops[0].issuer.push('x');
+    assert_ne!(reference, swarm_witness_chain_ref(chain)?);
+    Ok(())
+}
+#[test]
+fn continuation_token_bound_to_graph_survives_re_signing() -> Result<(), Box<dyn Error>> {
+    let mut b = sample_swarm_bundle()?;
+    let keys = trusted_witness_keys()?;
+    verify_swarm_authority_bundle(&b, &keys)?;
+    b.task_graph.signature = sign_swarm_task_graph(&b.task_graph, &witness_signer())?;
+    for chain in &mut b.witness_chains {
+        sign_witness_chain(chain)?;
+    }
+    verify_swarm_authority_bundle(&b, &keys)?;
+    Ok(())
+}
+#[test]
+fn continuation_token_for_another_graph_body_is_refused() -> Result<(), Box<dyn Error>> {
+    let mut b = sample_swarm_bundle()?;
+    b.task_graph.root_transaction_ref.push('x');
+    b.task_graph.signature = sign_swarm_task_graph(&b.task_graph, &witness_signer())?;
+    assert!(
+        matches!(verify_swarm_authority_bundle(&b,&trusted_witness_keys()?),Err(e) if e.to_string().contains("graph digest mismatch"))
+    );
     Ok(())
 }

@@ -1,7 +1,7 @@
 # chio-revocation-oracle
 
 `chio-revocation-oracle` provides an in-memory append-only revocation log,
-Ed25519-signed epoch roots, freshness checks, and a passport event bridge.
+role-signed epoch roots, freshness checks, and a passport event bridge.
 It also implements a separate sparse map for portable finding-status proofs.
 
 ## Usage
@@ -12,18 +12,19 @@ The deterministic key is a fixture; production receivers pin their oracle key.
 ```rust
 use chio_core_types::Keypair;
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochNonce, InMemoryRevocationOracle,
+    EpochRootAuthority, RevocationFeedPin, verify_epoch_root, EpochNonce, InMemoryRevocationOracle,
     RevocationKey, RevocationOracle, FreshnessConfig, verify_fresh_epoch_root,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let signer = Ed25519RootSigner::new("oracle-1", Keypair::from_seed(&[7; 32]));
+    let signer = EpochRootAuthority::from_seed_text(&"07".repeat(32))?;
+    let pin = RevocationFeedPin::new(Keypair::from_seed(&[7;32]).public_key());
     let mut oracle = InMemoryRevocationOracle::new();
     let key = RevocationKey::new("subject-1", EpochNonce::new(4));
     let root = oracle.insert(key.clone(), 1_000)?;
     let proof = oracle.inclusion_proof(&key)?;
     InMemoryRevocationOracle::verify_inclusion(&proof)?;
-    oracle.signed_epoch_root(&signer)?.verify(&signer.verifier())?;
+    verify_epoch_root(&oracle.signed_epoch_root(&signer)?, &pin)?;
     verify_fresh_epoch_root(&root, 1_000, FreshnessConfig::fail_closed())?;
     assert!(oracle.contains(&key));
     Ok(())
@@ -41,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `insert` rejects duplicate or padded/empty subject keys, advances the epoch,
   and keeps issuance time nondecreasing when the supplied clock moves backward.
-- `Ed25519RootVerifier` checks pinned signer ID, signature size, and the signing
+- `verify_epoch_root` checks pinned signer ID, signature size, and the signing
   wrapper over the canonical root under `chio.trust.passport-revocation-root.v1`.
   The pinned key alone selects the algorithm. Freshness is a separate check.
 - `verify_fresh_epoch_root` rejects future roots and excessive age. Its default
@@ -51,10 +52,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Status
 
-Storage is in memory. Broadcasters are caller-driven, and the included queue
+The optional SQLite mirror accepts only a `VerifiedEpochRoot` and verifies the stored root against current `Revocation` pins on each query. Broadcasters are caller-driven, and the included queue
 can drop its oldest root when full. No scheduler or network transport runs here.
-Passport bridge keys use subject and revocation timestamp; passport ID is
-metadata and does not distinguish keys for equal subject/timestamp pairs.
+Passport leaves use the passport ID and a fixed nonce. Credential leaves use
+the unsigned credential digest and a separate nonce.
 
 ## Related
 

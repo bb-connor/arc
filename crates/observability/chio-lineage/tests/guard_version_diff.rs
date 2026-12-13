@@ -37,8 +37,14 @@ fn corpus_v2() -> Vec<CorpusReceiptRow> {
 
 #[test]
 fn diff_finds_added_capability_parent_edge() -> Result<(), Box<dyn std::error::Error>> {
-    let l = ingest_corpus(&corpus_v1())?;
-    let r = ingest_corpus(&corpus_v2())?;
+    let l = ingest_corpus(
+        &chio_core_types::crypto::DisjointRoleKeys::from_pins([]).unwrap_or_else(|e| panic!("{e}")),
+        &corpus_v1(),
+    )?;
+    let r = ingest_corpus(
+        &chio_core_types::crypto::DisjointRoleKeys::from_pins([]).unwrap_or_else(|e| panic!("{e}")),
+        &corpus_v2(),
+    )?;
     let d = diff("pii-mask-v1", &l, "pii-mask-v2", &r);
     assert!(!d.only_right.is_empty(), "v2 introduced new edges");
     let txt = render_text(&d);
@@ -50,8 +56,14 @@ fn diff_finds_added_capability_parent_edge() -> Result<(), Box<dyn std::error::E
 
 #[test]
 fn diff_serializes_to_stable_json() -> Result<(), Box<dyn std::error::Error>> {
-    let l = ingest_corpus(&corpus_v1())?;
-    let r = ingest_corpus(&corpus_v2())?;
+    let l = ingest_corpus(
+        &chio_core_types::crypto::DisjointRoleKeys::from_pins([]).unwrap_or_else(|e| panic!("{e}")),
+        &corpus_v1(),
+    )?;
+    let r = ingest_corpus(
+        &chio_core_types::crypto::DisjointRoleKeys::from_pins([]).unwrap_or_else(|e| panic!("{e}")),
+        &corpus_v2(),
+    )?;
     let d = diff("v1", &l, "v2", &r);
     let a = serde_json::to_string(&d).unwrap_or_default();
     let b = serde_json::to_string(&d).unwrap_or_default();

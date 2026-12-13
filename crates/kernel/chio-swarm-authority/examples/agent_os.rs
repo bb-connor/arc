@@ -14,14 +14,17 @@ use chio_core_types::capability::attenuation::{
     compute_attenuation_witness, scope_hash, AttenuationWitness,
 };
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner,
+};
 use chio_swarm_authority::{
     sign_swarm_continuation_token, sign_swarm_delegation_witness_hop, sign_swarm_join_receipt,
     sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt, sign_swarm_task_graph,
-    sign_swarm_terminal_graph_receipt, verify_swarm_authority_bundle, SwarmAuthorityBundle,
-    SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool, SwarmContinuationMode,
-    SwarmContinuationToken, SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge,
-    SwarmGraphJoin, SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
+    sign_swarm_terminal_graph_receipt, swarm_task_graph_ref, swarm_witness_chain_ref,
+    verify_swarm_authority_bundle, SwarmAuthorityBundle, SwarmBudgetAllocation,
+    SwarmBudgetAllocationState, SwarmBudgetPool, SwarmContinuationMode, SwarmContinuationToken,
+    SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin,
+    SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
     SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
     CHIO_SWARM_BUDGET_POOL_SCHEMA, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA,
     CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA, CHIO_SWARM_JOIN_RECEIPT_SCHEMA,
@@ -85,7 +88,7 @@ fn main() -> Fallible<()> {
     }
     println!();
 
-    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys())?;
+    let report = verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?)?;
     println!(
         "verdict  {}  ({} tasks, {} continuations, {} joins, {} routes)",
         report.verdict,
@@ -115,7 +118,7 @@ fn main() -> Fallible<()> {
             edge_type: "delegates".to_string(),
         });
         b
-    });
+    })?;
     reject("hide a hop by understating the writer's depth", {
         let mut b = swarm_bundle()?;
         let child_scope = scope_for("tools", "fetch_report", 1);
@@ -135,12 +138,12 @@ fn main() -> Fallible<()> {
         )?;
         refresh_continuation_graph_digests(&mut b)?;
         b
-    });
+    })?;
     reject("allocate 5,000 units out of a 100 unit pool", {
         let mut b = swarm_bundle()?;
         b.budget_pool.total_units = 100;
         b
-    });
+    })?;
     reject("run the researcher after its task was revoked", {
         let mut b = swarm_bundle()?;
         b.revocation_epoch
@@ -148,15 +151,16 @@ fn main() -> Fallible<()> {
             .push(CHILD_A.to_string());
         refresh_revocation_epoch_root(&mut b)?;
         b
-    });
+    })?;
     Ok(())
 }
 
-fn reject(attempt: &str, bundle: SwarmAuthorityBundle) {
-    match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()) {
+fn reject(attempt: &str, bundle: SwarmAuthorityBundle) -> Fallible<()> {
+    match verify_swarm_authority_bundle(&bundle, &trusted_witness_keys()?) {
         Ok(report) => println!("  {attempt:<52} verified unexpectedly ({})", report.verdict),
         Err(error) => println!("  {attempt:<52} rejected: {error}"),
     }
+    Ok(())
 }
 
 fn swarm_bundle() -> Fallible<SwarmAuthorityBundle> {
@@ -193,8 +197,8 @@ fn swarm_bundle() -> Fallible<SwarmAuthorityBundle> {
         revocation_epoch_ref: EPOCH_ID.to_string(),
         route_plan_refs: vec!["route-researcher".to_string(), "route-writer".to_string()],
     };
-    task_graph.signature = sign_swarm_task_graph(&task_graph, &witness_keypair())?;
-    let graph_sha256 = canonical_hash(&task_graph)?;
+    task_graph.signature = sign_swarm_task_graph(&task_graph, &witness_signer())?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let epoch_root = revocation_epoch_root_hash(&[], &[])?;
 
     let witness_chains = vec![
@@ -266,7 +270,7 @@ fn swarm_bundle() -> Fallible<SwarmAuthorityBundle> {
         issuer: witness_issuer(),
         signature: String::new(),
     };
-    join.signature = sign_swarm_join_receipt(&join, &witness_keypair())?;
+    join.signature = sign_swarm_join_receipt(&join, &witness_signer())?;
 
     let mut epoch = SwarmRevocationEpoch {
         schema: CHIO_SWARM_REVOCATION_EPOCH_SCHEMA.to_string(),
@@ -279,7 +283,7 @@ fn swarm_bundle() -> Fallible<SwarmAuthorityBundle> {
         issuer: witness_issuer(),
         signature: String::new(),
     };
-    epoch.signature = sign_swarm_revocation_epoch(&epoch, &witness_keypair())?;
+    epoch.signature = sign_swarm_revocation_epoch(&epoch, &witness_signer())?;
 
     Ok(SwarmAuthorityBundle {
         task_graph,
@@ -363,7 +367,7 @@ fn continuation_token(
         route_plan_receipt_id: route_plan_receipt_id.to_string(),
         budget_allocation_id: format!("budget-{}", child_task_id.trim_start_matches("task-")),
         witness_chain_ref: Some(chain.chain_id.clone()),
-        witness_chain_sha256: Some(canonical_hash(chain)?),
+        witness_chain_sha256: Some(swarm_witness_chain_ref(chain)?),
         revocation_epoch_ref: EPOCH_ID.to_string(),
         revocation_epoch_root_hash: epoch_root.to_string(),
         session_anchor_ref: "session-anchor-incident-42".to_string(),
@@ -374,7 +378,7 @@ fn continuation_token(
         issuer: witness_issuer(),
         signature: String::new(),
     };
-    token.signature = sign_swarm_continuation_token(&token, &witness_keypair())?;
+    token.signature = sign_swarm_continuation_token(&token, &witness_signer())?;
     Ok(token)
 }
 
@@ -405,7 +409,7 @@ fn witness_chain(
             witness_signature: String::new(),
         }],
     };
-    let keypair = witness_keypair();
+    let keypair = witness_signer();
     for index in 0..chain.hops.len() {
         let signature = sign_swarm_delegation_witness_hop(&chain, &chain.hops[index], &keypair)?;
         chain.hops[index].witness_signature = signature;
@@ -437,7 +441,7 @@ fn route_plan_receipt(
         issuer: witness_issuer(),
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_route_plan_receipt(&receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_route_plan_receipt(&receipt, &witness_signer())?;
     Ok(receipt)
 }
 
@@ -467,7 +471,7 @@ fn terminal_graph_receipt() -> Fallible<SwarmTerminalGraphReceipt> {
         issuer: witness_issuer(),
         signature: String::new(),
     };
-    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_terminal_graph_receipt(&receipt, &witness_signer())?;
     Ok(receipt)
 }
 
@@ -521,22 +525,22 @@ fn refresh_revocation_epoch_root(bundle: &mut SwarmAuthorityBundle) -> Fallible<
     )?;
     bundle.revocation_epoch.root_hash = root_hash.clone();
     bundle.revocation_epoch.signature =
-        sign_swarm_revocation_epoch(&bundle.revocation_epoch, &witness_keypair())?;
+        sign_swarm_revocation_epoch(&bundle.revocation_epoch, &witness_signer())?;
     for token in &mut bundle.continuation_tokens {
         token.revocation_epoch_root_hash = root_hash.clone();
-        token.signature = sign_swarm_continuation_token(token, &witness_keypair())?;
+        token.signature = sign_swarm_continuation_token(token, &witness_signer())?;
     }
     Ok(())
 }
 
 fn refresh_continuation_graph_digests(bundle: &mut SwarmAuthorityBundle) -> Fallible<()> {
-    bundle.task_graph.signature = sign_swarm_task_graph(&bundle.task_graph, &witness_keypair())?;
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    bundle.task_graph.signature = sign_swarm_task_graph(&bundle.task_graph, &witness_signer())?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let mut bindings = BTreeMap::new();
     for chain in &bundle.witness_chains {
         bindings.insert(
             (chain.parent_task_id.clone(), chain.child_task_id.clone()),
-            (chain.chain_id.clone(), canonical_hash(chain)?),
+            (chain.chain_id.clone(), swarm_witness_chain_ref(chain)?),
         );
     }
     for token in &mut bundle.continuation_tokens {
@@ -549,19 +553,28 @@ fn refresh_continuation_graph_digests(bundle: &mut SwarmAuthorityBundle) -> Fall
                 token.witness_chain_sha256 = Some(chain_sha256.clone());
             }
         }
-        token.signature = sign_swarm_continuation_token(token, &witness_keypair())?;
+        token.signature = sign_swarm_continuation_token(token, &witness_signer())?;
     }
     Ok(())
 }
 
-fn witness_keypair() -> Keypair {
-    Keypair::from_seed(&[31u8; 32])
+fn witness_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Swarm,
+        std::sync::Arc::new(chio_core_types::crypto::Keypair::from_seed(&[31; 32])),
+    )
 }
-
-fn trusted_witness_keys() -> Vec<PublicKey> {
-    vec![witness_keypair().public_key()]
+fn trusted_witness_keys() -> Result<DisjointRoleKeys, Box<dyn Error>> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Swarm,
+        chio_core_types::crypto::Keypair::from_seed(&[31; 32]).public_key(),
+    )])?)
 }
-
 fn witness_issuer() -> String {
-    format!("did:chio:{}", witness_keypair().public_key().to_hex())
+    format!(
+        "did:chio:{}",
+        chio_core_types::crypto::Keypair::from_seed(&[31; 32])
+            .public_key()
+            .id()
+    )
 }

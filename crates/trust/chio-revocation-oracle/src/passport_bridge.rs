@@ -54,12 +54,12 @@ pub fn passport_revocation_key(passport_id: &str) -> RevocationKey {
 }
 
 /// Epoch nonce of every credential revocation leaf. A credential leaf names
-/// the SHA-256 digest of one signed reputation credential, so a passport
+/// the SHA-256 digest of one unsigned reputation credential, so a passport
 /// rebuilt from a subset of a revoked passport's credentials is still
 /// refused.
 pub const CREDENTIAL_REVOCATION_NONCE: u64 = 0x635F_6350_7252_7600;
 
-/// The oracle key that records the revocation of the signed credential whose
+/// The oracle key that records the revocation of the unsigned credential whose
 /// canonical JSON hashes to `digest`.
 #[must_use]
 pub fn credential_revocation_key(digest: &str) -> RevocationKey {
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(err, PassportRevocationBridgeError::AlreadyApplied);
         // Epoch did NOT advance a second time: federation push will not
         // re-broadcast a stale duplicate.
-        let root = oracle.epoch_root();
+        let root = oracle.epoch_root().expect("in-memory root");
         assert_eq!(root.epoch, 1);
     }
 

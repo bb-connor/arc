@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::ToolCallAction;
 use chio_core_types::receipt::kinds::{
@@ -296,10 +296,10 @@ fn active_defense_lineage_links_every_transition_to_its_plan_trigger_and_prior_r
         .iter()
         .map(|body| signed_native_receipt(body, &keypair))
         .collect::<Vec<_>>();
-    let trusted = BTreeSet::from([keypair.public_key().to_hex()]);
+    let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())])
+        .unwrap_or_else(|e| panic!("{e}"));
 
-    let graph = ActiveDefenseReceiptIngest::new(trusted)
-        .unwrap_or_else(|error| panic!("trusted signer set: {error}"))
+    let graph = ActiveDefenseReceiptIngest::new(&trusted)
         .ingest_all(&receipts)
         .unwrap_or_else(|error| panic!("ingest active-defense receipts: {error}"));
 
@@ -376,10 +376,10 @@ fn response_plan_preserves_prior_and_trigger_relationships_when_ids_coincide() {
         .unwrap_or_else(|error| panic!("derive plan evidence id: {error}"));
     let receipt = signed_native_receipt(&plan, &keypair);
     let receipt_id = receipt.id.clone();
-    let trusted = BTreeSet::from([keypair.public_key().to_hex()]);
+    let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())])
+        .unwrap_or_else(|e| panic!("{e}"));
 
-    let graph = ActiveDefenseReceiptIngest::new(trusted)
-        .unwrap_or_else(|error| panic!("trusted signer set: {error}"))
+    let graph = ActiveDefenseReceiptIngest::new(&trusted)
         .ingest_all(&[receipt])
         .unwrap_or_else(|error| panic!("ingest active-defense response plan: {error}"));
 
@@ -407,4 +407,21 @@ fn response_plan_preserves_prior_and_trigger_relationships_when_ids_coincide() {
         edge.evidence_class == EvidenceClass::Verified
             && edge.source_id.as_deref() == Some(receipt_id.as_str())
     }));
+}
+
+#[test]
+fn active_defense_statement_from_unknown_key_is_refused() -> Result<(), Box<dyn std::error::Error>>
+{
+    let signer = Keypair::generate();
+    let receipt = signed_native_receipt(&response_plan(), &signer);
+    for keys in [
+        DisjointRoleKeys::from_pins([])?,
+        DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, signer.public_key())])?,
+    ] {
+        assert!(matches!(
+            ActiveDefenseReceiptIngest::new(&keys).ingest_all(std::slice::from_ref(&receipt)),
+            Err(chio_lineage::ingest_active_defense::ActiveDefenseIngestError::UntrustedReceipt)
+        ));
+    }
+    Ok(())
 }

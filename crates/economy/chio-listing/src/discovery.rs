@@ -1,29 +1,17 @@
-//! Capability marketplace discovery: search and compare extensions on top of
-//! the generic listing surface in [`crate`].
-//!
-//! A tool server operator annotates a listing with a signed
-//! [`ListingPricingHint`] (price-per-call, SLA, revocation rate, recent
-//! receipt volume). Agents search a set of `GenericListingReport`s filtered
-//! by scope prefix, price ceiling, provider, and freshness, then compare the
-//! results in a normalized side-by-side view.
-//!
-//! Listings with non-`Active` status, stale freshness, or missing/expired
-//! pricing hints are filtered out. The search is fail-closed by default: any
-//! listing that cannot be verified or would violate the query bounds is
-//! rejected rather than returned.
+//! Marketplace pricing verification and comparison.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::PublicKey;
+use crate::crypto::{KeyId, KeySet};
 use crate::receipt::lineage::SignedExportEnvelope;
 use crate::util::bounded_listing_limit;
 use crate::{
-    aggregate_generic_listing_reports, normalize_namespace, GenericListingActorKind,
-    GenericListingFreshnessState, GenericListingQuery, GenericListingReplicaFreshness,
-    GenericListingReport, GenericListingSearchError, GenericListingStatus,
-    GenericRegistryPublisher, MonetaryAmount, SignedGenericListing, MAX_GENERIC_LISTING_LIMIT,
+    normalize_namespace, GenericListingActorKind, GenericListingFreshnessState,
+    GenericListingQuery, GenericListingReplicaFreshness, GenericListingSearchError,
+    GenericListingStatus, GenericRegistryPublisher, MonetaryAmount, SignedGenericListing,
+    MAX_GENERIC_LISTING_LIMIT,
 };
 
 /// Schema identifier for signed pricing hints.
@@ -35,7 +23,7 @@ pub const LISTING_SEARCH_SCHEMA: &str = "chio.marketplace.search.v1";
 /// Schema identifier for marketplace comparison artifacts.
 pub const LISTING_COMPARISON_SCHEMA: &str = "chio.marketplace.compare.v1";
 
-/// Maximum number of listings a caller may request back from [`search`].
+/// Maximum number of listings a caller may request in a marketplace query.
 pub const MAX_MARKETPLACE_SEARCH_LIMIT: usize = MAX_GENERIC_LISTING_LIMIT;
 
 /// Operator-signed pricing + SLA hint paired with a published listing.
@@ -75,7 +63,7 @@ pub struct ListingPricingHint {
 
 impl ListingPricingHint {
     /// Validate the hint's structural invariants. Does not verify the
-    /// signature; callers should use [`SignedListingPricingHint::verify_signature`].
+    /// signature; callers should use [`SignedListingPricingHint::verify_as`].
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != LISTING_PRICING_HINT_SCHEMA {
             return Err(format!(
@@ -135,7 +123,7 @@ impl ListingSla {
     }
 }
 
-/// Marketplace query for [`search`].
+/// Marketplace query filters.
 ///
 /// All fields are optional filters; an empty [`ListingQuery`] returns every
 /// active listing across every report within [`Self::limit_or_default`].
@@ -180,7 +168,7 @@ impl ListingQuery {
     }
 
     /// Translate this marketplace query into a listing query for use with
-    /// [`aggregate_generic_listing_reports`].
+    /// [`crate::aggregate_generic_listing_reports`].
     #[must_use]
     pub fn to_listing_query(&self) -> GenericListingQuery {
         GenericListingQuery {
@@ -275,218 +263,6 @@ pub struct ListingComparisonRow {
     pub status: GenericListingStatus,
 }
 
-/// Search a collection of generic listing reports, filtered by marketplace
-/// criteria, and pair each surviving listing with its operator-signed
-/// pricing hint.
-///
-/// Listings without a matching, signed, non-expired pricing hint are
-/// dropped. Listings whose verified pricing hint does not satisfy the
-/// `capability_scope_prefix`, `max_price_per_call`, or
-/// `provider_operator_id` filters are also dropped.
-///
-/// This function does not panic. All hint signature failures and structural
-/// validation errors are returned in
-/// [`ListingSearchResponse::errors`].
-#[must_use]
-pub fn search(
-    reports: &[GenericListingReport],
-    pricing_hints: &[SignedListingPricingHint],
-    query: &ListingQuery,
-    now: u64,
-) -> ListingSearchResponse {
-    let listing_query = query.to_listing_query();
-    let aggregated = aggregate_generic_listing_reports(reports, &listing_query, now);
-    let mut errors = aggregated.errors;
-
-    // Index structurally valid, self-consistent pricing hints by listing_id.
-    // Authority binding requires the verified listing body, so that check is
-    // applied after aggregation when the namespace-owner signer is available.
-    let mut indexed_hints: BTreeMap<String, Vec<SignedListingPricingHint>> = BTreeMap::new();
-    for hint in pricing_hints {
-        if let Err(error) = hint.body.validate() {
-            errors.push(GenericListingSearchError {
-                operator_id: hint.body.provider_operator_id.clone(),
-                operator_name: None,
-                registry_url: String::new(),
-                error: format!("pricing hint `{}` invalid: {error}", hint.body.listing_id),
-            });
-            continue;
-        }
-        match hint.verify_signature(&hint.signer_key) {
-            Ok(true) => {}
-            Ok(false) => {
-                errors.push(GenericListingSearchError {
-                    operator_id: hint.body.provider_operator_id.clone(),
-                    operator_name: None,
-                    registry_url: String::new(),
-                    error: format!(
-                        "pricing hint `{}` signature is invalid",
-                        hint.body.listing_id
-                    ),
-                });
-                continue;
-            }
-            Err(error) => {
-                errors.push(GenericListingSearchError {
-                    operator_id: hint.body.provider_operator_id.clone(),
-                    operator_name: None,
-                    registry_url: String::new(),
-                    error: format!(
-                        "pricing hint `{}` verification failed: {error}",
-                        hint.body.listing_id
-                    ),
-                });
-                continue;
-            }
-        }
-        if !hint.body.is_live_at(now) {
-            continue;
-        }
-        indexed_hints
-            .entry(hint.body.listing_id.clone())
-            .or_default()
-            .push(hint.clone());
-    }
-
-    let max_price = query.max_price_per_call.as_ref();
-    let scope_prefix = query
-        .capability_scope_prefix
-        .as_deref()
-        .map(str::trim)
-        .filter(|prefix| !prefix.is_empty());
-    let provider_filter = query
-        .provider_operator_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-
-    let mut results: Vec<Listing> = Vec::new();
-    for aggregated_result in aggregated.results {
-        if matches!(
-            aggregated_result.listing.body.status,
-            GenericListingStatus::Revoked
-                | GenericListingStatus::Retired
-                | GenericListingStatus::Suspended
-                | GenericListingStatus::Superseded
-        ) {
-            continue;
-        }
-        if query.require_fresh
-            && aggregated_result.freshness.state != GenericListingFreshnessState::Fresh
-        {
-            continue;
-        }
-
-        let Some(hints) = indexed_hints.get(&aggregated_result.listing.body.listing_id) else {
-            continue;
-        };
-
-        let mut selected_hint = None;
-        for hint in hints {
-            if let Err(error) = validate_pricing_hint_listing_authority(
-                hint,
-                &aggregated_result.listing,
-                &aggregated_result.publisher,
-            ) {
-                errors.push(GenericListingSearchError {
-                    operator_id: hint.body.provider_operator_id.clone(),
-                    operator_name: None,
-                    registry_url: aggregated_result.publisher.registry_url.clone(),
-                    error,
-                });
-                continue;
-            }
-            if selected_hint
-                .as_ref()
-                .is_none_or(|existing: &&SignedListingPricingHint| {
-                    existing.body.issued_at < hint.body.issued_at
-                })
-            {
-                selected_hint = Some(hint);
-            }
-        }
-        let Some(hint) = selected_hint else {
-            continue;
-        };
-        if let Some(prefix) = scope_prefix {
-            if !hint.body.capability_scope.starts_with(prefix) {
-                continue;
-            }
-        }
-        if let Some(max) = max_price {
-            if max.currency != hint.body.price_per_call.currency {
-                continue;
-            }
-            if hint.body.price_per_call.units > max.units {
-                continue;
-            }
-        }
-        if let Some(provider) = provider_filter {
-            if hint.body.provider_operator_id != provider {
-                continue;
-            }
-        }
-
-        results.push(Listing {
-            rank: 0,
-            listing: aggregated_result.listing,
-            pricing: hint.clone(),
-            publisher: aggregated_result.publisher,
-            freshness: aggregated_result.freshness,
-        });
-    }
-
-    // Rank by: price ascending (same currency), then revocation rate
-    // ascending, then receipts volume descending, then origin-publisher
-    // preference, then listing id for stability.
-    results.sort_by(|left, right| {
-        let left_currency = &left.pricing.body.price_per_call.currency;
-        let right_currency = &right.pricing.body.price_per_call.currency;
-        left_currency
-            .cmp(right_currency)
-            .then(
-                left.pricing
-                    .body
-                    .price_per_call
-                    .units
-                    .cmp(&right.pricing.body.price_per_call.units),
-            )
-            .then(
-                left.pricing
-                    .body
-                    .revocation_rate_bps
-                    .cmp(&right.pricing.body.revocation_rate_bps),
-            )
-            .then(
-                right
-                    .pricing
-                    .body
-                    .recent_receipts_volume
-                    .cmp(&left.pricing.body.recent_receipts_volume),
-            )
-            .then(
-                left.listing
-                    .body
-                    .listing_id
-                    .cmp(&right.listing.body.listing_id),
-            )
-    });
-
-    for (index, result) in results.iter_mut().enumerate() {
-        result.rank = (index + 1) as u64;
-    }
-    results.truncate(query.limit_or_default());
-
-    ListingSearchResponse {
-        schema: LISTING_SEARCH_SCHEMA.to_string(),
-        generated_at: now,
-        query: query.clone(),
-        result_count: results.len() as u64,
-        results,
-        errors,
-    }
-}
-
 /// Produce a normalized side-by-side comparison of the given listings.
 ///
 /// The comparison computes a `price_index_bps` column that expresses each
@@ -562,19 +338,32 @@ pub fn resolve_admissible_listing<'a>(
         .find(|listing| listing.listing_id() == listing_id && listing.is_admissible_at(now))
 }
 
-/// Returns the [`PublicKey`] that signed the resolved listing's pricing hint.
+/// Returns the [`KeyId`] that signed the resolved listing's pricing hint.
 /// Used by the bid/ask protocol to bind capability tokens back to the
 /// provider's advertised pricing authority.
 #[must_use]
-pub fn provider_signing_key(listing: &Listing) -> &PublicKey {
-    &listing.pricing.signer_key
+pub fn provider_signing_key(listing: &Listing) -> &KeyId {
+    &listing.pricing.signer
 }
 
-fn validate_pricing_hint_listing_authority(
+/// Verify both signatures against an independently authorized listing key.
+/// Publisher identity and namespace authorization remain caller policy.
+pub fn verify_pricing_hint(
+    expected: &KeyId,
+    now: u64,
+    side_keys: &KeySet,
     hint: &SignedListingPricingHint,
     listing: &SignedGenericListing,
     publisher: &GenericRegistryPublisher,
 ) -> Result<(), String> {
+    if &listing.signer != expected {
+        return Err("unexpected listing signer".into());
+    }
+    crate::verify_listing(listing, side_keys)?;
+    hint.body.validate()?;
+    if hint.body.listing_id != listing.body.listing_id || !hint.body.is_live_at(now) {
+        return Err("pricing hint listing mismatch or expired window".into());
+    }
     if normalize_namespace(&hint.body.namespace) != normalize_namespace(&listing.body.namespace) {
         return Err(format!(
             "pricing hint `{}` namespace mismatch",
@@ -593,12 +382,17 @@ fn validate_pricing_hint_listing_authority(
             hint.body.listing_id
         ));
     }
-    if hint.signer_key != listing.body.namespace_ownership.signer_public_key {
+    if hint.signer != listing.body.namespace_ownership.signer {
         return Err(format!(
             "pricing hint `{}` signer does not match listing pricing authority",
             hint.body.listing_id
         ));
     }
+    hint.clone()
+        .verify_as(expected, side_keys)
+        .map_err(|error| {
+            format!("pricing hint signature is invalid or key unavailable: {error}")
+        })?;
     Ok(())
 }
 
@@ -630,13 +424,13 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for ListingPricingHi
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::subject;
     use super::*;
     use crate::crypto::Keypair;
     use crate::{
         GenericListingArtifact, GenericListingBoundary, GenericListingCompatibilityReference,
-        GenericListingFreshnessWindow, GenericListingSearchPolicy, GenericListingSubject,
-        GenericListingSummary, GenericNamespaceOwnership, GenericRegistryPublisherRole,
-        GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_LISTING_REPORT_SCHEMA,
+        GenericListingSubject, GenericNamespaceOwnership, GenericRegistryPublisherRole,
+        GENERIC_LISTING_ARTIFACT_SCHEMA,
     };
 
     fn require_ok<T, E>(result: Result<T, E>, context: &'static str) -> T
@@ -663,7 +457,7 @@ mod tests {
             owner_id: "operator-a".to_string(),
             owner_name: Some("Operator A".to_string()),
             registry_url: "https://registry.chio.example".to_string(),
-            signer_public_key: keypair.public_key(),
+            signer: keypair.public_key().id(),
             registered_at: 1,
             transferred_from_owner_id: None,
         }
@@ -697,7 +491,10 @@ mod tests {
             },
             boundary: GenericListingBoundary::default(),
         };
-        require_ok(SignedGenericListing::sign(body, keypair), "sign listing")
+        require_ok(
+            SignedGenericListing::sign(body, &subject(keypair)),
+            "sign listing",
+        )
     }
 
     fn sample_publisher(operator_id: &str) -> GenericRegistryPublisher {
@@ -707,36 +504,6 @@ mod tests {
             operator_name: Some(format!("Operator {operator_id}")),
             registry_url: format!("https://{operator_id}.chio.example"),
             upstream_registry_urls: Vec::new(),
-        }
-    }
-
-    fn sample_report(
-        keypair: &Keypair,
-        operator_id: &str,
-        generated_at: u64,
-        listings: Vec<SignedGenericListing>,
-    ) -> GenericListingReport {
-        GenericListingReport {
-            schema: GENERIC_LISTING_REPORT_SCHEMA.to_string(),
-            generated_at,
-            query: GenericListingQuery::default(),
-            namespace: sample_namespace(keypair),
-            publisher: sample_publisher(operator_id),
-            freshness: GenericListingFreshnessWindow {
-                max_age_secs: 300,
-                valid_until: generated_at + 300,
-            },
-            search_policy: GenericListingSearchPolicy::default(),
-            summary: GenericListingSummary {
-                matching_listings: listings.len() as u64,
-                returned_listings: listings.len() as u64,
-                active_listings: listings.len() as u64,
-                suspended_listings: 0,
-                superseded_listings: 0,
-                revoked_listings: 0,
-                retired_listings: 0,
-            },
-            listings,
         }
     }
 
@@ -769,7 +536,7 @@ mod tests {
             expires_at: issued_at + 600,
         };
         require_ok(
-            SignedListingPricingHint::sign(body, operator_keypair),
+            SignedListingPricingHint::sign(body, &subject(operator_keypair)),
             "sign hint",
         )
     }
@@ -795,182 +562,51 @@ mod tests {
     }
 
     #[test]
-    fn search_filters_by_scope_prefix_and_price_ceiling() {
-        let registry_keypair = Keypair::generate();
-        let listing_cheap = sample_listing(
-            &registry_keypair,
-            "listing-cheap",
-            GenericListingStatus::Active,
+    fn pricing_hint_signed_by_a_key_other_than_the_listing_key_is_refused() {
+        let owner = Keypair::generate();
+        let other = Keypair::generate();
+        let listing = sample_listing(&owner, "listing-a", GenericListingStatus::Active);
+        let keys = require_ok(
+            KeySet::from_untrusted_keys([owner.public_key(), other.public_key()]),
+            "side keys",
         );
-        let listing_pricey = sample_listing(
-            &registry_keypair,
-            "listing-pricey",
-            GenericListingStatus::Active,
-        );
-        let listing_other_scope = sample_listing(
-            &registry_keypair,
-            "listing-offscope",
-            GenericListingStatus::Active,
-        );
-        let report = sample_report(
-            &registry_keypair,
-            "operator-a",
-            100,
-            vec![
-                listing_cheap.clone(),
-                listing_pricey.clone(),
-                listing_other_scope.clone(),
-            ],
-        );
-
-        let operator_keypair = registry_keypair.clone();
-        let hints = vec![
-            sample_pricing_hint(
-                &operator_keypair,
-                "operator-a",
-                "listing-cheap",
-                "tools:search",
-                50,
-                110,
-            ),
-            sample_pricing_hint(
-                &operator_keypair,
-                "operator-a",
-                "listing-pricey",
-                "tools:search:premium",
-                500,
-                110,
-            ),
-            sample_pricing_hint(
-                &operator_keypair,
-                "operator-a",
-                "listing-offscope",
-                "tools:write",
-                10,
-                110,
-            ),
-        ];
-
-        let query = ListingQuery {
-            capability_scope_prefix: Some("tools:search".to_string()),
-            max_price_per_call: Some(MonetaryAmount {
-                units: 100,
-                currency: "USD".to_string(),
-            }),
-            ..ListingQuery::default()
+        let check = |hint: &SignedListingPricingHint| {
+            verify_pricing_hint(
+                &owner.public_key().id(),
+                120,
+                &keys,
+                hint,
+                &listing,
+                &sample_publisher("operator-a"),
+            )
         };
-        let response = search(&[report], &hints, &query, 120);
-
-        assert_eq!(response.result_count, 1);
-        assert_eq!(response.results[0].listing_id(), "listing-cheap");
-        assert_eq!(response.results[0].price_per_call().units, 50);
-    }
-
-    #[test]
-    fn search_rejects_non_active_listings_and_missing_hints() {
-        let registry_keypair = Keypair::generate();
-        let revoked = sample_listing(
-            &registry_keypair,
-            "listing-revoked",
-            GenericListingStatus::Revoked,
-        );
-        let active_no_hint = sample_listing(
-            &registry_keypair,
-            "listing-no-hint",
-            GenericListingStatus::Active,
-        );
-        let report = sample_report(
-            &registry_keypair,
-            "operator-a",
-            100,
-            vec![revoked, active_no_hint],
-        );
-        let response = search(&[report], &[], &ListingQuery::default(), 120);
-        assert_eq!(response.result_count, 0);
-    }
-
-    #[test]
-    fn search_fails_closed_on_tampered_pricing_hint_signature() {
-        let registry_keypair = Keypair::generate();
-        let listing = sample_listing(&registry_keypair, "listing-1", GenericListingStatus::Active);
-        let report = sample_report(&registry_keypair, "operator-a", 100, vec![listing]);
-
-        let operator_keypair = registry_keypair.clone();
-        let mut hint = sample_pricing_hint(
-            &operator_keypair,
-            "operator-a",
-            "listing-1",
-            "tools:search",
-            10,
-            110,
-        );
-        // Tamper: mutate body after signing.
-        hint.body.price_per_call.units = 1;
-
-        let response = search(&[report], &[hint], &ListingQuery::default(), 120);
-        assert_eq!(response.result_count, 0);
-        assert!(response
-            .errors
-            .iter()
-            .any(|error| error.error.contains("signature is invalid")));
-    }
-
-    #[test]
-    fn search_rejects_stale_pricing_hint() {
-        let registry_keypair = Keypair::generate();
-        let listing = sample_listing(&registry_keypair, "listing-1", GenericListingStatus::Active);
-        let report = sample_report(&registry_keypair, "operator-a", 100, vec![listing]);
-
-        let operator_keypair = registry_keypair.clone();
-        // Hint expires at 710.
-        let stale = sample_pricing_hint(
-            &operator_keypair,
-            "operator-a",
-            "listing-1",
-            "tools:search",
-            10,
-            110,
-        );
-
-        let response = search(&[report], &[stale], &ListingQuery::default(), 2_000);
-        assert_eq!(response.result_count, 0);
+        let make =
+            |key| sample_pricing_hint(key, "operator-a", "listing-a", "tools:search", 100, 110);
+        let mut valid = make(&owner);
+        require_ok(check(&valid), "matching hint");
+        assert!(check(&make(&other)).is_err());
+        valid.body.price_per_call.units += 1;
+        assert!(check(&valid).is_err());
     }
 
     #[test]
     fn compare_normalizes_prices_within_currency() {
-        let registry_keypair = Keypair::generate();
-        let listing_a =
-            sample_listing(&registry_keypair, "listing-a", GenericListingStatus::Active);
-        let listing_b =
-            sample_listing(&registry_keypair, "listing-b", GenericListingStatus::Active);
-        let report = sample_report(
-            &registry_keypair,
-            "operator-a",
-            100,
-            vec![listing_a, listing_b],
-        );
-
-        let operator_keypair = registry_keypair.clone();
-        let hints = vec![
-            sample_pricing_hint(
-                &operator_keypair,
-                "operator-a",
-                "listing-a",
-                "tools:search",
-                100,
-                110,
-            ),
-            sample_pricing_hint(
-                &operator_keypair,
-                "operator-a",
-                "listing-b",
-                "tools:search",
-                200,
-                110,
-            ),
-        ];
-        let response = search(&[report], &hints, &ListingQuery::default(), 120);
-        let comparison = compare(&response.results);
+        let owner = Keypair::generate();
+        let entry = |rank, id, price| Listing {
+            rank,
+            listing: sample_listing(&owner, id, GenericListingStatus::Active),
+            pricing: sample_pricing_hint(&owner, "operator-a", id, "tools:search", price, 110),
+            publisher: sample_publisher("operator-a"),
+            freshness: GenericListingReplicaFreshness {
+                state: GenericListingFreshnessState::Fresh,
+                age_secs: 10,
+                max_age_secs: 300,
+                valid_until: 400,
+                generated_at: 100,
+            },
+        };
+        assert_eq!(compare(&[]).entry_count, 0);
+        let comparison = compare(&[entry(1, "listing-a", 100), entry(2, "listing-b", 200)]);
         assert_eq!(comparison.entry_count, 2);
         assert!(comparison.currency_consistent);
         // listing-a is cheapest; its price_index should be 10_000 (1.0x).
@@ -1020,7 +656,7 @@ mod tests {
                     issued_at: 100,
                     expires_at: 500,
                 },
-                &operator_keypair,
+                &subject(&operator_keypair),
             ),
             "sign usd",
         );
@@ -1046,7 +682,7 @@ mod tests {
                     issued_at: 100,
                     expires_at: 500,
                 },
-                &operator_keypair,
+                &subject(&operator_keypair),
             ),
             "sign eur",
         );

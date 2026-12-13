@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use chio_core_types::PublicKey;
+use chio_core_types::crypto::RoleKeyResolver;
 
 use crate::{
     verify_swarm_authority_for_admission, SwarmAuthorityBundle, SwarmAuthorityError,
@@ -23,7 +23,7 @@ use crate::{
 pub fn verify_swarm_authority_extension(
     previous: &SwarmAuthorityBundle,
     candidate: &SwarmAuthorityBundle,
-    trusted_keys: &[PublicKey],
+    trusted_keys: &dyn RoleKeyResolver,
     now_unix_ms: u64,
 ) -> Result<SwarmAuthorityVerifierReport, SwarmAuthorityError> {
     check_graph_size(&previous.task_graph)?;
@@ -42,6 +42,20 @@ pub fn verify_swarm_authority_extension(
         return reject("extension must add a task");
     }
 
+    // Both snapshots have passed signature verification. Compare retained statements
+    // by content so independent signings of identical work remain valid.
+    for snapshot in [&mut previous, &mut candidate] {
+        for hop in snapshot.witness_chains.iter_mut().flat_map(|c| &mut c.hops) {
+            hop.witness_signature.clear();
+        }
+        for route in &mut snapshot.route_plan_receipts {
+            route.signature.clear();
+        }
+        for join in &mut snapshot.join_receipts {
+            join.signature.clear();
+        }
+        snapshot.revocation_epoch.signature.clear();
+    }
     let old = &previous.task_graph;
     let new = &candidate.task_graph;
     let mut envelope = new.clone();

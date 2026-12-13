@@ -14,6 +14,12 @@ pub enum RevocationOracleError {
     StaleRoot,
     #[error("signer rejected epoch root")]
     SignerRejected,
+    #[error("expected the Revocation role")]
+    RoleMismatch,
+    #[error("unknown revocation signer")]
+    UnknownSigner,
+    #[error("expected 64 lowercase hex digits from chio key generate")]
+    InvalidSeed,
     #[error("signature verification failed")]
     SignatureVerificationFailed,
     #[error("invalid epoch transition")]
@@ -87,7 +93,7 @@ impl RevocationKey {
 pub struct EpochRoot {
     pub epoch: u64,
     pub root_hash: [u8; 32],
-    pub leaf_count: usize,
+    pub leaf_count: u64,
     pub issued_at_unix_ms: u64,
 }
 
@@ -104,8 +110,8 @@ impl EpochRoot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RootSignature {
-    pub signer_id: String,
-    pub signature_bytes: Vec<u8>,
+    pub signer: chio_core_types::crypto::KeyId,
+    pub signature: chio_core_types::crypto::Signature,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +133,7 @@ pub struct NonInclusionProof {
 pub trait RevocationOracle {
     fn insert(&mut self, key: RevocationKey, now_unix_ms: u64) -> Result<EpochRoot>;
     fn contains(&self, key: &RevocationKey) -> bool;
-    fn epoch_root(&self) -> EpochRoot;
+    fn epoch_root(&self) -> Result<EpochRoot>;
     fn inclusion_proof(&self, key: &RevocationKey) -> Result<InclusionProof>;
     fn non_inclusion_proof(
         &self,

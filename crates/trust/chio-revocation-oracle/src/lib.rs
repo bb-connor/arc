@@ -42,7 +42,7 @@ pub use passport_bridge::{
 #[cfg(feature = "sqlite")]
 pub use passport_bridge::{PassportRevocationLeaf, PassportRevocationLeafError};
 pub use signer::{
-    Ed25519RootSigner, Ed25519RootVerifier, EpochRootSigner, EpochRootVerifier,
+    verify_epoch_root, EpochRootAuthority, RevocationFeedPin, VerifiedEpochRoot,
     PASSPORT_REVOCATION_ROOT_SCHEMA,
 };
 pub use sparse_merkle::InMemoryRevocationOracle;

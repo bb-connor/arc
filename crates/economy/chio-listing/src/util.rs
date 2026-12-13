@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::crypto::sha256_hex;
+use crate::crypto::{sha256_hex, KeySet};
+use crate::receipt::lineage::VerifiedExport;
 use crate::{
     canonical_json_bytes, GenericListingArtifact, GenericListingDivergence,
     GenericListingFreshnessState, GenericListingQuery, GenericListingReplicaFreshness,
@@ -24,23 +25,20 @@ pub(crate) fn generic_listing_body_sha256(
     ))
 }
 
-pub fn ensure_generic_listing_signed_by_namespace_owner(
+/// Verify namespace ownership consistency. Admission still requires local activation.
+pub fn verify_listing(
     listing: &SignedGenericListing,
-    label: &str,
-) -> Result<(), String> {
+    side_keys: &KeySet,
+) -> Result<VerifiedExport<GenericListingArtifact>, String> {
     listing.body.validate()?;
-    if !listing
-        .verify_signature(&listing.signer_key)
-        .map_err(|error| error.to_string())?
-    {
-        return Err(format!("{label} signature is invalid"));
+    let expected = &listing.body.namespace_ownership.signer;
+    if listing.signer != *expected {
+        return Err("listing signer does not match the declared namespace ownership signer".into());
     }
-    if listing.signer_key != listing.body.namespace_ownership.signer_public_key {
-        return Err(format!(
-            "{label} signer does not match the declared namespace ownership signer"
-        ));
-    }
-    Ok(())
+    listing
+        .clone()
+        .verify_as(expected, side_keys)
+        .map_err(|error| format!("listing signature is invalid or key unavailable: {error}"))
 }
 
 pub fn ensure_generic_listing_namespace_consistency<'a>(
@@ -56,7 +54,7 @@ pub fn ensure_generic_listing_namespace_consistency<'a>(
         if let Some(existing) = namespaces.get(&namespace) {
             if existing.owner_id != ownership.owner_id
                 || existing.registry_url != ownership.registry_url
-                || existing.signer_public_key != ownership.signer_public_key
+                || existing.signer != ownership.signer
             {
                 return Err(format!(
                     "generic listing namespace `{namespace}` has conflicting ownership claims"
@@ -70,6 +68,7 @@ pub fn ensure_generic_listing_namespace_consistency<'a>(
 }
 
 pub fn aggregate_generic_listing_reports(
+    side_keys: &KeySet,
     reports: &[GenericListingReport],
     query: &GenericListingQuery,
     now: u64,
@@ -85,7 +84,7 @@ pub fn aggregate_generic_listing_reports(
     )>::new();
 
     for report in reports {
-        if let Err(error) = validate_generic_listing_report(report) {
+        if let Err(error) = validate_generic_listing_report(report, side_keys) {
             errors.push(GenericListingSearchError {
                 operator_id: report.publisher.operator_id.clone(),
                 operator_name: report.publisher.operator_name.clone(),
@@ -295,7 +294,10 @@ pub fn aggregate_generic_listing_reports(
     }
 }
 
-fn validate_generic_listing_report(report: &GenericListingReport) -> Result<(), String> {
+fn validate_generic_listing_report(
+    report: &GenericListingReport,
+    side_keys: &KeySet,
+) -> Result<(), String> {
     if report.schema != GENERIC_LISTING_REPORT_SCHEMA {
         return Err(format!(
             "unsupported generic listing report schema: {}",
@@ -310,22 +312,7 @@ fn validate_generic_listing_report(report: &GenericListingReport) -> Result<(), 
         report.listings.iter().map(|listing| &listing.body),
     )?;
     for listing in &report.listings {
-        listing.body.validate()?;
-        if !listing
-            .verify_signature(&listing.signer_key)
-            .map_err(|error| error.to_string())?
-        {
-            return Err(format!(
-                "listing `{}` signature is invalid in generic registry report",
-                listing.body.listing_id
-            ));
-        }
-        if listing.signer_key != listing.body.namespace_ownership.signer_public_key {
-            return Err(format!(
-                "listing `{}` signer does not match the declared namespace ownership signer",
-                listing.body.listing_id
-            ));
-        }
+        verify_listing(listing, side_keys)?;
         if normalize_namespace(&listing.body.namespace)
             != normalize_namespace(&report.namespace.namespace)
         {

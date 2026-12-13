@@ -1,3 +1,4 @@
+use super::SignedBodyRef;
 use chio_core_types::capability::scope::MonetaryAmount;
 use serde::{Deserialize, Serialize};
 
@@ -106,10 +107,10 @@ pub fn assess_outcome_price(
         } => {
             validate_evaluation_pricing(evaluation, pricing)?;
             if acknowledgement.body().request_id() != eligibility.body().request_id()
-                || acknowledgement.body().eligibility_digest() != eligibility.envelope_digest()
+                || acknowledgement.body().eligibility_digest() != eligibility.body_ref()
                 || evaluation.output_digest() != acknowledgement.body().final_output_digest()
                 || provenance.body().request_id() != eligibility.body().request_id()
-                || provenance.body().eligibility_digest() != eligibility.envelope_digest()
+                || provenance.body().eligibility_digest() != eligibility.body_ref()
                 || provenance.body().provider_acceptance_digest()
                     != acknowledgement.body().provider_acceptance_digest()
                 || provenance.body().final_output_digest()
@@ -142,7 +143,7 @@ pub fn assess_outcome_price(
         } => {
             validate_evaluation_pricing(evaluation, pricing)?;
             if nonacceptance.body().request_id() != eligibility.body().request_id()
-                || nonacceptance.body().eligibility_digest() != eligibility.envelope_digest()
+                || nonacceptance.body().eligibility_digest() != eligibility.body_ref()
                 || evaluation.output_digest() != nonacceptance.body().output_digest()
             {
                 return Err(OutcomeError::BindingMismatch);
@@ -159,7 +160,7 @@ pub fn assess_outcome_price(
         }
         AuthenticatedOutcomeDeliveryEvidenceV1::NotAttempted(proof) => {
             if proof.body().request_id() != eligibility.body().request_id()
-                || proof.body().eligibility_digest() != eligibility.envelope_digest()
+                || proof.body().eligibility_digest() != eligibility.body_ref()
             {
                 return Err(OutcomeError::BindingMismatch);
             }
@@ -208,7 +209,7 @@ fn validate_eligibility_pricing(
     pricing: &VerifiedOutcomePricingV1,
 ) -> Result<(), OutcomeError> {
     if eligibility.body().pricing_id() != pricing.body().pricing_id()
-        || eligibility.body().pricing_digest() != pricing.envelope_digest()
+        || eligibility.body().pricing_digest() != pricing.body_ref()
         || eligibility.body().provider_id() != pricing.body().provider_id()
         || eligibility.body().predicate_id() != pricing.body().predicate_id()
         || eligibility.body().predicate_digest() != pricing.body().predicate_digest()
@@ -238,19 +239,19 @@ pub struct OutcomeVerdictV1 {
     provider_id: String,
     provider_binding_digest: String,
     pricing_id: String,
-    pricing_digest: String,
+    pricing_digest: SignedBodyRef,
     predicate_id: String,
-    predicate_digest: String,
+    predicate_digest: SignedBodyRef,
     quote_digest: String,
-    eligibility_digest: String,
+    eligibility_digest: SignedBodyRef,
     provider_acceptance_digest: String,
     delivery_disposition: OutcomeDeliveryDispositionV1,
     #[serde(skip_serializing_if = "Option::is_none")]
-    delivery_acknowledgement_digest: Option<String>,
+    delivery_acknowledgement_digest: Option<SignedBodyRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    delivery_nonacceptance_digest: Option<String>,
+    delivery_nonacceptance_digest: Option<SignedBodyRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    contractual_zero_charge_digest: Option<String>,
+    contractual_zero_charge_digest: Option<SignedBodyRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     delivered_output_digest: Option<String>,
     verdict: OutcomeVerdictStatusV1,
@@ -260,7 +261,7 @@ pub struct OutcomeVerdictV1 {
     assertion_index: Option<u32>,
     sla_attribution: OutcomeSlaAttributionV1,
     #[serde(skip_serializing_if = "Option::is_none")]
-    attribution_evidence_digest: Option<String>,
+    attribution_evidence_digest: Option<SignedBodyRef>,
     charged_amount: MonetaryAmount,
     rail_authorization_ref: String,
 }
@@ -282,11 +283,8 @@ impl OutcomeVerdictV1 {
             ("listing_digest", &self.listing_digest),
             ("provider_binding_digest", &self.provider_binding_digest),
             ("pricing_id", &self.pricing_id),
-            ("pricing_digest", &self.pricing_digest),
             ("predicate_id", &self.predicate_id),
-            ("predicate_digest", &self.predicate_digest),
             ("quote_digest", &self.quote_digest),
-            ("eligibility_digest", &self.eligibility_digest),
             (
                 "provider_acceptance_digest",
                 &self.provider_acceptance_digest,
@@ -294,31 +292,8 @@ impl OutcomeVerdictV1 {
         ] {
             validate_digest(field, value)?;
         }
-        for (field, digest) in [
-            (
-                "delivery_acknowledgement_digest",
-                self.delivery_acknowledgement_digest.as_deref(),
-            ),
-            (
-                "delivery_nonacceptance_digest",
-                self.delivery_nonacceptance_digest.as_deref(),
-            ),
-            (
-                "contractual_zero_charge_digest",
-                self.contractual_zero_charge_digest.as_deref(),
-            ),
-            (
-                "delivered_output_digest",
-                self.delivered_output_digest.as_deref(),
-            ),
-            (
-                "attribution_evidence_digest",
-                self.attribution_evidence_digest.as_deref(),
-            ),
-        ] {
-            if let Some(digest) = digest {
-                validate_digest(field, digest)?;
-            }
+        if let Some(digest) = &self.delivered_output_digest {
+            validate_digest("delivered_output_digest", digest)?;
         }
         validate_money(&self.charged_amount, true)?;
         if let Some(index) = self.assertion_index {
@@ -446,7 +421,7 @@ impl OutcomeVerdictV1 {
             || self.predicate_id != eligibility.body().predicate_id()
             || self.predicate_digest != eligibility.body().predicate_digest()
             || self.quote_digest != eligibility.body().quote_digest()
-            || self.eligibility_digest != eligibility.envelope_digest()
+            || self.eligibility_digest != eligibility.body_ref()
         {
             return Err(OutcomeError::BindingMismatch);
         }

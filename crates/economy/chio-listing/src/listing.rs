@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::PublicKey;
+use crate::crypto::KeyId;
 use crate::receipt::lineage::SignedExportEnvelope;
 use crate::search::GenericListingFreshnessWindow;
 use crate::util::{
@@ -99,14 +99,14 @@ impl GenericListingBoundary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GenericNamespaceOwnership {
     pub namespace: String,
     pub owner_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
     pub registry_url: String,
-    pub signer_public_key: PublicKey,
+    pub signer: KeyId,
     pub registered_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transferred_from_owner_id: Option<String>,

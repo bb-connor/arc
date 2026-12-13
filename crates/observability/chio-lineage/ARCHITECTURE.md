@@ -24,7 +24,7 @@ performs no file or network I/O and does not enforce graph acyclicity.
 | `ingest_active_defense` | Trusted native receipt batch verification and causal projection. |
 | `query` | Forward/reverse breadth-first walks and typed Finding dependency queries. |
 | `diff` | Edge-key comparison with evidence-change reporting and text output. |
-| `anchor` | Sorted frontier bytes, embedded SHA-256, unsigned pinning and signature checks. |
+| `anchor` | Sorted frontier bytes, embedded SHA-256, unsigned pinning. |
 
 `LINEAGE_GRAPH_SCHEMA` is `chio.lineage.graph/v1`. The JSON artifact in
 `schemas/lineage-graph.v1.json` describes graph serialization.
@@ -52,12 +52,11 @@ later metadata or evidence changes do not update the retained entry.
 empty or padded receipt IDs and present optional projection strings.
 Its default evidence is `Observed`. For a parent edge, a lineage statement
 must match parent and child IDs, carry `Verified` evidence, and pass
-`verify_signature` to upgrade the edge. The statement's embedded signer is
-used without a trusted signer allowlist, and endpoint receipt signatures are
+`verify_signature` under a key resolved for the Receipt role. Endpoint receipt signatures are
 outside this path. Invalid statements leave the edge `Observed`.
 A verified Finding-memory relation points from dependent write to delivery.
 
-`ActiveDefenseReceiptIngest` requires a nonempty trusted signer set. Its batch
+`ActiveDefenseReceiptIngest` resolves each signer under the Receipt role. Its batch
 path checks signer membership, signature, content-addressed receipt ID,
 action hash, typed body, and exact envelope/metadata bindings. Conflicting
 logical evidence IDs reject the batch. All receipts verify before projection.
@@ -83,19 +82,11 @@ it relies on the input graph's evidence labels.
 `diff` compares `(from, to, kind)` keys and evidence classes. Node metadata,
 timestamps, tenant fields, and labels are outside the comparison.
 `frontier_bytes` sorts node IDs and edge-key tuples and serializes them with
-the graph schema. Evidence and metadata are outside the digest and signature.
+the graph schema. Evidence and metadata are outside the digest.
 The artifact records `CanonicalSource::EquivalenceShim`; construction does
 not use `CanonicalBytes`. This is a structural projection commitment.
 
-`pin_frontier` always produces an unsigned state, including when a signer
-hint is supplied. `pin_frontier_signed` verifies an externally supplied
-signature against a trusted key over domain-prefixed frontier bytes.
-`verify_frontier_signature` recomputes the digest and verifies that message.
-Algorithm labels are required to be nonempty and whitespace-free; they are
-not checked against the signature backend. Frontier artifact counts and
-other descriptive fields are outside the signature checks.
-`AnchoredFrontier::is_signed` always returns false because it has no trusted
-key context. Consumers use `is_signed_by` or `verify_frontier_signature`.
+`pin_frontier` produces an unsigned digest. Unknown artifact fields are rejected.
 
 ## Dependencies
 
@@ -110,7 +101,7 @@ or direct SQLite dependency. Persistent traversal is owned by
 
 Unit tests exercise ingest schema and ID rejection, deduplication, signed
 statement bindings, query cycles and truncation, typed Finding dependencies,
-diff ordering, SHA-256 vectors, and malformed/wrong-key frontier signatures.
+diff ordering, SHA-256 vectors, and closed frontier decoding.
 Integration files `anchor_pinning.rs`, `guard_version_diff.rs`, and
 `active_defense_receipts.rs` exercise public APIs, including response causal
 chains and coincident prior/trigger references.
