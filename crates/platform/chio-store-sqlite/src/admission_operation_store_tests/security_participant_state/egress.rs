@@ -77,7 +77,7 @@ fn renew(
     Ok(fixture.store.claim_recovery(
         operation.binding().operation_id(),
         operation.version(),
-        lease.untrusted_claim().claimant_id(),
+        lease.claimant_id(),
         now,
         now + 120_000,
         &fixture.fence,
@@ -89,9 +89,30 @@ fn pending(fixture: &Fixture, name: &str, generation: Option<u64>) -> AnchoredTe
     pending_with(fixture, name, generation, context, join)
 }
 
+fn pending_anchored(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    name: &str,
+    generation: Option<u64>,
+) -> AnchoredTestResult<Pending> {
+    let (context, join) = mutations::request(&format!("{name}-join"))?;
+    pending_with_selection(fixture, Some(originals), name, generation, context, join)
+}
+
 /// The same custody fixture for a caller-chosen flow identity and join labels.
 fn pending_with(
     fixture: &Fixture,
+    name: &str,
+    generation: Option<u64>,
+    context: SecurityInvocationContext,
+    join: chio_security_types::ports::FlowJoinRequest,
+) -> AnchoredTestResult<Pending> {
+    pending_with_selection(fixture, None, name, generation, context, join)
+}
+
+fn pending_with_selection(
+    fixture: &Fixture,
+    originals: Option<&AnchoredOriginals>,
     name: &str,
     generation: Option<u64>,
     mut context: SecurityInvocationContext,
@@ -113,8 +134,23 @@ fn pending_with(
                 .with_flow_state_generation(generation),
         );
     }
-    let (mut operation, mut lease) = mutations::setup(fixture, name, &context)?;
+    let (mut operation, mut lease) = match originals {
+        Some(originals) => {
+            let (operation, lease, _) = mutations::setup_selected_phase(
+                fixture,
+                name,
+                &context,
+                now_ms(),
+                Some(initialized.admission_binding()?),
+                false,
+                Some(originals),
+            )?;
+            (operation, lease)
+        }
+        None => mutations::setup(fixture, name, &context)?,
+    };
     lease = renew(fixture, &operation, &lease)?;
+    let claimant = lease.claimant_id().clone();
     let joined = fixture.store.join_security_participant_flow(
         &operation,
         &lease,
@@ -152,7 +188,7 @@ fn pending_with(
         lease = fixture.store.claim_recovery(
             operation.binding().operation_id(),
             operation.version(),
-            &identifier("claimant", name),
+            &claimant,
             now_ms(),
             now_ms() + 120_000,
             &fixture.fence,
@@ -212,6 +248,20 @@ fn joins(fixture: &Fixture) -> AnchoredTestResult<Vec<Vec<u8>>> {
 }
 
 fn reopen(fixture: Fixture) -> AnchoredTestResult<Fixture> {
+    reopen_selected(fixture, None)
+}
+
+fn reopen_with_originals(
+    fixture: Fixture,
+    originals: &Arc<AnchoredOriginals>,
+) -> AnchoredTestResult<Fixture> {
+    reopen_selected(fixture, Some(originals.clone()))
+}
+
+fn reopen_selected(
+    fixture: Fixture,
+    originals: Option<Arc<AnchoredOriginals>>,
+) -> AnchoredTestResult<Fixture> {
     let Fixture {
         _temp,
         database,
@@ -223,7 +273,15 @@ fn reopen(fixture: Fixture) -> AnchoredTestResult<Fixture> {
     } = fixture;
     drop(store);
     drop(authority);
-    let authority = crate::test_authority::open_serving(&database, &lock_root)?;
+    let authority = match originals {
+        Some(originals) => SqliteAuthorityStore::open_serving_with_original_authorities(
+            &database,
+            &lock_root,
+            chio_test_support::clock::clock(),
+            originals,
+        )?,
+        None => crate::test_authority::open_serving(&database, &lock_root)?,
+    };
     Ok(Fixture {
         _temp,
         database,

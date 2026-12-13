@@ -1,14 +1,21 @@
 //! Finish a custody fixture through actual hold reversal and terminal projection.
 //! No generic dispatch transition or executable native permission is fabricated.
 use super::*;
+use crate::admission_operation_store::tests::terminal_receipts::refusal_receipt_with_original;
 use chio_kernel::admission_operation::verified_released_pre_dispatch_compensation_projection_for_test;
 use chio_kernel::budget_store::{BudgetQuotaKey, BudgetReverseHoldRequest};
 
 pub(super) fn compensate(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     pending: &Pending,
 ) -> AnchoredTestResult<AdmissionOperationV1> {
     let operation = &pending.operation;
+    let original = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    assert_eq!(
+        pending.lease.claimant_id(),
+        &execution_nonce_coordinator_id(original.dispatch_key())?,
+    );
     let capability_id = operation.binding().capability_id().as_str();
     let hold_id = operation.budget_hold_id().ok_or("fixture hold")?.as_str();
     let authority = BudgetEventAuthority {
@@ -61,12 +68,13 @@ pub(super) fn compensate(
             coordinator_lease_epoch: lease.coordinator_lease_epoch(),
             store_fence: fixture.fence.clone(),
         };
-        let receipt = refusal_receipt(
+        let receipt = refusal_receipt_with_original(
             operation,
             &context,
             AdmissionOperationState::CompensatedBeforeDispatch,
-            &Keypair::generate(),
+            &originals.signer,
             &pending.request.arguments,
+            &original,
         )?;
         Ok(
             verified_released_pre_dispatch_compensation_projection_for_test(
