@@ -2153,7 +2153,6 @@ dependencies = [
  "chio-did",
  "chio-eval-receipt",
  "chio-federation",
- "chio-federation-authority",
  "chio-finding-worker",
  "chio-guards",
  "chio-kernel",
@@ -2176,7 +2175,6 @@ dependencies = [
  "serde_json",
  "wasm-encoder 0.221.3",
  "wasm-smith",
- "zeroize",
 ]
 
 [[package]]

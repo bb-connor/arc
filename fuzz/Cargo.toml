@@ -38,7 +38,6 @@ response_lifecycle = ["dep:chio-quarantine"]
 [dependencies]
 chio-settle = { path = "../crates/economy/chio-settle" }
 chio-security-types = { path = "../crates/security/chio-security-types", features = ["std"] }
-zeroize = "1.8"
 chio-control-plane = { path = "../crates/platform/chio-control-plane", features = ["fuzz"], optional = true }
 chio-quarantine = { path = "../crates/security/chio-quarantine", features = ["fuzz"], optional = true }
 chio-a2a-adapter = { path = "../crates/protocol/chio-a2a-adapter", features = ["fuzz"] }
@@ -54,7 +53,6 @@ chio-core = { path = "../crates/core/chio-core" }
 chio-core-types = { path = "../crates/core/chio-core-types" }
 chio-data-guards = { path = "../crates/guards/chio-data-guards" }
 chio-eval-receipt = { path = "../crates/sdk/chio-eval-receipt" }
-chio-federation-authority = { path = "../crates/trust/chio-federation-authority" }
 chio-federation = { path = "../crates/trust/chio-federation" }
 chio-finding-worker = { path = "../crates/platform/chio-finding-worker" }
 chio-guards = { path = "../crates/guards/chio-guards" }
