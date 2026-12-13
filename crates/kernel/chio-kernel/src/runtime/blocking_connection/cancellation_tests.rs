@@ -437,13 +437,56 @@ fn adapter_without_runtime_preserves_synchronous_execution() -> TestResult {
 
 #[test]
 fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResult {
+    use crate::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, OriginalEvaluationAuthority,
+    };
+    use chio_core::capability::attenuation::scope_hash;
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
+
     let _clock = chio_test_support::clock::scope_unix_secs(NOW);
-    let request = request()?;
+    let policy = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "blocking-adapter".into(),
+            tool_name: "work".into(),
+            operations: vec![Operation::Invoke],
+            constraints: Vec::new(),
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        resource_grants: Vec::new(),
+        prompt_grants: Vec::new(),
+    };
+    let issuer = Keypair::generate();
+    let issuer_key = issuer.public_key();
+    let receipt = Keypair::generate();
+    let receipt_key = receipt.public_key();
+    let subject = Keypair::generate().public_key();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?;
     let probe = Arc::new(Probe::default());
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: Keypair::generate(),
-            ca_public_keys: vec![request.capability.issuer.clone()],
+            authorities: Arc::new(authorities),
+            verify_only_keys: std::collections::BTreeMap::new(),
+            capability_issuers: chio_core_types::crypto::KeySet::default(),
+            capability_trust_roots: std::collections::BTreeMap::from([(
+                issuer_key.id(),
+                scope_hash(&policy)?,
+            )]),
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"R2-007-adapter-test"),
             allow_sampling: false,
@@ -463,14 +506,63 @@ fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResu
             },
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.register_tool_server(Box::new(BlockingToolServerAdapter::new(probe.clone())?));
+    let snapshot = kernel.authority_snapshot();
+    assert_eq!(
+        snapshot
+            .current_capability_issuer(&issuer_key.id())
+            .as_ref(),
+        Some(&issuer_key)
+    );
+    assert_eq!(
+        snapshot
+            .resolve(AuthorityRole::Receipt, &receipt_key.id())
+            .as_ref(),
+        Some(&receipt_key)
+    );
+    let subject_id = subject.id();
+    let bind = OriginalEvaluationAuthority::for_test_local_blocking_adapter(
+        &kernel, &snapshot, subject_id,
+    );
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "adapter-capability".into(),
+            issuer: issuer_key.id(),
+            subject: subject_id,
+            scope: policy,
+            issued_at: NOW - 1,
+            expires_at: NOW + 300,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        snapshot.authorities().capability(),
+    )?;
+    let request = ToolCallRequest {
+        request_id: "adapter-request".into(),
+        capability,
+        tool_name: "work".into(),
+        server_id: "blocking-adapter".into(),
+        agent_id: subject_id.to_hex(),
+        arguments: serde_json::json!({"record": "R2-007"}),
+        dpop_proof: None,
+        execution_nonce: None,
+        governed_intent: None,
+        approval_token: None,
+        approval_tokens: Vec::new(),
+        threshold_approval_proposal: None,
+        supplemental_authorization: None,
+        model_metadata: None,
+        federated_origin_kernel_id: None,
+        declassification_grant: None,
+    };
+    let original = bind(&request)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .max_blocking_threads(1)
         .enable_all()
         .build()?;
-    let response = runtime.block_on(kernel.evaluate_tool_call(&request))?;
+    let response = runtime.block_on(kernel.evaluate_tool_call(original, &request))?;
     runtime.block_on(drain_pool())?;
     assert_eq!(
         response.verdict,
@@ -487,7 +579,24 @@ fn healthy_adapter_through_kernel_completes_with_one_blocking_slot() -> TestResu
     );
     assert_eq!(probe.started.load(Ordering::SeqCst), 1);
     assert_eq!(probe.completed.load(Ordering::SeqCst), 1);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.is_allowed());
+    assert_eq!(response.receipt.action.parameters, request.arguments);
+    assert_eq!(
+        response
+            .receipt
+            .metadata
+            .as_ref()
+            .and_then(|value| value.pointer("/receipt_context/request_id"))
+            .and_then(serde_json::Value::as_str),
+        Some(request.request_id.as_str())
+    );
+    assert_eq!(response.receipt.capability_id, request.capability.id);
+    assert_eq!(response.receipt.tool_server, request.server_id);
+    assert_eq!(response.receipt.tool_name, request.tool_name);
+    assert!(response.receipt.tenant_id.is_none());
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&receipt_key, &subject_id)?);
     let contexts = probe
         .contexts
         .lock()

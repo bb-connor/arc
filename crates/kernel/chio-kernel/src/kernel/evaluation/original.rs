@@ -359,6 +359,36 @@ impl<'a> OriginalEvaluationAuthority<'a> {
         })
     }
 
+    /// Capture this non-session adapter's local selection before the fixture
+    /// signs its request. Only its exact plain request can consume the binding.
+    pub(crate) fn for_test_local_blocking_adapter(
+        owner: &'a ChioKernel,
+        snapshot: &'a Arc<KernelAuthoritySnapshot>,
+        subject: chio_core_types::crypto::KeyId,
+    ) -> impl FnOnce(&'a ToolCallRequest) -> Result<Self, KernelError> + 'a {
+        let tenant = ReceiptTenant::LocalSystem;
+        move |request| {
+            if request.request_id != "adapter-request"
+                || request.server_id != "blocking-adapter"
+                || request.tool_name != "work"
+                || request.arguments != serde_json::json!({"record": "R2-007"})
+                || request.capability.id != "adapter-capability"
+                || request.capability.subject != subject
+                || snapshot
+                    .authorities()
+                    .slot_keys()
+                    .any(|(_, key)| key.id() == subject)
+                || !matches!(request.capability.scope.grants.as_slice(), [grant] if grant.max_invocations.is_none())
+            {
+                return Err(KernelError::DurableAdmission(
+                    "blocking adapter fixture request differs from the original local profile"
+                        .into(),
+                ));
+            }
+            Self::for_test_evaluation(owner, snapshot, request, tenant)
+        }
+    }
+
     /// Pre-mutation evidence for an already enrolled local monetary fixture.
     /// The enrollment checks the complete ordered profile and request. Only
     /// evaluation may choose the grant, invoke guards or reserve a budget.

@@ -165,11 +165,23 @@ fn completed_replay_retains_signer(nested: bool) -> TestResult {
 
 #[test]
 fn raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema() -> TestResult {
+    use super::super::recovery::{evaluation, plain, RecoveryFixture};
     use crate::tool_outcome::ToolOutcomeError;
 
-    let (kernel, request, store, _) = durable_admission_fixture("signing-codec");
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let RecoveryFixture {
+        kernel,
+        request,
+        store,
+        original: evidence,
+        ..
+    } = plain("signing-codec")?;
+    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
     assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.receipt.signer, evidence.receipt.id());
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
     let raw = store
         .state
         .lock()
@@ -180,7 +192,7 @@ fn raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema() -> Tes
     let blob = raw.canonical_blob()?;
     let decoded = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())?;
     let identity = decoded.receipt_signing_identity();
-    assert_eq!(identity.public_key(), &response.receipt.kernel_key);
+    assert_eq!(identity.public_key(), &evidence.receipt);
     assert_eq!(decoded, raw);
     let original = serde_json::to_value(raw.to_persisted())?;
     for mutation in 0..4 {
