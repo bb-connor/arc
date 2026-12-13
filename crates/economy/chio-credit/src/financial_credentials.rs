@@ -544,23 +544,14 @@ fn source_bundle_artifact<T: Serialize>(
     })
 }
 
+/// The flattened ledger entry cannot prove direct receipt attribution.
+/// Even a canonical DID may have come from a lineage lookup.
 pub fn sign_exposure_receipt_financial_source_member(
-    source_family: FinancialCredentialFamilyV1,
-    receipt: &ExposureLedgerReceiptEntry,
-    signer: &Keypair,
+    _source_family: FinancialCredentialFamilyV1,
+    _receipt: &ExposureLedgerReceiptEntry,
+    _signer: &Keypair,
 ) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
-    let subject = source_subject_did(receipt.subject_key.as_deref())?;
-    sign_financial_source_member(
-        FinancialSourceQueryKeyV1 {
-            source_family,
-            subject,
-            occurred_at: receipt.timestamp,
-            artifact_id: receipt.receipt_id.clone(),
-        },
-        EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1,
-        receipt,
-        signer,
-    )
+    Err(FinancialCredentialProjectionError::InvalidSourceSubject)
 }
 
 pub fn sign_exposure_decision_financial_source_member(
@@ -569,25 +560,12 @@ pub fn sign_exposure_decision_financial_source_member(
     signer: &Keypair,
 ) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
     let subject = source_subject_did(decision.agent_subject.as_deref())?;
-    sign_financial_source_member(
-        FinancialSourceQueryKeyV1 {
-            source_family,
-            subject,
-            occurred_at: decision.issued_at,
-            artifact_id: decision.decision_id.clone(),
-        },
-        EXPOSURE_DECISION_MEMBER_SCHEMA_V1,
-        decision,
-        signer,
-    )
-}
-
-fn sign_financial_source_member<T: Serialize>(
-    query_key: FinancialSourceQueryKeyV1,
-    artifact_schema: &str,
-    artifact: &T,
-    signer: &Keypair,
-) -> Result<SignedFinancialSourceMemberV1, FinancialCredentialProjectionError> {
+    let query_key = FinancialSourceQueryKeyV1 {
+        source_family,
+        subject,
+        occurred_at: decision.issued_at,
+        artifact_id: decision.decision_id.clone(),
+    };
     if !matches!(
         query_key.source_family,
         FinancialCredentialFamilyV1::CreditScorecard | FinancialCredentialFamilyV1::ExposureHistory
@@ -598,17 +576,12 @@ fn sign_financial_source_member<T: Serialize>(
     if !valid_identifier(&query_key.subject) || !valid_identifier(&query_key.artifact_id) {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
     }
-    let canonical_artifact =
-        String::from_utf8(canonical_json_bytes(artifact).map_err(|error| {
-            FinancialCredentialProjectionError::InvalidSource(error.to_string())
-        })?)
-        .map_err(|error| FinancialCredentialProjectionError::InvalidSource(error.to_string()))?;
     SignedFinancialSourceMemberV1::sign(
         FinancialSourceMemberBodyV1 {
             schema: FINANCIAL_SOURCE_MEMBER_SCHEMA_V1.to_string(),
             query_key,
-            artifact_schema: artifact_schema.to_string(),
-            canonical_artifact,
+            artifact_schema: EXPOSURE_DECISION_MEMBER_SCHEMA_V1.to_string(),
+            canonical_artifact: canonical_json_string(decision)?,
         },
         signer,
     )
@@ -659,6 +632,10 @@ fn inspect_financial_source_member(
     if member.body.query_key != query_key {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
+    // A signed member binds the flattened value but cannot prove its origin.
+    if member.body.artifact_schema == EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1 {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+    }
     let artifact = source_bundle_artifact(
         FinancialSourceArtifactRoleV1::Member,
         FINANCIAL_SOURCE_MEMBER_SCHEMA_V1,
@@ -702,6 +679,7 @@ fn validate_exposure_report_members(
     if members.is_empty() || members.len() > MAX_SOURCE_ARTIFACTS {
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
+    let report_subject = source_subject_did(report.body.filters.agent_subject.as_deref())?;
     let mut report_members = BTreeSet::new();
     for receipt in &report.body.receipts {
         report_members.insert((
@@ -730,11 +708,11 @@ fn validate_exposure_report_members(
         )) {
             return Err(FinancialCredentialProjectionError::IncompleteSource);
         }
-        expected.push(inspect_financial_source_member(
-            member,
-            source_family,
-            &report.signer_key,
-        )?);
+        let inspected = inspect_financial_source_member(member, source_family, &report.signer_key)?;
+        if inspected.query_key.subject != report_subject {
+            return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+        }
+        expected.push(inspected);
         artifacts.push(source_bundle_artifact(
             FinancialSourceArtifactRoleV1::Member,
             FINANCIAL_SOURCE_MEMBER_SCHEMA_V1,
@@ -757,6 +735,9 @@ fn validate_scorecard_exposure_binding(
     exposure: &SignedExposureLedgerReport,
 ) -> Result<(), FinancialCredentialProjectionError> {
     inspect_source_signature(exposure.verify_signature(&exposure.signer_key))?;
+    if exposure.body.filters.agent_subject != scorecard.body.filters.agent_subject {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
+    }
     if exposure.body.schema != EXPOSURE_LEDGER_SCHEMA
         || exposure.signer_key != scorecard.signer_key
         || exposure.body.filters != scorecard.body.filters
@@ -830,16 +811,14 @@ pub use disclosure::validate_financial_source_disclosure;
 
 fn source_subject_did(subject: Option<&str>) -> Result<String, FinancialCredentialProjectionError> {
     let subject = subject.ok_or(FinancialCredentialProjectionError::InvalidSourceSubject)?;
-    if subject.starts_with("did:chio:") {
-        return DidChio::from_str(subject)
-            .map(|did| did.to_string())
-            .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject);
+    // This checks the asserted name only. Key enrollment is independent.
+    let canonical = DidChio::from_str(subject)
+        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)?
+        .to_string();
+    if canonical != subject {
+        return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
     }
-    let public_key = PublicKey::from_hex(subject)
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)?;
-    DidChio::from_public_key(public_key)
-        .map(|did| did.to_string())
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceSubject)
+    Ok(canonical)
 }
 
 fn bind_subject(

@@ -338,7 +338,8 @@ fn settlement_reliability_ratio_rejects_zero_inconsistent_or_unsafe_counts() {
 #[test]
 fn unresolved_signed_sources_cannot_overclaim_assurance() -> TestResult {
     let signer = Keypair::from_seed(&[12; 32]);
-    let subject = Keypair::from_seed(&[13; 32]).public_key().to_hex();
+    let subject =
+        chio_did::DidChio::for_public_key(&Keypair::from_seed(&[13; 32]).public_key()).to_string();
     let issued_at = 200;
     let window = FinancialCredentialWindowV1 {
         starts_at: 100,
@@ -350,6 +351,7 @@ fn unresolved_signed_sources_cannot_overclaim_assurance() -> TestResult {
         std::slice::from_ref(&decision),
         window.clone(),
     )?;
+    assert_eq!(premium.subject, subject);
     assert_eq!(
         premium.maximum_source_evidence_class,
         ProvenanceEvidenceClass::Asserted
@@ -369,8 +371,10 @@ fn unresolved_signed_sources_cannot_overclaim_assurance() -> TestResult {
         ProvenanceEvidenceClass::Asserted
     );
 
-    let event = signed_loss_event_fixture(&subject, &signer, issued_at)?;
+    let loss_signer = Keypair::from_seed(&[28; 32]);
+    let event = signed_loss_event_fixture(&subject, &loss_signer, issued_at)?;
     let loss = super::prepare_loss_history_financial_source(std::slice::from_ref(&event), window)?;
+    assert_eq!(loss.subject, subject);
     assert_eq!(
         loss.maximum_source_evidence_class,
         ProvenanceEvidenceClass::Observed
@@ -762,3 +766,6 @@ fn completeness_proof_rejects_window_shrink_substitution() -> TestResult {
     );
     Ok(())
 }
+
+#[path = "subject_tests.rs"]
+mod subject_tests;
