@@ -2,7 +2,7 @@
 //!
 //! Tool server manifest format for the Chio protocol. A manifest declares what
 //! tools a server provides, what arguments they accept, and what permissions
-//! they require. Manifests are signed by the tool server's Ed25519 key and
+//! they require. Manifests are signed by a Manifest-role key and
 //! verified by the Runtime Kernel before the server is admitted.
 //!
 //! The manifest serves two purposes:
@@ -17,8 +17,12 @@
 mod admission;
 mod input_schema;
 mod validation;
+mod wire;
 
-use chio_core::crypto::{Keypair, PublicKey, Signature};
+use chio_core::crypto::{
+    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped, AuthorityRole, KeyId, PublicKey,
+    RoleSigner, Signature, Signer,
+};
 pub use chio_core::manifest::{
     DeclassificationPurpose, LatencyHint, PricingModel, ToolAnnotations, ToolDefinition,
     ToolFlowDeclaration, ToolFlowValidationError, ToolPricing,
@@ -44,15 +48,12 @@ where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    if value.is_null() {
-        return Err(serde::de::Error::custom(
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(serde::de::Error::custom(
             "explicit null is not a canonical manifest representation",
-        ));
+        )),
     }
-    T::deserialize(value)
-        .map(Some)
-        .map_err(serde::de::Error::custom)
 }
 
 fn deserialize_non_empty_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
@@ -71,8 +72,7 @@ where
 }
 
 /// A signed declaration of the tools a Chio tool server provides.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToolManifest {
     /// Schema version. Must equal [`TOOL_MANIFEST_SCHEMA`].
     pub schema: String,
@@ -84,11 +84,7 @@ pub struct ToolManifest {
     pub name: String,
 
     /// Server description.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 
     /// Semantic version of this tool server.
@@ -102,24 +98,16 @@ pub struct ToolManifest {
     /// Anthropic server tools are larger trust-boundary surfaces than regular
     /// client-hosted tools. They default to deny unless the manifest lists the
     /// stable logical tool name here.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_empty_vec",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub server_tools: Vec<ServerTool>,
 
     /// Permissions this server requires from the host environment
     /// (filesystem paths, network access, environment variables, etc.).
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub required_permissions: Option<RequiredPermissions>,
 
-    /// Hex-encoded Ed25519 public key of this tool server.
-    pub public_key: String,
+    /// Identity of the Manifest-role key registered for this tool server.
+    pub signer: KeyId,
 }
 
 impl ToolManifest {
@@ -303,39 +291,22 @@ fn has_anthropic_date_suffix(name: &str, prefix: &str) -> bool {
 }
 
 /// Permissions that a tool server requires from its sandbox.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RequiredPermissions {
     /// Filesystem paths the server needs to read.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub read_paths: Option<Vec<String>>,
 
     /// Filesystem paths the server needs to write.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub write_paths: Option<Vec<String>>,
 
     /// Network destinations the server needs to reach.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub network_destinations: Option<Vec<NetworkDestination>>,
 
     /// Environment variables the server reads.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_present_option",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub environment_variables: Option<Vec<EnvironmentVariableName>>,
 
     /// Closed native syscall profile required for launch.
@@ -343,8 +314,7 @@ pub struct RequiredPermissions {
 }
 
 /// Normalized network host and explicit destination port.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct NetworkDestination {
     host: NormalizedHost,
     port: std::num::NonZeroU16,
@@ -530,18 +500,14 @@ impl<'de> Deserialize<'de> for EnvironmentVariableName {
 }
 pub use chio_cage_plan::NativeSyscallProfile;
 
-/// A manifest wrapped in its Ed25519 signature.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A manifest with its detached ML-DSA-87 signature.
+#[derive(Debug, Clone, Serialize)]
 pub struct SignedManifest {
     /// The tool manifest.
     pub manifest: ToolManifest,
 
-    /// Ed25519 signature over the canonical JSON encoding of `manifest`.
+    /// Signature over the signing wrapper for the canonical manifest body.
     pub signature: Signature,
-
-    /// The signing key (for verification without out-of-band lookup).
-    pub signer_key: PublicKey,
 }
 
 /// Errors specific to manifest operations.
@@ -584,53 +550,43 @@ pub enum ManifestError {
     VerificationFailed,
 }
 
-/// Sign a manifest with an Ed25519 keypair.
+/// Sign a validated manifest using its named Manifest-role key.
 pub fn sign_manifest(
     manifest: &ToolManifest,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedManifest, ManifestError> {
     validate_manifest(manifest)?;
-    let signer_key = keypair.public_key();
-    ensure_embedded_public_key_matches(manifest, &signer_key)?;
-    let signature = keypair.sign_wrapped(
-        TOOL_MANIFEST_SCHEMA,
-        &chio_core::CanonicalBytes::from_serializable(manifest)?,
-    )?;
+    if signer.role() != AuthorityRole::Manifest {
+        return Err(chio_core::Error::RoleRefusedSchema {
+            role: signer.role(),
+        }
+        .into());
+    }
+    let expected = signer.public_key()?;
+    if manifest.signer != expected.id() {
+        return Err(ManifestError::VerificationFailed);
+    }
+    // A rotating backend must sign under the same key that named the body.
+    let (outcome, _) =
+        sign_wrapped_for_identity(signer, &expected, TOOL_MANIFEST_SCHEMA, manifest)?;
     Ok(SignedManifest {
         manifest: manifest.clone(),
-        signature,
-        signer_key,
+        signature: outcome.signature,
     })
 }
 
-fn ensure_embedded_public_key_matches(
-    manifest: &ToolManifest,
-    signer_key: &PublicKey,
-) -> Result<(), ManifestError> {
-    let embedded_key = embedded_public_key(manifest)?;
-    if embedded_key == *signer_key {
-        Ok(())
-    } else {
-        Err(ManifestError::VerificationFailed)
-    }
-}
-
-fn embedded_public_key(manifest: &ToolManifest) -> Result<PublicKey, ManifestError> {
-    PublicKey::from_hex(&manifest.public_key).map_err(|_| ManifestError::VerificationFailed)
-}
-
-/// Verify a signed manifest against a known public key.
+/// Verify against the caller's independent Manifest-role registration for this server.
 pub fn verify_manifest(
     signed: &SignedManifest,
-    public_key: &PublicKey,
+    registered_key: &PublicKey,
 ) -> Result<(), ManifestError> {
     validate_manifest(&signed.manifest)?;
-    ensure_embedded_public_key_matches(&signed.manifest, &signed.signer_key)?;
-    if signed.signer_key != *public_key {
+    ensure_schema_role(TOOL_MANIFEST_SCHEMA, AuthorityRole::Manifest)?;
+    if signed.manifest.signer != registered_key.id() {
         return Err(ManifestError::VerificationFailed);
     }
-    match chio_core::crypto::verify_wrapped(
-        public_key,
+    match verify_wrapped(
+        registered_key,
         TOOL_MANIFEST_SCHEMA,
         &signed.manifest,
         &signed.signature,

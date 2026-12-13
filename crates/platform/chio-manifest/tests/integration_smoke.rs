@@ -1,12 +1,16 @@
-use chio_core::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_manifest::{
-    sign_manifest, validate_manifest, verify_manifest, LatencyHint, ToolAnnotations,
-    ToolDefinition, ToolManifest, TOOL_MANIFEST_SCHEMA,
+    sign_manifest, validate_manifest, verify_manifest, LatencyHint, ManifestError, SignedManifest,
+    ToolAnnotations, ToolDefinition, ToolManifest, TOOL_MANIFEST_SCHEMA,
 };
 
 #[test]
 fn manifest_sign_and_verify_roundtrip_uses_public_api() -> Result<(), Box<dyn std::error::Error>> {
     let keypair = Keypair::from_seed(&[5u8; 32]);
+    let registered_key = keypair.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(keypair));
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "srv-test".into(),
@@ -30,11 +34,29 @@ fn manifest_sign_and_verify_roundtrip_uses_public_api() -> Result<(), Box<dyn st
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: keypair.public_key().to_hex(),
+        signer: registered_key.id(),
     };
 
     validate_manifest(&manifest)?;
-    let signed = sign_manifest(&manifest, &keypair)?;
-    verify_manifest(&signed, &keypair.public_key())?;
+    let signed = sign_manifest(&manifest, &signer)?;
+    verify_manifest(&signed, &registered_key)?;
+    let wire = serde_json::to_vec(&signed)?;
+    let mut received: SignedManifest = serde_json::from_slice(&wire)?;
+    assert_eq!(received.manifest.signer, registered_key.id());
+    verify_manifest(&received, &registered_key)?;
+
+    let other_key = Keypair::from_seed(&[6; 32]).public_key();
+    assert!(matches!(
+        verify_manifest(&received, &other_key),
+        Err(ManifestError::VerificationFailed)
+    ));
+
+    // A structurally valid schema change still invalidates the signed body.
+    received.manifest.tools[0].input_schema = serde_json::json!({"type": "string"});
+    validate_manifest(&received.manifest)?;
+    assert!(matches!(
+        verify_manifest(&received, &registered_key),
+        Err(ManifestError::VerificationFailed)
+    ));
     Ok(())
 }

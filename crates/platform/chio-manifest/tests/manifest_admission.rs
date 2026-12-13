@@ -1,9 +1,9 @@
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_manifest::{
     load_existing_verified_manifest_registry, sign_manifest, verify_manifest,
     AuthoritativeToolPolicy, DeclassificationPurpose, EnvironmentVariableName, LatencyHint,
     ManifestError, NativeSyscallProfile, NetworkDestination, RequiredPermissions,
-    RuntimeToolTopology, ServerTool, ToolAnnotations, ToolDefinition, ToolManifest,
+    RuntimeToolTopology, ServerTool, SignedManifest, ToolAnnotations, ToolDefinition, ToolManifest,
     VerifiedManifestAdmissionError, VerifiedManifestInvocationError, VerifiedManifestLoadError,
     VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
 };
@@ -33,7 +33,13 @@ fn decode_error<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Str
     }
 }
 
-fn platform_manifest(public_key: String) -> ToolManifest {
+fn manifest_keys(keypair: Keypair) -> (PublicKey, RoleSigner) {
+    let pin = keypair.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Manifest, std::sync::Arc::new(keypair));
+    (pin, signer)
+}
+
+fn platform_manifest(signer: KeyId) -> ToolManifest {
     ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "srv-platform".to_string(),
@@ -65,7 +71,7 @@ fn platform_manifest(public_key: String) -> ToolManifest {
                 .unwrap_or_else(|error| panic!("environment name: {error}"))]),
             native_syscall_profile: NativeSyscallProfile::BrokeredNativeV1,
         }),
-        public_key,
+        signer,
     }
 }
 
@@ -78,9 +84,9 @@ fn unique_manifest_path(name: &str) -> PathBuf {
     ))
 }
 
-fn write_signed_manifest_fixture(name: &str) -> (PathBuf, Keypair) {
-    let keypair = Keypair::generate();
-    let signed = sign_manifest(&platform_manifest(keypair.public_key().to_hex()), &keypair)
+fn write_signed_manifest_fixture(name: &str) -> (PathBuf, PublicKey) {
+    let (pin, signer) = manifest_keys(Keypair::generate());
+    let signed = sign_manifest(&platform_manifest(pin.id()), &signer)
         .unwrap_or_else(|error| panic!("sign fixture: {error}"));
     let path = unique_manifest_path(name);
     std::fs::write(
@@ -88,15 +94,15 @@ fn write_signed_manifest_fixture(name: &str) -> (PathBuf, Keypair) {
         serde_json::to_vec(&signed).unwrap_or_else(|error| panic!("serialize fixture: {error}")),
     )
     .unwrap_or_else(|error| panic!("write fixture: {error}"));
-    (path, keypair)
+    (path, pin)
 }
 
 #[test]
 fn existing_signed_manifest_loader_requires_out_of_band_key_and_server_identity() {
-    let (path, keypair) = write_signed_manifest_fixture("load-positive");
+    let (path, pin) = write_signed_manifest_fixture("load-positive");
     let registry = load_existing_verified_manifest_registry(
         &path,
-        &keypair.public_key().to_hex(),
+        &pin.to_text(),
         "srv-platform",
         RuntimeToolTopology::remote(),
     )
@@ -107,11 +113,26 @@ fn existing_signed_manifest_loader_requires_out_of_band_key_and_server_identity(
     assert!(security.has_registry_coordinates());
     assert!(security.effective_egress());
 
+    for rejected in [
+        "00".repeat(32),
+        format!(" {}", pin.to_text()),
+        format!("{}=", pin.to_text()),
+    ] {
+        assert_refused!(
+            load_existing_verified_manifest_registry(
+                &path,
+                &rejected,
+                "srv-platform",
+                RuntimeToolTopology::remote()
+            ),
+            VerifiedManifestLoadError::RegisteredPublicKey(_)
+        );
+    }
     let wrong_key = Keypair::generate();
     assert_refused!(
         load_existing_verified_manifest_registry(
             &path,
-            &wrong_key.public_key().to_hex(),
+            &wrong_key.public_key().to_text(),
             "srv-platform",
             RuntimeToolTopology::remote(),
         ),
@@ -122,7 +143,7 @@ fn existing_signed_manifest_loader_requires_out_of_band_key_and_server_identity(
     assert_refused!(
         load_existing_verified_manifest_registry(
             &path,
-            &keypair.public_key().to_hex(),
+            &pin.to_text(),
             "different-server",
             RuntimeToolTopology::remote(),
         ),
@@ -139,7 +160,7 @@ fn existing_signed_manifest_loader_never_creates_missing_paths() {
     assert_refused!(
         load_existing_verified_manifest_registry(
             &path,
-            &keypair.public_key().to_hex(),
+            &keypair.public_key().to_text(),
             "srv-platform",
             RuntimeToolTopology::remote(),
         ),
@@ -154,13 +175,13 @@ fn existing_signed_manifest_loader_never_creates_missing_paths() {
 fn existing_signed_manifest_loader_rejects_symlinks() {
     use std::os::unix::fs::symlink;
 
-    let (target, keypair) = write_signed_manifest_fixture("symlink-target");
+    let (target, pin) = write_signed_manifest_fixture("symlink-target");
     let link = unique_manifest_path("symlink-link");
     symlink(&target, &link).unwrap_or_else(|error| panic!("create symlink: {error}"));
     assert_refused!(
         load_existing_verified_manifest_registry(
             &link,
-            &keypair.public_key().to_hex(),
+            &pin.to_text(),
             "srv-platform",
             RuntimeToolTopology::remote(),
         ),
@@ -172,8 +193,8 @@ fn existing_signed_manifest_loader_rejects_symlinks() {
 
 #[test]
 fn verified_registry_admits_provider_server_tools_only_as_remote_egress() {
-    let signer = Keypair::from_seed(&[30; 32]);
-    let mut manifest = platform_manifest(signer.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[30; 32]));
+    let mut manifest = platform_manifest(pin.id());
     manifest.server_tools = vec![ServerTool::Bash];
     let signed = sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("sign server-tool manifest: {error}"));
@@ -191,7 +212,7 @@ fn verified_registry_admits_provider_server_tools_only_as_remote_egress() {
     .collect();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register(signed.clone(), &signer.public_key(), &policies, &topologies)
+        .register(signed.clone(), "srv-platform", &pin, &policies, &topologies)
         .unwrap_or_else(|error| panic!("admit server-tool manifest: {error}"));
     assert!(registry.requires_flow_runtime());
     let security = registry
@@ -243,8 +264,7 @@ fn verified_registry_admits_provider_server_tools_only_as_remote_egress() {
     let mut local_registry = VerifiedManifestRegistry::default();
     assert_refused!(
         local_registry.register_public_only(
-            signed,
-            &signer.public_key(),
+            signed, "srv-platform", &pin,
             RuntimeToolTopology::local(),
         ),
         VerifiedManifestAdmissionError::ServerToolRequiresRemoteTopology(name) if name == "bash"
@@ -255,8 +275,7 @@ fn verified_registry_admits_provider_server_tools_only_as_remote_egress() {
     let mut broker_registry = VerifiedManifestRegistry::default();
     assert_refused!(
         broker_registry.register_public_only(
-            signed,
-            &signer.public_key(),
+            signed, "srv-platform", &pin,
             RuntimeToolTopology::brokered(),
         ),
         VerifiedManifestAdmissionError::ServerToolRequiresRemoteTopology(name) if name == "bash"
@@ -265,8 +284,8 @@ fn verified_registry_admits_provider_server_tools_only_as_remote_egress() {
 
 #[test]
 fn verified_registry_runtime_requirement_includes_derived_remote_topology() {
-    let signer = Keypair::from_seed(&[32; 32]);
-    let manifest = platform_manifest(signer.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[32; 32]));
+    let manifest = platform_manifest(pin.id());
     let signed = sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("sign topology manifest: {error}"));
 
@@ -274,7 +293,8 @@ fn verified_registry_runtime_requirement_includes_derived_remote_topology() {
     local_registry
         .register_public_only(
             signed.clone(),
-            &signer.public_key(),
+            "srv-platform",
+            &pin,
             RuntimeToolTopology::local(),
         )
         .unwrap_or_else(|error| panic!("admit local manifest: {error}"));
@@ -282,15 +302,15 @@ fn verified_registry_runtime_requirement_includes_derived_remote_topology() {
 
     let mut remote_registry = VerifiedManifestRegistry::default();
     remote_registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(signed, "srv-platform", &pin, RuntimeToolTopology::remote())
         .unwrap_or_else(|error| panic!("admit remote manifest: {error}"));
     assert!(remote_registry.requires_flow_runtime());
 }
 
 #[test]
 fn cage_authorization_requires_profile_matched_runtime_topology() {
-    let signer = Keypair::from_seed(&[36; 32]);
-    let mut local_manifest = platform_manifest(signer.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[36; 32]));
+    let mut local_manifest = platform_manifest(pin.id());
     local_manifest.required_permissions =
         local_manifest.required_permissions.map(|mut permissions| {
             permissions.native_syscall_profile = NativeSyscallProfile::NativeMinimalV1;
@@ -303,7 +323,8 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
     local_registry
         .register_public_only(
             local_signed.clone(),
-            &signer.public_key(),
+            "srv-platform",
+            &pin,
             RuntimeToolTopology::local(),
         )
         .unwrap_or_else(|error| panic!("register local cage manifest: {error}"));
@@ -313,7 +334,7 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
     assert_eq!(local.topology(), RuntimeToolTopology::local());
     assert_eq!(local.server_id(), "srv-platform");
     assert_eq!(local.manifest_digest().len(), 64);
-    assert_eq!(local.signed_manifest_digest().len(), 64);
+    assert_eq!(local.signer(), pin.id());
     assert_eq!(local.registry_digest().len(), 64);
     assert_eq!(local.authorization_digest().len(), 64);
 
@@ -321,7 +342,8 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
     remote_registry
         .register_public_only(
             local_signed,
-            &signer.public_key(),
+            "srv-platform",
+            &pin,
             RuntimeToolTopology::remote(),
         )
         .unwrap_or_else(|error| panic!("register remote manifest: {error}"));
@@ -330,15 +352,16 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
         Err(VerifiedManifestAdmissionError::CageTopologyMismatch { .. })
     ));
 
-    let broker_signer = Keypair::from_seed(&[37; 32]);
-    let broker_manifest = platform_manifest(broker_signer.public_key().to_hex());
+    let (broker_pin, broker_signer) = manifest_keys(Keypair::from_seed(&[37; 32]));
+    let broker_manifest = platform_manifest(broker_pin.id());
     let broker_signed = sign_manifest(&broker_manifest, &broker_signer)
         .unwrap_or_else(|error| panic!("sign broker cage manifest: {error}"));
     let mut broker_registry = VerifiedManifestRegistry::default();
     broker_registry
         .register_public_only(
             broker_signed.clone(),
-            &broker_signer.public_key(),
+            "srv-platform",
+            &broker_pin,
             RuntimeToolTopology::brokered(),
         )
         .unwrap_or_else(|error| panic!("register broker cage manifest: {error}"));
@@ -351,7 +374,8 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
     wrong_local_registry
         .register_public_only(
             broker_signed,
-            &broker_signer.public_key(),
+            "srv-platform",
+            &broker_pin,
             RuntimeToolTopology::local(),
         )
         .unwrap_or_else(|error| panic!("register profile-confused manifest: {error}"));
@@ -363,8 +387,8 @@ fn cage_authorization_requires_profile_matched_runtime_topology() {
 
 #[test]
 fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
-    let signer = Keypair::from_seed(&[38; 32]);
-    let mut manifest = platform_manifest(signer.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[38; 32]));
+    let mut manifest = platform_manifest(pin.id());
     manifest.required_permissions = manifest.required_permissions.map(|mut permissions| {
         permissions.native_syscall_profile = NativeSyscallProfile::NativeStandardV1;
         permissions
@@ -386,7 +410,8 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
     registry
         .register(
             signed.clone(),
-            &signer.public_key(),
+            "srv-platform",
+            &pin,
             &policies,
             &[
                 ("read".to_string(), RuntimeToolTopology::local()),
@@ -404,7 +429,8 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
     mixed_registry
         .register(
             signed,
-            &signer.public_key(),
+            "srv-platform",
+            &pin,
             &policies,
             &[
                 ("read".to_string(), RuntimeToolTopology::local()),
@@ -419,8 +445,8 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
         Err(VerifiedManifestAdmissionError::CageTopologyMismatch { .. })
     ));
 
-    let other_signer = Keypair::from_seed(&[39; 32]);
-    let mut other_manifest = platform_manifest(other_signer.public_key().to_hex());
+    let (other_pin, other_signer) = manifest_keys(Keypair::from_seed(&[39; 32]));
+    let mut other_manifest = platform_manifest(other_pin.id());
     other_manifest.server_id = "other-server".to_string();
     other_manifest.required_permissions =
         other_manifest.required_permissions.map(|mut permissions| {
@@ -433,7 +459,8 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
     expanded_registry
         .register_public_only(
             other_signed,
-            &other_signer.public_key(),
+            "other-server",
+            &other_pin,
             RuntimeToolTopology::local(),
         )
         .unwrap_or_else(|error| panic!("expand registry snapshot: {error}"));
@@ -441,10 +468,7 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
         .authorize_cage_manifest("srv-platform")
         .unwrap_or_else(|error| panic!("authorize expanded registry: {error}"));
     assert_eq!(exact.manifest_digest(), expanded.manifest_digest());
-    assert_eq!(
-        exact.signed_manifest_digest(),
-        expanded.signed_manifest_digest()
-    );
+    assert_eq!(exact.signer(), expanded.signer());
     assert_ne!(exact.registry_digest(), expanded.registry_digest());
     assert_ne!(
         exact.authorization_digest(),
@@ -452,10 +476,177 @@ fn cage_authorization_binds_registry_manifest_and_every_tool_topology() {
     );
 }
 
+fn broker_registry(
+    signed: SignedManifest,
+    pin: &PublicKey,
+) -> Result<VerifiedManifestRegistry, VerifiedManifestAdmissionError> {
+    let mut registry = VerifiedManifestRegistry::default();
+    registry.register_public_only(signed, "srv-platform", pin, RuntimeToolTopology::brokered())?;
+    Ok(registry)
+}
+
+#[test]
+fn registry_digest_is_unchanged_when_a_manifest_is_resigned(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[45; 32]));
+    let body = platform_manifest(pin.id());
+    let first = sign_manifest(&body, &signer)?;
+    let second = sign_manifest(&body, &signer)?;
+    assert_ne!(first.signature, second.signature);
+    let canonical = chio_core::canonical_json_bytes(&body)?;
+    assert_eq!(chio_core::canonical_json_bytes(&first.manifest)?, canonical);
+    assert_eq!(
+        chio_core::canonical_json_bytes(&second.manifest)?,
+        canonical
+    );
+    let mut preimage = b"chio.manifest.tool-manifest.body-digest.v1\0".to_vec();
+    preimage.extend_from_slice(&canonical);
+    let mut a = broker_registry(first, &pin)?;
+    let b = broker_registry(second.clone(), &pin)?;
+    let original = a.authorize_cage_manifest("srv-platform")?;
+    let resigned = b.authorize_cage_manifest("srv-platform")?;
+    assert_eq!(original.signer(), pin.id());
+    assert_eq!(resigned.signer(), pin.id());
+    assert_eq!(original.manifest_digest(), chio_core::sha256_hex(&preimage));
+    assert_eq!(original.manifest_digest(), resigned.manifest_digest());
+    assert_eq!(original.registry_digest(), resigned.registry_digest());
+    assert_eq!(
+        original.authorization_digest(),
+        resigned.authorization_digest()
+    );
+    assert_refused!(
+        a.register_public_only(second, "srv-platform", &pin, RuntimeToolTopology::brokered()),
+        VerifiedManifestAdmissionError::DuplicateServer(server) if server == "srv-platform"
+    );
+    assert_eq!(a.verified_manifests().count(), 1);
+    Ok(())
+}
+
+#[test]
+fn changed_permission_or_signer_changes_registry_and_authorization_identity(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[46; 32]));
+    let (other_pin, other_signer) = manifest_keys(Keypair::from_seed(&[47; 32]));
+    let body = platform_manifest(pin.id());
+    let base = broker_registry(sign_manifest(&body, &signer)?, &pin)?;
+    let original = base.authorize_cage_manifest("srv-platform")?;
+    let mut permission = body.clone();
+    permission
+        .required_permissions
+        .as_mut()
+        .ok_or("missing permissions")?
+        .read_paths = Some(vec!["/srv/archive".to_string()]);
+    let mut replacement = body;
+    replacement.signer = other_pin.id();
+    for (changed, expected) in [
+        (
+            broker_registry(sign_manifest(&permission, &signer)?, &pin)?,
+            pin.id(),
+        ),
+        (
+            broker_registry(sign_manifest(&replacement, &other_signer)?, &other_pin)?,
+            other_pin.id(),
+        ),
+    ] {
+        let auth = changed.authorize_cage_manifest("srv-platform")?;
+        assert_eq!(auth.signer(), expected);
+        assert_ne!(original.manifest_digest(), auth.manifest_digest());
+        assert_ne!(original.registry_digest(), auth.registry_digest());
+        assert_ne!(original.authorization_digest(), auth.authorization_digest());
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_signature_over_identical_body_is_refused_on_registration_and_reload(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[48; 32]));
+    let mut body = platform_manifest(pin.id());
+    let valid = sign_manifest(&body, &signer)?;
+    let mut invalid = valid.clone();
+    body.version = "2.0.1".into();
+    invalid.signature = sign_manifest(&body, &signer)?.signature;
+    assert_eq!(
+        chio_core::canonical_json_bytes(&valid.manifest)?,
+        chio_core::canonical_json_bytes(&invalid.manifest)?
+    );
+    assert_ne!(valid.signature, invalid.signature);
+    let mut registry = broker_registry(valid.clone(), &pin)?;
+    let topology = RuntimeToolTopology::brokered();
+    assert_refused!(
+        registry.register_public_only(invalid.clone(), "srv-platform", &pin, topology),
+        VerifiedManifestAdmissionError::Manifest(ManifestError::VerificationFailed)
+    );
+    assert_eq!(
+        registry
+            .verified_manifest("srv-platform")
+            .map(|v| &v.signature),
+        Some(&valid.signature)
+    );
+    assert_refused!(
+        broker_registry(invalid.clone(), &pin),
+        VerifiedManifestAdmissionError::Manifest(ManifestError::VerificationFailed)
+    );
+    let path = unique_manifest_path("reload-invalid");
+    let load = || {
+        load_existing_verified_manifest_registry(&path, &pin.to_text(), "srv-platform", topology)
+    };
+    std::fs::write(&path, serde_json::to_vec(&valid)?)?;
+    let accepted = load();
+    std::fs::write(&path, serde_json::to_vec(&invalid)?)?;
+    let refused = load();
+    std::fs::remove_file(path)?;
+    accepted?;
+    assert_refused!(
+        refused,
+        VerifiedManifestLoadError::Admission(VerifiedManifestAdmissionError::Manifest(
+            ManifestError::VerificationFailed
+        ))
+    );
+    Ok(())
+}
+
+#[test]
+fn registration_rejects_swapped_pins_and_wrong_server_without_partial_admission(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (left_pin, left_signer) = manifest_keys(Keypair::from_seed(&[49; 32]));
+    let (right_pin, right_signer) = manifest_keys(Keypair::from_seed(&[50; 32]));
+    let left = sign_manifest(&platform_manifest(left_pin.id()), &left_signer)?;
+    let mut other = platform_manifest(right_pin.id());
+    other.server_id = "other-server".into();
+    let right = sign_manifest(&other, &right_signer)?;
+    let topology = RuntimeToolTopology::brokered();
+    let mut registry = VerifiedManifestRegistry::default();
+    let policies = BTreeMap::from([("read".into(), AuthoritativeToolPolicy::public_only())]);
+    let topologies = BTreeMap::from([("read".into(), topology)]);
+    for (signed, server, correct, swapped, wrong_server) in [
+        (left, "srv-platform", &left_pin, &right_pin, "other-server"),
+        (right, "other-server", &right_pin, &left_pin, "srv-platform"),
+    ] {
+        assert_refused!(
+            registry.register(signed.clone(), server, swapped, &policies, &topologies),
+            VerifiedManifestAdmissionError::Manifest(ManifestError::VerificationFailed)
+        );
+        assert_refused!(
+            registry.register_public_only(signed.clone(), wrong_server, correct, topology),
+            VerifiedManifestAdmissionError::ServerIdMismatch { expected, actual }
+                if expected == wrong_server && actual == server
+        );
+        assert!(registry.verified_manifest(server).is_none());
+        registry.register(signed, server, correct, &policies, &topologies)?;
+        assert_eq!(
+            registry.authorize_cage_manifest(server)?.signer(),
+            correct.id()
+        );
+    }
+    assert_eq!(registry.verified_manifests().count(), 2);
+    Ok(())
+}
+
 #[test]
 fn manifest_signs_and_verifies_with_normalized_permissions() {
-    let keypair = Keypair::generate();
-    let manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::generate());
+    let manifest = platform_manifest(pin.id());
     assert_eq!(
         manifest
             .required_permissions
@@ -469,21 +660,20 @@ fn manifest_signs_and_verifies_with_normalized_permissions() {
         "api.example.com"
     );
     let signed =
-        sign_manifest(&manifest, &keypair).unwrap_or_else(|error| panic!("sign manifest: {error}"));
-    verify_manifest(&signed, &keypair.public_key())
-        .unwrap_or_else(|error| panic!("verify manifest: {error}"));
+        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+    verify_manifest(&signed, &pin).unwrap_or_else(|error| panic!("verify manifest: {error}"));
 }
 
 #[test]
 fn changing_flow_metadata_invalidates_manifest_signature() {
-    let keypair = Keypair::generate();
-    let mut manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::generate());
+    let mut manifest = platform_manifest(pin.id());
     manifest.tools[0].flow = Some(chio_manifest::ToolFlowDeclaration::public_egress());
-    let mut signed = sign_manifest(&manifest, &keypair)
+    let mut signed = sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("sign flow manifest: {error}"));
     signed.manifest.tools[0].flow = None;
     assert_refused!(
-        verify_manifest(&signed, &keypair.public_key()),
+        verify_manifest(&signed, &pin),
         ManifestError::VerificationFailed
     );
 }
@@ -491,7 +681,7 @@ fn changing_flow_metadata_invalidates_manifest_signature() {
 #[test]
 fn manifest_rejects_alternate_json_spellings_of_signed_fields() {
     let keypair = Keypair::from_seed(&[23; 32]);
-    let manifest = platform_manifest(keypair.public_key().to_hex());
+    let manifest = platform_manifest(keypair.public_key().id());
     let canonical = serde_json::to_value(&manifest)
         .unwrap_or_else(|error| panic!("serialize manifest: {error}"));
 
@@ -523,7 +713,7 @@ fn manifest_rejects_alternate_json_spellings_of_signed_fields() {
 #[test]
 fn manifest_rejects_noncanonical_permission_spellings() {
     let keypair = Keypair::from_seed(&[29; 32]);
-    let manifest = platform_manifest(keypair.public_key().to_hex());
+    let manifest = platform_manifest(keypair.public_key().id());
     let canonical = serde_json::to_value(&manifest)
         .unwrap_or_else(|error| panic!("serialize manifest: {error}"));
 
@@ -582,7 +772,7 @@ fn old_tool_shape_under_the_current_id_is_refused_structurally() {
         "name": "Old shape",
         "version": "1.0.0",
         "tools": [old_shape_tool()],
-        "public_key": Keypair::from_seed(&[21; 32]).public_key().to_hex()
+        "signer": Keypair::from_seed(&[21; 32]).public_key().id()
     });
     let error = serde_json::from_value::<ToolManifest>(payload)
         .err()
@@ -614,7 +804,7 @@ fn old_permission_shape_under_the_current_id_is_refused_structurally() {
             "network_hosts": ["api.example.com"],
             "native_syscall_profile": "native_minimal_v1"
         },
-        "public_key": Keypair::from_seed(&[21; 32]).public_key().to_hex()
+        "signer": Keypair::from_seed(&[21; 32]).public_key().id()
     });
     let error = serde_json::from_value::<ToolManifest>(payload)
         .err()
@@ -626,16 +816,16 @@ fn old_permission_shape_under_the_current_id_is_refused_structurally() {
 
 #[test]
 fn retired_manifest_ids_are_refused_as_unsupported_schema() {
-    let keypair = Keypair::from_seed(&[24; 32]);
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[24; 32]));
     for retired in ["chio.manifest.v2", "chio.manifest.v0"] {
-        let mut manifest = platform_manifest(keypair.public_key().to_hex());
+        let mut manifest = platform_manifest(pin.id());
         manifest.schema = retired.to_string();
         let expected = format!("manifest schema version is not supported: {retired}");
         let validation = chio_manifest::validate_manifest(&manifest)
             .err()
             .map(|error| error.to_string());
         assert_eq!(validation.as_deref(), Some(expected.as_str()));
-        let signing = sign_manifest(&manifest, &keypair)
+        let signing = sign_manifest(&manifest, &signer)
             .err()
             .map(|error| error.to_string());
         assert_eq!(signing.as_deref(), Some(expected.as_str()));
@@ -673,15 +863,16 @@ fn compartment_label(name: &str) -> InformationLabel {
 #[test]
 fn verified_registry_merge_preserves_security_and_rejects_duplicates_atomically(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let keypair = Keypair::from_seed(&[26; 32]);
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[26; 32]));
     let registry = |servers: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
         let mut registry = VerifiedManifestRegistry::default();
         for server in servers {
-            let mut manifest = platform_manifest(keypair.public_key().to_hex());
+            let mut manifest = platform_manifest(pin.id());
             manifest.server_id = (*server).into();
             registry.register(
-                sign_manifest(&manifest, &keypair)?,
-                &keypair.public_key(),
+                sign_manifest(&manifest, &signer)?,
+                *server,
+                &pin,
                 &BTreeMap::from([("read".into(), AuthoritativeToolPolicy::public_only())]),
                 &BTreeMap::from([("read".into(), RuntimeToolTopology::brokered())]),
             )?;
@@ -715,8 +906,8 @@ fn verified_registry_merge_preserves_security_and_rejects_duplicates_atomically(
 
 #[test]
 fn verified_registry_composes_registered_key_policy_and_runtime_topology() {
-    let keypair = Keypair::from_seed(&[25; 32]);
-    let mut manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[25; 32]));
+    let mut manifest = platform_manifest(pin.id());
     let purpose_a =
         DeclassificationPurpose::new("support").unwrap_or_else(|error| panic!("purpose: {error}"));
     let purpose_b =
@@ -731,7 +922,7 @@ fn verified_registry_composes_registered_key_policy_and_runtime_topology() {
         .unwrap_or_else(|error| panic!("flow: {error}")),
     );
     let signed =
-        sign_manifest(&manifest, &keypair).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
     let policy = AuthoritativeToolPolicy::new(
         vec![compartment_label("policy-input")],
         compartment_label("policy-output"),
@@ -742,7 +933,8 @@ fn verified_registry_composes_registered_key_policy_and_runtime_topology() {
     registry
         .register(
             signed,
-            &keypair.public_key(),
+            "srv-platform",
+            &pin,
             &[("read".to_string(), policy)].into_iter().collect(),
             &[("read".to_string(), RuntimeToolTopology::remote())]
                 .into_iter()
@@ -778,8 +970,8 @@ fn verified_registry_composes_registered_key_policy_and_runtime_topology() {
 
 #[test]
 fn verified_registry_rejects_manifest_clearance_that_widens_policy() {
-    let keypair = Keypair::from_seed(&[33; 32]);
-    let mut manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[33; 32]));
+    let mut manifest = platform_manifest(pin.id());
     manifest.tools[0].flow = Some(
         chio_manifest::ToolFlowDeclaration::new(
             None,
@@ -789,7 +981,7 @@ fn verified_registry_rejects_manifest_clearance_that_widens_policy() {
         )
         .unwrap_or_else(|error| panic!("flow: {error}")),
     );
-    let signed = sign_manifest(&manifest, &keypair).unwrap_or_else(|error| panic!("sign: {error}"));
+    let signed = sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign: {error}"));
     let policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
         InformationLabel::bottom(),
@@ -798,7 +990,8 @@ fn verified_registry_rejects_manifest_clearance_that_widens_policy() {
     .unwrap_or_else(|error| panic!("policy: {error}"));
     let error = match VerifiedManifestRegistry::default().register(
         signed,
-        &keypair.public_key(),
+        "srv-platform",
+        &pin,
         &[("read".to_string(), policy)].into_iter().collect(),
         &[("read".to_string(), RuntimeToolTopology::remote())]
             .into_iter()
@@ -815,13 +1008,13 @@ fn verified_registry_rejects_manifest_clearance_that_widens_policy() {
 
 #[test]
 fn verified_registry_requires_an_exact_live_bridge_security_value() {
-    let signer = Keypair::from_seed(&[34; 32]);
-    let manifest = platform_manifest(signer.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[34; 32]));
+    let manifest = platform_manifest(pin.id());
     let signed = sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("sign first manifest: {error}"));
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(signed, "srv-platform", &pin, RuntimeToolTopology::remote())
         .unwrap_or_else(|error| panic!("register first manifest: {error}"));
     let sidecar = registry
         .bridge_security("srv-platform", "read")
@@ -874,8 +1067,8 @@ fn verified_registry_requires_an_exact_live_bridge_security_value() {
             if server_id == "srv-platform" && tool_name == "other-tool"
     );
 
-    let second_signer = Keypair::from_seed(&[35; 32]);
-    let mut second_manifest = platform_manifest(second_signer.public_key().to_hex());
+    let (second_pin, second_signer) = manifest_keys(Keypair::from_seed(&[35; 32]));
+    let mut second_manifest = platform_manifest(second_pin.id());
     second_manifest.version = "2.0.1".to_string();
     let second_signed = sign_manifest(&second_manifest, &second_signer)
         .unwrap_or_else(|error| panic!("sign second manifest: {error}"));
@@ -883,7 +1076,8 @@ fn verified_registry_requires_an_exact_live_bridge_security_value() {
     second_registry
         .register_public_only(
             second_signed,
-            &second_signer.public_key(),
+            "srv-platform",
+            &second_pin,
             RuntimeToolTopology::remote(),
         )
         .unwrap_or_else(|error| panic!("register second manifest: {error}"));
@@ -896,8 +1090,8 @@ fn verified_registry_requires_an_exact_live_bridge_security_value() {
 
 #[test]
 fn verified_registry_rejects_tampering_and_remote_tools_without_policy_clearance() {
-    let keypair = Keypair::from_seed(&[26; 32]);
-    let manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[26; 32]));
+    let manifest = platform_manifest(pin.id());
     let policy =
         AuthoritativeToolPolicy::new(Vec::new(), InformationLabel::bottom(), BTreeSet::new())
             .unwrap_or_else(|error| panic!("policy: {error}"));
@@ -907,9 +1101,9 @@ fn verified_registry_rejects_tampering_and_remote_tools_without_policy_clearance
         .collect();
     let mut registry = VerifiedManifestRegistry::default();
     let signed =
-        sign_manifest(&manifest, &keypair).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
     assert_refused!(
-        registry.register(signed, &keypair.public_key(), &policies, &topologies),
+        registry.register(signed, "srv-platform", &pin, &policies, &topologies),
         VerifiedManifestAdmissionError::MissingPolicyClearance(name) if name == "read"
     );
 
@@ -920,12 +1114,13 @@ fn verified_registry_rejects_tampering_and_remote_tools_without_policy_clearance
     )
     .unwrap_or_else(|error| panic!("policy: {error}"));
     let mut tampered =
-        sign_manifest(&manifest, &keypair).unwrap_or_else(|error| panic!("sign manifest: {error}"));
+        sign_manifest(&manifest, &signer).unwrap_or_else(|error| panic!("sign manifest: {error}"));
     tampered.manifest.tools[0].description = "tampered".to_string();
     assert_refused!(
         registry.register(
             tampered,
-            &keypair.public_key(),
+            "srv-platform",
+            &pin,
             &[("read".to_string(), policy)].into_iter().collect(),
             &topologies,
         ),
@@ -1065,6 +1260,12 @@ fn environment_variable_names_reject_injection_and_credential_names() {
     ));
 }
 
+fn consumer_registered_key() -> PublicKey {
+    // The legacy out-of-band cage pin fails closed until the replacement vector and pk1 pin freeze.
+    PublicKey::from_text("d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da")
+        .unwrap_or_else(|error| panic!("registered vector key: {error}"))
+}
+
 #[test]
 fn current_manifest_consumer_corpus_preserves_wire_and_registered_signature() {
     let corpus: serde_json::Value = serde_json::from_str(include_str!(concat!(
@@ -1076,11 +1277,7 @@ fn current_manifest_consumer_corpus_preserves_wire_and_registered_signature() {
         .as_array()
         .unwrap_or_else(|| panic!("manifest consumer cases must be an array"));
     assert_eq!(cases.len(), 14);
-    // This pin comes from the existing cage vector, not the envelope under test.
-    let registered = chio_core::crypto::PublicKey::from_hex(
-        "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da",
-    )
-    .unwrap_or_else(|error| panic!("registered vector key: {error}"));
+    let registered = consumer_registered_key();
     for case in cases {
         let parsed =
             serde_json::from_value::<chio_manifest::SignedManifest>(case["instance"].clone());
@@ -1131,7 +1328,7 @@ fn manifest_schema_accepts_runtime_shape_and_rejects_unknown_nested_fields() {
         .with_registry(&registry)
         .build(&schema)
         .unwrap_or_else(|error| panic!("compile manifest schema: {error}"));
-    let mut manifest = platform_manifest(Keypair::from_seed(&[6; 32]).public_key().to_hex());
+    let mut manifest = platform_manifest(Keypair::from_seed(&[6; 32]).public_key().id());
     manifest.tools[0].flow = Some(chio_manifest::ToolFlowDeclaration::public_egress());
     let value = serde_json::to_value(&manifest)
         .unwrap_or_else(|error| panic!("serialize manifest: {error}"));
@@ -1267,7 +1464,7 @@ struct ConsumerCorpus {
 }
 
 fn consumer_signed_manifest() -> chio_manifest::SignedManifest {
-    let server = Keypair::from_seed(&[21u8; 32]);
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[21u8; 32]));
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "srv-bindings-demo".to_string(),
@@ -1306,15 +1503,15 @@ fn consumer_signed_manifest() -> chio_manifest::SignedManifest {
                 .unwrap_or_else(|error| panic!("environment name: {error}"))]),
             native_syscall_profile: NativeSyscallProfile::NativeStandardV1,
         }),
-        public_key: server.public_key().to_hex(),
+        signer: pin.id(),
     };
-    sign_manifest(&manifest, &server)
+    sign_manifest(&manifest, &signer)
         .unwrap_or_else(|error| panic!("sign consumer manifest: {error}"))
 }
 
-fn consumer_corpus_text() -> String {
+fn consumer_corpus_text(signed: &SignedManifest) -> String {
     let base = Ordered::from_value(
-        &serde_json::to_value(consumer_signed_manifest())
+        &serde_json::to_value(signed)
             .unwrap_or_else(|error| panic!("serialize consumer manifest: {error}")),
     );
     let case = |name: &'static str, valid: bool, mutate: &dyn Fn(&mut Ordered)| {
@@ -1421,23 +1618,48 @@ fn consumer_corpus_path() -> PathBuf {
         .join("../../../tests/bindings/fixtures/manifest-consumers.json")
 }
 
+fn verified_consumer_corpus_text() -> Result<String, Box<dyn std::error::Error>> {
+    // Hedged signatures vary. Check the entire seeded body and both signatures
+    // before reconstructing the corpus with the exact committed envelope.
+    let registered = consumer_registered_key();
+    let vector = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/bindings/vectors/security/cage/positive/signed-tool-manifest-v1.json"
+    ));
+    let frozen: SignedManifest = serde_json::from_slice(vector)?;
+    verify_manifest(&frozen, &registered)?;
+    let fresh = consumer_signed_manifest();
+    verify_manifest(&fresh, &registered)?;
+    assert_eq!(
+        chio_core::canonical_json_bytes(&fresh.manifest)?,
+        chio_core::canonical_json_bytes(&frozen.manifest)?
+    );
+    assert_eq!(
+        chio_core::canonical_json_bytes(&frozen)?.as_slice(),
+        vector.as_slice()
+    );
+    Ok(consumer_corpus_text(&frozen))
+}
+
 #[test]
-fn manifest_consumer_corpus_is_current() {
+fn manifest_consumer_corpus_is_current() -> Result<(), Box<dyn std::error::Error>> {
     let path = consumer_corpus_path();
     let committed = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     assert_eq!(
         committed,
-        consumer_corpus_text(),
+        verified_consumer_corpus_text()?,
         "fixture {} is out of date",
         path.display()
     );
+    Ok(())
 }
 
 #[test]
 #[ignore = "regenerator: rewrite tests/bindings/fixtures/manifest-consumers.json from the manifest builder; run with --ignored"]
-fn regenerate_manifest_consumer_corpus() {
+fn regenerate_manifest_consumer_corpus() -> Result<(), Box<dyn std::error::Error>> {
     let path = consumer_corpus_path();
-    std::fs::write(&path, consumer_corpus_text())
+    std::fs::write(&path, verified_consumer_corpus_text()?)
         .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+    Ok(())
 }

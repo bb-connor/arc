@@ -1,4 +1,4 @@
-use super::{platform_manifest, unique_manifest_path};
+use super::{manifest_keys, platform_manifest, unique_manifest_path};
 use chio_core::crypto::Keypair;
 use chio_manifest::{
     load_existing_verified_manifest_registry, sign_manifest, RuntimeToolTopology,
@@ -11,10 +11,10 @@ fn reject_alias(
     replacement: &str,
     expected_reason: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let keypair = Keypair::from_seed(&[43; 32]);
-    let mut manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[43; 32]));
+    let mut manifest = platform_manifest(pin.id());
     manifest.tools[0].input_schema = schema;
-    let signed = sign_manifest(&manifest, &keypair)?;
+    let signed = sign_manifest(&manifest, &signer)?;
     let original_json = serde_json::to_string(&signed)?;
     assert_eq!(original_json.matches(original).count(), 1);
     let path = unique_manifest_path("strict-json");
@@ -22,7 +22,7 @@ fn reject_alias(
     let load = || {
         load_existing_verified_manifest_registry(
             &path,
-            &keypair.public_key().to_hex(),
+            &pin.to_text(),
             "srv-platform",
             RuntimeToolTopology::remote(),
         )
@@ -69,8 +69,8 @@ fn signed_file_rejects_fractional_precision_aliases() -> Result<(), Box<dyn std:
 #[test]
 fn signed_file_preserves_existing_numeric_schema_contract() -> Result<(), Box<dyn std::error::Error>>
 {
-    let keypair = Keypair::from_seed(&[44; 32]);
-    let mut manifest = platform_manifest(keypair.public_key().to_hex());
+    let (pin, signer) = manifest_keys(Keypair::from_seed(&[44; 32]));
+    let mut manifest = platform_manifest(pin.id());
     manifest.tools[0].input_schema = serde_json::json!({
         "type": "object",
         "properties": {
@@ -79,7 +79,7 @@ fn signed_file_preserves_existing_numeric_schema_contract() -> Result<(), Box<dy
             "large": {"type": "integer", "maximum": u64::MAX},
         },
     });
-    let signed = sign_manifest(&manifest, &keypair)?;
+    let signed = sign_manifest(&manifest, &signer)?;
     for bytes in [
         serde_json::to_vec(&signed)?,
         serde_json::to_vec_pretty(&signed)?,
@@ -89,7 +89,7 @@ fn signed_file_preserves_existing_numeric_schema_contract() -> Result<(), Box<dy
         std::fs::write(&path, bytes)?;
         let loaded = load_existing_verified_manifest_registry(
             &path,
-            &keypair.public_key().to_hex(),
+            &pin.to_text(),
             "srv-platform",
             RuntimeToolTopology::remote(),
         );

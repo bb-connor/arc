@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey};
 use chio_security_types::InformationLabel;
 use serde::Serialize;
 
@@ -17,6 +17,7 @@ use crate::{
 };
 
 const MAX_SIGNED_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MANIFEST_DIGEST_DOMAIN: &[u8] = b"chio.manifest.tool-manifest.body-digest.v1\0";
 
 /// Operator-owned flow policy already selected from an authenticated policy snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -200,7 +201,6 @@ struct VerifiedManifestEntry {
 pub struct VerifiedCageManifest<'a> {
     signed: &'a SignedManifest,
     manifest_digest: &'a str,
-    signed_manifest_digest: String,
     registry_digest: String,
     authorization_digest: String,
     topology: RuntimeToolTopology,
@@ -223,8 +223,8 @@ impl VerifiedCageManifest<'_> {
     }
 
     #[must_use]
-    pub fn signed_manifest_digest(&self) -> &str {
-        &self.signed_manifest_digest
+    pub fn signer(&self) -> KeyId {
+        self.signed.manifest.signer
     }
 
     #[must_use]
@@ -296,7 +296,7 @@ impl VerifiedManifestRegistry {
         struct AuthorizationBinding<'a> {
             schema: &'static str,
             registry_digest: &'a str,
-            signed_manifest_digest: &'a str,
+            signer: KeyId,
             manifest_digest: &'a str,
             server_id: &'a str,
             tool_topologies: &'a BTreeMap<String, RuntimeToolTopology>,
@@ -339,14 +339,12 @@ impl VerifiedManifestRegistry {
             });
         }
 
-        let signed_manifest_digest =
-            chio_core::sha256_hex(&chio_core::canonical_json_bytes(&entry.signed)?);
         let registry_digest = self.registry_digest()?;
         let authorization_digest =
             chio_core::sha256_hex(&chio_core::canonical_json_bytes(&AuthorizationBinding {
                 schema: "chio.manifest.cage-authorization.v1",
                 registry_digest: &registry_digest,
-                signed_manifest_digest: &signed_manifest_digest,
+                signer: entry.signed.manifest.signer,
                 manifest_digest: &entry.manifest_digest,
                 server_id: &entry.signed.manifest.server_id,
                 tool_topologies: &entry.tool_topologies,
@@ -355,7 +353,6 @@ impl VerifiedManifestRegistry {
         Ok(VerifiedCageManifest {
             signed: &entry.signed,
             manifest_digest: &entry.manifest_digest,
-            signed_manifest_digest,
             registry_digest,
             authorization_digest,
             topology: required_topology,
@@ -366,7 +363,7 @@ impl VerifiedManifestRegistry {
         #[derive(Serialize)]
         struct RegistryEntryBinding<'a> {
             server_id: &'a str,
-            signed_manifest_digest: String,
+            signer: KeyId,
             manifest_digest: &'a str,
             tool_topologies: &'a BTreeMap<String, RuntimeToolTopology>,
             server_tool_topologies: &'a BTreeMap<crate::ServerTool, RuntimeToolTopology>,
@@ -383,20 +380,16 @@ impl VerifiedManifestRegistry {
         let entries = self
             .manifests
             .values()
-            .map(|entry| {
-                let signed_manifest_digest =
-                    chio_core::sha256_hex(&chio_core::canonical_json_bytes(&entry.signed)?);
-                Ok(RegistryEntryBinding {
-                    server_id: &entry.signed.manifest.server_id,
-                    signed_manifest_digest,
-                    manifest_digest: &entry.manifest_digest,
-                    tool_topologies: &entry.tool_topologies,
-                    server_tool_topologies: &entry.server_tool_topologies,
-                    security: &entry.security,
-                    server_tool_security: &entry.server_tool_security,
-                })
+            .map(|entry| RegistryEntryBinding {
+                server_id: &entry.signed.manifest.server_id,
+                signer: entry.signed.manifest.signer,
+                manifest_digest: &entry.manifest_digest,
+                tool_topologies: &entry.tool_topologies,
+                server_tool_topologies: &entry.server_tool_topologies,
+                security: &entry.security,
+                server_tool_security: &entry.server_tool_security,
             })
-            .collect::<Result<Vec<_>, VerifiedManifestAdmissionError>>()?;
+            .collect();
         Ok(chio_core::sha256_hex(&chio_core::canonical_json_bytes(
             &RegistryBinding {
                 schema: "chio.manifest.verified-registry.v1",
@@ -405,9 +398,11 @@ impl VerifiedManifestRegistry {
         )?))
     }
 
+    /// Use the server id and Manifest key from the same authenticated registration.
     pub fn register_public_only(
         &mut self,
         signed: SignedManifest,
+        expected_server_id: &str,
         registered_key: &PublicKey,
         topology: RuntimeToolTopology,
     ) -> Result<(), VerifiedManifestAdmissionError> {
@@ -436,19 +431,36 @@ impl VerifiedManifestRegistry {
                     .map(|tool| (tool.as_str().to_string(), topology)),
             )
             .collect();
-        self.register(signed, registered_key, &policies, &topologies)
+        self.register(
+            signed,
+            expected_server_id,
+            registered_key,
+            &policies,
+            &topologies,
+        )
     }
 
+    /// Both the expected server id and its Manifest key must come from the
+    /// operator's registration independently of the submitted manifest.
     pub fn register(
         &mut self,
         signed: SignedManifest,
+        expected_server_id: &str,
         registered_key: &PublicKey,
         policies: &BTreeMap<String, AuthoritativeToolPolicy>,
         topologies: &BTreeMap<String, RuntimeToolTopology>,
     ) -> Result<(), VerifiedManifestAdmissionError> {
+        if signed.manifest.server_id != expected_server_id {
+            return Err(VerifiedManifestAdmissionError::ServerIdMismatch {
+                expected: expected_server_id.to_string(),
+                actual: signed.manifest.server_id.clone(),
+            });
+        }
+        // A body digest identifies content, never a verified signature.
         verify_manifest(&signed, registered_key)?;
-        let manifest_digest =
-            chio_core::sha256_hex(&chio_core::canonical_json_bytes(&signed.manifest)?);
+        let mut preimage = MANIFEST_DIGEST_DOMAIN.to_vec();
+        preimage.extend_from_slice(&chio_core::canonical_json_bytes(&signed.manifest)?);
+        let manifest_digest = chio_core::sha256_hex(&preimage);
         let server_id = signed.manifest.server_id.clone();
         if self.manifests.contains_key(&server_id) {
             return Err(VerifiedManifestAdmissionError::DuplicateServer(server_id));
@@ -738,10 +750,10 @@ impl VerifiedManifestRegistry {
 }
 
 /// Load one already-signed manifest from an existing regular file and admit it
-/// against an independently configured public key.
+/// against an independently configured server id and canonical `pk1.` Manifest key.
 pub fn load_existing_verified_manifest_registry(
     path: &Path,
-    registered_public_key_hex: &str,
+    registered_public_key_text: &str,
     expected_server_id: &str,
     topology: RuntimeToolTopology,
 ) -> Result<VerifiedManifestRegistry, VerifiedManifestLoadError> {
@@ -752,10 +764,10 @@ pub fn load_existing_verified_manifest_registry(
             actual: signed.manifest.server_id.to_string(),
         });
     }
-    let registered_key = PublicKey::from_hex(registered_public_key_hex)
+    let registered_key = PublicKey::from_text(registered_public_key_text)
         .map_err(VerifiedManifestLoadError::RegisteredPublicKey)?;
     let mut registry = VerifiedManifestRegistry::default();
-    registry.register_public_only(signed, &registered_key, topology)?;
+    registry.register_public_only(signed, expected_server_id, &registered_key, topology)?;
     Ok(registry)
 }
 
@@ -888,6 +900,8 @@ pub enum VerifiedManifestAdmissionError {
     InputSchema(#[from] ToolInputSchemaError),
     #[error("canonical manifest encoding failed: {0}")]
     Canonical(#[from] chio_core::Error),
+    #[error("signed manifest server id mismatch: expected {expected}, found {actual}")]
+    ServerIdMismatch { expected: String, actual: String },
     #[error("manifest server is already registered: {0}")]
     DuplicateServer(String),
     #[error("authenticated policy is missing for tool: {0}")]
