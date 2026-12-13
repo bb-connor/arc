@@ -137,10 +137,12 @@ impl ChioKernel {
     /// they never renew permission or dispatch a registered tool server.
     pub fn start_caller_execution_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
     ) -> Result<CallerStartResponse, KernelError> {
         self.start_caller_execution_with_credentials_blocking(
+            original,
             nonce,
             arguments,
             CallerStartCredentials::default(),
@@ -152,33 +154,42 @@ impl ChioKernel {
     /// extend their validity; new starts run the shared live admission checks.
     pub fn start_caller_execution_with_credentials_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
     ) -> Result<CallerStartResponse, KernelError> {
-        self.start_caller_execution_inner(nonce, arguments, credentials, None)
+        self.start_caller_execution_inner(original, nonce, arguments, credentials, None)
     }
 
     /// A trusted embedding supplies native identity and isolation context for
     /// a fresh start. Caller-provided JSON cannot select this host context.
     pub fn start_caller_execution_blocking_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
         security_context: &SecurityInvocationContext,
     ) -> Result<CallerStartResponse, KernelError> {
-        self.start_caller_execution_inner(nonce, arguments, credentials, Some(security_context))
+        self.start_caller_execution_inner(
+            original,
+            nonce,
+            arguments,
+            credentials,
+            Some(security_context),
+        )
     }
 
     fn start_caller_execution_inner(
         &self,
-        authority: super::EvaluationAuthority<'_>,
+        original: super::OriginalEvaluationAuthority<'_>,
         nonce: &SignedExecutionNonce,
         arguments: &serde_json::Value,
         credentials: CallerStartCredentials,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<CallerStartResponse, KernelError> {
+        let authority = original.for_start(self, nonce, arguments)?;
         if let Some(authorization) = self.committed_caller_authorization(
             authority.snapshot.as_ref(),
             authority.tenant,
@@ -368,9 +379,10 @@ impl ChioKernel {
     /// custody; live-only security owners remain unsupported for external calls.
     pub fn reserve_caller_execution_blocking(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.reserve_caller_execution_inner(request, None)
+        self.reserve_caller_execution_inner(original, request, None)
     }
 
     /// Reserve against identity supplied by the trusted native host. The
@@ -381,18 +393,21 @@ impl ChioKernel {
     /// into current host authority by this convenience API.
     pub fn reserve_caller_execution_blocking_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.reserve_caller_execution_inner(request, Some(security_context))
+        self.reserve_caller_execution_inner(original, request, Some(security_context))
     }
 
     fn reserve_caller_execution_inner(
         &self,
-        authority: super::EvaluationAuthority<'_>,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority =
+            original.for_request(self, request, super::EvaluationPurpose::CallerReservation)?;
         let mut execution = request.clone();
         if execution.execution_nonce.is_none() {
             let preflight =

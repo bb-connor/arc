@@ -3,15 +3,21 @@
 //! only after the callback has completed and its owner has been consumed.
 
 use super::*;
-use crate::admission_operation::AdmissionRecoveryLease;
+use crate::admission_operation::{
+    AdmissionAuthorityUse, AdmissionRecoveryLease, OriginalAdmissionAuthority,
+};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::tool_outcome::{
     AcknowledgedSecurityReleaseV1, SecurityReleaseArtifacts, SecurityReleaseRecordV1,
 };
+use chio_core_types::crypto::AuthorityRole;
 
 #[path = "security_release/native_caller.rs"]
 mod native_caller;
 
 pub(super) struct DurableSecurityReleaseInput<'a> {
+    /// Authenticated request selection retained by the original owner.
+    pub snapshot: &'a KernelAuthoritySnapshot,
     pub admission: &'a DurableToolAdmission,
     pub raw: &'a RawInvocationOutcomeV1,
     pub outcome: &'a ToolOutcomeRecordV1,
@@ -26,6 +32,41 @@ fn recovery_required(error: impl std::fmt::Display) -> KernelError {
     KernelError::SecurityDispatchOutcomeRecoveryRequired(format!(
         "durable security release requires authoritative recovery: {error}"
     ))
+}
+
+impl DurableAdmissionRuntime {
+    // Resolve independently of stored evidence, outside the mutation sequencer.
+    // Even a valid credential must match the original request and output.
+    fn release_authority(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        admission: &DurableToolAdmission,
+        raw: &RawInvocationOutcomeV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalAdmissionAuthority, KernelError> {
+        let authority = self
+            .original_authority(admission.operation.binding(), usage)
+            .map_err(recovery_required)?;
+        if authority.receipt_key().id() == authority.dispatch_key().id()
+            || authority.receipt_key() != raw.receipt_signing_identity().public_key()
+            || admission
+                .original_retained_request()
+                .is_some_and(|original| {
+                    authority.receipt_key()
+                        != original.frozen_receipt_signing_identity().public_key()
+                })
+            || authority.dispatch_key() != snapshot.dispatch_key()
+            || !snapshot
+                .authorities()
+                .slot_keys()
+                .any(|(role, key)| role == AuthorityRole::Receipt && key == authority.receipt_key())
+        {
+            return Err(recovery_required(
+                "release differs from the original Receipt or Dispatch selection",
+            ));
+        }
+        Ok(authority)
+    }
 }
 
 impl ChioKernel {
@@ -109,7 +150,11 @@ impl ChioKernel {
         }
         let permit = match permit {
             Some(permit) => Some(permit),
-            None => self.recover_native_caller_release_owner(input.admission, input.raw)?,
+            None => self.recover_native_caller_release_owner(
+                input.snapshot,
+                input.admission,
+                input.raw,
+            )?,
         }
         .ok_or_else(|| {
             recovery_required(
@@ -117,6 +162,14 @@ impl ChioKernel {
             )
         })?;
         let runtime = self.durable_runtime()?;
+        let fresh = || {
+            runtime.release_authority(
+                input.snapshot,
+                input.admission,
+                input.raw,
+                AdmissionAuthorityUse::Fresh,
+            )
+        };
         let acknowledged = AcknowledgedSecurityReleaseV1::acknowledge(
             permit,
             SecurityReleaseArtifacts {
@@ -130,12 +183,31 @@ impl ChioKernel {
             runtime.fence.clone(),
             input.trusted_now_unix_ms,
             self.authority_clock().as_ref(),
-            |context| self.prepare_durable_native_output(input.admission, input.lease, context),
+            |context| {
+                // Both live and recovered owners pass this boundary. Preparation
+                // can itself mutate state and must not confer later release rights.
+                fresh()?
+                    .require_binding(context.operation().binding(), AdmissionAuthorityUse::Fresh)
+                    .map_err(recovery_required)?;
+                self.prepare_durable_native_output(input.admission, input.lease, context)?;
+                fresh()?
+                    .require_binding(context.operation().binding(), AdmissionAuthorityUse::Fresh)
+                    .map_err(recovery_required)
+            },
         )?;
         self.reach_durable_finalization_cutpoint(
             DurableFinalizationCutpoint::SecurityReleaseAcknowledged,
         );
+        // A live callback can outlast its authority. Resolve before locking,
+        // then bind the fresh credential to the exact checkpoint operation.
+        let checkpoint = fresh()?;
         let _guard = runtime.lock_mutations()?;
+        checkpoint
+            .require_binding(
+                input.admission.operation.binding(),
+                AdmissionAuthorityUse::Fresh,
+            )
+            .map_err(recovery_required)?;
         // Do not renew or replace the original operation lease after an
         // unlocked callback. The physical checkpoint write must reject an
         // expired lease, a changed owner, or substituted finalization records.

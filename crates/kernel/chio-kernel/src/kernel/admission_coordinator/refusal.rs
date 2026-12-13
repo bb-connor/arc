@@ -1,10 +1,16 @@
 use super::*;
 use crate::admission_operation::RetainedToolAdmissionRequestV1;
+use crate::kernel::authorities::{FrozenSignerIdentityV1, KernelAuthoritySnapshot};
 use crate::receipt_support::{
     receipt_attribution_metadata, request_receipt_metadata_with_payee_binding,
 };
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+use chio_kernel_core::VerifiedCapability;
 
 pub(crate) struct DurableRefusalResponse<'a> {
+    /// Original authenticated admission only. A retained public key cannot
+    /// restore either the selected signer or the verified capability.
+    pub(crate) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
     pub(crate) denial: &'a Denial,
     pub(crate) cancelled: bool,
     pub(crate) matched_grant_index: Option<usize>,
@@ -41,7 +47,10 @@ impl ChioKernel {
                 "pre-dispatch compensation operation changed".to_owned(),
             ));
         }
+        let authority =
+            runtime.original_authority(current.binding(), AdmissionAuthorityUse::Fresh)?;
         let original = self.terminal_refusal_original(&current, trusted_now_unix_ms)?;
+        self.require_refusal_signing(&current, &original, &response, &authority)?;
         let mut mutation_lock =
             ExternalCallLock::new(runtime, mutation_guard, &current, trusted_now_unix_ms)?;
         let lease = self.claim_admission_recovery(&current, trusted_now_unix_ms)?;
@@ -93,6 +102,7 @@ impl ChioKernel {
                 &context,
                 AdmissionOperationState::CompensatedBeforeDispatch,
                 response,
+                &authority,
             )
         })??;
         let projection = verified_released_pre_dispatch_compensation_projection(
@@ -100,7 +110,9 @@ impl ChioKernel {
             context,
             verifier_policy,
             receipt,
+            &authority,
         )?;
+        require_fresh_refusal_pins(runtime, &current, &authority)?;
         let terminal = runtime
             .store
             .commit_admission_projection(&projection)
@@ -149,6 +161,46 @@ impl ChioKernel {
         Ok(original)
     }
 
+    /// Check before claiming a lease or releasing a participant and again
+    /// when signing outside the mutation lock.
+    pub(super) fn require_refusal_signing(
+        &self,
+        operation: &AdmissionOperationV1,
+        original: &RetainedToolAdmissionRequestV1,
+        response: &DurableRefusalResponse<'_>,
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<FrozenSignerIdentityV1, KernelError> {
+        authority
+            .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
+            .map_err(durable_store_error)?;
+        original
+            .validate_binding(operation.binding())
+            .map_err(durable_store_error)?;
+        let (snapshot, admitted) = response.original_signing;
+        let pinned = authority.receipt_key();
+        let frozen = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
+        if original.frozen_receipt_signing_identity().public_key() != pinned
+            || frozen.key_id() != pinned.id()
+            || snapshot
+                .resolve(AuthorityRole::Receipt, &frozen.key_id())
+                .as_ref()
+                != Some(pinned)
+            || snapshot.dispatch_key() != authority.dispatch_key()
+            || snapshot.dispatch_key() != &self.durable_runtime()?.installed_dispatch
+            || snapshot.dispatch_id() == pinned.id()
+        {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        let request = original.request_for_revalidation();
+        if !admitted.matches_verified_token_body(&request.capability) {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        Ok(frozen)
+    }
+
     pub(super) fn prepare_durable_refusal(
         &self,
         operation: &AdmissionOperationV1,
@@ -156,9 +208,11 @@ impl ChioKernel {
         context: &AdmissionProjectionContext,
         state: AdmissionOperationState,
         mut response: DurableRefusalResponse<'_>,
+        original_authority: &OriginalAdmissionAuthority,
     ) -> Result<(ToolCallResponse, VerifiedAdmissionReceipt), KernelError> {
-        let identity = original.frozen_receipt_signing_identity();
-        self.require_original_receipt_signer(identity)?;
+        let identity =
+            self.require_refusal_signing(operation, original, &response, original_authority)?;
+        let (snapshot, admitted) = response.original_signing;
         let request = original.request_for_revalidation();
         if state == AdmissionOperationState::CompensatedBeforeDispatch {
             if let Some(financial) = response
@@ -282,9 +336,13 @@ impl ChioKernel {
         let _request_tenant =
             self.scope_receipt_tenant_id_for_request(&request.request_id, tenant.clone());
         let _tenant = scope_receipt_tenant_id(tenant.clone());
+        require_fresh_refusal_pins(self.durable_runtime()?, operation, original_authority)?;
         let receipt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.build_and_sign_receipt_for_identity(
+                snapshot,
+                Some(admitted),
                 ReceiptParams {
+                    subject: Some(admitted.subject()),
                     request_id: Some(&request.request_id),
                     capability_id: &request.capability.id,
                     tool_name: &request.tool_name,
@@ -298,7 +356,8 @@ impl ChioKernel {
                     trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                     tenant_id: tenant,
                 },
-                identity.public_key(),
+                &identity,
+                operation.binding().operation_id(),
             )
         }))
         .map_err(|_| {
@@ -306,7 +365,7 @@ impl ChioKernel {
         })??;
         let verified = VerifiedAdmissionReceipt::from_kernel_verified_refusal(
             receipt.clone(),
-            identity.public_key(),
+            original_authority,
             &decision,
             &request.server_id,
             &request.tool_name,
@@ -403,6 +462,8 @@ impl ChioKernel {
 
     pub(super) fn replay_durable_refusal(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: &VerifiedCapability,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
@@ -417,6 +478,13 @@ impl ChioKernel {
             ));
         }
         let runtime = self.durable_runtime()?;
+        let historical = runtime.terminal_authority(
+            snapshot,
+            verified,
+            admission,
+            request,
+            AdmissionAuthorityUse::Historical,
+        )?;
         let mutation_guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
         let original = self.terminal_refusal_original(operation, now)?;
@@ -467,7 +535,7 @@ impl ChioKernel {
             .then_some(binding.authenticated_tenant_id.as_str());
         let action = ToolCallAction::from_parameters(request.arguments.clone())
             .map_err(chio_core::canonical::UntrustedJsonError::Canonicalization)?;
-        let identity = original.frozen_receipt_signing_identity();
+        let pinned = historical.receipt_key();
         let compensation =
             if operation.state() == AdmissionOperationState::CompensatedBeforeDispatch {
                 AdmissionCompensationStatus::CompensatedBeforeDispatch
@@ -475,7 +543,9 @@ impl ChioKernel {
                 AdmissionCompensationStatus::NotCompensated
             };
         if receipt.id != receipt_id.as_str()
-            || receipt.kernel_key != *identity.public_key()
+            || original.frozen_receipt_signing_identity().public_key() != pinned
+            || receipt.signer != pinned.id()
+            || receipt.subject != Some(verified.subject())
             || receipt.capability_id != request.capability.id
             || receipt.tool_server != request.server_id
             || receipt.tool_name != request.tool_name
@@ -519,7 +589,7 @@ impl ChioKernel {
             return Err(mismatch());
         }
         if !receipt
-            .verify_signature(identity.public_key())
+            .verify_signature(pinned)
             .map_err(KernelError::ReceiptVerificationFailed)?
         {
             return Err(mismatch());
@@ -536,8 +606,25 @@ impl ChioKernel {
                 .ok_or_else(mismatch)?,
             _ => return Err(mismatch()),
         };
+        // Delivery can append the receipt or enqueue a settlement observation.
+        // Historical verification alone cannot authorize those effects.
+        require_fresh_refusal_pins(runtime, operation, &historical)?;
         self.deliver_durable_refusal(request, refusal_response(request, receipt, code)?, None)
     }
+}
+
+fn require_fresh_refusal_pins(
+    runtime: &DurableAdmissionRuntime,
+    operation: &AdmissionOperationV1,
+    expected: &OriginalAdmissionAuthority,
+) -> Result<(), KernelError> {
+    let fresh = runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    if fresh.receipt_key() != expected.receipt_key()
+        || fresh.dispatch_key() != expected.dispatch_key()
+    {
+        return Err(DurableAdmissionRuntime::authority_mismatch());
+    }
+    Ok(())
 }
 
 const CLIENT_DENIAL_CODE_FIELD: &str = "client_denial_code";

@@ -5,6 +5,8 @@ use base64::Engine as _;
 use dashmap::mapref::entry::Entry;
 
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::request_matching::{
     prompt_grant_matches_request, resource_grant_matches_request,
     resource_grant_matches_subscription,
@@ -793,33 +795,44 @@ impl ChioKernel {
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
-        // Tool calls select their own authority at the tool entry point.
+        // Select once, before acquiring a request claim or resolving its security context.
         let snapshot = matches!(
             operation,
-            SessionOperation::ReadResource(_)
+            SessionOperation::ToolCall(_)
+                | SessionOperation::ReadResource(_)
                 | SessionOperation::GetPrompt(_)
                 | SessionOperation::Complete(_)
         )
         .then(|| self.authority_snapshot());
         super::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY
             .sync_scope(uuid::Uuid::new_v4().to_string(), || {
-                self.evaluate_session_operation_scoped(snapshot.as_deref(), context, operation)
+                self.evaluate_session_operation_scoped(snapshot.as_ref(), context, operation)
             })
     }
 
     fn evaluate_session_operation_scoped(
         &self,
-        snapshot: Option<&KernelAuthoritySnapshot>,
+        snapshot: Option<&Arc<KernelAuthoritySnapshot>>,
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
-        if let SessionOperation::ToolCall(tool_call) = operation {
+        let (tool_anchor, tenant_id) = if let SessionOperation::ToolCall(tool_call) = operation {
             validate_caller_receipt_metadata(tool_call.extra_metadata.as_ref())?;
-        }
-        let tenant_id = self.resolve_tenant_id_for_session(Some(&context.session_id));
+            self.with_session(&context.session_id, |session| {
+                session.validate_context(context)?;
+                let entry = session.session_anchor_snapshot();
+                let tenant = extract_tenant_id_from_auth_context(&entry.auth_context);
+                Ok((Some(entry.session_anchor), tenant))
+            })?
+        } else {
+            (
+                None,
+                self.resolve_tenant_id_for_session(Some(&context.session_id)),
+            )
+        };
         let _tenant_request_scope = self
             .scope_receipt_tenant_id_for_request(context.request_id.as_str(), tenant_id.clone());
-        let _tenant_scope = scope_receipt_tenant_id(tenant_id);
+        let _tenant_scope = scope_receipt_tenant_id(tenant_id.clone());
         let _session_anchor_scope = self.scope_receipt_session_anchor_for_request(
             context.request_id.as_str(),
             Some(&context.session_id),
@@ -857,7 +870,7 @@ impl ChioKernel {
         let mut bound_threshold_intent = None;
         if should_track_inflight {
             if let SessionOperation::ToolCall(tool_call) = operation {
-                let claim = self.begin_or_resume_tool_request(
+                let claim = self.begin_fresh_session_tool_request(
                     context,
                     tool_call,
                     parsed_tool_call_execution_nonce.as_ref(),
@@ -878,7 +891,7 @@ impl ChioKernel {
         // Resolve inside the evaluation result so a missing selection still
         // runs the normal in-flight request cleanup below.
         let non_tool_snapshot = || {
-            snapshot.ok_or_else(|| {
+            snapshot.map(Arc::as_ref).ok_or_else(|| {
                 KernelError::Internal("missing non-tool session authority selection".into())
             })
         };
@@ -902,27 +915,50 @@ impl ChioKernel {
                     federated_origin_kernel_id: None,
                     declassification_grant: None,
                 };
-                self.prepare_session_threshold_intent(context, &mut request, retained_threshold)
-                    .and_then(|()| {
+                self.session_tool_request_tenant(context)
+                    .and_then(|tenant| {
+                        let authority = EvaluationAuthority {
+                            snapshot: snapshot.ok_or_else(|| {
+                                KernelError::Internal(
+                                    "missing session tool authority selection".into(),
+                                )
+                            })?,
+                            tenant: ReceiptTenant::Authenticated(&tenant),
+                        };
+                        let _checked_tenant = authority.check_tenant(tenant_id)?;
+                        self.prepare_session_threshold_intent(
+                            context,
+                            &mut request,
+                            retained_threshold,
+                        )?;
                         bound_threshold_intent = request.governed_intent.clone();
                         let session_roots = self
                             .session_enforceable_filesystem_root_paths_owned(&context.session_id)?;
                         let security_context =
                             self.resolve_security_invocation_context(context, tool_call)?;
 
-                        // Pass the session_id so the evaluate path can resolve
-                        // tenant_id from session.auth_context for every receipt
-                        // signed during this tool call.
                         let claim = request_claim.as_ref().ok_or_else(|| {
                             KernelError::Internal("session tool request claim is missing".into())
                         })?;
+                        let attempt = claim.guard_invocation_attempt()?;
+                        // A refresh during claim or context preparation invalidates even
+                        // a same-tenant request. Never rebind it to the new epoch.
+                        self.with_session(&context.session_id, |session| {
+                            if tool_anchor.as_ref() != Some(&session.session_anchor()) {
+                                return Err(KernelError::GuardDenied(
+                                    "session tool authority changed during preparation".into(),
+                                ));
+                            }
+                            Ok(())
+                        })?;
                         self.evaluate_tool_call_sync_with_session_guard_attempt(
+                            authority,
                             &request,
                             Some(session_roots.as_slice()),
                             tool_call.extra_metadata.clone(),
                             Some(&context.session_id),
                             security_context.as_ref(),
-                            Some(claim.guard_invocation_attempt()?),
+                            Some(attempt),
                         )
                         .map(SessionOperationResponse::ToolCall)
                     })

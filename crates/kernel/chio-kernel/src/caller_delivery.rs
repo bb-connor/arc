@@ -13,7 +13,8 @@ use chio_core::crypto::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::admission_operation::{
-    AdmissionDigest, AdmissionDispatchCommitBindingV1, AdmissionIdentifier, AdmissionOperationId,
+    AdmissionAuthorityUse, AdmissionDigest, AdmissionDispatchCommitBindingV1, AdmissionIdentifier,
+    AdmissionOperationBindingV1, AdmissionOperationId, OriginalAdmissionAuthority,
 };
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
@@ -195,9 +196,26 @@ impl SignedCallerDispatchAuthorizationV1 {
         expected_executor: &CallerExecutorIdentityV1,
         expected_invocation: &CallerInvocationBindingV1,
     ) -> Result<AdmissionDigest, CallerDeliveryError> {
-        self.canonical_bytes()?;
         let selected = selected_dispatch(snapshot, self.authorization.signer)?;
-        if &self.authorization.executor != expected_executor
+        self.verify_original_dispatch(selected, expected_executor, expected_invocation)
+    }
+
+    // Only a selected snapshot or an independently authenticated original
+    // operation may supply this key. This path never issues a claim.
+    fn verify_original_dispatch(
+        &self,
+        selected: &PublicKey,
+        expected_executor: &CallerExecutorIdentityV1,
+        expected_invocation: &CallerInvocationBindingV1,
+    ) -> Result<AdmissionDigest, CallerDeliveryError> {
+        self.canonical_bytes()?;
+        ensure_schema_role(
+            CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+            AuthorityRole::Dispatch,
+        )
+        .map_err(|_| CallerDeliveryError::Binding)?;
+        if selected.id() != self.authorization.signer
+            || &self.authorization.executor != expected_executor
             || &self.authorization.invocation != expected_invocation
         {
             return Err(CallerDeliveryError::Binding);
@@ -319,6 +337,48 @@ impl SignedCallerDeliveryReportV1 {
         self.canonical_bytes()?;
         let digest =
             authorization.verify_historical(snapshot, expected_executor, expected_invocation)?;
+        self.verify_report_binding(authorization, expected_executor, digest)
+    }
+
+    // Retained evidence carries no authority to start another invocation.
+    // Verify all fields common to the operation before checking either signature.
+    fn verify_retained(
+        &self,
+        authorization: &SignedCallerDispatchAuthorizationV1,
+        authority: &OriginalAdmissionAuthority,
+        binding: &AdmissionOperationBindingV1,
+        expected_executor: &CallerExecutorIdentityV1,
+        expected_invocation: &CallerInvocationBindingV1,
+    ) -> Result<(), CallerDeliveryError> {
+        authority
+            .require_binding(binding, AdmissionAuthorityUse::Historical)
+            .map_err(|_| CallerDeliveryError::Binding)?;
+        let dispatch = authority.dispatch_key();
+        if dispatch.id() == authority.receipt_key().id()
+            || dispatch.as_bytes() == authority.receipt_key().as_bytes()
+            || &expected_invocation.operation_id != binding.operation_id()
+            || &expected_invocation.request_id != binding.request_id()
+            || &expected_invocation.request_binding_hash != binding.request_binding_hash()
+            || &expected_invocation.capability_id != binding.capability_id()
+            || &expected_invocation.parameters_digest != binding.action_parameter_hash()
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
+        self.canonical_bytes()?;
+        let digest = authorization.verify_original_dispatch(
+            dispatch,
+            expected_executor,
+            expected_invocation,
+        )?;
+        self.verify_report_binding(authorization, expected_executor, digest)
+    }
+
+    fn verify_report_binding(
+        &self,
+        authorization: &SignedCallerDispatchAuthorizationV1,
+        expected_executor: &CallerExecutorIdentityV1,
+        digest: AdmissionDigest,
+    ) -> Result<(), CallerDeliveryError> {
         if self.report.authorization_digest != digest
             || &self.report.executor != expected_executor
             || self.report.execution_started_at_unix_ms

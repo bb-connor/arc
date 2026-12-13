@@ -6,6 +6,7 @@ use super::*;
 use crate::tool_outcome::DurableSecurityReleaseContext;
 
 struct NativeCallerReleaseOwner {
+    fresh: OriginalAdmissionAuthority,
     captured: AdmissionOperationV1,
     context: SecurityInvocationContext,
 }
@@ -29,6 +30,9 @@ impl SecurityRequestLifecyclePermit for NativeCallerReleaseOwner {
                 "native caller release changed its original finalization",
             ));
         }
+        self.fresh
+            .require_binding(context.operation().binding(), AdmissionAuthorityUse::Fresh)
+            .map_err(recovery_required)?;
         // The shared finalizer independently commits the guarded native output
         // join before consuming this owner, then checkpoints the exact lease.
         Ok(())
@@ -38,6 +42,7 @@ impl SecurityRequestLifecyclePermit for NativeCallerReleaseOwner {
 impl ChioKernel {
     pub(in crate::kernel::admission_coordinator) fn recover_native_caller_release_owner(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         raw: &RawInvocationOutcomeV1,
     ) -> Result<Option<SecurityRequestLifecycleHandle>, KernelError> {
@@ -95,7 +100,9 @@ impl ChioKernel {
         })?
         .ok_or_else(|| recovery_required("native caller physical budget capture is absent"))?;
         if capture.operation != operation
-            || nonce.issuer() != &self.receipt_signing_public_key()?
+            || admission
+                .issued_execution_nonce()
+                .is_none_or(|issued| issued.canonical_bytes() != nonce.canonical_bytes())
             || evidence.report.report.completed_at_unix_ms > now
         {
             return Err(recovery_required(
@@ -103,10 +110,23 @@ impl ChioKernel {
             ));
         }
         drop(guard);
-        let context = self.restore_caller_return_context(admission, &frame, now)?;
+        // Resolve outside the mutation sequencer. Historical authentication
+        // binds both slots and the exact persisted delivery, never a new start.
+        let history = runtime.release_authority(
+            snapshot,
+            admission,
+            raw,
+            AdmissionAuthorityUse::Historical,
+        )?;
+        if history.dispatch_key() != nonce.issuer() {
+            return Err(recovery_required(
+                "native caller nonce differs from the original Dispatch selection",
+            ));
+        }
         let custody = evidence
-            .validate_native_original(&operation, original, &nonce, &frame)
+            .validate_native_original(&history, &operation, original, &nonce, &frame)
             .map_err(recovery_required)?;
+        let context = self.restore_caller_return_context(snapshot, admission, &frame, now)?;
         // The evidence verifier above reconstructs the complete expected body
         // from the fenced nonce, executor pin and frame, then verifies both
         // signatures. Do not re-enter the start issuer here: that would repeat
@@ -137,6 +157,17 @@ impl ChioKernel {
                 "native caller original dispatch binding changed",
             ));
         }
+        // Returning a lifecycle owner enables the finalizer to prepare output.
+        // Require fresh authority before that step, and retain it through release.
+        let fresh =
+            runtime.release_authority(snapshot, admission, raw, AdmissionAuthorityUse::Fresh)?;
+        if fresh.receipt_key() != history.receipt_key()
+            || fresh.dispatch_key() != history.dispatch_key()
+        {
+            return Err(recovery_required(
+                "native caller release authority changed since admission",
+            ));
+        }
         let dispatch_commitment_id = original_binding.dispatch_commitment_id().clone();
         let dispatch = SecurityPreDispatchContext {
             request: original.request_for_revalidation(),
@@ -146,6 +177,7 @@ impl ChioKernel {
         };
         Ok(Some(SecurityRequestLifecycleHandle::new(
             Box::new(NativeCallerReleaseOwner {
+                fresh,
                 captured: operation,
                 context: custody.security_context().clone(),
             }),

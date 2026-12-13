@@ -100,7 +100,9 @@ pub use error::{
     HotPathStage, KernelError, OverloadResource, ReceiptDeliveryStep, ReplayClockDirection,
     SettlementRuntimeConfigError, StructuredErrorReport, ToolRefusal,
 };
-pub use evaluation::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
+pub use evaluation::{
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+};
 pub use kernel_struct::{
     ChioKernel, HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_SIZE_BYTES, DEFAULT_MAX_STREAM_DURATION_SECS,
@@ -125,8 +127,8 @@ pub use admission_coordinator::NativeSecurityEgressCheckpointHook;
 pub use admission_coordinator::NativeSecurityOutputJoinAuthority;
 pub use admission_coordinator::{
     AcquiredNativeSecurityEgress, DurableFinalizationCutpoint, NativeSecurityFlowJoinAuthority,
-    NativeSecurityNoncePreflightJoinAuthority, PreparedNativeSecurityEgress,
-    RuntimeParticipantClaimAuthority,
+    NativeSecurityNoncePreflightJoinAuthority, OriginalCallerReconciliation,
+    PreparedNativeSecurityEgress, RuntimeParticipantClaimAuthority,
 };
 #[cfg(feature = "admission-test-support")]
 pub use admission_coordinator::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};

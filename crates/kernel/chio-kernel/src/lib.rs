@@ -682,9 +682,10 @@ pub use kernel::{
     HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
     NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
     NativeSecurityNoncePreflightJoinAuthority, NestedToolCallProofs,
-    OriginalActiveResponseAuthority, OverloadResource, PreDispatchActiveResponseReconstruction,
-    PreInvocationGuardOutput, PreparedActiveResponseAdmission, PreparedNativeSecurityEgress,
-    PromptProvider, ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest,
+    OriginalActiveResponseAuthority, OriginalCallerReconciliation, OverloadResource,
+    PreDispatchActiveResponseReconstruction, PreInvocationGuardOutput,
+    PreparedActiveResponseAdmission, PreparedNativeSecurityEgress, PromptProvider,
+    ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest,
     ProtocolRequestDigestSource, ReceiptDeliveryStep, ReceiptLog, ReplayClockDirection,
     ResourceProvider, ResponseDispatchPreparationRequest, RuntimeAdmissionContext,
     RuntimeAdmissionDecision, RuntimeAdmissionHook, RuntimeAdmissionReadinessToken,
@@ -722,7 +723,9 @@ pub use kernel::VerifiedNativeDispatchCredentials;
 #[cfg(all(not(loom), feature = "admission-test-support"))]
 pub use kernel::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};
 #[cfg(not(loom))]
-pub use kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
+pub use kernel::{
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+};
 
 #[cfg(not(loom))]
 /// Settlement observer surface. Re-exported so integration tests and

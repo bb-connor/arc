@@ -28,6 +28,7 @@ mod deadline;
 #[path = "caller/report.rs"]
 mod report;
 pub(super) use custody::CallerParticipantCustody;
+pub use report::OriginalCallerReconciliation;
 
 #[cfg(test)]
 #[path = "caller/tests.rs"]

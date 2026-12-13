@@ -1,6 +1,7 @@
 //! Read-only replay of a sealed value. Erased raw bytes are never reconstructed.
 
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -23,6 +24,10 @@ impl ChioKernel {
         outcome: &ToolOutcomeRecordV1,
         digest: AdmissionDigest,
         size_bytes: u64,
+        (authority, verified): (
+            &OriginalAdmissionAuthority,
+            &chio_kernel_core::VerifiedCapability,
+        ),
     ) -> Result<ToolCallResponse, KernelError> {
         let operation = &admission.operation;
         if operation.state() != AdmissionOperationState::Completed
@@ -36,6 +41,24 @@ impl ChioKernel {
                     raw_output_digest: digest,
                     raw_output_size_bytes: size_bytes,
                 },
+            ));
+        }
+        authority
+            .require_binding(operation.binding(), AdmissionAuthorityUse::Historical)
+            .map_err(durable_store_error)?;
+        let original = admission.original_retained_request().ok_or_else(|| {
+            KernelError::DurableAdmission(
+                "compacted replay lost its original admission request".into(),
+            )
+        })?;
+        let receipt_key = authority.receipt_key();
+        if receipt_key.id() == authority.dispatch_key().id()
+            || original.frozen_receipt_signing_identity().public_key() != receipt_key
+            || !verified.matches_verified_token_body(&request.capability)
+        {
+            return Err(KernelError::DurableAdmission(
+                "compacted replay differs from the original authorities or verified capability"
+                    .into(),
             ));
         }
         outcome
@@ -74,9 +97,16 @@ impl ChioKernel {
                 "retained replay context conflicts with its admission".into(),
             ));
         }
+        // The retained steps define this evaluation. An installed plan can
+        // only refuse drift, never supply a missing original contract.
         let plan = self.durable_post_return_plan()?;
+        if plan.frozen_steps.as_slice() != original.post_return_steps() {
+            return Err(KernelError::DurableAdmission(
+                "compacted replay differs from the original post-return plan".into(),
+            ));
+        }
         evaluation
-            .validate_replay_contract(&plan.frozen_steps, normalized)
+            .validate_replay_contract(original.post_return_steps(), normalized)
             .map_err(tool_outcome_error)?;
         let matching = resolve_required_matching_grants(
             &request.capability,
@@ -85,21 +115,17 @@ impl ChioKernel {
             &request.arguments,
             request.model_metadata.as_ref(),
         )?;
-        let original = admission.original_retained_request().ok_or_else(|| {
-            KernelError::DurableAdmission(
-                "compacted replay lost its original admission request".into(),
-            )
-        })?;
         let security_binding = original.security_binding();
-        let request_hash = immutable_tool_admission_request_hash(
+        let request_hash = crate::admission_operation::immutable_tool_request_hash(
             request,
             &matching,
-            &plan,
+            original.post_return_steps(),
             security_binding,
             original.authority_profile(),
             original.frozen_receipt_signing_identity(),
             original.admitted_receipt_metadata(),
-        )?;
+        )
+        .map_err(durable_store_error)?;
         if &request_hash != operation.binding().immutable_request_hash() {
             return Err(KernelError::DurableAdmission(
                 "compacted replay request or frozen profile changed".into(),
@@ -138,16 +164,15 @@ impl ChioKernel {
             .store
             .load_chio_receipt(receipt_id.as_str())?
             .ok_or_else(|| KernelError::DurableAdmission("projected receipt disappeared".into()))?;
-        // Maintenance permits only the explicit original classical selection
-        // equal to this immutable capability issuer. The receipt cannot select
-        // its own trusted key, and a later installed signer does not replace it.
-        if receipt.kernel_key != request.capability.issuer {
+        // Authenticate the exact stored receipt. Neither the projection
+        // digest nor a body reference proves the signature or output bytes.
+        if receipt.signer != receipt_key.id() {
             return Err(KernelError::DurableAdmission(
                 "compacted replay receipt does not match the independently selected signer".into(),
             ));
         }
         if !receipt
-            .verify_signature(&request.capability.issuer)
+            .verify_signature_for_subject(receipt_key, &verified.subject())
             .map_err(KernelError::ReceiptVerificationFailed)?
         {
             return Err(KernelError::ReceiptVerificationFailed(
@@ -264,23 +289,14 @@ impl ChioKernel {
         let value: serde_json::Value =
             chio_core::canonical::UntrustedJsonText::from_wire(blob.bytes(), maximum)
                 .and_then(|input| input.decode_canonical())?;
-        let server_output = ToolServerOutput::Value(value);
-        self.validate_guarded_output(request, selected.index, &server_output, true)?;
-        let (output, _) = Self::terminal_tool_call_output(server_output);
-        let (verdict, reason, terminal_state, output) = match receipt.decision.as_ref() {
-            Some(Decision::Allow) => (
-                Verdict::Allow,
-                None,
-                OperationTerminalState::Completed,
-                Some(output),
-            ),
+        let (verdict, reason, terminal_state) = match receipt.decision.as_ref() {
+            Some(Decision::Allow) => (Verdict::Allow, None, OperationTerminalState::Completed),
             Some(Decision::Incomplete { reason }) => (
                 Verdict::Deny,
                 Some(reason.clone()),
                 OperationTerminalState::Incomplete {
                     reason: reason.clone(),
                 },
-                Some(output),
             ),
             _ => {
                 return Err(KernelError::DurableAdmission(
@@ -288,13 +304,32 @@ impl ChioKernel {
                 ))
             }
         };
-        // No invocation, signing, settlement, nonce consumption, hook rerun or
-        // receipt mirroring occurs on this historical read.
+        // Historical verification cannot authorize a stateful guard or
+        // delivery. Check the same original pair again after the callback.
+        let require_fresh = || {
+            let fresh =
+                runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+            if fresh.receipt_key() != receipt_key
+                || fresh.dispatch_key() != authority.dispatch_key()
+            {
+                return Err(KernelError::DurableAdmission(
+                    "compacted replay release authority changed since admission".into(),
+                ));
+            }
+            Ok(())
+        };
+        let server_output = ToolServerOutput::Value(value);
+        require_fresh()?;
+        self.validate_guarded_output(request, selected.index, &server_output, true)?;
+        let (output, _) = Self::terminal_tool_call_output(server_output);
+        require_fresh()?;
+        // No invocation, signing, settlement, nonce consumption, post-return
+        // hook rerun or receipt mirroring occurs on this read.
         let _recorded_elapsed = context.elapsed_millis;
         Ok(ToolCallResponse {
             request_id: request.request_id.clone(),
             verdict,
-            output,
+            output: Some(output),
             reason,
             terminal_state,
             receipt,

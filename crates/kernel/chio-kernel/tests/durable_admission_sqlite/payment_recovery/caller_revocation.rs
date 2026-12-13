@@ -112,11 +112,8 @@ fn require_completed(pending: &PendingCallers, caller: &RecordedCaller) -> TestR
             caller.report.report.output.clone(),
         ))
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
-    assert_eq!(
-        response.receipt.kernel_key,
-        pending.kernel.receipt_signing_public_key()?
-    );
+    assert!(response.receipt.verify_signature(&pending.roles.receipt)?);
+    assert_eq!(response.receipt.signer, pending.roles.receipt.id());
     assert_eq!(response.receipt.capability_id, caller.request.capability.id);
     assert_eq!(caller.effects.load(Ordering::SeqCst), 1);
     assert_eq!(pending.remote_invocations.load(Ordering::SeqCst), 0);
@@ -383,9 +380,9 @@ fn sqlite_review_forged_caller_report_cannot_change_retained_return_or_effects()
     let signature_error = forged
         .verify(
             &caller.authorization,
-            &pending.kernel.public_key(),
-            &caller.authorization.authorization.executor,
-            &caller.authorization.authorization.invocation,
+            &pending.roles.snapshot,
+            &pending.roles.executor,
+            &caller.invocation,
         )
         .err()
         .ok_or("modified original report signature must fail")?;

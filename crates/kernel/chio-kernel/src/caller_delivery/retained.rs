@@ -11,12 +11,27 @@ impl CallerDeliveryEvidenceV1 {
     /// authority. This validates historical delivery, never fresh execution.
     pub fn validate_native_original(
         &self,
+        authority: &OriginalAdmissionAuthority,
         operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
         nonce: &AdmissionExecutionNonceReservationV1,
         frame: &AdmissionCallerDispatchContextV1,
     ) -> Result<NativeCallerReleaseCustodyV1, CallerDeliveryError> {
         let invalid = |_| CallerDeliveryError::Binding;
+        authority
+            .require_binding(operation.binding(), AdmissionAuthorityUse::Historical)
+            .map_err(|_| CallerDeliveryError::Binding)?;
+        // Only the independent original selection supplies verification keys.
+        // The retained request and nonce corroborate different roles.
+        let receipt = authority.receipt_key();
+        let dispatch = authority.dispatch_key();
+        if receipt.id() == dispatch.id()
+            || original.frozen_receipt_signing_identity().public_key() != receipt
+            || nonce.issuer() != dispatch
+            || operation.execution_nonce_id() != Some(nonce.nonce_id())
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
         let frame = AdmissionCallerDispatchContextV1::from_canonical_bytes(
             frame.canonical_bytes(),
             operation,
@@ -53,7 +68,7 @@ impl CallerDeliveryEvidenceV1 {
         };
         let expected = CallerDispatchAuthorizationBodyV1 {
             schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
-            kernel_public_key: nonce.issuer().clone(),
+            signer: dispatch.id(),
             executor: executor.clone(),
             invocation: CallerInvocationBindingV1 {
                 operation_id: operation.binding().operation_id().clone(),
@@ -92,9 +107,10 @@ impl CallerDeliveryEvidenceV1 {
         if self.authorization.authorization != expected {
             return Err(CallerDeliveryError::Binding);
         }
-        self.report.verify(
+        self.report.verify_retained(
             &self.authorization,
-            nonce.issuer(),
+            authority,
+            operation.binding(),
             executor,
             &expected.invocation,
         )?;
@@ -118,7 +134,6 @@ fn original_nonce_horizon(
         .map_err(|_| CallerDeliveryError::Binding)?;
     if !operation.binding().participant_requirements().approval
         || proposal.body.proposal_id != operation.binding().operation_id().as_str()
-        || operation.execution_nonce_id() != Some(nonce.nonce_id())
         || bound_at < signed.nonce.issued_at
         || bound_at >= signed.expires_at()
     {
