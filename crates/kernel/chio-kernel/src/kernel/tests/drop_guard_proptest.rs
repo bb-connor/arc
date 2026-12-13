@@ -143,7 +143,7 @@ pub(super) fn drop_owned_post_effect(
                     prepared,
                 },
             )
-            .map_err(|refusal| refusal.error)?,
+            .map_err(|refusal| refusal.into_error())?,
         );
         Ok::<(), KernelError>(())
     }))?;
