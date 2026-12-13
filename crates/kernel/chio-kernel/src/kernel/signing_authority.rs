@@ -32,33 +32,6 @@ pub(crate) fn sign_receipt_with_handle(
     chio_kernel_core::sign_receipt_with_handle(body, &receipt_signer, handle)
 }
 
-/// Kernel error text for a refused receipt signature.
-pub(crate) fn receipt_signing_failed(error: ReceiptSigningError) -> KernelError {
-    let message = match error {
-        ReceiptSigningError::RoleMismatch { role } => {
-            format!("receipt signer is bound to role {role}, not receipt")
-        }
-        ReceiptSigningError::SignerKeyMismatch => {
-            "kernel signing key does not match receipt body kernel_key".to_string()
-        }
-        // WYSIWYS mismatch: the body claimed a `content_hash` the signer
-        // could not reproduce from the canonical content, so the signature
-        // is refused fail-closed.
-        ReceiptSigningError::ContentHashMismatch {
-            recomputed,
-            claimed,
-        } => format!(
-            "receipt content_hash mismatch: body claimed {claimed} but signer \
-             recomputed {recomputed} over the canonical content (WYSIWYS refused)"
-        ),
-        ReceiptSigningError::AdmissionMismatch => {
-            "receipt body does not match verified admission".to_string()
-        }
-        ReceiptSigningError::SigningFailed(reason) => reason,
-    };
-    KernelError::ReceiptSigningFailed(message)
-}
-
 /// The identity `backend` signs receipts with now. An unreadable identity
 /// refuses signing.
 pub(crate) fn signing_identity(backend: &dyn Signer) -> Result<chio_core::PublicKey, KernelError> {
@@ -104,13 +77,5 @@ impl ChioKernel {
     /// capability authority returned by [`Self::public_key`].
     pub fn receipt_signing_public_key(&self) -> Result<chio_core::PublicKey, KernelError> {
         signing_identity(self.signing_authority.backend.as_ref())
-    }
-
-    /// The receipt signing backend, refused when its current identity is
-    /// unreadable.
-    pub(super) fn receipt_signing_backend(&self) -> Result<&dyn Signer, KernelError> {
-        let backend = self.signing_authority.backend.as_ref();
-        signing_identity(backend)?;
-        Ok(backend)
     }
 }

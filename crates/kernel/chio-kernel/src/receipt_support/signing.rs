@@ -24,7 +24,7 @@ pub fn sign_receipt_body(
     canonical_content: &[u8],
 ) -> Result<ChioReceipt, KernelError> {
     chio_kernel_core::sign_receipt(body, signer, canonical_content)
-        .map_err(crate::kernel::signing_authority::receipt_signing_failed)
+        .map_err(crate::kernel::signing_task::signing_error)
 }
 
 #[cfg(test)]
@@ -150,7 +150,7 @@ mod borrowed_preimage_tests {
         assert!(matches!(
             sign_receipt_body(body, &signer, PREIMAGE),
             Err(KernelError::ReceiptSigningFailed(reason))
-                if reason == "kernel signing key does not match receipt body kernel_key"
+                if reason == "receipt body signer does not match the selected Receipt key"
         ));
         Ok(())
     }

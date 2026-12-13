@@ -15,7 +15,7 @@ fn receipt_signing_message(error: ReceiptSigningError) -> String {
             format!("receipt signer is bound to role {role}, not receipt")
         }
         ReceiptSigningError::SignerKeyMismatch => {
-            "kernel signing key does not match receipt body kernel_key".to_string()
+            "receipt body signer does not match the selected Receipt key".to_string()
         }
         ReceiptSigningError::ContentHashMismatch {
             recomputed,

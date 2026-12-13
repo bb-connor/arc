@@ -981,7 +981,7 @@ fn sign_bound(
     chio_kernel_core::sign_receipt_with_handle(body, &signer, handle).map_err(signing_error)
 }
 
-fn signing_error(error: ReceiptSigningError) -> KernelError {
+pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
     let message = match error {
         ReceiptSigningError::RoleMismatch { role } => {
             format!("receipt signer is bound to role {role}, not receipt")
