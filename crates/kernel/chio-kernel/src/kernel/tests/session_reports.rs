@@ -1,9 +1,13 @@
 //! Failure reports preserve receipt authority without inventing execution authority.
 
 use super::*;
+use crate::kernel::authorities::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesError, KernelAuthoritiesSpec,
+};
 use chio_core::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
 };
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -279,68 +283,159 @@ fn append_failure_cannot_return_or_locally_mirror_a_report() -> TestResult {
     Ok(())
 }
 
-struct UnavailableSigner(PublicKey);
+#[derive(Clone, Copy)]
+enum ReportFailure {
+    Signing,
+    Selector,
+}
 
-impl chio_core::crypto::Signer for UnavailableSigner {
-    fn public_key(&self) -> chio_core::error::Result<PublicKey> {
-        Ok(self.0.clone())
+// Install a live Receipt slot before opening the session. Arm the fault
+// at the same point where the caller would submit the failure report.
+struct ReportBackend {
+    key: Keypair,
+    failure: ReportFailure,
+    armed: AtomicBool,
+    attempts: AtomicUsize,
+}
+
+impl ReportBackend {
+    fn new(failure: ReportFailure) -> Arc<Self> {
+        Arc::new(Self {
+            key: make_keypair(),
+            failure,
+            armed: AtomicBool::new(false),
+            attempts: AtomicUsize::new(0),
+        })
     }
+}
+
+impl chio_core_types::crypto::Signer for ReportBackend {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        if self.armed.load(Ordering::SeqCst) && matches!(self.failure, ReportFailure::Selector) {
+            return Err(chio_core_types::Error::InvalidPublicKey(
+                "selector unavailable".into(),
+            ));
+        }
+        Ok(self.key.public_key())
+    }
+
     fn sign(
         &self,
-        _: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
-        Err(chio_core::Error::InvalidSignature(
-            "test signer unavailable".into(),
-        ))
+        message: chio_core_types::crypto::SigningMessage<'_>,
+    ) -> chio_core_types::Result<chio_core_types::crypto::SigningOutcome> {
+        if self.armed.load(Ordering::SeqCst) {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.failure, ReportFailure::Signing) {
+                return Err(chio_core_types::Error::InvalidSignature(
+                    "test signer unavailable".into(),
+                ));
+            }
+        }
+        chio_core_types::crypto::Signer::sign(&self.key, message)
     }
+}
+
+fn report_slots(
+    receipt: RoleSigner,
+    capability: RoleSigner,
+) -> Result<KernelAuthorities, KernelAuthoritiesError> {
+    KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt,
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(make_keypair())),
+            capability,
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(make_keypair()),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+}
+
+fn report_kernel(backend: &Arc<ReportBackend>) -> TestResult<(ChioKernel, PublicKey)> {
+    let issuer = make_keypair();
+    let pin = issuer.public_key();
+    let mut config = make_config();
+    config.authorities = Arc::new(report_slots(
+        RoleSigner::new(AuthorityRole::Receipt, backend.clone()),
+        RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+    )?);
+    Ok((make_kernel(config), pin))
 }
 
 #[test]
 fn failed_signer_cannot_fall_back_to_an_independent_key() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let backend = ReportBackend::new(ReportFailure::Signing);
+    let (kernel, _) = report_kernel(&backend)?;
     let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.backend = Arc::new(UnavailableSigner(kernel.public_key()));
+    backend.armed.store(true, Ordering::SeqCst);
     assert!(matches!(
         kernel.record_session_tool_failure(&context, &operation),
         Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("test signer unavailable")
     ));
+    assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
     assert!(kernel.receipt_log().receipts().is_empty());
     Ok(())
 }
 
 #[test]
 fn receipt_signing_public_key_fails_closed_on_unreadable_identity() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let backend = ReportBackend::new(ReportFailure::Selector);
+    let receipt_pin = backend.key.public_key();
+    let (kernel, capability_pin) = report_kernel(&backend)?;
     let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.backend =
-        Arc::new(crate::authority::tests::UnreadableSelectorBackend(
-            chio_core::Keypair::from_seed(&[63; 32]),
-        ));
-    assert!(matches!(
-        kernel.receipt_signing_public_key(),
-        Err(KernelError::ReceiptSigningFailed(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
+    let selection = kernel.authority_snapshot();
+    backend.armed.store(true, Ordering::SeqCst);
+
+    // Historical verification retains the selected ID. Signing still has
+    // to obtain a matching backend identity for this particular signature.
+    assert_eq!(
+        selection.authorities().key_id(AuthorityRole::Receipt),
+        Some(receipt_pin.id())
+    );
     assert!(matches!(
         kernel.record_session_tool_failure(&context, &operation),
         Err(KernelError::ReceiptSigningFailed(reason))
-            if reason == "invalid public key: selector unavailable"
+            if reason.contains("invalid public key: selector unavailable")
     ));
-    assert!(matches!(
-        kernel.trusted_threshold_proposal_authorities(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
-    assert!(matches!(
-        kernel.threshold_proposal_signing_key(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
-    assert!(matches!(
-        kernel.ensure_threshold_proposal_signer_ready(),
-        Err(KernelError::GovernedTransactionDenied(reason))
-            if reason == "invalid public key: selector unavailable"
-    ));
+    assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
     assert!(kernel.receipt_log().receipts().is_empty());
+
+    // Proposals have a separately installed Capability authority.
+    assert!(selection
+        .current_capability_issuer(&receipt_pin.id())
+        .is_none());
+    assert_eq!(
+        selection.current_capability_issuer(&capability_pin.id()),
+        Some(capability_pin.clone())
+    );
+    assert_eq!(
+        kernel.threshold_proposal_signing_key(&selection)?,
+        capability_pin
+    );
+    kernel.ensure_threshold_proposal_signer_ready(&selection)?;
     Ok(())
+}
+
+#[test]
+fn unreadable_receipt_or_proposal_selector_prevents_installation() {
+    for role in [AuthorityRole::Receipt, AuthorityRole::Capability] {
+        let backend = ReportBackend::new(ReportFailure::Selector);
+        backend.armed.store(true, Ordering::SeqCst);
+        let slot = |assigned| {
+            if assigned == role {
+                RoleSigner::new(assigned, backend.clone())
+            } else {
+                RoleSigner::new(assigned, Arc::new(make_keypair()))
+            }
+        };
+        assert!(matches!(
+            report_slots(slot(AuthorityRole::Receipt), slot(AuthorityRole::Capability)),
+            Err(KernelAuthoritiesError::SignerUnavailable { role: rejected }) if rejected == role
+        ));
+        assert_eq!(backend.attempts.load(Ordering::SeqCst), 0);
+    }
 }

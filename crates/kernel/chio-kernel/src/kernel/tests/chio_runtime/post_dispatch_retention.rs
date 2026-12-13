@@ -1,6 +1,18 @@
 use super::*;
-use crate::kernel::tests::drop_guard_proptest::drop_owned_post_effect;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::tests::drop_guard_proptest::{drop_owned_post_effect, issue_drop_capability};
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
+use chio_core_types::crypto::AuthorityRole;
+
+fn original_drop_receipt_key(
+    snapshot: &KernelAuthoritySnapshot,
+) -> Result<&PublicKey, std::io::Error> {
+    snapshot
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == AuthorityRole::Receipt).then_some(key))
+        .ok_or_else(|| std::io::Error::other("missing original Receipt slot"))
+}
 
 #[test]
 fn chio_runtime_admission_does_not_release_destructive_lease_after_dispatch_failure(
@@ -254,12 +266,9 @@ fn chio_post_effect_owner_retains_non_monetary_runtime_reservations(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let subject = agent_kp.public_key().id();
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-dropped",
         &cap,
@@ -277,7 +286,6 @@ fn chio_post_effect_owner_retains_non_monetary_runtime_reservations(
         }
     });
 
-    let snapshot = kernel.authority_snapshot();
     drop_owned_post_effect(
         &kernel,
         &snapshot,
@@ -306,7 +314,7 @@ fn chio_post_effect_owner_retains_non_monetary_runtime_reservations(
         return Err("expected a cancelled decision on the drop receipt".into());
     };
     assert_eq!(reason, "post-effect finalization failed; output withheld");
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature_for_subject(receipt_pin, &subject)?);
     assert_eq!(
         receipt
             .metadata
@@ -344,13 +352,11 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
         std::sync::Arc::clone(&invocations),
     )));
 
+    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let subject = agent_kp.public_key().id();
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-non-monetary-dropped",
         &cap,
@@ -362,7 +368,13 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        tokio::spawn(async move { kernel.evaluate_tool_call(&request).await })
+        let snapshot = std::sync::Arc::clone(&snapshot);
+        tokio::spawn(async move {
+            let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+                &kernel, &snapshot, &request, tenant,
+            )?;
+            kernel.evaluate_tool_call(original, &request).await
+        })
     };
 
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
@@ -395,7 +407,7 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
         Some(&serde_json::json!("CHIO-KERNEL-POST-EFFECT-DROP"))
     );
     assert!(
-        receipt.verify_integrity_embedded_key()?,
+        receipt.verify_signature_for_subject(receipt_pin, &subject)?,
         "drop receipt signature must verify"
     );
     Ok(())
