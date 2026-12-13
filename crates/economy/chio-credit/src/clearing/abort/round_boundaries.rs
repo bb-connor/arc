@@ -88,14 +88,24 @@ struct Round {
 }
 
 fn round() -> TestResult<Round> {
+    round_with_observer(None)
+}
+
+fn round_with_observer(observer: Option<(&RoleSigner, u64)>) -> TestResult<Round> {
     let clearing = signer(AuthorityRole::Subject);
     let obligation = signer(AuthorityRole::Subject);
     let registry = signer(AuthorityRole::Subject);
     let alice = signer(AuthorityRole::Subject);
     let bob = signer(AuthorityRole::Subject);
+    let mut participants = vec![("alice", &alice, EXPIRY), ("bob", &bob, EXPIRY)];
+    let mut keys = vec![alice.public_key()?, bob.public_key()?];
+    if let Some((key, expires)) = observer {
+        participants.push(("carol", key, expires));
+        keys.push(key.public_key()?);
+    }
     let trust = ClearingAuthorityTrustV1 {
         governance_scope_id: "s".repeat(128),
-        participant_keys: KeySet::from_untrusted_keys([alice.public_key()?, bob.public_key()?])?,
+        participant_keys: KeySet::from_untrusted_keys(keys)?,
         admission_time_unix_ms: ADMISSION,
         clearing_authority_id: "clearing".into(),
         clearing_authority_key: clearing.public_key()?,
@@ -108,7 +118,6 @@ fn round() -> TestResult<Round> {
         obligation_key_epoch: 1,
         trusted_time_unix_ms: HEAD_FLOOR,
     };
-    let participants = [("alice", &alice), ("bob", &bob)];
     let mut snapshot = ClearingParticipantSnapshotBodyV1 {
         schema: CLEARING_PARTICIPANT_SNAPSHOT_SCHEMA.into(),
         authority_id: trust.participant_authority_id.clone(),
@@ -118,7 +127,7 @@ fn round() -> TestResult<Round> {
         expires_at_unix_ms: EXPIRY,
         participants: Vec::new(),
     };
-    for (id, key) in participants {
+    for &(id, key, _) in &participants {
         snapshot.participants.push(ClearingParticipantBindingV1 {
             participant_id: id.into(),
             identities: vec![id.into()],
@@ -128,7 +137,7 @@ fn round() -> TestResult<Round> {
         });
     }
     let mut participant_acknowledgements = Vec::new();
-    for (id, key) in participants {
+    for (id, key, expires_at_unix_ms) in participants {
         participant_acknowledgements.push(sign_subject(
             ClearingParticipantSnapshotAcknowledgementBodyV1 {
                 schema: CLEARING_PARTICIPANT_SNAPSHOT_ACKNOWLEDGEMENT_SCHEMA.into(),
@@ -137,7 +146,7 @@ fn round() -> TestResult<Round> {
                 algorithm_version: CLEARING_ALGORITHM_V1.into(),
                 key_epoch: 1,
                 accepted_at_unix_ms: ADMISSION,
-                expires_at_unix_ms: EXPIRY,
+                expires_at_unix_ms,
             },
             key,
             &key.public_key()?,
@@ -261,11 +270,26 @@ fn acceptances(
     output: &ClearingRoundOutputV1,
     signed: &SignedClearingRoundOutputV1,
 ) -> TestResult<VerifiedClearingParticipantAcceptancesV1> {
+    let accepted = signed_acceptances(round, output, EXPIRY)?;
+    Ok(verify_clearing_participant_acceptances(
+        &round.request,
+        signed,
+        &accepted,
+        &ClosedWindow,
+        &round.trust,
+    )?)
+}
+
+fn signed_acceptances(
+    round: &Round,
+    output: &ClearingRoundOutputV1,
+    bob_expiry: u64,
+) -> TestResult<Vec<SignedClearingParticipantAcceptanceV1>> {
     let mut accepted = Vec::new();
-    for (statement, key) in output
+    for (statement, (key, expires_at_unix_ms)) in output
         .participant_statements
         .iter()
-        .zip([&round.alice, &round.bob])
+        .zip([(&round.alice, EXPIRY), (&round.bob, bob_expiry)])
     {
         accepted.push(sign_subject(
             ClearingParticipantAcceptanceBodyV1 {
@@ -278,19 +302,13 @@ fn acceptances(
                 key_epoch: 1,
                 // Final acceptances are separate from snapshot acknowledgements.
                 accepted_at_unix_ms: HEAD_FLOOR,
-                expires_at_unix_ms: EXPIRY,
+                expires_at_unix_ms,
             },
             key,
             &key.public_key()?,
         )?);
     }
-    Ok(verify_clearing_participant_acceptances(
-        &round.request,
-        signed,
-        &accepted,
-        &ClosedWindow,
-        &round.trust,
-    )?)
+    Ok(accepted)
 }
 
 fn genesis(
@@ -696,4 +714,123 @@ fn clearing_delayed_abort_verification_cannot_backdate_burn_evidence() -> TestRe
         Err(ClearingError::AuthorityVerification)
     ));
     Ok(())
+}
+
+// Exercise both expiry checks with the same authenticated inputs. These
+// controls stop before the live quorum, which needs a sealed key log.
+fn assert_finalization_expiry(round: &Round, bob_expiry: u64, cutoff: u64) -> TestResult {
+    let output = compute_netting_round(&round.request, &round.trust)?;
+    let signed = sign_netting_round(&round.request, &output, &round.trust, &round.clearing)?;
+    let accepted = signed_acceptances(round, &output, bob_expiry)?;
+    assert_eq!(accepted.len(), 2);
+    let replay = ClearingAcceptancesReplayV1 {
+        dispute_status: ClosedWindow.resolve_closed_window(
+            &round.request.round_id,
+            &output.core.digest()?,
+            &output.output_manifest.digest()?,
+            round.request.dispute_window_ends_at_unix_ms,
+        )?,
+        request: round.request.clone(),
+        signed_output: signed,
+        acceptances: accepted,
+        verified_at_unix_ms: HEAD_FLOOR,
+    };
+    let original = || {
+        verify_clearing_participant_acceptances(
+            &replay.request,
+            &replay.signed_output,
+            &replay.acceptances,
+            &ClosedWindow,
+            &round.trust,
+        )
+    };
+    let verified = original()?;
+    let head = finalizing_head(round, &output, &verified)?;
+    let body = prepare_clearing_round_finalization(&head, &verified, &round.trust)?;
+    let finalization = sign_clearing_round_finalization(body, &round.trust, &round.clearing)?;
+    verified_subject(&finalization, &round.trust.clearing_authority_key)?;
+    verified.require_unexpired_at(cutoff - 1)?;
+    replay.require_unexpired_inputs(cutoff - 1)?;
+    for now in [cutoff, cutoff + 1] {
+        assert!(matches!(
+            verified.require_unexpired_at(now),
+            Err(ClearingError::AuthorityVerification)
+        ));
+        assert!(matches!(
+            replay.require_unexpired_inputs(now),
+            Err(ClearingError::AuthorityVerification)
+        ));
+    }
+    // The write decision must not move the original admission or acceptance clock.
+    let retained = original()?;
+    assert_eq!(replay.verified_at_unix_ms, HEAD_FLOOR);
+    assert_eq!(replay.dispute_status.observed_through_unix_ms, HEAD_FLOOR);
+    assert_eq!(retained.verified_at_unix_ms(), HEAD_FLOOR);
+    assert_eq!(
+        retained.begin_finalization_transition(),
+        verified.begin_finalization_transition()
+    );
+    assert_eq!(
+        prepare_clearing_round_finalization(&head, &retained, &round.trust)?,
+        finalization.body
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_live_finalization_expires_with_manifest_between_quorum_seconds() -> TestResult {
+    let mut round = round()?;
+    let cutoff = LATER + 123;
+    assert_eq!(quorum_seconds(cutoff - 1)?, quorum_seconds(cutoff)?);
+    let mut manifest = round.request.input_manifest.body.clone();
+    manifest.expires_at_unix_ms = cutoff;
+    round.request.input_manifest = sign_subject(
+        manifest,
+        &round.obligation,
+        &round.trust.obligation_authority_key,
+    )?;
+    assert_finalization_expiry(&round, EXPIRY, cutoff)
+}
+
+#[test]
+fn clearing_live_finalization_expires_with_last_participant_acceptance() -> TestResult {
+    let cutoff = LATER + 456;
+    assert_finalization_expiry(&round()?, cutoff, cutoff)
+}
+
+#[test]
+fn clearing_live_finalization_expires_with_affected_acknowledgement() -> TestResult {
+    let mut round = round()?;
+    let cutoff = LATER + 567;
+    let ack = round
+        .request
+        .participant_acknowledgements
+        .last_mut()
+        .ok_or("missing acknowledgement")?;
+    assert_eq!(ack.body.participant_id, "bob");
+    let mut body = ack.body.clone();
+    body.expires_at_unix_ms = cutoff;
+    *ack = sign_subject(body, &round.bob, &round.bob.public_key()?)?;
+    assert_finalization_expiry(&round, EXPIRY, cutoff)
+}
+
+#[test]
+fn clearing_live_finalization_requires_acknowledgements_even_without_a_statement() -> TestResult {
+    let observer = signer(AuthorityRole::Subject);
+    let cutoff = LATER + 789;
+    let round = round_with_observer(Some((&observer, cutoff)))?;
+    assert_eq!(round.request.participant_acknowledgements.len(), 3);
+    assert_finalization_expiry(&round, EXPIRY, cutoff)
+}
+
+#[test]
+fn clearing_live_finalization_refuses_the_snapshot_expiry_instant() -> TestResult {
+    // An acknowledgement or acceptance cannot outlive the snapshot.
+    // Use the valid tied endpoint for all participant inputs.
+    let round = round()?;
+    assert_eq!(
+        round.request.participant_snapshot.body.expires_at_unix_ms,
+        EXPIRY
+    );
+    assert_finalization_expiry(&round, EXPIRY, EXPIRY)
 }

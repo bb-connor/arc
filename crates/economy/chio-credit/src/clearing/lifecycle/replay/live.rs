@@ -1,6 +1,7 @@
 //! Live advancement is distinct from authentication of a completed slot.
 
 use super::*;
+use crate::clearing::finalization::FinalizationExpiry;
 use chio_core_types::economic_continuity::{
     verify_economic_state_batch_advance, EconomicStateAnchorPins, VerifiedEconomicStateBatchAdvance,
 };
@@ -13,9 +14,9 @@ impl ClearingLifecycleReplayBatchVerifier {
     /// Verify one new finalization against the current epoch and slot anchors.
     ///
     /// The caller supplies an independently authorized action and a fresh
-    /// clock reading. A retained log position or the replay's original clock
-    /// cannot establish current membership. A successor still requires the
-    /// economic anchor's normal commit protocol.
+    /// clock reading. The snapshot, manifest, every acknowledgement and
+    /// acceptance, and the quorum must still be live at that instant. A
+    /// successor still requires the economic anchor's normal commit protocol.
     pub fn verify_live_finalization_advance(
         &self,
         current: &VerifiedEconomicStateView,
@@ -52,6 +53,14 @@ impl ClearingLifecycleReplayBatchVerifier {
         let ClearingReplayResultV1::HistoricalFinalization { quorum: recorded } = result else {
             return Err(reject());
         };
+        // Replay authenticated these immutable inputs at the original
+        // admission and acceptance clocks. Check their exclusive deadlines
+        // at the independent write clock, without rounding to quorum seconds
+        // or changing the dispute observation or any retained pin.
+        finalization
+            .acceptances
+            .require_unexpired_inputs(trusted_now_unix_ms)
+            .map_err(|_| reject())?;
         let live =
             verify_for_execution(&finalization.quorum_authorization, expected, execution, now)
                 .map_err(|_| reject())?;
@@ -66,6 +75,17 @@ impl ClearingLifecycleReplayBatchVerifier {
         }
         let verifier = LiveFinalization::bind(&batch, live, &recorded)?;
         verify_economic_state_batch_advance(current, batch, anchors, &verifier)
+    }
+}
+
+impl ClearingAcceptancesReplayV1 {
+    // A deadline check only. The caller must authenticate the original replay.
+    pub(in crate::clearing) fn require_unexpired_inputs(
+        &self,
+        trusted_now_unix_ms: u64,
+    ) -> Result<(), ClearingError> {
+        FinalizationExpiry::from_inputs(&self.request, &self.acceptances)
+            .require_unexpired_at(trusted_now_unix_ms)
     }
 }
 

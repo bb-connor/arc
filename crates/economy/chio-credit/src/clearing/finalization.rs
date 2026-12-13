@@ -78,8 +78,50 @@ pub struct VerifiedClearingParticipantAcceptancesV1 {
     acceptance_count: u64,
     evidence_digest: String,
     verified_at_unix_ms: u64,
+    // Existing acceptance window, also checked at the retained transition time.
     valid_until_unix_ms: u64,
+    // A new write additionally depends on the full admission evidence.
+    live_expiry: FinalizationExpiry,
     admission_trust: ClearingAuthorityTrustV1,
+}
+
+// This deadline can only narrow an authenticated round's lifetime. It carries
+// no authority. Historical recognition retains its original clock checks.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FinalizationExpiry(u64);
+
+impl FinalizationExpiry {
+    pub(super) fn from_inputs(
+        request: &ClearingRoundRequestV1,
+        acceptances: &[SignedClearingParticipantAcceptanceV1],
+    ) -> Self {
+        // The snapshot requires acknowledgements from all participants,
+        // including those for whom netting produces no affected statement.
+        let snapshot = request.participant_snapshot.body.expires_at_unix_ms;
+        let manifest = request.input_manifest.body.expires_at_unix_ms;
+        let acknowledgements = request
+            .participant_acknowledgements
+            .iter()
+            .map(|entry| entry.body.expires_at_unix_ms);
+        let accepted = acceptances
+            .iter()
+            .map(|entry| entry.body.expires_at_unix_ms);
+        Self(
+            acknowledgements
+                .chain(accepted)
+                .fold(snapshot.min(manifest), u64::min),
+        )
+    }
+
+    pub(super) fn require_unexpired_at(
+        self,
+        trusted_now_unix_ms: u64,
+    ) -> Result<(), ClearingError> {
+        if trusted_now_unix_ms >= self.0 {
+            return Err(ClearingError::AuthorityVerification);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +237,13 @@ impl VerifiedClearingRoundFinalizationV1 {
 }
 
 impl VerifiedClearingParticipantAcceptancesV1 {
+    pub(super) fn require_unexpired_at(
+        &self,
+        trusted_now_unix_ms: u64,
+    ) -> Result<(), ClearingError> {
+        self.live_expiry.require_unexpired_at(trusted_now_unix_ms)
+    }
+
     #[must_use]
     pub fn round_id(&self) -> &str {
         &self.round_id
@@ -348,6 +397,7 @@ pub fn verify_clearing_participant_acceptances(
         evidence_digest,
         verified_at_unix_ms: trust.trusted_time_unix_ms,
         valid_until_unix_ms,
+        live_expiry: FinalizationExpiry::from_inputs(request, acceptances),
         admission_trust,
     })
 }
@@ -423,6 +473,7 @@ pub fn verify_clearing_round_finalization(
         signed,
         trust,
     )?;
+    acceptances.require_unexpired_at(trust.trusted_time_unix_ms)?;
     let body = &signed.body;
     if quorum_millis(quorum.issued_at())? < body.finalized_at_unix_ms
         || !quorum.is_current_at(quorum_seconds(trust.trusted_time_unix_ms)?)
