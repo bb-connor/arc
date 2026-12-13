@@ -82,7 +82,7 @@ impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
                     )
                 })?;
                 reservation.approval_key = Some((
-                    approval_token.subject.id().to_hex(),
+                    approval_token.subject.to_hex(),
                     approval_token.request_id.clone(),
                     intent_hash.to_string(),
                 ));
@@ -91,7 +91,7 @@ impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
                     "governed approval reservation",
                     || {
                         store.reserve_for_dispatch(
-                            &approval_token.subject.id().to_hex(),
+                            &approval_token.subject.to_hex(),
                             &approval_token.request_id,
                             intent_hash,
                             approval_token.expires_at,
