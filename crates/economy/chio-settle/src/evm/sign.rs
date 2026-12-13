@@ -4,7 +4,7 @@ use chio_core::credit::{
     CapitalExecutionInstructionArtifact, TrustedCapitalAuthority,
     CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
 };
-use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_core::receipt::lineage::VerifiedExport;
 
 use super::*;
@@ -110,12 +110,66 @@ pub(super) fn ensure_instruction_ready(
     Ok(verified)
 }
 
+/// A policy-selected operator is narrower than the resolver's set of all Subjects.
+pub(super) struct PinnedSettlementBinding<'a> {
+    config: &'a SettlementChainConfig,
+    binding: &'a SignedWeb3IdentityBinding,
+    operator: &'a PublicKey,
+    keys: &'a (dyn RoleKeyResolver + Sync),
+}
+
+/// Reject substitution before any signature work. Defer Subject resolution until
+/// the instruction or bond has passed its independent issuer checks.
+pub(super) fn pin_settlement_binding<'a>(
+    config: &'a SettlementChainConfig,
+    binding: &'a SignedWeb3IdentityBinding,
+    operator: &'a PublicKey,
+    keys: &'a (dyn RoleKeyResolver + Sync),
+) -> Result<PinnedSettlementBinding<'a>, SettlementError> {
+    let id = operator.id();
+    if id == KeyId::from_bytes([0; 32]) || binding.certificate.chio_key != id {
+        return Err(SettlementError::InvalidBinding(
+            "binding does not match the enrolled settlement operator".to_string(),
+        ));
+    }
+    if config.kernel_authority.trusts(&id)
+        || config.trusted_capital_issuers.contains(&id)
+        || config.trusted_bond_issuers.contains(&id)
+    {
+        return Err(SettlementError::InvalidBinding(
+            "settlement operator must be distinct from receipt, capital and bond issuers"
+                .to_string(),
+        ));
+    }
+    Ok(PinnedSettlementBinding {
+        config,
+        binding,
+        operator,
+        keys,
+    })
+}
+
+impl RoleKeyResolver for PinnedSettlementBinding<'_> {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        if role != AuthorityRole::Subject || *id != self.operator.id() {
+            return None;
+        }
+        // PublicKey equality compares IDs. Require the enrolled bytes too, in
+        // the same lookup that supplies the key for signature verification.
+        self.keys
+            .resolve(role, id)
+            .filter(|key| key.id() == *id && key.as_bytes() == self.operator.as_bytes())
+    }
+}
+
 pub(super) fn ensure_settlement_binding(
-    config: &SettlementChainConfig,
-    binding: &SignedWeb3IdentityBinding,
+    pinned: PinnedSettlementBinding<'_>,
     purpose: Web3KeyBindingPurpose,
-) -> Result<(), SettlementError> {
-    verify_web3_identity_binding(binding)
+) -> Result<KeyId, SettlementError> {
+    let config = pinned.config;
+    let binding = pinned.binding;
+    let operator_id = pinned.operator.id();
+    verify_web3_identity_binding(binding, &operator_id, &pinned)
         .map_err(|error| SettlementError::InvalidBinding(error.to_string()))?;
     if !binding.certificate.purpose.contains(&purpose) {
         return Err(SettlementError::InvalidBinding(format!(
@@ -145,7 +199,7 @@ pub(super) fn ensure_settlement_binding(
             "binding settlement address does not match the configured operator".to_string(),
         ));
     }
-    Ok(())
+    Ok(operator_id)
 }
 
 pub(super) fn proof_components(

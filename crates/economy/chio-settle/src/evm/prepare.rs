@@ -3,7 +3,7 @@
 use chio_core::credit::{
     TrustedCapitalAuthority, CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA,
 };
-use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, PublicKey, RoleKeyResolver};
 use secrecy::ExposeSecret;
 
 use super::*;
@@ -151,14 +151,18 @@ pub fn prepare_erc20_approval(
     })
 }
 
+/// Select `operator_subject` from authenticated enrollment for this chain and
+/// operator address, independently of the request, binding and capital principals.
 pub async fn prepare_web3_escrow_dispatch(
     config: &SettlementChainConfig,
     request: &EscrowDispatchRequest,
     binding: &SignedWeb3IdentityBinding,
     keys: &(dyn RoleKeyResolver + Sync),
     authority: &TrustedCapitalAuthority,
+    operator_subject: &PublicKey,
 ) -> Result<PreparedEscrowCreate, SettlementError> {
     config.validate()?;
+    let pinned = pin_settlement_binding(config, binding, operator_subject, keys)?;
     let instruction = ensure_instruction_ready(
         config,
         &request.capital_instruction,
@@ -166,7 +170,7 @@ pub async fn prepare_web3_escrow_dispatch(
         keys,
         authority,
     )?;
-    ensure_settlement_binding(config, binding, Web3KeyBindingPurpose::Settle)?;
+    let operator_id = ensure_settlement_binding(pinned, Web3KeyBindingPurpose::Settle)?;
 
     if request.dispatch_id.trim().is_empty() {
         return Err(SettlementError::InvalidInput(
@@ -183,7 +187,8 @@ pub async fn prepare_web3_escrow_dispatch(
         SettlementError::InvalidDispatch("capital instruction amount is required".to_string())
     })?;
     let amount_minor_units = scale_chio_amount_to_token_minor_units(settlement_amount, config)?;
-    let operator_key_hash = settlement_operator_key_hash(binding)?;
+    // The retained operator_key_hash field carries the raw Subject KeyId.
+    let operator_key_hash = B256::from(*operator_id.as_bytes());
     let terms = IChioEscrow::EscrowTerms {
         capabilityId: hash_string_id(&request.capability_id),
         depositor: parse_address(&request.depositor_address, "depositor_address")?,
@@ -257,27 +262,6 @@ pub async fn prepare_web3_escrow_dispatch(
             gas_limit: None,
         },
     })
-}
-
-fn settlement_operator_key_hash(
-    binding: &SignedWeb3IdentityBinding,
-) -> Result<B256, SettlementError> {
-    if !matches!(
-        binding.certificate.chio_public_key.algorithm(),
-        chio_core::crypto::SigningAlgorithm::Ed25519
-    ) {
-        return Err(SettlementError::InvalidBinding(format!(
-            "settlement identity binding requires an Ed25519 chio_public_key, got {:?}",
-            binding.certificate.chio_public_key.algorithm()
-        )));
-    }
-    Ok(keccak256(
-        binding
-            .certificate
-            .chio_public_key
-            .ed25519_bytes()
-            .map_err(|_| SettlementError::InvalidBinding("Ed25519 public key required".into()))?,
-    ))
 }
 
 pub fn prepare_merkle_release(
@@ -1318,13 +1302,17 @@ pub fn prepare_escrow_refund(
     })
 }
 
+/// Select `operator_subject` from authenticated enrollment for this chain and
+/// operator address, independently of the request, binding and bond issuer.
 pub async fn prepare_bond_lock(
     config: &SettlementChainConfig,
     request: &BondLockRequest,
     binding: &SignedWeb3IdentityBinding,
     keys: &(dyn RoleKeyResolver + Sync),
+    operator_subject: &PublicKey,
 ) -> Result<PreparedBondLock, SettlementError> {
     config.validate()?;
+    let pinned = pin_settlement_binding(config, binding, operator_subject, keys)?;
     if !config.trusted_bond_issuers.contains(&request.bond.signer) {
         return Err(SettlementError::Verification(
             "credit bond issuer is not trusted for this chain".to_string(),
@@ -1343,8 +1331,8 @@ pub async fn prepare_bond_lock(
             "unexpected credit bond or bond report schema".to_string(),
         ));
     }
-    ensure_settlement_binding(config, binding, Web3KeyBindingPurpose::Settle)?;
-    let operator_key_hash = settlement_operator_key_hash(binding)?;
+    let operator_id = ensure_settlement_binding(pinned, Web3KeyBindingPurpose::Settle)?;
+    let operator_key_hash = B256::from(*operator_id.as_bytes());
     if bond.lifecycle_state != CreditBondLifecycleState::Active {
         return Err(SettlementError::InvalidDispatch(
             "bond lifecycle must be active before on-chain lock".to_string(),

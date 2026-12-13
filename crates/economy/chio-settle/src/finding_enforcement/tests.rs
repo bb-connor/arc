@@ -3,11 +3,13 @@ use super::*;
 use alloy_primitives::U256;
 use alloy_sol_types::SolCall;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
-use chio_core::receipt::lineage::SignedExportEnvelope;
-use chio_core::web3::anchors::AnchorInclusionProof;
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
+use chio_core::web3::anchors::{AnchorInclusionProof, Web3OperatorPins};
 use chio_finding::{
-    compute_enforcement_id, compute_snapshot_id, signed_envelope_sha256, FindingAuthorityStatus,
+    compute_enforcement_id, compute_snapshot_id, FindingAuthorityStatus,
     FindingChallengeEnforcement, FindingEffectIntentBinding, FindingEffectIntentKind,
     FindingEnforcementDestination, FindingFinalizedBondSnapshot, FindingObservedFinality,
     FindingVaultReference, SignedFindingAuthorityStatus, SignedFindingChallengeEnforcement,
@@ -21,6 +23,7 @@ use chio_open_market::penalty::{
     OpenMarketPenaltyState, SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
 };
 use chio_web3_bindings::IChioBondVault;
+use std::sync::{Arc, LazyLock};
 
 use crate::{
     EvmBondSnapshot, EvmTransactionReceipt, PreparedEvmCall, SettlementChainConfig,
@@ -38,17 +41,18 @@ mod anchor_publisher_tests;
 use anchor_publisher_tests::{plan_reconciliation_with_anchor, plan_with_anchor};
 
 const BOND_VAULT_CONTRACT: &str = "0x621c302d6EC93b7186bEF18dF5D6436C6ea30125";
-const OPERATOR_KEY_HASH: &str =
+const CHAIN_ID: &str = "eip155:8453";
+// The pre-cutover EVM fixture is only for the parked planner tests. Pinning
+// and rechecking an observation never consults its registry projection.
+const LEGACY_EVM_OPERATOR_HASH: &str =
     "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975";
 const BUYER_DESTINATION: &str = "0x1000000000000000000000000000000000000006";
 const COMMUNITY_FUND_DESTINATION: &str = "0x1000000000000000000000000000000000000007";
-const IDENTITY_REGISTRY_RECORD: &str = "registry/operators/venue-42";
 const OBSERVED_AT: u64 = 1_750_090_000;
 const TRUSTED_NOW: u64 = OBSERVED_AT + 500;
 const MAX_SNAPSHOT_AGE_SECS: u64 = 3_600;
 
 type VaultMutation = Box<dyn Fn(&mut FindingVaultReference)>;
-type RecheckMutation = Box<dyn Fn(&mut FindingBondObservationRecheck)>;
 
 fn hex64(byte: u8) -> String {
     format!("{byte:02x}").repeat(32)
@@ -111,22 +115,62 @@ fn usd(units: u64) -> MonetaryAmount {
 }
 
 fn sample_anchor_proof() -> AnchorInclusionProof {
-    serde_json::from_str(include_str!(
-        "../../../../../docs/standards/CHIO_ANCHOR_INCLUSION_PROOF_EXAMPLE.json"
-    ))
-    .test_expect("anchor inclusion proof example parses")
+    anchor_proof_fixture::sample_anchor_proof()
+}
+
+fn operator_pins() -> Web3OperatorPins {
+    Web3OperatorPins {
+        subject: Keypair::from_seed(&[7; 32]).public_key().id(),
+        receipt: Keypair::from_seed(&[17; 32]).public_key().id(),
+        checkpoint: Keypair::from_seed(&[19; 32]).public_key().id(),
+    }
+}
+
+// The trusted assignments come from the fixture policy. Never enroll a
+// signer, seller or operator selected by the input under test.
+fn fixture_keys() -> &'static DisjointRoleKeys {
+    static KEYS: LazyLock<DisjointRoleKeys> = LazyLock::new(|| {
+        DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, finalization_keypair().public_key()),
+            (AuthorityRole::Subject, observer_keypair().public_key()),
+            (AuthorityRole::Subject, seller_keypair().public_key()),
+            (AuthorityRole::Subject, other_seller_keypair().public_key()),
+            (AuthorityRole::Subject, status_keypair().public_key()),
+            (
+                AuthorityRole::GovernanceAuthority,
+                penalty_keypair().public_key(),
+            ),
+            (
+                AuthorityRole::Subject,
+                Keypair::from_seed(&[7; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::Receipt,
+                Keypair::from_seed(&[17; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::Checkpoint,
+                Keypair::from_seed(&[19; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::Capability,
+                Keypair::from_seed(&[9; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::TrustServiceAttestation,
+                Keypair::from_seed(&[21; 32]).public_key(),
+            ),
+        ])
+        .test_expect("fixture roles are distinct")
+    });
+    &KEYS
 }
 
 fn sample_config() -> SettlementChainConfig {
-    let proof = sample_anchor_proof();
-    let anchor = proof
-        .chain_anchor
-        .as_ref()
-        .test_expect("anchor inclusion proof example carries a chain anchor");
     let rpc_url = "http://127.0.0.1:8545".to_string();
     let policy = SettlementPolicyConfig::default();
     SettlementChainConfig {
-        chain_id: anchor.chain_id.clone(),
+        chain_id: CHAIN_ID.to_owned(),
         network_name: "Devnet".to_string(),
         egress_contract: crate::settlement_devnet_rpc_egress_contract(&rpc_url)
             .test_expect("devnet egress contract"),
@@ -134,16 +178,22 @@ fn sample_config() -> SettlementChainConfig {
         escrow_contract: "0x69011eD3D9792Ea93595EeBd919EE621764B19e0".to_string(),
         bond_vault_contract: BOND_VAULT_CONTRACT.to_string(),
         identity_registry_contract: "0x0eAFb60DD4F4b3863eb5490752238aC37A625dc6".to_string(),
-        root_registry_contract: anchor.contract_address.clone(),
-        operator_address: anchor.operator_address.clone(),
+        root_registry_contract: "0x1000000000000000000000000000000000000001".to_owned(),
+        operator_address: "0x1111111111111111111111111111111111111111".to_owned(),
         settlement_token_symbol: "mUSDC".to_string(),
         settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string(),
         oracle: SettlementOracleConfig::default(),
         evidence_substrate: SettlementEvidenceConfig::default(),
         policy,
         kernel_authority: crate::SettlementKernelAuthority {
-            trusted_keys: vec![Keypair::from_seed(&[7u8; 32]).public_key()],
+            trusted_receipt_signers: [operator_pins().receipt].into_iter().collect(),
         },
+        trusted_capital_issuers: [Keypair::from_seed(&[9; 32]).public_key().id()]
+            .into_iter()
+            .collect(),
+        trusted_bond_issuers: [Keypair::from_seed(&[21; 32]).public_key().id()]
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -155,10 +205,10 @@ fn snapshot_body() -> FindingFinalizedBondSnapshot {
     let mut snapshot = FindingFinalizedBondSnapshot {
         schema: FINDING_FINALIZED_BOND_SNAPSHOT_SCHEMA_V1.to_string(),
         snapshot_id: String::new(),
-        chain_id: sample_config().chain_id,
+        chain_id: CHAIN_ID.to_owned(),
         vault_contract: BOND_VAULT_CONTRACT.to_string(),
         vault_id: vault_id(),
-        seller: seller_keypair().public_key(),
+        seller: seller_keypair().public_key().id(),
         allocation_id: hex64(0xa1),
         locked_amount: 500_000,
         held_amount: 120_000,
@@ -168,9 +218,7 @@ fn snapshot_body() -> FindingFinalizedBondSnapshot {
         block_hash: chain_hash(0xbb),
         finality_policy: "confirmations>=64".to_string(),
         observed_finality: FindingObservedFinality::Confirmations { depth: 96 },
-        identity_registry_record: IDENTITY_REGISTRY_RECORD.to_string(),
-        operator_key_hash: OPERATOR_KEY_HASH.to_string(),
-        operator_key_epoch: 3,
+        operator_key_id: operator_pins().subject,
         observed_at: OBSERVED_AT,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot).test_expect("snapshot id computes");
@@ -181,10 +229,23 @@ fn sign<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
     body: T,
     keypair: &Keypair,
 ) -> SignedExportEnvelope<T> {
-    SignedExportEnvelope::sign(body, keypair).test_expect("envelope signs")
+    let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(keypair.clone()));
+    SignedExportEnvelope::sign(body, &signer).test_expect("Subject envelope signs")
 }
 
-fn enforcement_body(bond_snapshot_envelope_sha256: &str) -> FindingChallengeEnforcement {
+fn sign_penalty(body: OpenMarketPenaltyArtifact) -> SignedOpenMarketPenalty {
+    let signer = RoleSigner::new(
+        AuthorityRole::GovernanceAuthority,
+        Arc::new(penalty_keypair()),
+    );
+    SignedOpenMarketPenalty::sign(body, &signer).test_expect("GovernanceAuthority penalty signs")
+}
+
+fn sample_body_ref(byte: u8) -> SignedBodyRef {
+    SignedBodyRef::from_hex(&hex64(byte)).test_expect("canonical body reference")
+}
+
+fn enforcement_body(bond_snapshot_ref: SignedBodyRef) -> FindingChallengeEnforcement {
     FindingChallengeEnforcement {
         schema: FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1.to_string(),
         enforcement_id: String::new(),
@@ -192,14 +253,14 @@ fn enforcement_body(bond_snapshot_envelope_sha256: &str) -> FindingChallengeEnfo
         finding_id: hex64(0xb2),
         listing_id: "listing-42".to_string(),
         outcome_id: hex64(0xb3),
-        outcome_envelope_sha256: hex64(0xb4),
-        penalty_envelope_sha256: hex64(0xb5),
-        bond_snapshot_envelope_sha256: bond_snapshot_envelope_sha256.to_string(),
+        outcome_ref: sample_body_ref(0xb4),
+        penalty_ref: sample_body_ref(0xb5),
+        bond_snapshot_ref,
         purchase_snapshot_digest: hex64(0xb6),
         deterministic_allocation_digest: hex64(0xb7),
         seller_allocation_id: hex64(0xa1),
         vault: FindingVaultReference {
-            chain_id: sample_config().chain_id,
+            chain_id: CHAIN_ID.to_owned(),
             vault_contract: BOND_VAULT_CONTRACT.to_string(),
             vault_id: vault_id(),
         },
@@ -229,13 +290,13 @@ fn enforcement_body(bond_snapshot_envelope_sha256: &str) -> FindingChallengeEnfo
             },
         ],
         penalty_authority_id: "market-penalty".to_owned(),
-        penalty_key: penalty_keypair().public_key(),
+        penalty_key: penalty_keypair().public_key().id(),
         penalty_key_epoch: 1,
         penalty_valid_from: 1,
         penalty_valid_until: 1_800_000_000,
         penalty_revocation_status_ref: "revocations/market-penalty".to_owned(),
         finalization_authority_id: "venue-finalization".to_owned(),
-        finalization_key: finalization_keypair().public_key(),
+        finalization_key: finalization_keypair().public_key().id(),
         finalization_key_epoch: 1,
         finalization_valid_from: 1,
         finalization_valid_until: 1_800_000_000,
@@ -246,7 +307,7 @@ fn enforcement_body(bond_snapshot_envelope_sha256: &str) -> FindingChallengeEnfo
 
 fn expected_seller_impair_intent_id() -> String {
     chio_finding::derive_seller_impair_intent_id(
-        &sample_config().chain_id,
+        CHAIN_ID,
         BOND_VAULT_CONTRACT,
         &hex64(0xb1),
         &hex64(0xb7),
@@ -254,46 +315,42 @@ fn expected_seller_impair_intent_id() -> String {
 }
 
 fn penalty_for(enforcement: &FindingChallengeEnforcement) -> SignedOpenMarketPenalty {
-    sign(
-        OpenMarketPenaltyArtifact {
-            schema: OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA.to_string(),
-            penalty_id: "penalty-42".to_string(),
-            fee_schedule_id: "fees-42".to_string(),
-            charter_id: "charter-42".to_string(),
-            case_id: "case-42".to_string(),
-            governing_operator_id: "operator-42".to_string(),
-            namespace: "cognition-market".to_string(),
-            listing_id: enforcement.listing_id.clone(),
-            activation_id: None,
-            subject_operator_id: Some("seller-42".to_string()),
-            abuse_class: OpenMarketAbuseClass::FraudulentListing,
-            bond_class: OpenMarketBondClass::Listing,
-            action: OpenMarketPenaltyAction::SlashBond,
-            state: OpenMarketPenaltyState::Enforced,
-            penalty_amount: enforcement.amount.clone(),
-            opened_at: 100,
-            updated_at: 100,
-            expires_at: None,
-            evidence_refs: vec![OpenMarketEvidenceReference {
-                kind: OpenMarketEvidenceKind::External,
-                reference_id: enforcement.outcome_id.clone(),
-                uri: None,
-                sha256: Some(enforcement.outcome_envelope_sha256.clone()),
-            }],
-            supersedes_penalty_id: Some("hold-42".to_string()),
-            issued_by: "market-penalty".to_string(),
-            note: None,
-        },
-        &penalty_keypair(),
-    )
+    sign_penalty(OpenMarketPenaltyArtifact {
+        schema: OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA.to_string(),
+        penalty_id: "penalty-42".to_string(),
+        fee_schedule_id: "fees-42".to_string(),
+        charter_id: "charter-42".to_string(),
+        case_id: "case-42".to_string(),
+        governing_operator_id: "operator-42".to_string(),
+        namespace: "cognition-market".to_string(),
+        listing_id: enforcement.listing_id.clone(),
+        activation_id: None,
+        subject_operator_id: Some("seller-42".to_string()),
+        abuse_class: OpenMarketAbuseClass::FraudulentListing,
+        bond_class: OpenMarketBondClass::Listing,
+        action: OpenMarketPenaltyAction::SlashBond,
+        state: OpenMarketPenaltyState::Enforced,
+        penalty_amount: enforcement.amount.clone(),
+        opened_at: 100,
+        updated_at: 100,
+        expires_at: None,
+        evidence_refs: vec![OpenMarketEvidenceReference {
+            kind: OpenMarketEvidenceKind::External,
+            reference_id: enforcement.outcome_id.clone(),
+            uri: None,
+            sha256: Some(enforcement.outcome_ref.to_hex()),
+        }],
+        supersedes_penalty_id: Some("hold-42".to_string()),
+        issued_by: "market-penalty".to_string(),
+        note: None,
+    })
 }
 
 fn enforcement_bound_to_penalty(
     mut enforcement: FindingChallengeEnforcement,
     penalty: &SignedOpenMarketPenalty,
 ) -> SignedFindingChallengeEnforcement {
-    enforcement.penalty_envelope_sha256 =
-        signed_envelope_sha256(penalty).test_expect("penalty digest computes");
+    enforcement.penalty_ref = penalty.body_ref().test_expect("penalty reference computes");
     enforcement.enforcement_id.clear();
     enforcement.enforcement_id =
         compute_enforcement_id(&enforcement).test_expect("enforcement id computes");
@@ -309,7 +366,7 @@ fn penalty_status_at(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: enforcement.penalty_revocation_status_ref.clone(),
             authority_id: enforcement.penalty_authority_id.clone(),
-            key: enforcement.penalty_key.clone(),
+            key: enforcement.penalty_key,
             key_epoch: enforcement.penalty_key_epoch,
             revoked_from: None,
             observed_at,
@@ -327,7 +384,7 @@ fn finalization_status_at(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: enforcement.finalization_revocation_status_ref.clone(),
             authority_id: enforcement.finalization_authority_id.clone(),
-            key: enforcement.finalization_key.clone(),
+            key: enforcement.finalization_key,
             key_epoch: enforcement.finalization_key_epoch,
             revoked_from: None,
             observed_at,
@@ -342,7 +399,7 @@ fn observer_status_at(observed_at: u64) -> SignedFindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: "revocations/settlement-observer".to_owned(),
             authority_id: "settlement-observer".to_owned(),
-            key: observer_keypair().public_key(),
+            key: observer_keypair().public_key().id(),
             key_epoch: 1,
             revoked_from: None,
             observed_at,
@@ -351,7 +408,7 @@ fn observer_status_at(observed_at: u64) -> SignedFindingAuthorityStatus {
     )
 }
 
-/// Sign a snapshot, bind an enforcement to that exact envelope, apply the
+/// Sign a snapshot, bind an enforcement to its signed body reference, apply the
 /// case-specific mutation, then re-derive the content-addressed id so every
 /// negative case differs only in the field under test.
 fn pair_from(
@@ -364,12 +421,13 @@ fn pair_from(
     SignedFindingFinalizedBondSnapshot,
 ) {
     let signed_snapshot = sign(snapshot, snapshot_signer);
-    let digest = signed_envelope_sha256(&signed_snapshot).test_expect("snapshot envelope digest");
-    let mut enforcement = enforcement_body(&digest);
+    let snapshot_ref = signed_snapshot
+        .body_ref()
+        .test_expect("snapshot reference computes");
+    let mut enforcement = enforcement_body(snapshot_ref);
     mutate(&mut enforcement);
     let penalty = penalty_for(&enforcement);
-    enforcement.penalty_envelope_sha256 =
-        signed_envelope_sha256(&penalty).test_expect("penalty envelope digest");
+    enforcement.penalty_ref = penalty.body_ref().test_expect("penalty reference computes");
     enforcement.enforcement_id =
         compute_enforcement_id(&enforcement).test_expect("enforcement id computes");
     (sign(enforcement, enforcement_signer), signed_snapshot)
@@ -389,9 +447,10 @@ fn default_pair() -> (
 
 fn default_pins() -> FindingEnforcementPins {
     FindingEnforcementPins {
-        finalization_authority: finalization_keypair().public_key(),
-        settlement_observer: observer_keypair().public_key(),
-        seller: seller_keypair().public_key(),
+        finalization_authority: finalization_keypair().public_key().id(),
+        settlement_observer: observer_keypair().public_key().id(),
+        seller: seller_keypair().public_key().id(),
+        operator_key_id: operator_pins().subject,
         finality_requirement: FindingFinalityRequirement::Confirmations { min_depth: 64 },
         max_snapshot_age_secs: MAX_SNAPSHOT_AGE_SECS,
     }
@@ -401,7 +460,7 @@ fn default_dispatch_policy_at(observed_at: u64) -> FindingDispatchPolicy {
     FindingDispatchPolicy {
         penalty_authority: FindingPenaltyAuthorityPolicy {
             authority_id: "market-penalty".to_owned(),
-            key: penalty_keypair().public_key(),
+            key: penalty_keypair().public_key().id(),
             key_epoch: 1,
             valid_from: 1,
             valid_until: 1_800_000_000,
@@ -409,7 +468,7 @@ fn default_dispatch_policy_at(observed_at: u64) -> FindingDispatchPolicy {
         },
         finalization_authority: FindingPenaltyAuthorityPolicy {
             authority_id: "venue-finalization".to_owned(),
-            key: finalization_keypair().public_key(),
+            key: finalization_keypair().public_key().id(),
             key_epoch: 1,
             valid_from: 1,
             valid_until: 1_800_000_000,
@@ -417,14 +476,14 @@ fn default_dispatch_policy_at(observed_at: u64) -> FindingDispatchPolicy {
         },
         settlement_observer: FindingPenaltyAuthorityPolicy {
             authority_id: "settlement-observer".to_owned(),
-            key: observer_keypair().public_key(),
+            key: observer_keypair().public_key().id(),
             key_epoch: 1,
             valid_from: 1,
             valid_until: 1_800_000_000,
             revocation_status_ref: "revocations/settlement-observer".to_owned(),
         },
         settlement_observer_status: observer_status_at(observed_at),
-        authority_status_authority: status_keypair().public_key(),
+        authority_status_authority: status_keypair().public_key().id(),
         max_authority_status_age_secs: MAX_SNAPSHOT_AGE_SECS,
         expected_sanction_case_id: "case-42".to_owned(),
         expected_held_penalty_id: "hold-42".to_owned(),
@@ -459,6 +518,7 @@ fn verify_pair(
         pins,
         &default_dispatch_policy_at(trusted_now_secs),
         trusted_now_secs,
+        fixture_keys(),
     )
 }
 
@@ -475,7 +535,7 @@ fn vault_snapshot() -> EvmBondSnapshot {
     EvmBondSnapshot {
         vault_id: vault_id(),
         principal_address: "0x1000000000000000000000000000000000000005".to_string(),
-        operator_key_hash: OPERATOR_KEY_HASH.to_string(),
+        operator_key_hash: LEGACY_EVM_OPERATOR_HASH.to_string(),
         expires_at: 1_800_000_000,
         observed_at: 1_799_999_000,
         locked_minor_units: 5_000_000,
@@ -506,6 +566,7 @@ fn reconciliation_planned() -> PlannedFindingImpairmentReconciliation {
         &snapshot,
         &default_pins(),
         OBSERVED_AT + MAX_SNAPSHOT_AGE_SECS + 1,
+        fixture_keys(),
     )
     .test_expect("confirmed recovery authenticates its aged snapshot");
     let proof = enforcement_anchor_proof(verified.verified());
@@ -558,16 +619,27 @@ fn mutated_input(
     format!("0x{}", hex::encode(call.abi_encode()))
 }
 
-fn recheck_from_snapshot(verified: &VerifiedFindingEnforcement) -> FindingBondObservationRecheck {
-    let snapshot = verified.snapshot();
+// This is an independent, untrusted re-read. It never grants authority and
+// never copies the operator from a request or the signed snapshot.
+fn observation() -> FindingBondObservationRecheck {
     FindingBondObservationRecheck {
-        block_hash: Some(snapshot.block_hash.clone()),
-        observed_finality: snapshot.observed_finality,
-        identity_registry_record: snapshot.identity_registry_record.clone(),
-        operator_key_hash: snapshot.operator_key_hash.clone(),
-        operator_key_epoch: snapshot.operator_key_epoch,
-        operator_active: true,
+        block_hash: Some(chain_hash(0xbb)),
+        observed_finality: FindingObservedFinality::Confirmations { depth: 96 },
+        operator_key_id: Keypair::from_seed(&[7; 32]).public_key().id(),
     }
+}
+
+fn classify_observation(
+    snapshot: &FindingFinalizedBondSnapshot,
+    observed: &FindingBondObservationRecheck,
+) -> FindingBondObservationVerdict {
+    let pins = default_pins();
+    super::verify::classify_bond_observation(
+        snapshot,
+        &pins.operator_key_id,
+        pins.finality_requirement,
+        observed,
+    )
 }
 
 fn assert_rejected<T: std::fmt::Debug>(result: Result<T, SettlementError>, needle: &str) {
@@ -590,12 +662,12 @@ fn verify_finding_enforcement_accepts_a_matching_pair() {
         expected_seller_impair_intent_id()
     );
     assert_eq!(
-        verified.bond_snapshot_envelope_sha256(),
-        verified.enforcement().bond_snapshot_envelope_sha256
+        verified.bond_snapshot_body_ref(),
+        verified.enforcement().bond_snapshot_ref
     );
     assert_ne!(
-        verified.enforcement_envelope_sha256(),
-        verified.bond_snapshot_envelope_sha256()
+        verified.enforcement_body_ref(),
+        verified.bond_snapshot_body_ref()
     );
 }
 
@@ -641,6 +713,7 @@ fn dispatch_rejects_a_destination_outside_operator_policy() {
             &default_pins(),
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "not operator-allowlisted",
     );
@@ -652,7 +725,7 @@ fn dispatch_rejects_an_unbound_or_revoked_penalty() {
     let pins = default_pins();
     let mut unbound_body = penalty_for(&enforcement.body).body;
     unbound_body.penalty_id = "penalty-substitute".to_string();
-    let unbound = sign(unbound_body, &penalty_keypair());
+    let unbound = sign_penalty(unbound_body);
     let live_status = penalty_status_at(&enforcement.body, TRUSTED_NOW);
     assert_rejected(
         verify_finding_enforcement(
@@ -664,6 +737,7 @@ fn dispatch_rejects_an_unbound_or_revoked_penalty() {
             &pins,
             &default_dispatch_policy(),
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "does not bind the presented penalty",
     );
@@ -685,6 +759,7 @@ fn dispatch_rejects_an_unbound_or_revoked_penalty() {
             &pins,
             &default_dispatch_policy(),
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "was revoked when the penalty was signed",
     );
@@ -698,7 +773,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
 
     let mut wrong_class_body = penalty_for(&baseline.body).body;
     wrong_class_body.abuse_class = OpenMarketAbuseClass::UnverifiableListingBehavior;
-    let wrong_class = sign(wrong_class_body, &penalty_keypair());
+    let wrong_class = sign_penalty(wrong_class_body);
     let wrong_class_enforcement = enforcement_bound_to_penalty(baseline.body.clone(), &wrong_class);
     assert_rejected(
         verify_finding_enforcement(
@@ -710,6 +785,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
             &pins,
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "does not authorize this enforcement",
     );
@@ -721,7 +797,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
         uri: None,
         sha256: None,
     }];
-    let wrong_reference = sign(wrong_reference_body, &penalty_keypair());
+    let wrong_reference = sign_penalty(wrong_reference_body);
     let wrong_reference_enforcement =
         enforcement_bound_to_penalty(baseline.body.clone(), &wrong_reference);
     assert_rejected(
@@ -734,6 +810,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
             &pins,
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "does not bind the adjudicated challenge outcome",
     );
@@ -741,7 +818,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
     let mut substituted_outcome_body = penalty_for(&baseline.body).body;
     substituted_outcome_body.evidence_refs[0].reference_id = hex64(0xee);
     substituted_outcome_body.evidence_refs[0].sha256 = Some(hex64(0xef));
-    let substituted_outcome = sign(substituted_outcome_body, &penalty_keypair());
+    let substituted_outcome = sign_penalty(substituted_outcome_body);
     let substituted_outcome_enforcement =
         enforcement_bound_to_penalty(baseline.body, &substituted_outcome);
     assert_rejected(
@@ -754,6 +831,7 @@ fn dispatch_penalty_must_bind_the_finding_outcome() {
             &pins,
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "does not bind the adjudicated challenge outcome",
     );
@@ -780,6 +858,7 @@ fn dispatch_requires_the_retained_penalty_authority_policy() {
             &default_pins(),
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "does not match retained governance policy",
     );
@@ -802,7 +881,7 @@ fn dispatch_requires_the_retained_appeal_lineage() {
     for mutate in mutations {
         let mut penalty_body = penalty_for(&baseline.body).body;
         mutate(&mut penalty_body);
-        let penalty = sign(penalty_body, &penalty_keypair());
+        let penalty = sign_penalty(penalty_body);
         let enforcement = enforcement_bound_to_penalty(baseline.body.clone(), &penalty);
         assert_rejected(
             verify_finding_enforcement(
@@ -814,6 +893,7 @@ fn dispatch_requires_the_retained_appeal_lineage() {
                 &pins,
                 &policy,
                 TRUSTED_NOW,
+                fixture_keys(),
             ),
             "retained appeal lineage",
         );
@@ -842,6 +922,7 @@ fn dispatch_requires_retained_live_finalization_authority() {
             &default_pins(),
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "retained governance policy",
     );
@@ -863,6 +944,7 @@ fn dispatch_requires_retained_live_finalization_authority() {
             &default_pins(),
             &default_dispatch_policy(),
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "finalization authority was revoked",
     );
@@ -873,10 +955,9 @@ fn dispatch_rejects_a_penalty_that_expired_while_finalizing() {
     let (signed_enforcement, snapshot) = default_pair();
     let mut penalty_body = penalty_for(&signed_enforcement.body).body;
     penalty_body.expires_at = Some(TRUSTED_NOW);
-    let penalty = sign(penalty_body, &penalty_keypair());
+    let penalty = sign_penalty(penalty_body);
     let mut enforcement = signed_enforcement.body;
-    enforcement.penalty_envelope_sha256 =
-        signed_envelope_sha256(&penalty).test_expect("penalty digest computes");
+    enforcement.penalty_ref = penalty.body_ref().test_expect("penalty reference computes");
     enforcement.enforcement_id.clear();
     enforcement.enforcement_id =
         compute_enforcement_id(&enforcement).test_expect("enforcement id computes");
@@ -892,6 +973,7 @@ fn dispatch_rejects_a_penalty_that_expired_while_finalizing() {
             &default_pins(),
             &default_dispatch_policy(),
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "expired before dispatch",
     );
@@ -909,8 +991,10 @@ fn finalized_bond_snapshot_rejects_schema_out_of_range_integers() {
     };
     let mut block = snapshot_body();
     block.block_number = OUTSIDE_I_JSON;
-    let mut epoch = snapshot_body();
-    epoch.operator_key_epoch = OUTSIDE_I_JSON;
+    let mut held = snapshot_body();
+    held.held_amount = OUTSIDE_I_JSON;
+    let mut slashed = snapshot_body();
+    slashed.slashed_amount = OUTSIDE_I_JSON;
     let mut observed = snapshot_body();
     observed.observed_at = OUTSIDE_I_JSON;
 
@@ -918,7 +1002,8 @@ fn finalized_bond_snapshot_rejects_schema_out_of_range_integers() {
         (locked, "locked_amount"),
         (depth, "observed_finality.depth"),
         (block, "block_number"),
-        (epoch, "operator_key_epoch"),
+        (held, "held_amount"),
+        (slashed, "slashed_amount"),
         (observed, "observed_at"),
     ] {
         let error = snapshot
@@ -943,7 +1028,7 @@ fn role_substitution_is_rejected_in_both_directions() {
     );
     assert_rejected(
         verify_pair(&enforcement, &snapshot, &pins, TRUSTED_NOW),
-        "challenge enforcement rejected",
+        "enforcement does not match the pinned finalization authority",
     );
 
     let (enforcement, snapshot) = pair_from(
@@ -954,7 +1039,7 @@ fn role_substitution_is_rejected_in_both_directions() {
     );
     assert_rejected(
         verify_pair(&enforcement, &snapshot, &pins, TRUSTED_NOW),
-        "finalized bond snapshot rejected",
+        "bond snapshot does not match the pinned settlement observer",
     );
 }
 
@@ -963,21 +1048,21 @@ fn pins_reject_one_key_reused_across_two_roles() {
     let cases = [
         (
             FindingEnforcementPins {
-                settlement_observer: finalization_keypair().public_key(),
+                settlement_observer: finalization_keypair().public_key().id(),
                 ..default_pins()
             },
             "finalization_authority and settlement_observer",
         ),
         (
             FindingEnforcementPins {
-                seller: finalization_keypair().public_key(),
+                seller: finalization_keypair().public_key().id(),
                 ..default_pins()
             },
             "finalization_authority and seller",
         ),
         (
             FindingEnforcementPins {
-                seller: observer_keypair().public_key(),
+                seller: observer_keypair().public_key().id(),
                 ..default_pins()
             },
             "settlement_observer and seller",
@@ -997,7 +1082,7 @@ fn pins_reject_one_key_reused_across_two_roles() {
 fn dispatch_policy_rejects_penalty_and_finalization_key_reuse() {
     let (enforcement, snapshot) = default_pair();
     let mut policy = default_dispatch_policy();
-    policy.penalty_authority.key = policy.finalization_authority.key.clone();
+    policy.penalty_authority.key = policy.finalization_authority.key;
 
     assert_rejected(
         verify_finding_enforcement(
@@ -1009,6 +1094,7 @@ fn dispatch_policy_rejects_penalty_and_finalization_key_reuse() {
             &default_pins(),
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "penalty and finalization authorities must be distinct keys",
     );
@@ -1032,22 +1118,26 @@ fn revoked_settlement_observer_cannot_authorize_a_fresh_snapshot() {
             &default_pins(),
             &policy,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "settlement observer is revoked",
     );
     assert_rejected(
         verify_finding_collateral_snapshot(
             &snapshot,
-            &observer_keypair().public_key(),
+            &observer_keypair().public_key().id(),
             FindingSettlementObserverEvidence {
                 retained_policy: &policy.settlement_observer,
                 signed_status: &policy.settlement_observer_status,
                 status_authority: &policy.authority_status_authority,
+                seller: &seller_keypair().public_key().id(),
+                operator_key_id: &operator_pins().subject,
                 max_status_age_secs: policy.max_authority_status_age_secs,
             },
             FindingFinalityRequirement::Confirmations { min_depth: 64 },
             MAX_SNAPSHOT_AGE_SECS,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
         "settlement observer is revoked",
     );
@@ -1063,18 +1153,21 @@ fn standalone_snapshot_rejects_an_observer_as_its_own_status_signer() {
     assert_rejected(
         verify_finding_collateral_snapshot(
             &snapshot,
-            &observer.public_key(),
+            &observer.public_key().id(),
             FindingSettlementObserverEvidence {
                 retained_policy: &policy.settlement_observer,
                 signed_status: &forged_status,
-                status_authority: &observer.public_key(),
+                status_authority: &observer.public_key().id(),
+                seller: &seller_keypair().public_key().id(),
+                operator_key_id: &operator_pins().subject,
                 max_status_age_secs: policy.max_authority_status_age_secs,
             },
             FindingFinalityRequirement::Confirmations { min_depth: 64 },
             MAX_SNAPSHOT_AGE_SECS,
             TRUSTED_NOW,
+            fixture_keys(),
         ),
-        "settlement observer and authority status signer must be distinct keys",
+        "settlement observer, seller and status signer must be distinct keys",
     );
 }
 
@@ -1094,16 +1187,22 @@ fn pins_reject_a_zero_observation_age_bound() {
 
 #[test]
 fn pins_reject_a_zero_confirmation_requirement() {
-    let pins = FindingEnforcementPins {
-        finality_requirement: FindingFinalityRequirement::Confirmations { min_depth: 0 },
-        ..default_pins()
-    };
     let (enforcement, snapshot) = default_pair();
-
-    assert_rejected(
-        verify_pair(&enforcement, &snapshot, &pins, TRUSTED_NOW),
-        "confirmation depth must be nonzero",
-    );
+    for min_depth in [0, 1_u64 << 53] {
+        let pins = FindingEnforcementPins {
+            finality_requirement: FindingFinalityRequirement::Confirmations { min_depth },
+            ..default_pins()
+        };
+        assert_rejected(
+            verify_pair(&enforcement, &snapshot, &pins, TRUSTED_NOW),
+            "finding finality confirmation depth must be a positive JSON safe integer",
+        );
+    }
+    FindingFinalityRequirement::Confirmations {
+        min_depth: (1_u64 << 53) - 1,
+    }
+    .validate()
+    .test_expect("maximum safe depth is accepted");
 }
 
 #[test]
@@ -1112,7 +1211,7 @@ fn a_snapshot_the_enforcement_does_not_bind_is_rejected() {
         snapshot_body(),
         &observer_keypair(),
         &finalization_keypair(),
-        |enforcement| enforcement.bond_snapshot_envelope_sha256 = hex64(0xee),
+        |enforcement| enforcement.bond_snapshot_ref = sample_body_ref(0xee),
     );
     let (_, snapshot) = default_pair();
 
@@ -1164,7 +1263,7 @@ fn an_allocation_mismatch_is_rejected() {
 #[test]
 fn a_seller_outside_the_pinned_liability_head_is_rejected() {
     let mut body = snapshot_body();
-    body.seller = other_seller_keypair().public_key();
+    body.seller = other_seller_keypair().public_key().id();
     body.snapshot_id = compute_snapshot_id(&body).test_expect("snapshot id computes");
     let (enforcement, snapshot) =
         pair_from(body, &observer_keypair(), &finalization_keypair(), |_| {});
@@ -1360,14 +1459,21 @@ fn confirmed_reconciliation_authenticates_an_aged_snapshot_without_renewing_disp
     let pins = default_pins();
     let stale_now = OBSERVED_AT + MAX_SNAPSHOT_AGE_SECS + 1;
 
-    verify_finding_enforcement_for_reconciliation(&enforcement, &snapshot, &pins, stale_now)
-        .test_expect("confirmed recovery may recheck the originally authenticated block");
+    verify_finding_enforcement_for_reconciliation(
+        &enforcement,
+        &snapshot,
+        &pins,
+        stale_now,
+        fixture_keys(),
+    )
+    .test_expect("confirmed recovery may recheck the originally authenticated block");
     assert_rejected(
         verify_finding_enforcement_for_reconciliation(
             &enforcement,
             &snapshot,
             &pins,
             OBSERVED_AT - 1,
+            fixture_keys(),
         ),
         "observed after the trusted current time",
     );
@@ -1891,12 +1997,10 @@ fn a_publisher_report_that_does_not_match_the_intent_quarantines() {
 #[test]
 fn an_unchanged_observation_stays_qualified() {
     let verified = verified();
-    let mut observed = recheck_from_snapshot(&verified);
-    // The artifact shape leaves the `0x` prefix and the digit case free, so
-    // another rendering of the same hash must still read as unchanged.
-    observed.operator_key_hash = OPERATOR_KEY_HASH
-        .trim_start_matches("0x")
-        .to_ascii_uppercase();
+    let mut observed = observation();
+    // The optional prefix applies to the chain hash alone. Operator identity
+    // always uses a typed KeyId.
+    observed.block_hash = Some(hex64(0xbb));
 
     let verdict = recheck_finding_bond_observation(&verified, &observed);
 
@@ -1906,26 +2010,26 @@ fn an_unchanged_observation_stays_qualified() {
 
 #[test]
 fn a_reorged_block_hash_returns_to_reconciliation() {
-    let verified = verified();
+    let snapshot = snapshot_body();
 
-    let mut moved = recheck_from_snapshot(&verified);
+    let mut moved = observation();
     moved.block_hash = Some(chain_hash(0xba));
-    let verdict = recheck_finding_bond_observation(&verified, &moved);
+    let verdict = classify_observation(&snapshot, &moved);
     assert_eq!(
         verdict,
         FindingBondObservationVerdict::Reorged {
-            expected_block_hash: verified.snapshot().block_hash.clone(),
+            expected_block_hash: snapshot.block_hash.clone(),
             observed_block_hash: Some(chain_hash(0xba)),
         }
     );
     assert!(!verdict.is_qualified());
 
-    let mut gone = recheck_from_snapshot(&verified);
+    let mut gone = observation();
     gone.block_hash = None;
     assert_eq!(
-        recheck_finding_bond_observation(&verified, &gone),
+        classify_observation(&snapshot, &gone),
         FindingBondObservationVerdict::Reorged {
-            expected_block_hash: verified.snapshot().block_hash.clone(),
+            expected_block_hash: snapshot.block_hash.clone(),
             observed_block_hash: None,
         }
     );
@@ -1933,57 +2037,326 @@ fn a_reorged_block_hash_returns_to_reconciliation() {
 
 #[test]
 fn a_regressed_confirmation_depth_returns_to_reconciliation() {
-    let verified = verified();
-    let mut observed = recheck_from_snapshot(&verified);
-    observed.observed_finality = FindingObservedFinality::Confirmations { depth: 63 };
-
-    assert_eq!(
-        recheck_finding_bond_observation(&verified, &observed),
-        FindingBondObservationVerdict::FinalityRegressed {
-            required: FindingFinalityRequirement::Confirmations { min_depth: 64 },
-            observed: FindingObservedFinality::Confirmations { depth: 63 },
-        }
-    );
+    let snapshot = snapshot_body();
+    for depth in [0, 63, 1_u64 << 53] {
+        let mut observed = observation();
+        observed.observed_finality = FindingObservedFinality::Confirmations { depth };
+        assert_eq!(
+            classify_observation(&snapshot, &observed),
+            FindingBondObservationVerdict::FinalityRegressed {
+                required: FindingFinalityRequirement::Confirmations { min_depth: 64 },
+                observed: FindingObservedFinality::Confirmations { depth },
+            }
+        );
+    }
 }
 
 #[test]
 fn an_operator_rotation_or_deactivation_returns_to_reconciliation() {
-    let verified = verified();
-
-    let mut inactive = recheck_from_snapshot(&verified);
-    inactive.operator_active = false;
+    let snapshot = snapshot_body();
+    let mut changed = observation();
+    changed.operator_key_id = Keypair::from_seed(&[77; 32]).public_key().id();
+    let mismatch = classify_observation(&snapshot, &changed);
     assert_eq!(
-        recheck_finding_bond_observation(&verified, &inactive),
-        FindingBondObservationVerdict::OperatorNotActive
+        mismatch,
+        FindingBondObservationVerdict::OperatorTermsMismatch
+    );
+    assert!(!mismatch.is_qualified());
+    // Neither matching a substituted observation nor a local policy
+    // rotation can change the operator originally committed to these terms.
+    let pins = default_pins();
+    let mut replacement = snapshot.clone();
+    replacement.operator_key_id = changed.operator_key_id;
+    replacement.snapshot_id = compute_snapshot_id(&replacement).test_expect("replacement id");
+    assert_eq!(classify_observation(&replacement, &observation()), mismatch);
+    assert_eq!(classify_observation(&replacement, &changed), mismatch);
+    assert_eq!(
+        super::verify::classify_bond_observation(
+            &snapshot,
+            &changed.operator_key_id,
+            pins.finality_requirement,
+            &observation(),
+        ),
+        mismatch
     );
 
-    let cases: [(RecheckMutation, FindingOperatorQualification); 3] = [
-        (
-            Box::new(|observed: &mut FindingBondObservationRecheck| {
-                observed.identity_registry_record = "registry/operators/venue-43".to_string();
-            }),
-            FindingOperatorQualification::IdentityRegistryRecord,
+    let zero = KeyId::from_bytes([0; 32]);
+    changed.operator_key_id = zero;
+    replacement.operator_key_id = zero;
+    replacement.snapshot_id =
+        compute_snapshot_id(&replacement).test_expect("zero operator snapshot id");
+    assert_eq!(classify_observation(&snapshot, &changed), mismatch);
+    assert_eq!(
+        super::verify::classify_bond_observation(
+            &replacement,
+            &zero,
+            pins.finality_requirement,
+            &changed,
         ),
-        (
-            Box::new(|observed: &mut FindingBondObservationRecheck| {
-                observed.operator_key_hash = chain_hash(0x22);
-            }),
-            FindingOperatorQualification::OperatorKeyHash,
-        ),
-        (
-            Box::new(|observed: &mut FindingBondObservationRecheck| {
-                observed.operator_key_epoch = 4;
-            }),
-            FindingOperatorQualification::OperatorKeyEpoch,
-        ),
-    ];
+        mismatch
+    );
 
-    for (mutate, field) in cases {
-        let mut observed = recheck_from_snapshot(&verified);
-        mutate(&mut observed);
-        assert_eq!(
-            recheck_finding_bond_observation(&verified, &observed),
-            FindingBondObservationVerdict::OperatorRotated { field }
+    // Withdrawn registry fields cannot stand in for local operator policy.
+    for (field, value) in [
+        (
+            "identityRegistryRecord",
+            serde_json::json!("registry/operators/venue-43"),
+        ),
+        ("operatorKeyHash", serde_json::json!(chain_hash(0x22))),
+        ("operatorKeyEpoch", serde_json::json!(4)),
+        ("operatorActive", serde_json::json!(false)),
+        ("operatorActive", serde_json::json!(true)),
+    ] {
+        let mut wire = serde_json::to_value(observation()).test_expect("observation JSON");
+        wire.as_object_mut()
+            .test_expect("observation object")
+            .insert(field.to_owned(), value);
+        assert!(
+            serde_json::from_value::<FindingBondObservationRecheck>(wire).is_err(),
+            "{field}"
         );
+    }
+}
+
+#[test]
+fn matching_observation_without_an_authenticated_hold_is_not_qualified() {
+    let snapshot = snapshot_body();
+    let mut observed = observation();
+    for hash in [chain_hash(0xbb), hex64(0xbb)] {
+        observed.block_hash = Some(hash);
+        let verdict = classify_observation(&snapshot, &observed);
+        assert_eq!(
+            verdict,
+            FindingBondObservationVerdict::AllocationHoldUnavailable
+        );
+        assert!(!verdict.is_qualified());
+    }
+}
+
+#[test]
+fn bond_operator_substitution_refuses_dispatch_collateral_and_recovery_before_lookup() {
+    use std::cell::Cell;
+    struct CountingKeys(Cell<usize>);
+
+    impl RoleKeyResolver for CountingKeys {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.0.set(self.0.get() + 1);
+            fixture_keys().resolve(role, id)
+        }
+    }
+
+    let pins = default_pins();
+    let policy = default_dispatch_policy();
+    let keys = CountingKeys(Cell::new(0));
+    let mut body = snapshot_body();
+    body.operator_key_id = Keypair::from_seed(&[77; 32]).public_key().id();
+    body.snapshot_id = compute_snapshot_id(&body).test_expect("substituted operator snapshot id");
+    let (enforcement, snapshot) =
+        pair_from(body, &observer_keypair(), &finalization_keypair(), |_| {});
+    chio_finding::verify_signed_finalized_bond_snapshot(
+        &snapshot,
+        &pins.settlement_observer,
+        fixture_keys(),
+    )
+    .test_expect("the authentic observer signed the substituted operator");
+    chio_finding::verify_signed_challenge_enforcement(
+        &enforcement,
+        &pins.finalization_authority,
+        fixture_keys(),
+    )
+    .test_expect("the authentic finalizer bound the substituted snapshot");
+
+    let reason = "bond snapshot operator_key_id differs from the pinned operator";
+    assert_rejected(
+        verify_finding_enforcement(
+            &enforcement,
+            &penalty_for(&enforcement.body),
+            &penalty_status_at(&enforcement.body, TRUSTED_NOW),
+            &finalization_status_at(&enforcement.body, TRUSTED_NOW),
+            &snapshot,
+            &pins,
+            &policy,
+            TRUSTED_NOW,
+            &keys,
+        ),
+        reason,
+    );
+    assert_rejected(
+        verify_finding_collateral_snapshot(
+            &snapshot,
+            &pins.settlement_observer,
+            FindingSettlementObserverEvidence {
+                retained_policy: &policy.settlement_observer,
+                signed_status: &policy.settlement_observer_status,
+                status_authority: &policy.authority_status_authority,
+                seller: &pins.seller,
+                operator_key_id: &pins.operator_key_id,
+                max_status_age_secs: policy.max_authority_status_age_secs,
+            },
+            pins.finality_requirement,
+            pins.max_snapshot_age_secs,
+            TRUSTED_NOW,
+            &keys,
+        ),
+        reason,
+    );
+    assert_rejected(
+        verify_finding_enforcement_for_reconciliation(
+            &enforcement,
+            &snapshot,
+            &pins,
+            TRUSTED_NOW,
+            &keys,
+        ),
+        reason,
+    );
+    assert_eq!(keys.0.get(), 0);
+}
+
+#[test]
+fn signed_references_survive_resigning_without_granting_live_or_historical_authority() {
+    let pins = default_pins();
+    let (enforcement, snapshot) = default_pair();
+    let renewed_snapshot = sign(snapshot.body.clone(), &observer_keypair());
+    let renewed_enforcement = sign(enforcement.body.clone(), &finalization_keypair());
+    let penalty = penalty_for(&enforcement.body);
+    let renewed_penalty = penalty_for(&enforcement.body);
+    let snapshot_ref = snapshot.body_ref().test_expect("snapshot reference");
+    let enforcement_ref = enforcement.body_ref().test_expect("enforcement reference");
+    let penalty_ref = penalty.body_ref().test_expect("penalty reference");
+    assert_ne!(snapshot.signature, renewed_snapshot.signature);
+    assert_ne!(enforcement.signature, renewed_enforcement.signature);
+    assert_ne!(penalty.signature, renewed_penalty.signature);
+    for artifact in [&snapshot, &renewed_snapshot] {
+        chio_finding::verify_signed_finalized_bond_snapshot(
+            artifact,
+            &pins.settlement_observer,
+            fixture_keys(),
+        )
+        .test_expect("both signed observations verify under the retained observer");
+    }
+    assert_eq!(
+        renewed_snapshot.body_ref().test_expect("renewed snapshot"),
+        snapshot_ref
+    );
+    assert_eq!(
+        renewed_enforcement
+            .body_ref()
+            .test_expect("renewed enforcement"),
+        enforcement_ref
+    );
+    assert_eq!(
+        renewed_penalty.body_ref().test_expect("renewed penalty"),
+        penalty_ref
+    );
+    for artifact in [penalty, renewed_penalty] {
+        artifact
+            .verify(fixture_keys())
+            .test_expect("both penalties verify");
+    }
+    assert_eq!(enforcement.body.bond_snapshot_ref, snapshot_ref);
+    assert_eq!(enforcement.body.penalty_ref, penalty_ref);
+    assert_ne!(enforcement_ref, snapshot_ref);
+
+    for artifact in [&enforcement, &renewed_enforcement] {
+        let parameters = finding_enforcement_anchor_parameters_for_artifact(artifact)
+            .test_expect("read exact mediated anchor parameters");
+        assert_eq!(
+            parameters.get("enforcement_body_ref"),
+            Some(&serde_json::json!(enforcement_ref))
+        );
+        assert_eq!(
+            parameters.get("penalty_body_ref"),
+            Some(&serde_json::json!(penalty_ref))
+        );
+        assert!(matches!(
+            verify_pair(artifact, &renewed_snapshot, &pins, TRUSTED_NOW),
+            Err(SettlementError::FindingAllocationHoldUnavailable)
+        ));
+        assert!(matches!(
+            verify_finding_enforcement_for_reconciliation(
+                artifact,
+                &renewed_snapshot,
+                &pins,
+                OBSERVED_AT + MAX_SNAPSHOT_AGE_SECS + 1,
+                fixture_keys(),
+            ),
+            Err(SettlementError::FindingAllocationHoldUnavailable)
+        ));
+    }
+}
+
+#[test]
+fn snapshot_clock_boundaries_apply_even_without_an_authenticated_hold() {
+    let (enforcement, snapshot) = default_pair();
+    let pins = default_pins();
+    let boundary = OBSERVED_AT + MAX_SNAPSHOT_AGE_SECS;
+    assert!(matches!(
+        verify_pair(&enforcement, &snapshot, &pins, boundary),
+        Err(SettlementError::FindingAllocationHoldUnavailable)
+    ));
+    assert_rejected(
+        verify_pair(&enforcement, &snapshot, &pins, boundary + 1),
+        "older than the configured maximum observation age",
+    );
+    let recover = |now| {
+        verify_finding_enforcement_for_reconciliation(
+            &enforcement,
+            &snapshot,
+            &pins,
+            now,
+            fixture_keys(),
+        )
+    };
+    assert_rejected(
+        recover(OBSERVED_AT - 1),
+        "observed after the trusted current time",
+    );
+    assert!(matches!(
+        recover(boundary + 1),
+        Err(SettlementError::FindingAllocationHoldUnavailable)
+    ));
+}
+
+#[test]
+fn observation_recheck_requires_object_operator_and_explicit_block_presence() {
+    let mut observed = observation();
+    observed.block_hash = None;
+    let wire = serde_json::to_value(&observed).test_expect("encode missing block");
+    let decoded: FindingBondObservationRecheck = serde_json::from_value(wire.clone())
+        .test_expect("an explicit null represents a missing block");
+    assert_eq!(decoded, observed);
+    assert_eq!(
+        wire.get("operatorKeyId"),
+        Some(&serde_json::json!(operator_pins().subject.to_hex()))
+    );
+    for field in ["blockHash", "observedFinality", "operatorKeyId"] {
+        let mut missing = wire.clone();
+        missing
+            .as_object_mut()
+            .test_expect("observation object")
+            .remove(field)
+            .test_expect("required field");
+        assert!(
+            serde_json::from_value::<FindingBondObservationRecheck>(missing).is_err(),
+            "{field}"
+        );
+    }
+    let positional = serde_json::json!([
+        observed.block_hash,
+        observed.observed_finality,
+        observed.operator_key_id,
+    ]);
+    assert!(serde_json::from_value::<FindingBondObservationRecheck>(positional).is_err());
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!(format!("0x{}", operator_pins().subject.to_hex())),
+    ] {
+        let mut malformed = wire.clone();
+        malformed
+            .as_object_mut()
+            .test_expect("observation object")
+            .insert("operatorKeyId".to_string(), invalid);
+        assert!(serde_json::from_value::<FindingBondObservationRecheck>(malformed).is_err());
     }
 }

@@ -9,7 +9,9 @@ use chio_core::credit::{
     CreditBondSupportBoundary, CreditBondTerms, CreditFacilityCapitalSource, CreditScorecardBand,
     CreditScorecardConfidence, CreditScorecardSummary, ExposureLedgerQuery, ExposureLedgerSummary,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{
+    sign_wrapped_for_identity, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner,
+};
 use chio_core::hashing::sha256_hex;
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::{
@@ -54,6 +56,7 @@ assert_not_prepared_evm_submission!(PreparedBondImpair);
 assert_not_prepared_evm_submission!(PreparedBondExpiry);
 
 mod dual_sign;
+mod issuer_pins;
 mod merkle_trust;
 
 fn sample_config() -> SettlementChainConfig {
@@ -78,8 +81,10 @@ fn sample_config_with_rpc_url(rpc_url: String) -> SettlementChainConfig {
         evidence_substrate: crate::SettlementEvidenceConfig::default(),
         policy: SettlementPolicyConfig::default(),
         kernel_authority: crate::SettlementKernelAuthority {
-            trusted_keys: vec![operator_keypair().public_key()],
+            trusted_receipt_signers: [receipt_keypair().public_key().id()].into(),
         },
+        trusted_capital_issuers: [instruction_keypair().public_key().id()].into(),
+        trusted_bond_issuers: [bond_keypair().public_key().id()].into(),
     }
 }
 
@@ -277,12 +282,66 @@ fn custodian_keypair() -> Keypair {
     Keypair::from_seed(&[13u8; 32])
 }
 
-fn sample_binding_for_config(config: &SettlementChainConfig) -> SignedWeb3IdentityBinding {
+fn treasury_keypair() -> Keypair {
+    Keypair::from_seed(&[15; 32])
+}
+
+fn receipt_keypair() -> Keypair {
+    Keypair::from_seed(&[17; 32])
+}
+
+fn role_signer(role: AuthorityRole, key: Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key))
+}
+
+// Issuer enrollment is independent of the signed artifacts and of the two
+// Subject principals trusted to approve the capital instruction.
+fn issuer_keys() -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([
+        (
+            AuthorityRole::Capability,
+            instruction_keypair().public_key(),
+        ),
+        (
+            AuthorityRole::TrustServiceAttestation,
+            bond_keypair().public_key(),
+        ),
+        (AuthorityRole::Subject, operator_keypair().public_key()),
+        (AuthorityRole::Receipt, receipt_keypair().public_key()),
+    ])
+    .test_expect("distinct settlement role pins")
+}
+
+fn capital_authority() -> chio_core::credit::TrustedCapitalAuthority {
+    chio_core::credit::TrustedCapitalAuthority::new(vec![
+        treasury_keypair().public_key(),
+        custodian_keypair().public_key(),
+    ])
+    .test_expect("treasury and custodian enrollment")
+}
+
+fn sign_binding(certificate: Web3IdentityBindingCertificate) -> SignedWeb3IdentityBinding {
     let operator = operator_keypair();
+    let public_key = operator.public_key();
+    let (outcome, _) = sign_wrapped_for_identity(
+        &role_signer(AuthorityRole::Subject, operator),
+        &public_key,
+        CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
+        &certificate,
+    )
+    .test_expect("binding signature");
+    SignedWeb3IdentityBinding {
+        certificate,
+        signature: outcome.signature,
+    }
+}
+
+fn sample_binding_for_config(config: &SettlementChainConfig) -> SignedWeb3IdentityBinding {
+    let operator = operator_keypair().public_key().id();
     let certificate = Web3IdentityBindingCertificate {
         schema: CHIO_KEY_BINDING_CERTIFICATE_SCHEMA.to_string(),
-        chio_identity: format!("did:chio:{}", operator.public_key().to_hex()),
-        chio_public_key: operator.public_key(),
+        chio_identity: format!("did:chio:{operator}"),
+        chio_key: operator,
         chain_scope: vec![config.chain_id.clone()],
         purpose: vec![Web3KeyBindingPurpose::Anchor, Web3KeyBindingPurpose::Settle],
         settlement_address: config.operator_address.clone(),
@@ -290,18 +349,7 @@ fn sample_binding_for_config(config: &SettlementChainConfig) -> SignedWeb3Identi
         expires_at: 1_774_828_800,
         nonce: "evm-unit-binding".to_string(),
     };
-    let signature = chio_core::canonical::CanonicalBytes::from_serializable(&certificate)
-        .and_then(|canonical| {
-            operator.sign_wrapped(
-                chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                &canonical,
-            )
-        })
-        .test_expect("binding signature");
-    SignedWeb3IdentityBinding {
-        certificate,
-        signature,
-    }
+    sign_binding(certificate)
 }
 
 fn sample_capital_instruction(
@@ -310,9 +358,9 @@ fn sample_capital_instruction(
     instruction_id: &str,
     amount_units: u64,
 ) -> SignedCapitalExecutionInstruction {
-    let keypair = instruction_keypair();
+    let treasury = treasury_keypair();
     let custodian = custodian_keypair();
-    let custodian_id = custodian.public_key().to_hex();
+    let custodian_id = custodian.public_key().id();
     SignedExportEnvelope::sign(
         CapitalExecutionInstructionArtifact {
             schema: chio_core::credit::CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA.to_string(),
@@ -340,7 +388,8 @@ fn sample_capital_instruction(
             authority_chain: vec![
                 CapitalExecutionAuthorityStep::signed(
                     CapitalExecutionRole::OperatorTreasury,
-                    &keypair,
+                    &treasury.public_key().id(),
+                    &role_signer(AuthorityRole::Subject, treasury),
                     1_743_292_700,
                     1_743_300_000,
                     Some("governed release".to_string()),
@@ -348,7 +397,8 @@ fn sample_capital_instruction(
                 .test_expect("treasury authority proof"),
                 CapitalExecutionAuthorityStep::signed(
                     CapitalExecutionRole::Custodian,
-                    &custodian,
+                    &custodian_id,
+                    &role_signer(AuthorityRole::Subject, custodian),
                     1_743_292_750,
                     1_743_300_000,
                     Some("official web3 stack".to_string()),
@@ -362,7 +412,7 @@ fn sample_capital_instruction(
             rail: CapitalExecutionRail {
                 kind: CapitalExecutionRailKind::Web3,
                 rail_id: "ganache-devnet-usdc".to_string(),
-                custody_provider_id: custodian_id,
+                custody_provider_id: custodian_id.to_hex(),
                 source_account_ref: Some("vault:facility-main".to_string()),
                 destination_account_ref: Some(beneficiary_address.to_string()),
                 jurisdiction: Some(config.chain_id.clone()),
@@ -380,7 +430,7 @@ fn sample_capital_instruction(
             evidence_refs: Vec::new(),
             description: "release escrow over the unit-test devnet".to_string(),
         },
-        &keypair,
+        &role_signer(AuthorityRole::Capability, instruction_keypair()),
     )
     .test_expect("capital instruction")
 }
@@ -432,7 +482,6 @@ fn sample_credit_bond(
     collateral_units: u64,
     reserve_units: u64,
 ) -> SignedCreditBond {
-    let keypair = bond_keypair();
     SignedCreditBond::sign(
         CreditBondArtifact {
             schema: chio_core::credit::CREDIT_BOND_ARTIFACT_SCHEMA.to_string(),
@@ -516,7 +565,7 @@ fn sample_credit_bond(
                 }],
             },
         },
-        &keypair,
+        &role_signer(AuthorityRole::TrustServiceAttestation, bond_keypair()),
     )
     .test_expect("credit bond")
 }
@@ -1216,9 +1265,16 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
         note: Some("unit escrow dispatch".to_string()),
     };
 
-    let prepared = prepare_web3_escrow_dispatch(&config, &request, &binding)
-        .await
-        .test_expect("dispatch should prepare");
+    let prepared = prepare_web3_escrow_dispatch(
+        &config,
+        &request,
+        &binding,
+        &issuer_keys(),
+        &capital_authority(),
+        &operator_keypair().public_key(),
+    )
+    .await
+    .test_expect("dispatch should prepare");
 
     let requests = server.requests();
     server.join();
@@ -1240,15 +1296,9 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
     let config = sample_config();
     let mut binding = sample_binding_for_config(&config);
     binding.certificate.purpose = vec![Web3KeyBindingPurpose::Anchor];
-    binding.signature =
-        chio_core::canonical::CanonicalBytes::from_serializable(&binding.certificate)
-            .and_then(|canonical| {
-                operator_keypair().sign_wrapped(
-                    chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                    &canonical,
-                )
-            })
-            .test_expect("binding signature");
+    let binding = sign_binding(binding.certificate);
+    let keys = issuer_keys();
+    let authority = capital_authority();
 
     let valid_request = EscrowDispatchRequest {
         dispatch_id: "dispatch-unit-2".to_string(),
@@ -1269,9 +1319,16 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         note: None,
     };
 
-    let binding_error = prepare_web3_escrow_dispatch(&config, &valid_request, &binding)
-        .await
-        .test_expect_err("binding without settle purpose should fail");
+    let binding_error = prepare_web3_escrow_dispatch(
+        &config,
+        &valid_request,
+        &binding,
+        &keys,
+        &authority,
+        &operator_keypair().public_key(),
+    )
+    .await
+    .test_expect_err("binding without settle purpose should fail");
     assert!(binding_error
         .to_string()
         .contains("binding does not include Settle purpose"));
@@ -1286,9 +1343,16 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         ..valid_request.clone()
     };
     let binding = sample_binding_for_config(&config);
-    let instruction_error = prepare_web3_escrow_dispatch(&config, &mismatch_request, &binding)
-        .await
-        .test_expect_err("mismatched beneficiary should fail");
+    let instruction_error = prepare_web3_escrow_dispatch(
+        &config,
+        &mismatch_request,
+        &binding,
+        &keys,
+        &authority,
+        &operator_keypair().public_key(),
+    )
+    .await
+    .test_expect_err("mismatched beneficiary should fail");
     assert!(instruction_error
         .to_string()
         .contains("beneficiary address must match capital instruction destination_account_ref"));
@@ -1298,10 +1362,40 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
         .capital_instruction
         .body
         .completion_flow_row_id = Some("economic-completion-flow:other-receipt".to_string());
-    let provenance_error = prepare_web3_escrow_dispatch(&config, &provenance_request, &binding)
-        .await
-        .test_expect_err("mismatched completion-flow provenance should fail");
-    drop(provenance_error);
+    let modified_body_error = prepare_web3_escrow_dispatch(
+        &config,
+        &provenance_request,
+        &binding,
+        &keys,
+        &authority,
+        &operator_keypair().public_key(),
+    )
+    .await
+    .test_expect_err("modifying the signed completion-flow row invalidates the signature");
+    assert!(matches!(
+        modified_body_error,
+        SettlementError::Verification(message)
+            if message == chio_core::Error::SignatureRejected.to_string()
+    ));
+    provenance_request.capital_instruction = SignedCapitalExecutionInstruction::sign(
+        provenance_request.capital_instruction.body,
+        &role_signer(AuthorityRole::Capability, instruction_keypair()),
+    )
+    .test_expect("re-sign inconsistent completion-flow provenance");
+    let provenance_error = prepare_web3_escrow_dispatch(
+        &config,
+        &provenance_request,
+        &binding,
+        &keys,
+        &authority,
+        &operator_keypair().public_key(),
+    )
+    .await
+    .test_expect_err("mismatched completion-flow provenance should fail");
+    assert!(matches!(
+        provenance_error,
+        SettlementError::InvalidDispatch(message) if message.contains("resolved receipt")
+    ));
 }
 
 #[tokio::test]
@@ -1689,6 +1783,8 @@ async fn prepare_bond_lock_release_and_impair_cover_positive_paths() {
             bond,
         },
         &sample_binding_for_config(&config),
+        &issuer_keys(),
+        &operator_keypair().public_key(),
     )
     .await
     .test_expect("bond lock should prepare");
