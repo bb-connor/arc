@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
-use crate::anchors::verify_oracle_conversion_evidence_signature;
+use crate::anchors::{AnchorInclusionProof, Web3OperatorPins};
 use crate::canonical::canonical_json_bytes;
 use crate::credit::CapitalBookEvidenceKind;
-use crate::crypto::sha256_hex;
-use crate::crypto::{verify_wrapped, PublicKey, Signature};
+use crate::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 use crate::error::Web3ContractError;
 use crate::hashing::Hash;
 use crate::identity::{
@@ -27,8 +28,6 @@ pub const CLAIM_PUBLIC_SETTLEMENT_CHAIN_CONTEXT_VERIFIED: &str =
     "claim.public_settlement.chain_context_verified";
 pub const CLAIM_PUBLIC_SETTLEMENT_FINALITY_VERIFIED: &str =
     "claim.public_settlement.finality_verified";
-pub const CLAIM_PUBLIC_SETTLEMENT_ORACLE_CONVERSION_BOUND: &str =
-    "claim.public_settlement.oracle_conversion_bound";
 pub const CLAIM_PUBLIC_SETTLEMENT_DISPUTE_POSTURE_BOUND: &str =
     "claim.public_settlement.dispute_posture_bound";
 pub const CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND: &str =
@@ -64,22 +63,31 @@ use settlement_proof_event_validation::{
     validate_identity_registry_operator_snapshot, validate_release_event,
 };
 
+/// Verify the nested evidence in an unsigned settlement bundle against the
+/// caller's independent role keys and settlement policy.
 pub fn verify_public_settlement_proof(
     bundle: &PublicSettlementProofBundle,
     trust: &PublicSettlementVerifierTrust,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<PublicSettlementVerifierReport, Web3ContractError> {
     validate_bundle_header(bundle)?;
     validate_public_settlement_receipt_schema(bundle)?;
-    validate_public_settlement_bundle_signature(bundle, trust)?;
-    validate_web3_settlement_execution_receipt(&bundle.settlement_receipt)?;
     validate_finality_settlement_state(bundle)?;
-    validate_public_settlement_trust(bundle, trust)?;
+    let (operator, beneficiary) = validate_public_settlement_trust(bundle, trust)?;
+    validate_web3_settlement_execution_receipt(
+        &bundle.settlement_receipt,
+        operator,
+        keys,
+        &trust.trusted_capital_authority,
+    )?;
     validate_public_settlement_verifier_policy(bundle, trust)?;
     validate_chain_binding(bundle)?;
     validate_deployment_provenance(bundle, trust)?;
     validate_identity_registry_evidence_binding(bundle)?;
     validate_order_binding(bundle)?;
     validate_chain_snapshot(bundle, trust)?;
+    let beneficiary_binding = required_beneficiary_identity_binding(bundle)?;
+    validate_beneficiary_identity_binding(bundle, beneficiary_binding, beneficiary, keys)?;
     validate_independent_chain_head(bundle, trust)?;
     validate_finality(bundle)?;
     validate_dispute_posture(bundle, trust)?;
@@ -91,7 +99,6 @@ pub fn verify_public_settlement_proof(
     let chain_anchor = required_chain_anchor(bundle)?;
     let public_witness =
         validate_public_witness(bundle, chain_anchor, trust.verifier_now_unix_seconds)?;
-    let beneficiary_binding = required_beneficiary_identity_binding(bundle)?;
     let dispute_snapshot = required_dispute_snapshot(bundle)?;
 
     let mut verified_claims = Vec::new();
@@ -107,13 +114,6 @@ pub fn verify_public_settlement_proof(
         &mut verified_claims,
         CLAIM_PUBLIC_SETTLEMENT_FINALITY_VERIFIED,
     );
-    if let Some(oracle_evidence) = &bundle.settlement_receipt.oracle_evidence {
-        verify_oracle_conversion_evidence_signature(oracle_evidence, &trust.trusted_oracle_keys)?;
-        push_claim_once(
-            &mut verified_claims,
-            CLAIM_PUBLIC_SETTLEMENT_ORACLE_CONVERSION_BOUND,
-        );
-    }
     push_claim_once(
         &mut verified_claims,
         CLAIM_PUBLIC_SETTLEMENT_DISPUTE_POSTURE_BOUND,
@@ -178,77 +178,6 @@ pub fn verify_public_settlement_proof(
     })
 }
 
-fn validate_public_settlement_bundle_signature(
-    bundle: &PublicSettlementProofBundle,
-    trust: &PublicSettlementVerifierTrust,
-) -> Result<(), Web3ContractError> {
-    let signature = bundle.bundle_signature.as_ref().ok_or_else(|| {
-        Web3ContractError::InvalidProof("public settlement bundle signature missing".to_string())
-    })?;
-    ensure_non_empty(
-        &signature.signer_key,
-        "public_settlement.bundle_signature.signer_key",
-    )?;
-    ensure_non_empty(
-        &signature.signature,
-        "public_settlement.bundle_signature.signature",
-    )?;
-    if trust.trusted_bundle_signer_keys.is_empty() {
-        return Err(Web3ContractError::InvalidProof(
-            "trusted public settlement bundle signer keys missing".to_string(),
-        ));
-    }
-    let signer = PublicKey::from_hex(&signature.signer_key).map_err(|error| {
-        Web3ContractError::InvalidProof(format!(
-            "public settlement bundle signer key invalid: {error}"
-        ))
-    })?;
-    let signer_hex = signer.to_hex();
-    if !trust
-        .trusted_bundle_signer_keys
-        .iter()
-        .any(|trusted| trusted.to_hex() == signer_hex)
-    {
-        return Err(Web3ContractError::InvalidProof(
-            "public settlement bundle signer key is not trusted".to_string(),
-        ));
-    }
-    let signature = Signature::from_hex(&signature.signature).map_err(|error| {
-        Web3ContractError::ProofSignatureInvalid(format!(
-            "public settlement bundle signature invalid: {error}"
-        ))
-    })?;
-    let body = public_settlement_bundle_signature_body(bundle);
-    let verified = match verify_wrapped(
-        &signer,
-        CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA,
-        &body,
-        &signature,
-    ) {
-        Ok(()) => true,
-        Err(chio_core_types::Error::SignatureRejected) => false,
-        Err(error) => {
-            return Err(Web3ContractError::InvalidProof(format!(
-                "public settlement bundle signature canonicalization failed: {error}"
-            )))
-        }
-    };
-    if !verified {
-        return Err(Web3ContractError::ProofSignatureInvalid(
-            "public settlement bundle signature verification failed".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn public_settlement_bundle_signature_body(
-    bundle: &PublicSettlementProofBundle,
-) -> PublicSettlementProofBundle {
-    let mut body = bundle.clone();
-    body.bundle_signature = None;
-    body
-}
-
 fn validate_public_settlement_receipt_schema(
     bundle: &PublicSettlementProofBundle,
 ) -> Result<(), Web3ContractError> {
@@ -263,8 +192,6 @@ fn validate_public_settlement_receipt_schema(
         &bundle.settlement_receipt.dispatch.settlement_token_address,
         "public_settlement.settlement_receipt.dispatch.settlement_token_address",
     )?;
-    Hash::from_hex(&bundle.settlement_receipt.dispatch.operator_key_hash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Ok(())
 }
 
@@ -554,11 +481,6 @@ fn validate_identity_registry_evidence_binding(
             "public settlement identity registry evidence operator mismatch".to_string(),
         ));
     }
-    if !hashes_match(&evidence.operator_key_hash, &chain_anchor.operator_key_hash)? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator key mismatch".to_string(),
-        ));
-    }
     let operator_snapshot = bundle
         .chain_snapshot
         .identity_registry_operator
@@ -602,10 +524,7 @@ fn validate_identity_registry_evidence_binding(
                 .to_string(),
         ));
     }
-    if !hashes_match(
-        &evidence.operator_key_hash,
-        &operator_snapshot.operator_key_hash,
-    )? {
+    if evidence.operator_key_hash != operator_snapshot.operator_key_hash {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement identity registry evidence operator snapshot key mismatch"
                 .to_string(),
@@ -995,66 +914,145 @@ fn validate_expected_trust_market_context(
     }
 }
 
-fn validate_public_settlement_trust(
+// Select the configured identities before the first signature lookup.
+fn validate_public_settlement_trust<'a>(
     bundle: &PublicSettlementProofBundle,
-    trust: &PublicSettlementVerifierTrust,
-) -> Result<(), Web3ContractError> {
+    trust: &'a PublicSettlementVerifierTrust,
+) -> Result<(&'a Web3OperatorPins, &'a KeyId), Web3ContractError> {
+    let receipt = &bundle.settlement_receipt;
     require_trusted_public_settlement_key(
         "capital signer",
-        &bundle
-            .settlement_receipt
-            .dispatch
-            .capital_instruction
-            .signer_key,
+        &receipt.dispatch.capital_instruction.signer,
         &trust.trusted_capital_signer_keys,
     )?;
-
     let chain_anchor = required_chain_anchor(bundle)?;
-    let anchor_proof = bundle
-        .settlement_receipt
-        .reconciled_anchor_proof
-        .as_ref()
-        .ok_or_else(|| {
-            Web3ContractError::InvalidProof(
-                "public settlement trust requires an anchor proof".to_string(),
-            )
-        })?;
-    if chain_anchor.anchored_checkpoint_seq != anchor_proof.checkpoint_statement.checkpoint_seq {
+    let proof = receipt.reconciled_anchor_proof.as_ref().ok_or_else(|| {
+        Web3ContractError::InvalidProof(
+            "public settlement trust requires an anchor proof".to_string(),
+        )
+    })?;
+    if chain_anchor.anchored_checkpoint_seq != proof.checkpoint_statement.checkpoint_seq {
         return Err(Web3ContractError::InvalidProof(
             "public settlement anchor checkpoint mismatch".to_string(),
         ));
     }
     require_trusted_public_settlement_key(
         "anchor kernel",
-        &anchor_proof.checkpoint_statement.kernel_key,
+        &proof.checkpoint_statement.signer,
         &trust.trusted_anchor_kernel_keys,
     )?;
+    let operator = select_trusted_operator(proof, &trust.trusted_operators)?;
+    if !operator_key_matches(&receipt.dispatch.operator_key_hash, &operator.subject) {
+        return Err(Web3ContractError::InvalidSettlement(
+            "dispatch operator_key_hash must match the trusted operator".to_string(),
+        ));
+    }
+    if receipt
+        .identity_registry_evidence
+        .as_ref()
+        .is_some_and(|evidence| {
+            !operator_key_matches(&evidence.operator_key_hash, &operator.subject)
+        })
+    {
+        return Err(Web3ContractError::InvalidSettlement(
+            "public settlement identity registry evidence operator key mismatch".to_string(),
+        ));
+    }
+    for snapshot in [
+        bundle.chain_snapshot.identity_registry_operator.as_ref(),
+        bundle
+            .public_witness
+            .as_ref()
+            .and_then(|witness| witness.identity_registry_operator.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !operator_key_matches(&snapshot.operator_key_hash, &operator.subject) {
+            return Err(Web3ContractError::InvalidSettlement(
+                "public settlement identity registry operator snapshot key mismatch".to_string(),
+            ));
+        }
+    }
 
-    let beneficiary_binding = required_beneficiary_identity_binding(bundle)?;
-    require_trusted_public_settlement_key(
+    let binding = required_beneficiary_identity_binding(bundle)?;
+    let beneficiary = require_trusted_public_settlement_key(
         "beneficiary identity",
-        &beneficiary_binding.certificate.chio_public_key,
+        &binding.certificate.chio_key,
         &trust.trusted_beneficiary_identity_keys,
-    )
+    )?;
+    // A host-supplied resolver must not authorize the beneficiary Subject
+    // with a key that signs another role in this settlement.
+    if [
+        operator.receipt,
+        operator.checkpoint,
+        receipt.dispatch.capital_instruction.signer,
+    ]
+    .contains(beneficiary)
+        || receipt
+            .dispatch
+            .bond
+            .as_ref()
+            .is_some_and(|bond| bond.signer == *beneficiary)
+    {
+        return Err(Web3ContractError::DuplicateValue(
+            "beneficiary identity key must be distinct across authority roles".to_string(),
+        ));
+    }
+    Ok((operator, beneficiary))
 }
 
-fn require_trusted_public_settlement_key(
+// The retained dispatch and registry fields encode the KeyId as an EVM bytes32.
+fn operator_key_matches(text: &str, expected: &KeyId) -> bool {
+    text.strip_prefix("0x")
+        .is_some_and(|hex| KeyId::from_hex(hex).is_ok_and(|id| id == *expected))
+}
+
+fn select_trusted_operator<'a>(
+    proof: &AnchorInclusionProof,
+    operators: &'a [Web3OperatorPins],
+) -> Result<&'a Web3OperatorPins, Web3ContractError> {
+    if operators.is_empty() {
+        return Err(Web3ContractError::EmptyTrustSet("operator"));
+    }
+    // Match one complete configuration row. Continue checking the policy
+    // after a match so duplicate or invalid entries never pass unnoticed.
+    let mut seen = BTreeSet::new();
+    let mut selected = None;
+    for pins in operators {
+        pins.validate()?;
+        if !seen.insert((pins.subject, pins.receipt, pins.checkpoint)) {
+            return Err(Web3ContractError::DuplicateValue(
+                "public settlement operator keys".to_string(),
+            ));
+        }
+        if pins.subject == proof.key_binding_certificate.certificate.chio_key
+            && pins.receipt == proof.receipt.signer
+            && pins.checkpoint == proof.checkpoint_statement.signer
+        {
+            selected = Some(pins);
+        }
+    }
+    let operator = selected.ok_or_else(|| {
+        Web3ContractError::InvalidProof(
+            "public settlement operator keys are not trusted".to_string(),
+        )
+    })?;
+    operator.check_anchor(proof)?;
+    Ok(operator)
+}
+
+fn require_trusted_public_settlement_key<'a>(
     label: &'static str,
-    key: &PublicKey,
-    trusted_keys: &[PublicKey],
-) -> Result<(), Web3ContractError> {
+    key: &KeyId,
+    trusted_keys: &'a BTreeSet<KeyId>,
+) -> Result<&'a KeyId, Web3ContractError> {
     if trusted_keys.is_empty() {
-        return Err(Web3ContractError::InvalidProof(format!(
-            "trusted public settlement {label} keys missing"
-        )));
+        return Err(Web3ContractError::EmptyTrustSet(label));
     }
-    if trusted_keys.iter().any(|trusted_key| trusted_key == key) {
-        Ok(())
-    } else {
-        Err(Web3ContractError::InvalidProof(format!(
-            "public settlement {label} key is not trusted"
-        )))
-    }
+    trusted_keys.get(key).ok_or_else(|| {
+        Web3ContractError::InvalidProof(format!("public settlement {label} key is not trusted"))
+    })
 }
 
 fn validate_public_settlement_verifier_policy(
@@ -1222,7 +1220,6 @@ fn validate_chain_snapshot(
     validate_escrow_snapshot(bundle, &snapshot.escrow, trust)?;
     validate_bond_snapshot(bundle, required_bond_snapshot(bundle)?)?;
     validate_block_snapshot(required_block_snapshot(bundle)?, chain_anchor)?;
-    validate_beneficiary_identity_binding(bundle, required_beneficiary_identity_binding(bundle)?)?;
     Ok(())
 }
 
@@ -1342,8 +1339,10 @@ fn required_dispute_snapshot(
 fn validate_beneficiary_identity_binding(
     bundle: &PublicSettlementProofBundle,
     binding: &SignedWeb3IdentityBinding,
+    expected: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), Web3ContractError> {
-    verify_web3_identity_binding(binding)?;
+    verify_web3_identity_binding(binding, expected, keys)?;
     let certificate = &binding.certificate;
     if !certificate.purpose.contains(&Web3KeyBindingPurpose::Settle) {
         return Err(Web3ContractError::InvalidBinding(

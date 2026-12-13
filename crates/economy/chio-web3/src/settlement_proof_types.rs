@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
+use crate::anchors::Web3OperatorPins;
 use crate::capability::scope::{Operation, ToolGrant};
-use crate::crypto::PublicKey;
+use crate::credit::TrustedCapitalAuthority;
+use crate::crypto::KeyId;
 use crate::identity::SignedWeb3IdentityBinding;
 use crate::settlement::Web3SettlementExecutionReceiptArtifact;
 use crate::trust_profile::Web3SettlementPath;
@@ -34,8 +38,6 @@ pub struct PublicSettlementProofBundle {
     pub required_confirmations: u32,
     pub observed_confirmations: u32,
     pub dispute_posture: PublicSettlementDisputePosture,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bundle_signature: Option<PublicSettlementBundleSignature>,
 }
 
 impl PublicSettlementProofBundle {
@@ -45,13 +47,6 @@ impl PublicSettlementProofBundle {
             || self.sla_remedy_ref.is_some()
             || self.slash_authority_ref.is_some()
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PublicSettlementBundleSignature {
-    pub signer_key: String,
-    pub signature: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,13 +118,16 @@ pub enum PublicSettlementWitnessMode {
     Advisory,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PublicSettlementVerifierTrust {
-    pub trusted_bundle_signer_keys: Vec<PublicKey>,
-    pub trusted_capital_signer_keys: Vec<PublicKey>,
-    pub trusted_anchor_kernel_keys: Vec<PublicKey>,
-    pub trusted_beneficiary_identity_keys: Vec<PublicKey>,
-    pub trusted_oracle_keys: Vec<PublicKey>,
+    pub trusted_capital_signer_keys: BTreeSet<KeyId>,
+    /// Principal pins for the capital instruction's authority chain.
+    pub trusted_capital_authority: TrustedCapitalAuthority,
+    /// Checkpoint signers permitted independently of the operator selection.
+    pub trusted_anchor_kernel_keys: BTreeSet<KeyId>,
+    pub trusted_beneficiary_identity_keys: BTreeSet<KeyId>,
+    /// Each entry authorizes one complete Subject, Receipt and Checkpoint tuple.
+    pub trusted_operators: Vec<Web3OperatorPins>,
     pub allowed_chain_ids: Vec<String>,
     pub mainnet_blocked: bool,
     pub minimum_confirmations: Option<u32>,
