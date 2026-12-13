@@ -12,11 +12,12 @@ use super::delivery_contract::{
 };
 use crate::finding_denial::FindingDenial;
 use crate::finding_purchase::{
-    FindingCurrentStatusContextView, FindingPurchaseContextView, FindingPurchaseReplaySnapshotV1,
-    FindingPurchaseVerifier, FindingStatusProofContextView, PurchaseSubjectUse,
-    VerifiedFindingPurchase, VerifiedFindingStatusProof, FINDING_ESCROW_WITNESS_CONTEXT_KEY,
-    FINDING_PURCHASE_CONTEXT_KEY, FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA,
-    FINDING_STATUS_PROOF_CONTEXT_KEY, MAX_FINDING_STATUS_PROOF_B64_BYTES,
+    FindingCallerBinding, FindingCurrentStatusContextView, FindingPurchaseContextView,
+    FindingPurchaseReplaySnapshotV1, FindingPurchaseVerifier, FindingStatusProofContextView,
+    PurchaseSubjectUse, VerifiedFindingPurchase, VerifiedFindingStatusProof,
+    FINDING_ESCROW_WITNESS_CONTEXT_KEY, FINDING_PURCHASE_CONTEXT_KEY,
+    FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA, FINDING_STATUS_PROOF_CONTEXT_KEY,
+    MAX_FINDING_STATUS_PROOF_B64_BYTES,
 };
 use crate::request_matching::resolve_required_matching_grants;
 use crate::runtime::ToolCallRequest;
@@ -36,6 +37,7 @@ fn validate_verified_purchase_binding(
     request: &ToolCallRequest,
     verified: &VerifiedFindingPurchase,
     verifier: &dyn FindingPurchaseVerifier,
+    caller: &PublicKey,
     usage: PurchaseSubjectUse,
 ) -> Result<(), FindingDenial> {
     if verified.finding_id != marked.marker.finding_id
@@ -62,11 +64,13 @@ fn validate_verified_purchase_binding(
         &request.capability.subject,
         usage,
     )?;
-    if !pool_payer_matches(
-        &purchaser,
-        request.capability.subject,
-        &verified.payer_key_hex,
-    ) {
+    if purchaser.as_bytes() != caller.as_bytes()
+        || !pool_payer_matches(
+            &purchaser,
+            request.capability.subject,
+            &verified.payer_key_hex,
+        )
+    {
         return Err(FindingDenial::binding_mismatch(
             "purchase reservation binds a different payer",
         ));
@@ -208,11 +212,57 @@ impl ChioKernel {
         self.finding_pool_allocation_authority.as_ref()
     }
 
+    /// Corroborate the exact signed body before selecting the independent
+    /// caller pin. Historical lookups establish identity for comparison only.
+    pub(crate) fn resolve_finding_purchase_caller(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial> {
+        let capability = &binding.request.capability;
+        if binding.durable_operation_id.is_empty()
+            || binding.admission.subject() != capability.subject
+            || !binding.admission.matches_verified_token_body(capability)
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "finding caller does not bind the admitted capability and operation",
+            ));
+        }
+        let verifier = self.finding_purchase_verifier.as_deref().ok_or_else(|| {
+            FindingDenial::unavailable("finding caller requires the original purchase verifier")
+        })?;
+        let caller = verifier.resolve_caller(binding, usage)?;
+        if caller.id() != binding.admission.subject() {
+            return Err(FindingDenial::binding_mismatch(
+                "finding caller does not match the admitted subject",
+            ));
+        }
+        Ok(caller)
+    }
+
+    fn require_purchase_caller(
+        &self,
+        request: &ToolCallRequest,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial> {
+        let binding = caller_binding.ok_or_else(|| {
+            FindingDenial::unavailable("marked purchase requires the original caller binding")
+        })?;
+        if !std::ptr::eq(request, binding.request) {
+            return Err(FindingDenial::binding_mismatch(
+                "purchase caller binding belongs to another request",
+            ));
+        }
+        self.resolve_finding_purchase_caller(binding, usage)
+    }
+
     pub(crate) fn verified_finding_pool_funding(
         &self,
         purchase: &VerifiedFindingPurchase,
         operation_id: &str,
         tenant_id: Option<&str>,
+        caller: &PublicKey,
     ) -> Result<
         crate::finding_purchase::FindingPoolFunding,
         crate::finding_pool::FindingPoolLedgerError,
@@ -221,7 +271,7 @@ impl ChioKernel {
         self.finding_purchase_verifier
             .as_deref()
             .ok_or(FindingPoolLedgerError::PoolBindingConflict)?
-            .verify_funding(purchase, operation_id, tenant_id)
+            .verify_funding(purchase, operation_id, tenant_id, caller)
             .map_err(|_| FindingPoolLedgerError::PoolBindingConflict)
     }
 
@@ -311,6 +361,11 @@ impl ChioKernel {
                 "finding pool debit requires the kernel's configured purchase verifier",
             )
         })?;
+        if view.caller_subject != purchaser.id() || view.caller_subject != view.capability.subject {
+            return Err(FindingDenial::binding_mismatch(
+                "pool caller does not match the pinned purchaser and capability subject",
+            ));
+        }
         let verified = verifier
             .verify_purchase(view)
             .map_err(|denial| denial.prefixed("purchase context rejected"))?;
@@ -349,11 +404,13 @@ impl ChioKernel {
     ///
     /// This check uses the frozen admission selection without reading a
     /// clock or mutable state. Durable replay uses the historical pin.
-    pub(crate) fn verify_purchase_context(
+    fn verify_purchase_context<'a>(
         &self,
-        grant: &ToolGrant,
-        request: &ToolCallRequest,
-    ) -> Result<Option<VerifiedFindingPurchase>, FindingDenial> {
+        grant: &'a ToolGrant,
+        request: &'a ToolCallRequest,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
+    ) -> Result<Option<(FindingPurchaseContextView<'a>, VerifiedFindingPurchase)>, FindingDenial>
+    {
         let Some(marked) = purchase_marked_grant(grant)? else {
             return Ok(None);
         };
@@ -385,7 +442,10 @@ impl ChioKernel {
                 "purchase-marked delivery requires a configured purchase verifier",
             ));
         };
+        let caller =
+            self.require_purchase_caller(request, caller_binding, PurchaseSubjectUse::Fresh)?;
         let view = FindingPurchaseContextView {
+            caller_subject: caller.id(),
             marker: marked.marker,
             context_b64,
             capability: &request.capability,
@@ -403,6 +463,7 @@ impl ChioKernel {
             request,
             &verified,
             verifier.as_ref(),
+            &caller,
             PurchaseSubjectUse::Fresh,
         )?;
         let status_proof_b64 = context
@@ -423,7 +484,7 @@ impl ChioKernel {
             "finding purchase requires a portable status proof",
             Some("purchase-marked delivery requires a configured finding status verifier"),
         )?;
-        Ok(Some(verified))
+        Ok(Some((view, verified)))
     }
 
     /// Validate an admission-verified purchase snapshot recovered from the
@@ -435,6 +496,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         snapshot: FindingPurchaseReplaySnapshotV1,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingPurchase>, FindingDenial> {
         let Some(marked) = purchase_marked_grant(grant)? else {
             return Err(FindingDenial::binding_mismatch(
@@ -450,12 +512,15 @@ impl ChioKernel {
         let verifier = self.finding_purchase_verifier.as_deref().ok_or_else(|| {
             FindingDenial::unavailable("durable purchase requires the original purchase verifier")
         })?;
+        let caller =
+            self.require_purchase_caller(request, caller_binding, PurchaseSubjectUse::Historical)?;
         validate_verified_purchase_binding(
             &marked,
             grant,
             request,
             &verified,
             verifier,
+            &caller,
             PurchaseSubjectUse::Historical,
         )?;
         let status = verified.status_proof.as_ref().ok_or_else(|| {
@@ -511,6 +576,7 @@ impl ChioKernel {
         request: &ToolCallRequest,
         matched_grant_index: usize,
         verified_purchase: Option<&VerifiedFindingPurchase>,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<serde_json::Value>, KernelError> {
         let matching_grants = resolve_required_matching_grants(
             &request.capability,
@@ -538,6 +604,7 @@ impl ChioKernel {
                     selected_grant.grant,
                     request,
                     snapshot.clone(),
+                    caller_binding,
                 )
                 .map_err(|reason| {
                     KernelError::DurableAdmission(format!(
@@ -568,6 +635,7 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         metadata: Option<&serde_json::Value>,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingPurchase>, KernelError> {
         let snapshot = metadata
             .and_then(serde_json::Value::as_object)
@@ -586,7 +654,7 @@ impl ChioKernel {
                             "durable purchase snapshot is malformed: {error}"
                         ))
                     })?;
-                self.validate_purchase_replay_snapshot(grant, request, snapshot)
+                self.validate_purchase_replay_snapshot(grant, request, snapshot, caller_binding)
                     .map_err(|reason| {
                         KernelError::DurableAdmission(format!(
                             "durable purchase snapshot was rejected: {reason}"
@@ -612,8 +680,11 @@ impl ChioKernel {
         grant: &ToolGrant,
         request: &ToolCallRequest,
         now_unix_secs: u64,
+        caller_binding: Option<&FindingCallerBinding<'_>>,
     ) -> Result<Option<VerifiedFindingPurchase>, FindingDenial> {
-        let Some(verified) = self.verify_purchase_context(grant, request)? else {
+        let Some((view, verified)) =
+            self.verify_purchase_context(grant, request, caller_binding)?
+        else {
             return Ok(None);
         };
         if !self.post_invocation_pipeline.is_empty() {
@@ -621,37 +692,12 @@ impl ChioKernel {
                 "purchase-marked delivery requires an empty post-invocation pipeline",
             ));
         }
-        let Some(marked) = purchase_marked_grant(grant)? else {
-            return Err(FindingDenial::unavailable(
-                "purchase marker disappeared during admission",
-            ));
-        };
         let Some(verifier) = self.finding_purchase_verifier.as_ref() else {
             return Err(FindingDenial::unavailable(
                 "purchase-marked delivery requires a configured purchase verifier",
             ));
         };
-        let context_b64 = request
-            .governed_intent
-            .as_ref()
-            .and_then(|intent| intent.context.as_ref())
-            .and_then(serde_json::Value::as_object)
-            .and_then(|context| context.get(FINDING_PURCHASE_CONTEXT_KEY))
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                FindingDenial::carrier_invalid(
-                    "purchase-marked delivery requires a governed purchase context",
-                )
-            })?;
-        let view = FindingPurchaseContextView {
-            marker: marked.marker,
-            context_b64,
-            capability: &request.capability,
-            server_id: &request.server_id,
-            tool_name: &request.tool_name,
-            arguments: &request.arguments,
-            expected_output_digest: marked.expected_output_digest,
-        };
+        // Reuse the exact view checked against the original Fresh caller.
         verifier
             .verify_purchase_admission(&view, &verified, now_unix_secs)
             .map_err(|denial| denial.prefixed("purchase admission rejected"))?;
@@ -861,8 +907,17 @@ mod tests {
         );
     }
 
+    const PURCHASE_NOW: u64 = 1_750_000_000;
+    const PURCHASE_TENANT: &str = "tenant-purchase-1";
+    const PURCHASE_OPERATION: &str = "durable-purchase-1";
+
     struct PurchasePin {
         capability_id: String,
+        admission: chio_kernel_core::VerifiedCapability,
+        caller: PublicKey,
+        caller_lookups: AtomicU64,
+        pure_checks: AtomicU64,
+        live_checks: AtomicU64,
         purchase: VerifiedFindingPurchase,
         enrolled_id: KeyId,
         purchaser: PublicKey,
@@ -871,11 +926,32 @@ mod tests {
     }
 
     impl FindingPurchaseVerifier for PurchasePin {
+        fn resolve_caller(
+            &self,
+            binding: &FindingCallerBinding<'_>,
+            usage: PurchaseSubjectUse,
+        ) -> Result<PublicKey, FindingDenial> {
+            self.caller_lookups.fetch_add(1, Ordering::SeqCst);
+            if usage != self.usage
+                || binding.request.request_id != "purchase-snapshot-rotation"
+                || binding.tenant_id != Some(PURCHASE_TENANT)
+                || binding.durable_operation_id != PURCHASE_OPERATION
+                || !self.admission.same_verified_body(binding.admission)
+            {
+                return Err(FindingDenial::unavailable("no matching original caller"));
+            }
+            Ok(self.caller.clone())
+        }
+
         fn verify_purchase(
             &self,
             view: &FindingPurchaseContextView<'_>,
         ) -> Result<VerifiedFindingPurchase, FindingDenial> {
-            if view.context_b64 != "cHVyY2hhc2U=" || view.capability.id != self.capability_id {
+            self.pure_checks.fetch_add(1, Ordering::SeqCst);
+            if view.caller_subject != self.enrolled_id
+                || view.context_b64 != "cHVyY2hhc2U="
+                || view.capability.id != self.capability_id
+            {
                 return Err(FindingDenial::binding_mismatch("unexpected purchase"));
             }
             let mut purchase = self.purchase.clone();
@@ -908,6 +984,7 @@ mod tests {
             _: &VerifiedFindingPurchase,
             _: &str,
             _: Option<&str>,
+            _: &PublicKey,
         ) -> Result<FindingPoolFunding, FindingDenial> {
             Err(FindingDenial::unavailable(
                 "no funding evidence in this fixture",
@@ -916,11 +993,15 @@ mod tests {
 
         fn verify_purchase_admission(
             &self,
-            _: &FindingPurchaseContextView<'_>,
+            view: &FindingPurchaseContextView<'_>,
             verified: &VerifiedFindingPurchase,
             _: u64,
         ) -> Result<(), FindingDenial> {
-            if verified != &self.purchase || self.usage != PurchaseSubjectUse::Fresh {
+            self.live_checks.fetch_add(1, Ordering::SeqCst);
+            if view.caller_subject != self.enrolled_id
+                || verified != &self.purchase
+                || self.usage != PurchaseSubjectUse::Fresh
+            {
                 return Err(FindingDenial::binding_mismatch("unexpected admission"));
             }
             Ok(())
@@ -968,7 +1049,7 @@ mod tests {
         }
     }
 
-    fn purchase_kernel() -> ChioKernel {
+    fn purchase_kernel(policy: &ChioScope) -> ChioKernel {
         use crate::kernel::authorities::{
             AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec,
         };
@@ -987,11 +1068,16 @@ mod tests {
             AuthorityProfile::FindingMarket,
         )
         .expect("install independent test roles");
+        let issuer = authorities
+            .key_id(AuthorityRole::Capability)
+            .expect("Capability slot");
+        let root = chio_core_types::capability::attenuation::scope_hash(policy)
+            .expect("configured purchase scope");
         let config = KernelConfig {
             authorities: Arc::new(authorities),
             verify_only_keys: Default::default(),
             capability_issuers: Default::default(),
-            capability_trust_roots: Default::default(),
+            capability_trust_roots: [(issuer, root)].into(),
             max_delegation_depth: 5,
             policy_hash: "purchase-snapshot-test".to_owned(),
             allow_sampling: false,
@@ -1015,12 +1101,14 @@ mod tests {
         kernel: ChioKernel,
         grant: ToolGrant,
         request: ToolCallRequest,
+        admission: chio_kernel_core::VerifiedCapability,
         frozen_purchase: VerifiedFindingPurchase,
         capability_id: String,
         buyer: PublicKey,
     }
 
     fn purchase_fixture() -> PurchaseFixture {
+        let _clock = chio_test_support::clock::scope_unix_secs(PURCHASE_NOW);
         let buyer = Keypair::from_seed(&[92; 32]);
         let marker = FindingPurchaseMarkerV1 {
             finding_id: "finding-1".to_owned(),
@@ -1044,17 +1132,18 @@ mod tests {
             max_total_cost: Some(price.clone()),
             dpop_required: Some(true),
         };
-        let kernel = purchase_kernel();
+        let policy = ChioScope {
+            grants: vec![grant.clone()],
+            ..ChioScope::default()
+        };
+        let kernel = purchase_kernel(&policy);
         let capability = kernel
-            .issue_capability(
-                &buyer.public_key(),
-                ChioScope {
-                    grants: vec![grant.clone()],
-                    ..ChioScope::default()
-                },
-                300,
-            )
+            .issue_capability(&buyer.public_key(), policy, 300)
             .expect("issue purchase capability");
+        let original = kernel.authority_snapshot();
+        let admission = kernel
+            .verify_capability_full_pre_admit(&original, &capability, None, PURCHASE_NOW)
+            .expect("verify original purchase capability");
         let proof_bytes = b"frozen-prior-operator-status-proof";
         let proof_b64 = base64::engine::general_purpose::STANDARD.encode(proof_bytes);
         let request = ToolCallRequest {
@@ -1122,9 +1211,22 @@ mod tests {
             kernel,
             grant,
             request,
+            admission,
             frozen_purchase,
             capability_id: capability.id,
             buyer: buyer.public_key(),
+        }
+    }
+
+    fn purchase_binding<'a>(
+        request: &'a ToolCallRequest,
+        admission: &'a chio_kernel_core::VerifiedCapability,
+    ) -> FindingCallerBinding<'a> {
+        FindingCallerBinding {
+            request,
+            tenant_id: Some(PURCHASE_TENANT),
+            durable_operation_id: PURCHASE_OPERATION,
+            admission,
         }
     }
 
@@ -1132,6 +1234,11 @@ mod tests {
         fn pin(&self, usage: PurchaseSubjectUse) -> PurchasePin {
             PurchasePin {
                 capability_id: self.capability_id.clone(),
+                admission: self.admission.clone(),
+                caller: self.buyer.clone(),
+                caller_lookups: AtomicU64::new(0),
+                pure_checks: AtomicU64::new(0),
+                live_checks: AtomicU64::new(0),
                 purchase: self.frozen_purchase.clone(),
                 enrolled_id: self.buyer.id(),
                 purchaser: self.buyer.clone(),
@@ -1154,8 +1261,11 @@ mod tests {
         let grant = &fixture.grant;
         let request = &fixture.request;
         let frozen_purchase = &fixture.frozen_purchase;
-        let now = 1_750_000_000;
-        let admit = |kernel: &ChioKernel| kernel.verify_purchase_admission(grant, request, now);
+        let now = PURCHASE_NOW;
+        let binding = purchase_binding(request, &fixture.admission);
+        let admit = |kernel: &ChioKernel| {
+            kernel.verify_purchase_admission(grant, request, now, Some(&binding))
+        };
         assert_eq!(
             admit(kernel).expect_err("missing purchase verifier").code(),
             FindingDenialCode::Unavailable
@@ -1163,34 +1273,171 @@ mod tests {
         let mut unmarked = grant.clone();
         unmarked.constraints.clear();
         assert!(kernel
-            .verify_purchase_admission(&unmarked, request, now)
+            .verify_purchase_admission(&unmarked, request, now, None)
             .expect("unmarked admission needs no verifier")
             .is_none());
         kernel.set_finding_purchase_verifier(fresh.clone());
         kernel.set_finding_status_proof_verifier(fresh.clone());
         assert!(kernel
-            .verify_purchase_admission(&unmarked, request, now)
+            .verify_purchase_admission(&unmarked, request, now, None)
             .expect("unmarked admission does not require a purchase pin")
             .is_none());
         assert_eq!(fresh.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fresh.caller_lookups.load(Ordering::SeqCst), 0);
         let purchase = admit(kernel)
             .expect("fresh purchase")
             .expect("marked grant");
         assert_eq!(&purchase, frozen_purchase);
         assert_eq!(fresh.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fresh.caller_lookups.load(Ordering::SeqCst), 1);
+        assert_eq!(fresh.pure_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(fresh.live_checks.load(Ordering::SeqCst), 1);
 
-        kernel.set_finding_purchase_verifier(original);
+        kernel.set_finding_purchase_verifier(original.clone());
         assert_eq!(
             admit(kernel)
                 .expect_err("historical evidence cannot admit")
                 .code(),
             FindingDenialCode::Unavailable
         );
-        kernel.set_finding_purchase_verifier(wrong_buyer);
+        assert_eq!(original.pure_checks.load(Ordering::SeqCst), 0);
+        kernel.set_finding_purchase_verifier(wrong_buyer.clone());
         assert_eq!(
             admit(kernel).expect_err("unknown buyer").code(),
             FindingDenialCode::BindingMismatch
         );
+        assert_eq!(wrong_buyer.pure_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(wrong_buyer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(wrong_buyer.live_checks.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn purchase_caller_must_bind_the_exact_request_tenant_operation_and_admitted_body() {
+        let _clock = chio_test_support::clock::scope_unix_secs(PURCHASE_NOW);
+        let mut fixture = purchase_fixture();
+        let fresh = Arc::new(fixture.pin(PurchaseSubjectUse::Fresh));
+        let wrong_caller = Arc::new(PurchasePin {
+            caller: Keypair::from_seed(&[96; 32]).public_key(),
+            ..fixture.pin(PurchaseSubjectUse::Fresh)
+        });
+        let kernel = &mut fixture.kernel;
+        kernel.set_finding_purchase_verifier(fresh.clone());
+        kernel.set_finding_status_proof_verifier(fresh.clone());
+        let request = &fixture.request;
+        let cloned_request = fixture.request.clone();
+        let binding = purchase_binding(request, &fixture.admission);
+        let deny = |kernel: &ChioKernel, candidate: Option<&FindingCallerBinding<'_>>| {
+            kernel
+                .verify_purchase_admission(&fixture.grant, request, PURCHASE_NOW, candidate)
+                .expect_err("unbound purchase must fail before carrier verification")
+                .code()
+        };
+        assert_eq!(deny(kernel, None), FindingDenialCode::Unavailable);
+
+        // A valid token with the same issuer, Subject, ID and scope still
+        // cannot stand in for the original signed validity interval.
+        let original = kernel.authority_snapshot();
+        let mut body = request.capability.body();
+        body.expires_at -= 1;
+        let changed = chio_core::capability::token::CapabilityToken::sign(
+            body,
+            original.authorities().capability(),
+        )
+        .expect("sign distinct capability body");
+        let other_admission = kernel
+            .verify_capability_full_pre_admit(&original, &changed, None, PURCHASE_NOW)
+            .expect("verify distinct capability under the same policy");
+        assert_eq!(other_admission.id(), fixture.admission.id());
+        assert_eq!(other_admission.subject(), fixture.admission.subject());
+        assert!(!other_admission.same_verified_body(&fixture.admission));
+        for invalid in [
+            FindingCallerBinding {
+                request: &cloned_request,
+                ..binding
+            },
+            FindingCallerBinding {
+                durable_operation_id: "",
+                ..binding
+            },
+            FindingCallerBinding {
+                admission: &other_admission,
+                ..binding
+            },
+        ] {
+            assert_eq!(
+                deny(kernel, Some(&invalid)),
+                FindingDenialCode::BindingMismatch
+            );
+        }
+        assert_eq!(fresh.caller_lookups.load(Ordering::SeqCst), 0);
+        for crossed in [
+            FindingCallerBinding {
+                tenant_id: None,
+                ..binding
+            },
+            FindingCallerBinding {
+                tenant_id: Some("tenant-purchase-2"),
+                ..binding
+            },
+            FindingCallerBinding {
+                durable_operation_id: "other-operation",
+                ..binding
+            },
+        ] {
+            assert_eq!(deny(kernel, Some(&crossed)), FindingDenialCode::Unavailable);
+        }
+        assert_eq!(fresh.caller_lookups.load(Ordering::SeqCst), 3);
+        assert_eq!(fresh.pure_checks.load(Ordering::SeqCst), 0);
+        assert_eq!(fresh.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fresh.live_checks.load(Ordering::SeqCst), 0);
+        kernel.set_finding_purchase_verifier(wrong_caller.clone());
+        assert_eq!(
+            deny(kernel, Some(&binding)),
+            FindingDenialCode::BindingMismatch
+        );
+        assert_eq!(wrong_caller.caller_lookups.load(Ordering::SeqCst), 1);
+        assert_eq!(wrong_caller.pure_checks.load(Ordering::SeqCst), 0);
+        assert_eq!(wrong_caller.live_checks.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn pool_purchase_checks_the_pinned_caller_before_verifying_the_carrier() {
+        let mut fixture = purchase_fixture();
+        let pin = Arc::new(fixture.pin(PurchaseSubjectUse::Fresh));
+        fixture.kernel.set_finding_purchase_verifier(pin.clone());
+        let marked = purchase_marked_grant(&fixture.grant)
+            .expect("valid grant")
+            .expect("marked");
+        let other = Keypair::from_seed(&[96; 32]).public_key();
+        let mut view = FindingPurchaseContextView {
+            caller_subject: other.id(),
+            marker: marked.marker,
+            context_b64: "cHVyY2hhc2U=",
+            capability: &fixture.request.capability,
+            server_id: &fixture.request.server_id,
+            tool_name: &fixture.request.tool_name,
+            arguments: &fixture.request.arguments,
+            expected_output_digest: marked.expected_output_digest,
+        };
+        for purchaser in [&fixture.buyer, &other] {
+            assert_eq!(
+                fixture
+                    .kernel
+                    .verify_purchase_context_for_pool(&view, purchaser)
+                    .expect_err("caller must match both purchaser and capability")
+                    .code(),
+                FindingDenialCode::BindingMismatch
+            );
+        }
+        assert_eq!(pin.pure_checks.load(Ordering::SeqCst), 0);
+        view.caller_subject = fixture.buyer.id();
+        let verified = fixture
+            .kernel
+            .verify_purchase_context_for_pool(&view, &fixture.buyer)
+            .expect("pinned pool purchaser");
+        assert_eq!(verified.payer_key_hex, fixture.buyer.to_text());
+        assert_eq!(pin.pure_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(pin.live_checks.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -1212,11 +1459,13 @@ mod tests {
         let grant = &fixture.grant;
         let request = &fixture.request;
         let frozen_purchase = &fixture.frozen_purchase;
+        let binding = purchase_binding(request, &fixture.admission);
         let verify_retained = |kernel: &ChioKernel, purchase| {
             kernel.validate_purchase_replay_snapshot(
                 grant,
                 request,
                 FindingPurchaseReplaySnapshotV1::new(purchase),
+                Some(&binding),
             )
         };
         assert_eq!(
@@ -1231,25 +1480,56 @@ mod tests {
             .expect("purchase snapshot remains present");
         assert_eq!(&recovered, frozen_purchase);
         let captured = kernel
-            .capture_purchase_replay_metadata(request, 0, Some(frozen_purchase))
+            .capture_purchase_replay_metadata(request, 0, Some(frozen_purchase), Some(&binding))
             .expect("the dispatch-frozen purchase remains recordable")
             .expect("the durable return carries a purchase snapshot");
         assert!(captured
             .get(crate::finding_purchase::FINDING_PURCHASE_REPLAY_SNAPSHOT_METADATA_KEY)
             .is_some());
         let restored = kernel
-            .restore_purchase_replay_snapshot(grant, request, Some(&captured))
+            .restore_purchase_replay_snapshot(grant, request, Some(&captured), Some(&binding))
             .expect("restore against the original pin")
             .expect("purchase retained");
         assert_eq!(&restored, frozen_purchase);
         assert_eq!(original.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(original.caller_lookups.load(Ordering::SeqCst), 3);
+        assert!(kernel
+            .capture_purchase_replay_metadata(request, 0, Some(frozen_purchase), None)
+            .is_err());
+        assert!(kernel
+            .restore_purchase_replay_snapshot(grant, request, Some(&captured), None)
+            .is_err());
+        assert_eq!(original.caller_lookups.load(Ordering::SeqCst), 3);
+        assert_eq!(original.pure_checks.load(Ordering::SeqCst), 0);
+        assert_eq!(original.live_checks.load(Ordering::SeqCst), 0);
+        let crossed_operation = FindingCallerBinding {
+            durable_operation_id: "other-operation",
+            ..binding
+        };
+        assert!(kernel
+            .capture_purchase_replay_metadata(
+                request,
+                0,
+                Some(frozen_purchase),
+                Some(&crossed_operation)
+            )
+            .is_err());
+        assert!(kernel
+            .restore_purchase_replay_snapshot(
+                grant,
+                request,
+                Some(&captured),
+                Some(&crossed_operation)
+            )
+            .is_err());
+        assert_eq!(original.calls.load(Ordering::SeqCst), 3);
         for wrong in [fresh, changed.clone()] {
             kernel.set_finding_purchase_verifier(wrong);
             assert!(kernel
-                .capture_purchase_replay_metadata(request, 0, Some(frozen_purchase))
+                .capture_purchase_replay_metadata(request, 0, Some(frozen_purchase), Some(&binding))
                 .is_err());
             assert!(kernel
-                .restore_purchase_replay_snapshot(grant, request, Some(&captured))
+                .restore_purchase_replay_snapshot(grant, request, Some(&captured), Some(&binding))
                 .is_err());
         }
         let mut crossed = frozen_purchase.clone();

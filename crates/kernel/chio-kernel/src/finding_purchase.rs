@@ -11,11 +11,12 @@
 //!
 //! The seam is split into a deterministic half and an admission-time half.
 //! [`FindingPurchaseVerifier::verify_purchase`] must be a pure function of
-//! the carrier bytes and marker. Durable replay corroborates the captured
-//! purchase against its original Subject selection. Funding evidence also
-//! comes from the independently authenticated original purchase. Neither
-//! selection may consult a mutable authority source. Liveness bounds and
-//! reservation state belong in
+//! the supplied view and pinned trust. The original authenticated caller
+//! is resolved before purchase verification. Durable replay corroborates
+//! the captured purchase against its original Subject selection. Funding
+//! evidence also comes from the independently authenticated original
+//! purchase. Neither selection may consult a mutable authority source.
+//! Liveness bounds and reservation state belong in
 //! [`FindingPurchaseVerifier::verify_purchase_admission`] before dispatch.
 
 use chio_core::capability::scope::{FindingPurchaseMarkerV1, MonetaryAmount};
@@ -52,8 +53,24 @@ pub(crate) const FINDING_PURCHASE_REPLAY_SNAPSHOT_METADATA_KEY: &str =
 pub(crate) const FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA: &str =
     "chio.finding.purchase-replay-snapshot.v1";
 
+/// Evidence for selecting the original caller of a marked operation.
+/// The host must corroborate these inputs against independent authenticated
+/// authority. This view cannot by itself authorize a purchase or recovery.
+pub struct FindingCallerBinding<'a> {
+    /// Exact request being checked.
+    pub request: &'a crate::runtime::ToolCallRequest,
+    /// Tenant authenticated for this operation, including its explicit absence.
+    pub tenant_id: Option<&'a str>,
+    /// Original durable operation selected for this request.
+    pub durable_operation_id: &'a str,
+    /// Full capability verification retained for this request.
+    pub admission: &'a chio_kernel_core::VerifiedCapability,
+}
+
 /// Inputs to purchase verification for one marked reveal request.
 pub struct FindingPurchaseContextView<'a> {
+    /// Independently resolved caller, corroborated against the admitted Subject.
+    pub caller_subject: KeyId,
     /// The provider-signed marker on the selected grant.
     pub marker: &'a FindingPurchaseMarkerV1,
     /// The base64 canonical purchase context from the governed intent.
@@ -253,6 +270,18 @@ pub(crate) enum FindingPoolDelivery<T> {
 /// dispatch mutation. A marked grant with no installed verifier denies the
 /// same way.
 pub trait FindingPurchaseVerifier: Send + Sync {
+    /// Resolve the original caller's full Subject key before verification.
+    /// Independently authenticate the exact request, tenant, durable operation,
+    /// admitted capability and requested use. Reject missing or ambiguous
+    /// evidence. Never derive trust from request fields, a purchase, a replay
+    /// row or the current policy. Use immutable evidence without clock reads
+    /// or effects. Historical comparison grants no authority to act.
+    fn resolve_caller(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial>;
+
     /// Deterministically verify the purchase context against the marker.
     ///
     /// This half must depend only on the supplied view and pinned trust.
@@ -281,8 +310,11 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     ) -> Result<PublicKey, FindingDenial>;
 
     /// Verify the funding decision independently authenticated with the
-    /// original purchase, exact durable operation and tenant. Refuse missing,
-    /// ambiguous or conflicting evidence, including a tenant mismatch.
+    /// original purchase, exact durable operation, tenant and resolved caller.
+    /// Compare the full caller key against the original evidence. Self-pay
+    /// requires the enrolled buyer's canonical key as payer. Every other mode
+    /// requires its own authenticated mandate. Reject unsupported modes and
+    /// missing, ambiguous or conflicting evidence, including a tenant mismatch.
     /// Non-pool funding requires positive evidence. Never infer funding from
     /// ledger presence or absence, a recovery row or a current policy fetch.
     fn verify_funding(
@@ -290,6 +322,7 @@ pub trait FindingPurchaseVerifier: Send + Sync {
         purchase: &VerifiedFindingPurchase,
         durable_operation_id: &str,
         tenant_id: Option<&str>,
+        caller: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial>;
 
     /// Admission-time checks that may consult clocks and authoritative

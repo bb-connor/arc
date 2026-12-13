@@ -12,6 +12,7 @@ impl ChioKernel {
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         raw: &RawInvocationOutcomeV1,
+        original: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<DurableEvaluationContract, KernelError> {
         let matched_grant_index = raw.matched_grant_index().map_err(tool_outcome_error)?;
         let matching_grants = resolve_required_matching_grants(
@@ -27,7 +28,7 @@ impl ChioKernel {
         // never a source of authority for a new invocation or redispatch.
         let security_binding =
             self.admission_security_binding(raw.security_invocation_context())?;
-        let original = admission.original_retained_request().ok_or_else(|| {
+        let retained = admission.original_retained_request().ok_or_else(|| {
             KernelError::DurableAdmission(
                 "terminal evaluation lost its original admission request".into(),
             )
@@ -37,9 +38,9 @@ impl ChioKernel {
             &matching_grants,
             &plan,
             security_binding.as_ref(),
-            original.authority_profile(),
-            original.frozen_receipt_signing_identity(),
-            original.admitted_receipt_metadata(),
+            retained.authority_profile(),
+            retained.frozen_receipt_signing_identity(),
+            retained.admitted_receipt_metadata(),
         )?;
         if &recovered_request_hash != admission.operation.binding().immutable_request_hash() {
             return Err(super::super::recovery::failure::item_failure(
@@ -64,13 +65,31 @@ impl ChioKernel {
                 "recorded tool return does not match the captured grant".to_owned(),
             ));
         };
+        // The selector borrows the submitted token. Check its exact index
+        // and body before using the corresponding grant from verification.
+        if !original.1.matches_verified_token_body(&request.capability)
+            || !request
+                .capability
+                .scope
+                .grants
+                .get(matched_grant_index)
+                .is_some_and(|grant| std::ptr::eq(grant, selected_grant.grant))
+        {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        let grant = original
+            .1
+            .scope()
+            .grants
+            .get(matched_grant_index)
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
         // The expected output digest is frozen: the whole matching-grant
         // set is covered by the durable binding's immutable_request_hash
         // (revalidated above) and the selected index by the raw blob, so
         // this reads the same digest the grant fixed at admission. The
         // selection-cardinality rule guarantees at most one.
         let mut expected_output_digest = None;
-        for constraint in &selected_grant.grant.constraints {
+        for constraint in &grant.constraints {
             if let Constraint::OutputDigestSha256(digest) = constraint {
                 if expected_output_digest.replace(digest.clone()).is_some() {
                     return Err(KernelError::DurableAdmission(
@@ -102,15 +121,27 @@ impl ChioKernel {
         // status-operator rotation cannot strand an already-dispatched
         // operation. The raw outcome and immutable request hash bind the
         // snapshot to this exact request.
+        let caller = self
+            .bind_finding_caller(
+                original,
+                Some(admission),
+                request,
+                grant,
+                crate::finding_purchase::PurchaseSubjectUse::Historical,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
         let purchase = self.restore_purchase_replay_snapshot(
-            selected_grant.grant,
+            grant,
             request,
             raw.receipt_metadata_snapshot(),
+            binding.as_ref(),
         )?;
         let recovery_snapshot = self.restore_recovery_replay_snapshot(
-            selected_grant.grant,
+            grant,
             request,
             raw.receipt_metadata_snapshot(),
+            binding.as_ref(),
         )?;
         let (recovery, recovery_status) = recovery_snapshot.map_or((None, None), |admission| {
             (Some(admission.recovery), Some(admission.status))

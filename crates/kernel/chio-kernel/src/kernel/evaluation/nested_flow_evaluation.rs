@@ -807,51 +807,53 @@ impl ChioKernel {
             // root tool call: a purchase-marked grant requires the
             // verified signed purchase context and an open slot-reserved
             // reservation before any mutation.
-            if let Err(denial) = self.verify_purchase_admission(selected.grant, request, now) {
+            let deny_finding = |denial: crate::finding_denial::FindingDenial| {
+                self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
+                    self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
+                        request,
+                        denial: &Denial::new(ClientDenialCode::GuardDenied, denial.detail()),
+                        timestamp: now,
+                        matched_grant_index,
+                        cap,
+                        budget_mutation: &budget_mutation,
+                        payment_authorization: None,
+                        durable_operation: durable_admission
+                            .as_ref()
+                            .map(DurableToolAdmission::operation),
+                        runtime_admission_metadata: denied_metadata(
+                            &runtime_admission_metadata,
+                            &denial,
+                        ),
+                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        budget_lease_acquired,
+                    })
+                })
+            };
+            let caller = match self.bind_finding_caller(
+                (snapshot, &verified),
+                durable_admission.as_ref(),
+                request,
+                selected.grant,
+                crate::finding_purchase::PurchaseSubjectUse::Fresh,
+            ) {
+                Ok(caller) => caller,
+                Err(denial) => {
+                    warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding caller denied");
+                    return deny_finding(denial);
+                }
+            };
+            let binding = caller.as_ref().map(|caller| caller.binding());
+            if let Err(denial) =
+                self.verify_purchase_admission(selected.grant, request, now, binding.as_ref())
+            {
                 warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding purchase denied");
-                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
-                    self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
-                        request,
-                        denial: &Denial::new(ClientDenialCode::GuardDenied, denial.detail()),
-                        timestamp: now,
-                        matched_grant_index,
-                        cap,
-                        budget_mutation: &budget_mutation,
-                        payment_authorization: None,
-                        durable_operation: durable_admission
-                            .as_ref()
-                            .map(DurableToolAdmission::operation),
-                        runtime_admission_metadata: denied_metadata(
-                            &runtime_admission_metadata,
-                            &denial,
-                        ),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
-                        budget_lease_acquired,
-                    })
-                });
+                return deny_finding(denial);
             }
-            if let Err(denial) = self.verify_recovery_admission(selected.grant, request, now) {
+            if let Err(denial) =
+                self.verify_recovery_admission(selected.grant, request, now, binding.as_ref())
+            {
                 warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding recovery denied");
-                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
-                    self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
-                        request,
-                        denial: &Denial::new(ClientDenialCode::GuardDenied, denial.detail()),
-                        timestamp: now,
-                        matched_grant_index,
-                        cap,
-                        budget_mutation: &budget_mutation,
-                        payment_authorization: None,
-                        durable_operation: durable_admission
-                            .as_ref()
-                            .map(DurableToolAdmission::operation),
-                        runtime_admission_metadata: denied_metadata(
-                            &runtime_admission_metadata,
-                            &denial,
-                        ),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
-                        budget_lease_acquired,
-                    })
-                });
+                return deny_finding(denial);
             }
         }
 

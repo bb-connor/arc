@@ -911,15 +911,30 @@ impl ChioKernel {
         if !reserve_for_caller_preflight {
             self.revalidate_finding_memory_write_status_before_dispatch(request, now_unix_secs)?;
         }
+        let caller = self
+            .bind_finding_caller(
+                (snapshot, &verified),
+                durable_admission,
+                request,
+                matched_grant,
+                crate::finding_purchase::PurchaseSubjectUse::Fresh,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
         let verified_purchase = self
-            .verify_purchase_admission(matched_grant, request, now_unix_secs)
+            .verify_purchase_admission(matched_grant, request, now_unix_secs, binding.as_ref())
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding purchase dispatch revalidation failed"),
                 )
             })?;
         let verified_recovery = self
-            .verify_recovery_status_admission(matched_grant, request, now_unix_secs)
+            .verify_recovery_status_admission(
+                matched_grant,
+                request,
+                now_unix_secs,
+                binding.as_ref(),
+            )
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding recovery dispatch revalidation failed"),
@@ -950,8 +965,24 @@ impl ChioKernel {
         ),
         session: Option<&SessionId>,
     ) -> Result<Option<crate::finding_purchase::VerifiedFindingPurchase>, KernelError> {
+        use crate::finding_purchase::PurchaseSubjectUse;
+        let caller = self
+            .bind_finding_caller(
+                (authority.snapshot.as_ref(), verified),
+                admission,
+                request,
+                matched_grant,
+                PurchaseSubjectUse::Fresh,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
         let purchase = self
-            .verify_purchase_admission(matched_grant, request, now_unix_ms / 1_000)
+            .verify_purchase_admission(
+                matched_grant,
+                request,
+                now_unix_ms / 1_000,
+                binding.as_ref(),
+            )
             .map_err(|denial| {
                 KernelError::FindingDenied(
                     denial.prefixed("finding purchase final dispatch verification failed"),
@@ -963,13 +994,45 @@ impl ChioKernel {
                     "finding pool claim requires a durable operation".into(),
                 )
             })?;
+            let binding = binding.as_ref().ok_or_else(|| {
+                KernelError::DurableAdmission("finding purchase requires an enrolled caller".into())
+            })?;
+            let buyer = self
+                .resolve_finding_purchase_caller(binding, PurchaseSubjectUse::Fresh)
+                .map_err(KernelError::FindingDenied)?;
             let tenant =
                 self.finding_pool_claim_tenant(authority, verified, admission, request, session)?;
+            if binding.tenant_id != tenant
+                || binding.durable_operation_id != admission.operation_id()
+            {
+                return Err(KernelError::DurableAdmission(
+                    "finding buyer differs from the durable operation".into(),
+                ));
+            }
             self.claim_finding_pool_delivery(
                 purchase,
                 tenant,
                 now_unix_ms,
                 Some(admission.operation_id()),
+                &buyer,
+                || {
+                    use crate::finding_pool::FindingPoolLedgerError::PoolBindingConflict;
+                    let current = self
+                        .resolve_finding_purchase_caller(binding, PurchaseSubjectUse::Fresh)
+                        .map_err(|_| PoolBindingConflict)?;
+                    if current.id() != buyer.id()
+                        || current.as_bytes() != buyer.as_bytes()
+                        || self
+                            .finding_pool_claim_tenant(
+                                authority, verified, admission, request, session,
+                            )
+                            .map_err(|_| PoolBindingConflict)?
+                            != tenant
+                    {
+                        return Err(PoolBindingConflict);
+                    }
+                    Ok(())
+                },
             )
             .map_err(|error| {
                 KernelError::DurableAdmission(format!(

@@ -42,7 +42,17 @@ impl ToolServerConnection for RevealServer {
     }
 }
 
+// Enrollment is fixed before lookup. A missing enrollment is distinct from
+// an explicitly tenantless operation.
+pub(super) struct CallerEnrollment {
+    pub(super) operation: crate::admission_operation::AdmissionOperationId,
+    pub(super) tenant: Option<String>,
+    pub(super) usage: PurchaseSubjectUse,
+}
+
 pub(super) struct PurchaseVerifier {
+    caller: Option<CallerEnrollment>,
+    request_bytes: Vec<u8>,
     payer: PublicKey,
     request_id: String,
     capability_id: String,
@@ -52,11 +62,11 @@ pub(super) struct PurchaseVerifier {
 impl PurchaseVerifier {
     pub(super) fn new(
         payer: PublicKey,
-        request_id: String,
-        capability_id: String,
+        request: &ToolCallRequest,
+        caller: Option<CallerEnrollment>,
         output_digest: String,
         proof: VerifiedFindingStatusProof,
-    ) -> Self {
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let purchase = VerifiedFindingPurchase {
             finding_id: "a".repeat(64),
             listing_id: "review-publication-listing".into(),
@@ -75,21 +85,65 @@ impl PurchaseVerifier {
             venue_admission_envelope_sha256: "b".repeat(64),
             status_proof: Some(proof),
         };
-        Self {
+        Ok(Self {
             payer,
-            request_id,
-            capability_id,
+            caller,
+            request_bytes: canonical_json_bytes(request)?,
+            request_id: request.request_id.clone(),
+            capability_id: request.capability.id.clone(),
             purchase,
-        }
+        })
     }
 }
 
 impl FindingPurchaseVerifier for PurchaseVerifier {
+    fn resolve_caller(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial> {
+        let enrolled = self.caller.as_ref().ok_or_else(|| {
+            FindingDenial::unavailable(
+                "publication has no independent operation and tenant enrollment",
+            )
+        })?;
+        let request = binding.request;
+        let mismatch = || FindingDenial::binding_mismatch("publication caller binding differs");
+        if usage != enrolled.usage
+            || binding.tenant_id != enrolled.tenant.as_deref()
+            || binding.durable_operation_id != enrolled.operation.as_str()
+            || request.request_id != self.request_id
+            || request.capability.id != self.capability_id
+            || request.agent_id != self.payer.id().to_hex()
+            || binding.admission.subject() != self.payer.id()
+            || !binding
+                .admission
+                .matches_verified_token_body(&request.capability)
+            || canonical_json_bytes(request).map_err(|_| mismatch())? != self.request_bytes
+        {
+            return Err(mismatch());
+        }
+        let [grant] = binding.admission.scope().grants.as_slice() else {
+            return Err(mismatch());
+        };
+        let marked =
+            crate::kernel::purchase_gate::purchase_marked_grant(grant)?.ok_or_else(mismatch)?;
+        if marked.marker.finding_id != self.purchase.finding_id
+            || marked.marker.listing_id != self.purchase.listing_id
+            || marked.expected_output_digest != self.purchase.payload_sha256
+            || self.purchase.payer_key_hex != self.payer.to_text()
+        {
+            return Err(mismatch());
+        }
+        Ok(self.payer.clone())
+    }
+
     fn verify_purchase(
         &self,
         view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
-        if view.capability.id != self.capability_id
+        if view.caller_subject != self.payer.id()
+            || view.capability.id != self.capability_id
             || view.capability.subject != self.payer.id()
             || view.marker.finding_id != self.purchase.finding_id
             || view.marker.listing_id != self.purchase.listing_id
@@ -125,10 +179,22 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
 
     fn verify_funding(
         &self,
-        _purchase: &VerifiedFindingPurchase,
-        _durable_operation_id: &str,
-        _tenant_id: Option<&str>,
+        purchase: &VerifiedFindingPurchase,
+        durable_operation_id: &str,
+        tenant_id: Option<&str>,
+        caller: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial> {
+        if caller != &self.payer
+            || purchase != &self.purchase
+            || self.caller.as_ref().is_some_and(|enrolled| {
+                durable_operation_id != enrolled.operation.as_str()
+                    || tenant_id != enrolled.tenant.as_deref()
+            })
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "publication funding binding differs",
+            ));
+        }
         // The payment rail cannot attest to this operation's funding source.
         Err(FindingDenial::unavailable(
             "publication fixture lacks an authenticated funding decision",

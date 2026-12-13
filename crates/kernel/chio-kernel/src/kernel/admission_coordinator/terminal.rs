@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use crate::finding_denial::{record_finding_denial, FindingDenial};
-use crate::finding_purchase::FindingPoolDelivery;
+use crate::finding_purchase::{FindingPoolDelivery, PurchaseSubjectUse};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::delivery_contract;
 #[path = "terminal/publication_release.rs"]
@@ -163,11 +163,18 @@ impl DurableAdmissionRuntime {
         if !verified.matches_verified_token_body(&retained.request_for_revalidation().capability)
             || !verified.matches_verified_token_body(&request.capability)
             || original.receipt_key() != retained.frozen_receipt_signing_identity().public_key()
+            || original.receipt_key().as_bytes()
+                != retained
+                    .frozen_receipt_signing_identity()
+                    .public_key()
+                    .as_bytes()
             || original.dispatch_key() != snapshot.dispatch_key()
-            || !snapshot
-                .authorities()
-                .slot_keys()
-                .any(|(role, key)| role == AuthorityRole::Receipt && key == original.receipt_key())
+            || original.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
+            || !snapshot.authorities().slot_keys().any(|(role, key)| {
+                role == AuthorityRole::Receipt
+                    && key == original.receipt_key()
+                    && key.as_bytes() == original.receipt_key().as_bytes()
+            })
         {
             return Err(Self::authority_mismatch());
         }
@@ -184,7 +191,9 @@ impl DurableAdmissionRuntime {
         let fresh =
             self.original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
         if fresh.receipt_key() != original.receipt_key()
+            || fresh.receipt_key().as_bytes() != original.receipt_key().as_bytes()
             || fresh.dispatch_key() != original.dispatch_key()
+            || fresh.dispatch_key().as_bytes() != original.dispatch_key().as_bytes()
         {
             return Err(Self::authority_mismatch());
         }
@@ -431,6 +440,21 @@ fn verified_replay_settlement<T>(
 mod verified_replay_tests;
 
 impl ChioKernel {
+    /// Resolve the buyer through the original enrollment even when the
+    /// admission already contains a verified purchase snapshot. A signed
+    /// receipt alone does not authenticate its payer.
+    fn terminal_purchase_caller(
+        &self,
+        original: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+        usage: PurchaseSubjectUse,
+    ) -> Result<chio_core::PublicKey, KernelError> {
+        let bound = self.bound_finding_admission(original, admission, request, usage)?;
+        self.resolve_finding_purchase_caller(&bound.binding(), usage)
+            .map_err(KernelError::FindingDenied)
+    }
+
     pub(super) fn completed_durable_tool_response(
         &self,
         snapshot: &KernelAuthoritySnapshot,
@@ -523,7 +547,12 @@ impl ChioKernel {
             purchase,
             recovery,
             recovery_status,
-        } = self.durable_evaluation_contract(admission, request, &tool_return.raw)?;
+        } = self.durable_evaluation_contract(
+            admission,
+            request,
+            &tool_return.raw,
+            (snapshot, verified),
+        )?;
         let DurableEvaluatedOutput {
             output,
             incomplete_reason,
@@ -737,6 +766,12 @@ impl ChioKernel {
                     tenant_id,
                     purchase,
                     settlement_disposition,
+                    &self.terminal_purchase_caller(
+                        (snapshot, verified),
+                        admission,
+                        request,
+                        PurchaseSubjectUse::Historical,
+                    )?,
                     &receipt,
                 ),
                 None => Ok(FindingPoolDelivery::NonPool),
@@ -747,7 +782,18 @@ impl ChioKernel {
                     .map(|_| ())
             },
             |pending| {
-                let applied = self.settle_finding_pool_delivery_terminal(pending)?;
+                let caller = self.terminal_purchase_caller(
+                    (snapshot, verified),
+                    admission,
+                    request,
+                    PurchaseSubjectUse::Fresh,
+                )?;
+                let checked = self.revalidate_finding_pool_delivery_terminal(pending, &caller)?;
+                let applied = self.settle_finding_pool_delivery_terminal(checked, || {
+                    runtime
+                        .fresh_terminal_authority(admission, &original)
+                        .map(|_| ())
+                })?;
                 if applied {
                     runtime.fresh_terminal_authority(admission, &original)?;
                     self.publish_finding_pool_delivery_terminal()?;
@@ -1089,7 +1135,12 @@ impl ChioKernel {
             purchase,
             recovery,
             recovery_status,
-        } = self.durable_evaluation_contract(admission, request, &tool_return.raw)?;
+        } = self.durable_evaluation_contract(
+            admission,
+            request,
+            &tool_return.raw,
+            (snapshot, verified),
+        )?;
         let DurableEvaluatedOutput {
             output,
             incomplete_reason,
@@ -1344,12 +1395,23 @@ impl ChioKernel {
         let pool_tenant = pool_binding.authenticated_tenant_id.as_str();
         let pool_tenant_id = (pool_tenant != LOCAL_SYSTEM_TENANT_ID).then_some(pool_tenant);
         let pending_pool = match purchase.as_ref() {
-            Some(binding) => self.require_finding_pool_delivery_terminal(
-                pool_operation.as_str(),
-                pool_tenant_id,
-                binding,
-                &settlement_disposition,
-            )?,
+            Some(binding) => {
+                mutation_lock.call_unlocked(&admission.operation, &lease, || {
+                    let caller = self.terminal_purchase_caller(
+                        (snapshot, verified),
+                        admission,
+                        request,
+                        PurchaseSubjectUse::Fresh,
+                    )?;
+                    self.require_finding_pool_delivery_terminal(
+                        pool_operation.as_str(),
+                        pool_tenant_id,
+                        binding,
+                        &settlement_disposition,
+                        &caller,
+                    )
+                })??
+            }
             None => None,
         };
         let pricing_verdict_digest = admission_digest(
@@ -1521,8 +1583,23 @@ impl ChioKernel {
             })
             .transpose()?;
         if let Some(pending) = pending_pool {
-            runtime.fresh_terminal_authority(admission, &original)?;
-            if !self.settle_finding_pool_delivery_terminal(pending)? {
+            // Payment may have invoked an external owner. Check the buyer
+            // and mandate again, then revalidate this exact recovery claim
+            // on relock before crossing the ledger's commit boundary.
+            let checked = mutation_lock.call_unlocked(&admission.operation, &lease, || {
+                let caller = self.terminal_purchase_caller(
+                    (snapshot, verified),
+                    admission,
+                    request,
+                    PurchaseSubjectUse::Fresh,
+                )?;
+                self.revalidate_finding_pool_delivery_terminal(pending, &caller)
+            })??;
+            if !self.settle_finding_pool_delivery_terminal(checked, || {
+                runtime
+                    .fresh_terminal_authority(admission, &original)
+                    .map(|_| ())
+            })? {
                 // The economic mutation already exists. It is not an admission
                 // receipt or permission to issue one after an interruption.
                 return Err(KernelError::DurableAdmission(

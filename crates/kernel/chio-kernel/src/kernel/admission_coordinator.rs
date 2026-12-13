@@ -36,6 +36,8 @@ mod finalization_cutpoint;
 pub use finalization_cutpoint::DurableFinalizationCutpoint;
 #[cfg(feature = "admission-test-support")]
 pub use finalization_cutpoint::DurableFinalizationCutpointHook;
+#[path = "admission_coordinator/finding_caller.rs"]
+mod finding_caller;
 #[cfg(feature = "finding-market")]
 #[path = "admission_coordinator/finding_pool_recovery.rs"]
 mod finding_pool_recovery;
@@ -225,6 +227,7 @@ impl DurableAdmissionRuntime {
         }
         if matches!(usage, AdmissionAuthorityUse::Fresh)
             && (dispatch != &self.installed_dispatch
+                || dispatch.as_bytes() != self.installed_dispatch.as_bytes()
                 || crate::admission_operation::execution_nonce_coordinator_id(dispatch)?
                     != self.claimant_id)
         {

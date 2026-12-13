@@ -284,10 +284,33 @@ impl ChioKernel {
             security_invocation_context,
             security_release_required,
         } = input;
-        let purchase_replay_metadata =
-            self.capture_purchase_replay_metadata(request, matched_grant_index, verified_purchase)?;
-        let recovery_replay_metadata =
-            self.capture_recovery_replay_metadata(request, matched_grant_index, verified_recovery)?;
+        let grant = admitted
+            .scope()
+            .grants
+            .get(matched_grant_index)
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let caller = self
+            .bind_finding_caller(
+                (snapshot, admitted),
+                Some(admission),
+                request,
+                grant,
+                crate::finding_purchase::PurchaseSubjectUse::Historical,
+            )
+            .map_err(KernelError::FindingDenied)?;
+        let binding = caller.as_ref().map(|caller| caller.binding());
+        let purchase_replay_metadata = self.capture_purchase_replay_metadata(
+            request,
+            matched_grant_index,
+            verified_purchase,
+            binding.as_ref(),
+        )?;
+        let recovery_replay_metadata = self.capture_recovery_replay_metadata(
+            request,
+            matched_grant_index,
+            verified_recovery,
+            binding.as_ref(),
+        )?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),

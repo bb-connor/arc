@@ -497,7 +497,14 @@ fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
     // This standalone outbox fixture is explicitly local, outside a session.
     funding::install(&mut kernel, funding::Mandate::StartupOutbox);
     kernel
-        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:startup-outbox"))
+        .claim_finding_pool_delivery(
+            &purchase(),
+            None,
+            12_345,
+            Some("operation:startup-outbox"),
+            &funding::buyer(),
+            funding::renewal(&kernel, funding::Mandate::StartupOutbox),
+        )
         .expect("commit a pool mutation with a pending signed receipt");
     ledger.clear_active_claim_operations();
     assert_eq!(
