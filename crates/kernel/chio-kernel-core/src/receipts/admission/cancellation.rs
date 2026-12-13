@@ -10,10 +10,15 @@ use chio_core_types::capability::scope::Operation;
 use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, KeyId, RoleSigner};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::Decision;
+use chio_core_types::receipt::economics::FinancialBudgetAuthorityReceiptMetadata;
+use chio_core_types::receipt::governance::GovernedTransactionReceiptMetadata;
 use chio_core_types::receipt::kinds::{
     BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
-use chio_core_types::receipt::metadata::{CHANNEL_METADATA_KEY, FINANCIAL_METADATA_KEY};
+use chio_core_types::receipt::metadata::{
+    BUDGET_AUTHORITY_METADATA_KEY, CHANNEL_METADATA_KEY, FINANCIAL_METADATA_KEY,
+    GOVERNED_TRANSACTION_METADATA_KEY,
+};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use serde_json::Value;
 
@@ -48,6 +53,10 @@ pub struct NativeCancellationBinding<'a> {
     pub security_binding: Option<CapabilitySecurityBinding>,
     /// An existing payment hold. No authorization can be created from this reference.
     pub payment_authorization_id: Option<&'a str>,
+    /// Native projection of the authorized hold, derived from the original budget mutation.
+    pub budget_authority: Option<&'a Value>,
+    /// Provenance produced by the host's validated governed request projection.
+    pub governed_request: Option<&'a Value>,
     pub started_at_ms: u64,
 }
 
@@ -120,6 +129,13 @@ impl NativeCancellationBinding<'_> {
             || metadata.get("protocol_admission").is_some()
             || metadata.get(CHANNEL_METADATA_KEY).is_some()
             || !retained_payment_only(metadata, self.payment_authorization_id)
+            || !retained_budget_only(metadata, self.budget_authority)
+            || !original_governed_request(
+                metadata,
+                self.governed_request,
+                self.server_id,
+                self.tool_name,
+            )
         {
             return Err(ReceiptSigningError::AdmissionMismatch);
         }
@@ -141,6 +157,79 @@ fn retained_payment_only(metadata: &Value, original: Option<&str>) -> bool {
         && original.is_some_and(|id| {
             !id.is_empty() && block.get("payment_reference").and_then(Value::as_str) == Some(id)
         })
+}
+
+// Independently projected by the host from the original charge. Only
+// pre-dispatch events may accompany the held authorization. A later
+// release, settlement or mediated spend requires its own evidence.
+fn retained_budget_only(metadata: &Value, original: Option<&Value>) -> bool {
+    let Some(block) = metadata.get(BUDGET_AUTHORITY_METADATA_KEY) else {
+        return original.is_none();
+    };
+    if Some(block) != original {
+        return false;
+    }
+    let mut budget = block.clone();
+    let Some(native) = budget.as_object_mut() else {
+        return false;
+    };
+    if !matches!(
+        native
+            .remove("cleanup_custody")
+            .as_ref()
+            .and_then(Value::as_str),
+        Some("fresh" | "replayed" | "unknown")
+    ) {
+        return false;
+    }
+    if let Some(capture) = native.remove("invocation_capture") {
+        let Some(fields) = capture.as_object() else {
+            return false;
+        };
+        if !fields
+            .get("invocation_count_after")
+            .is_some_and(Value::is_u64)
+            || !fields.iter().all(|(key, value)| match key.as_str() {
+                "event_id" => value.is_string(),
+                "budget_commit_index" | "invocation_count_after" => value.is_u64(),
+                _ => false,
+            })
+        {
+            return false;
+        }
+    }
+    let Ok(hold) =
+        serde_json::from_value::<FinancialBudgetAuthorityReceiptMetadata>(budget.clone())
+    else {
+        return false;
+    };
+    hold.terminal.is_none()
+        && !hold.hold_id.is_empty()
+        && serde_json::to_value(&hold).is_ok_and(|typed| typed == budget)
+}
+
+// The original validated request may identify an approved intent. Its
+// projection cannot supply a new economic authorization at cancellation.
+fn original_governed_request(
+    metadata: &Value,
+    original: Option<&Value>,
+    server_id: &str,
+    tool_name: &str,
+) -> bool {
+    let Some(block) = metadata.get(GOVERNED_TRANSACTION_METADATA_KEY) else {
+        return original.is_none();
+    };
+    let Ok(record) = serde_json::from_value::<GovernedTransactionReceiptMetadata>(block.clone())
+    else {
+        return false;
+    };
+    Some(block) == original
+        && record.server_id == server_id
+        && record.tool_name == tool_name
+        && !record.intent_id.is_empty()
+        && valid_digest(&record.intent_hash)
+        && record.economic_authorization.is_none()
+        && serde_json::to_value(&record).is_ok_and(|typed| &typed == block)
 }
 
 /// Opaque record of the original, fully verified cancellation template.
@@ -275,7 +364,10 @@ fn fingerprint(
         {
             return Err(refuse());
         }
-    } else if reason != FAILURE || runtime.contains_key(UNKNOWN) {
+    } else if reason != FAILURE
+        || runtime.contains_key(UNKNOWN)
+        || runtime.contains_key(DISPOSITION)
+    {
         return Err(refuse());
     }
     // Both recognized reasons are exclusively cancellations.
