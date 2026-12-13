@@ -1,6 +1,6 @@
 {
   "policyId": "chio.web3-deployment-promotion.v1",
-  "generatedAt": "2026-04-02T09:00:00Z",
+  "generatedAt": "2026-12-13T07:35:54Z",
   "nonTestnetGuard": {
     "status": "EXTERNAL_ASSURANCE_REQUIRED",
     "effectiveAt": "2026-07-04T01:48:54Z",
