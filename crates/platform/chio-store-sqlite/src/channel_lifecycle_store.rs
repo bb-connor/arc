@@ -295,6 +295,7 @@ impl SqliteChannelLifecycleStore {
         let operation = crate::admission_operation_store::load_operation_for_participant_tx(
             &transaction,
             operation_id,
+            self.serving_owner.original_authorities(),
         )
         .map_err(admission_error)?;
         let record = match operation {
@@ -401,6 +402,7 @@ impl SqliteChannelLifecycleStore {
             &transaction,
             operation.binding().operation_id(),
             expected_authority_pins,
+            self.serving_owner.original_authorities(),
         )? {
             qualify_exact_staged_replay(
                 &existing,
@@ -424,6 +426,7 @@ impl SqliteChannelLifecycleStore {
         let stored_operation = crate::admission_operation_store::load_operation_for_participant_tx(
             &transaction,
             operation.binding().operation_id(),
+            self.serving_owner.original_authorities(),
         )
         .map_err(admission_error)?
         .ok_or(ChannelLifecycleStoreError::NotFound)?;
@@ -529,8 +532,12 @@ impl SqliteChannelLifecycleStore {
         self.serving_owner
             .verify_authority_anchor(&transaction)
             .map_err(owner_error)?;
-        let record =
-            load_channel_reservation_tx(&transaction, operation_id, expected_authority_pins)?;
+        let record = load_channel_reservation_tx(
+            &transaction,
+            operation_id,
+            expected_authority_pins,
+            self.serving_owner.original_authorities(),
+        )?;
         transaction.commit().map_err(sqlite_error)?;
         Ok(record)
     }
@@ -570,9 +577,13 @@ impl SqliteChannelLifecycleStore {
         self.serving_owner
             .verify_authority_anchor(&transaction)
             .map_err(owner_error)?;
-        let record =
-            load_channel_reservation_tx(&transaction, operation_id, expected_authority_pins)?
-                .ok_or(ChannelLifecycleStoreError::NotFound)?;
+        let record = load_channel_reservation_tx(
+            &transaction,
+            operation_id,
+            expected_authority_pins,
+            self.serving_owner.original_authorities(),
+        )?
+        .ok_or(ChannelLifecycleStoreError::NotFound)?;
         if record.disposition() != ChannelReservationDispositionV1::PendingAnchor
             || record.economic_stage().base_view() != advance.current().view()
             || record.economic_stage().batch() != advance.batch()
@@ -647,6 +658,7 @@ impl SqliteChannelLifecycleStore {
             crate::admission_operation_store::load_operation_for_participant_tx(
                 &transaction,
                 operation_id,
+                self.serving_owner.original_authorities(),
             )
             .map_err(admission_error)?
             .ok_or(ChannelLifecycleStoreError::NotFound)?;
@@ -658,9 +670,13 @@ impl SqliteChannelLifecycleStore {
             trusted_now_unix_ms,
         )
         .map_err(admission_error)?;
-        let record =
-            load_channel_reservation_tx(&transaction, operation_id, expected_authority_pins)?
-                .ok_or(ChannelLifecycleStoreError::NotFound)?;
+        let record = load_channel_reservation_tx(
+            &transaction,
+            operation_id,
+            expected_authority_pins,
+            self.serving_owner.original_authorities(),
+        )?
+        .ok_or(ChannelLifecycleStoreError::NotFound)?;
         let committed = record
             .economic_stage()
             .committed_view()

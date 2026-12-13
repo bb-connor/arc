@@ -610,7 +610,12 @@ impl SqliteChannelReleasePublisherStore {
         let escrow_json = encode(&candidate.closing_escrow, "closing escrow reservation")?;
         qualify_durable_closing(&transaction, candidate, &lifecycle_json, &escrow_json)?;
         if require_durable_execution {
-            let _ = qualify_durable_release_execution(&transaction, candidate, fence)?;
+            let _ = qualify_durable_release_execution(
+                &transaction,
+                candidate,
+                fence,
+                self.serving_owner.original_authorities(),
+            )?;
         }
         advance_trusted_time(&transaction, trusted_now_unix_ms)?;
         insert_publication(
@@ -672,7 +677,12 @@ impl SqliteChannelReleasePublisherStore {
         let lifecycle_json = encode(&candidate.closing_lifecycle, "closing channel lifecycle")?;
         let escrow_json = encode(&candidate.closing_escrow, "closing escrow reservation")?;
         qualify_durable_closing(&transaction, candidate, &lifecycle_json, &escrow_json)?;
-        let durable_slot = qualify_durable_release_execution(&transaction, candidate, fence)?;
+        let durable_slot = qualify_durable_release_execution(
+            &transaction,
+            candidate,
+            fence,
+            self.serving_owner.original_authorities(),
+        )?;
         qualify_exact_dispatch_slot(
             candidate,
             &durable_slot,

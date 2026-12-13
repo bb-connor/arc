@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 pub(super) fn validate_candidate(
     candidate: &ChannelReleasePublisherCandidate,
@@ -264,6 +265,7 @@ pub(super) fn qualify_durable_release_execution(
     transaction: &Transaction<'_>,
     candidate: &ChannelReleasePublisherCandidate,
     fence: &StoreMutationFence,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<EconomicEffectSlotV1, ChannelReleasePublisherError> {
     let root_operation_id = AdmissionOperationId::from_persisted(&candidate.root_operation_id)
         .map_err(|error| invalid(error.to_string()))?;
@@ -273,12 +275,14 @@ pub(super) fn qualify_durable_release_execution(
     let root_operation = crate::admission_operation_store::load_operation_for_participant_tx(
         transaction,
         &root_operation_id,
+        authorities,
     )
     .map_err(admission_error)?
     .ok_or(ChannelReleasePublisherError::Fenced)?;
     let release_operation = crate::admission_operation_store::load_operation_for_participant_tx(
         transaction,
         &release_operation_id,
+        authorities,
     )
     .map_err(admission_error)?
     .ok_or(ChannelReleasePublisherError::Fenced)?;
