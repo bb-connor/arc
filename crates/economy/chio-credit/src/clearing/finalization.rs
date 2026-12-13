@@ -127,8 +127,8 @@ impl ClearingRoundFinalizationBodyV1 {
         if self.schema != CLEARING_ROUND_FINALIZATION_SCHEMA {
             return Err(ClearingError::InvalidField("round_finalization_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_digest("output_manifest_digest", &self.output_manifest_digest)?;
         validate_digest(

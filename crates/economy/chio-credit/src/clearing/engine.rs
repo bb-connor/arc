@@ -208,9 +208,9 @@ fn validate_request(
     request: &ClearingRoundRequestV1,
     trust: &ClearingAuthorityTrustV1,
 ) -> Result<(), ClearingError> {
-    validate_text("round_id", &request.round_id)?;
+    validate_clearing_identifier("round_id", &request.round_id)?;
     validate_positive("epoch", request.epoch)?;
-    validate_text("governance_scope_id", &request.governance_scope_id)?;
+    validate_clearing_identifier("governance_scope_id", &request.governance_scope_id)?;
     trust.require_scope(&request.governance_scope_id)?;
     validate_currency(&request.currency)?;
     if request.algorithm_version != CLEARING_ALGORITHM_V1 {
@@ -226,6 +226,8 @@ fn validate_request(
     {
         return Err(ClearingError::InvalidField("round_time"));
     }
+    // Later phases reconstruct these inputs at the original admission.
+    // They must already exist then and still be live at this verification.
     validate_participant_snapshot(&request.participant_snapshot, trust)?;
     validate_participant_acknowledgements(request, trust)?;
     validate_input_manifest(&request.input_manifest, trust)?;
@@ -260,7 +262,7 @@ fn validate_participant_snapshot(
     validate_positive("participant_key_epoch", body.key_epoch)?;
     validate_positive("snapshot_valid_from_unix_ms", body.valid_from_unix_ms)?;
     validate_positive("snapshot_expires_at_unix_ms", body.expires_at_unix_ms)?;
-    if body.valid_from_unix_ms > trust.trusted_time_unix_ms
+    if body.valid_from_unix_ms > trust.admission_time_unix_ms
         || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
         || body.participants.is_empty()
         || body.participants.len() > MAX_CLEARING_PARTICIPANTS
@@ -330,7 +332,7 @@ fn validate_participant_acknowledgements(
             || body.participant_id != participant.participant_id
             || body.algorithm_version != request.algorithm_version
             || body.key_epoch != participant.acknowledgement_key_epoch
-            || body.accepted_at_unix_ms > trust.trusted_time_unix_ms
+            || body.accepted_at_unix_ms > trust.admission_time_unix_ms
             || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
             || body.expires_at_unix_ms > snapshot.expires_at_unix_ms
         {
@@ -367,7 +369,7 @@ fn validate_input_manifest(
     validate_positive("input_key_epoch", body.key_epoch)?;
     validate_positive("input_issued_at_unix_ms", body.issued_at_unix_ms)?;
     validate_positive("input_expires_at_unix_ms", body.expires_at_unix_ms)?;
-    if body.issued_at_unix_ms > trust.trusted_time_unix_ms
+    if body.issued_at_unix_ms > trust.admission_time_unix_ms
         || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
         || body.issued_at_unix_ms >= body.expires_at_unix_ms
         || body.entries.is_empty()
@@ -399,7 +401,7 @@ fn validate_input_manifest(
         validate_digest("manifest_disposition_digest", &entry.disposition_digest)?;
         validate_positive("manifest_disposition_version", entry.disposition_version)?;
         validate_positive("manifest_lifecycle_fence", entry.lifecycle_fence)?;
-        validate_text("manifest_round_id", &entry.round_id)?;
+        validate_clearing_identifier("manifest_round_id", &entry.round_id)?;
     }
     Ok(())
 }

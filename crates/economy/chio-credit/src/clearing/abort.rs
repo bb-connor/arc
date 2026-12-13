@@ -131,7 +131,7 @@ impl ClearingZeroDispatchProofBodyV1 {
         if self.schema != CLEARING_ZERO_DISPATCH_PROOF_SCHEMA {
             return Err(ClearingError::InvalidField("zero_dispatch_proof_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_optional_digest(
             "output_manifest_digest",
@@ -253,8 +253,8 @@ impl ClearingRoundAbortBodyV1 {
         if self.schema != CLEARING_ROUND_ABORT_SCHEMA {
             return Err(ClearingError::InvalidField("round_abort_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_optional_digest(
             "output_manifest_digest",
@@ -537,8 +537,13 @@ pub fn prepare_clearing_round_abort(
         &authority_digest,
         trust,
     )?;
-    let quorum_burn_checkpoint_digest =
-        verify_abort_burn(current_round_head, &record, burn, trust)?;
+    let quorum_burn_checkpoint_digest = verify_abort_burn(
+        current_round_head,
+        &record,
+        burn,
+        trust.trusted_time_unix_ms,
+        trust,
+    )?;
     let next_version = current_round_head
         .resource_version
         .checked_add(1)
@@ -608,8 +613,6 @@ pub fn verify_clearing_round_abort(
         &body.authority_digest,
         trust,
     )?;
-    let quorum_burn_checkpoint_digest =
-        verify_abort_burn(current_round_head, &record, burn, trust)?;
     if body.round_id != record.round_id()
         || body.governance_scope_id != record.governance_scope_id()
         || body.round_core_digest != record.round_core_digest()
@@ -620,7 +623,6 @@ pub fn verify_clearing_round_abort(
         || body.source_lifecycle_version != current_round_head.resource_version
         || body.source_lifecycle_fence != current_round_head.lifecycle_fence
         || body.zero_dispatch_proof_digest != zero_dispatch.proof_digest
-        || body.quorum_burn_checkpoint_digest != quorum_burn_checkpoint_digest
         || body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
         || body.authorized_at_unix_ms < zero_dispatch.verified_at_unix_ms
@@ -629,10 +631,21 @@ pub fn verify_clearing_round_abort(
     {
         return Err(ClearingError::AuthorityVerification);
     }
+    let abort_digest = verified_subject(signed_abort, &trust.obligation_authority_key)?
+        .body_ref()
+        .to_hex();
+    let quorum_burn_checkpoint_digest = verify_abort_burn(
+        current_round_head,
+        &record,
+        burn,
+        body.authorized_at_unix_ms,
+        trust,
+    )?;
+    if body.quorum_burn_checkpoint_digest != quorum_burn_checkpoint_digest {
+        return Err(ClearingError::AuthorityVerification);
+    }
     Ok(VerifiedClearingRoundAbortV1 {
-        abort_digest: verified_subject(signed_abort, &trust.obligation_authority_key)?
-            .body_ref()
-            .to_hex(),
+        abort_digest,
         zero_dispatch_proof_digest: zero_dispatch.proof_digest.clone(),
         authority_digest: body.authority_digest.clone(),
         quorum_burn_checkpoint_digest,
@@ -648,6 +661,15 @@ pub fn verify_clearing_round_finalization_burn(
     burned_slot: &VerifiedBurnedQuorumAuthorizationSlot,
     trusted_time_unix_ms: u64,
 ) -> Result<String, ClearingError> {
+    verified_finalization_burn(finalization, burned_slot, trusted_time_unix_ms)
+        .map(|(digest, _)| digest)
+}
+
+fn verified_finalization_burn(
+    finalization: &ClearingRoundFinalizationBodyV1,
+    burned_slot: &VerifiedBurnedQuorumAuthorizationSlot,
+    trusted_time_unix_ms: u64,
+) -> Result<(String, u64), ClearingError> {
     finalization.validate()?;
     validate_positive("trusted_time_unix_ms", trusted_time_unix_ms)?;
     let checkpoint = &burned_slot.checkpoint().body;
@@ -673,7 +695,7 @@ pub fn verify_clearing_round_finalization_burn(
     burned_slot
         .checkpoint()
         .checkpoint_id()
-        .map(|id| id.to_hex())
+        .map(|id| (id.to_hex(), burned_at_unix_ms))
         .map_err(|_| ClearingError::AuthorityVerification)
 }
 
@@ -778,6 +800,7 @@ fn verify_abort_burn(
     current_round_head: &EconomicResourceHeadV1,
     record: &ClearingRoundLifecycleRecordV1,
     burn: Option<ClearingFinalizationBurnEvidenceV1<'_>>,
+    authorized_at_unix_ms: u64,
     trust: &ClearingAuthorityTrustV1,
 ) -> Result<Option<String>, ClearingError> {
     match (record.state(), burn) {
@@ -805,13 +828,20 @@ fn verify_abort_burn(
                 || body.source_lifecycle_fence != current_round_head.lifecycle_fence
                 || body.clearing_authority_id != trust.clearing_authority_id
                 || body.clearing_authority_key_epoch != trust.clearing_authority_key_epoch
+                || body.finalized_at_unix_ms < current_round_head.trusted_clock_high_water
                 || body.finalized_at_unix_ms > trust.trusted_time_unix_ms
             {
                 return Err(ClearingError::AuthorityVerification);
             }
             verified_subject(finalization, &trust.clearing_authority_key)?;
-            verify_clearing_round_finalization_burn(body, burned_slot, trust.trusted_time_unix_ms)
-                .map(Some)
+            let (digest, burned_at_unix_ms) =
+                verified_finalization_burn(body, burned_slot, trust.trusted_time_unix_ms)?;
+            // A later verification clock cannot make evidence available to an
+            // earlier authorization. The signed time only tightens this bound.
+            if burned_at_unix_ms > authorized_at_unix_ms {
+                return Err(ClearingError::AuthorityVerification);
+            }
+            Ok(Some(digest))
         }
         (
             ClearingRoundLifecycleStateV1::Reserved | ClearingRoundLifecycleStateV1::Proposed,
@@ -854,3 +884,6 @@ fn validate_count(field: &'static str, count: u64, actual: usize) -> Result<(), 
 fn validate_optional_digest(field: &'static str, value: Option<&str>) -> Result<(), ClearingError> {
     value.map_or(Ok(()), |value| validate_digest(field, value))
 }
+
+#[cfg(test)]
+mod round_boundaries;

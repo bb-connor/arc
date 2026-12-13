@@ -39,6 +39,23 @@ const ROUND_TRANSITION_PROOF_DOMAIN: &[u8] = b"chio.clearing.round-transition-pr
 const RESERVATION_HEAD_ROOT_DOMAIN: &[u8] = b"chio.clearing.reservation-head-root.v1\0";
 const INTENT_RECONCILIATION_CHAIN_DOMAIN: &[u8] = b"chio.clearing.intent-reconciliation-chain.v1\0";
 
+// Both exits from Finalizing bind the same quorum action. Require the
+// economic resource alphabet and the quorum byte limit before reserving.
+pub(crate) fn validate_clearing_identifier(
+    field: &'static str,
+    value: &str,
+) -> Result<(), ClearingError> {
+    validate_text(field, value)?;
+    if value.len() > 128
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'/' | b'-')
+        })
+    {
+        return Err(ClearingError::InvalidField(field));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClearingRoundLifecycleStateV1 {
@@ -272,6 +289,8 @@ pub struct ClearingRoundLifecycleRecordV1 {
 
 impl ClearingRoundLifecycleRecordV1 {
     pub fn reserved(core: &NettingRoundCoreV1) -> Result<Self, ClearingError> {
+        validate_clearing_identifier("round_id", &core.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &core.governance_scope_id)?;
         validate_round_core(core)?;
         let record = Self {
             schema: CLEARING_ROUND_LIFECYCLE_SCHEMA.to_owned(),
@@ -301,8 +320,8 @@ impl ClearingRoundLifecycleRecordV1 {
         if self.schema != CLEARING_ROUND_LIFECYCLE_SCHEMA {
             return Err(ClearingError::InvalidField("round_lifecycle_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_digest("input_manifest_digest", &self.input_manifest_digest)?;
         validate_digest("reservation_root", &self.reservation_root)?;
@@ -915,8 +934,8 @@ impl ClearingRoundTransitionProofV1 {
         if self.schema != CLEARING_ROUND_TRANSITION_PROOF_SCHEMA {
             return Err(ClearingError::InvalidField("round_transition_proof_schema"));
         }
-        validate_text("round_id", &self.round_id)?;
-        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_clearing_identifier("round_id", &self.round_id)?;
+        validate_clearing_identifier("governance_scope_id", &self.governance_scope_id)?;
         validate_digest("round_core_digest", &self.round_core_digest)?;
         validate_digest("input_manifest_digest", &self.input_manifest_digest)?;
         validate_digest("source_round_head_digest", &self.source_round_head_digest)?;
@@ -1799,6 +1818,105 @@ fn rejected_batch(batch: &EconomicStateBatchV1) -> EconomicStateAnchorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boundary_core() -> NettingRoundCoreV1 {
+        NettingRoundCoreV1 {
+            schema: CLEARING_ROUND_CORE_SCHEMA.into(),
+            round_id: "r".repeat(128),
+            epoch: 1,
+            governance_scope_id: "s".repeat(128),
+            clearing_authority_id: "clearing".into(),
+            clearing_authority_key_epoch: 1,
+            currency: "USD".into(),
+            algorithm_version: CLEARING_ALGORITHM_V1.into(),
+            participant_snapshot_digest: "01".repeat(32),
+            input_manifest_digest: "02".repeat(32),
+            input_count: 1,
+            reservation_root: "03".repeat(32),
+            dispute_window_ends_at_unix_ms: 9_000,
+            generated_at_unix_ms: 8_000,
+        }
+    }
+
+    #[test]
+    fn clearing_round_rejects_unusable_identifiers_before_reservation() {
+        for invalid in [
+            "x".repeat(129),
+            "round?".into(),
+            "round 1".into(),
+            "é".into(),
+        ] {
+            let round = NettingRoundCoreV1 {
+                round_id: invalid.clone(),
+                ..boundary_core()
+            };
+            let scope = NettingRoundCoreV1 {
+                governance_scope_id: invalid,
+                ..boundary_core()
+            };
+            assert!(matches!(
+                ClearingRoundLifecycleRecordV1::reserved(&round),
+                Err(ClearingError::InvalidField("round_id"))
+            ));
+            assert!(matches!(
+                ClearingRoundLifecycleRecordV1::reserved(&scope),
+                Err(ClearingError::InvalidField("governance_scope_id"))
+            ));
+        }
+    }
+
+    #[test]
+    fn clearing_round_maximum_identifiers_preserve_both_finalizing_transitions(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let core = boundary_core();
+        EconomicResourceKeyV1 {
+            resource_family: CLEARING_ROUND_RESOURCE_FAMILY.into(),
+            scope_id: core.governance_scope_id.clone(),
+            resource_id: core.round_id.clone(),
+        }
+        .validate()?;
+        // Structural transitions only. Live execution still needs the sealed log.
+        let finalizing = ClearingRoundLifecycleRecordV1::reserved(&core)?
+            .advance(
+                &ClearingRoundTransitionV1::Propose {
+                    output_manifest_digest: "04".repeat(32),
+                    authority_digest: "05".repeat(32),
+                },
+                "06".repeat(32),
+            )?
+            .advance(
+                &ClearingRoundTransitionV1::BeginFinalization {
+                    acceptance_root: "07".repeat(32),
+                    acceptance_count: 1,
+                    authority_digest: "08".repeat(32),
+                },
+                "09".repeat(32),
+            )?;
+        let finalize = ClearingRoundTransitionV1::Finalize {
+            finalization_digest: "0a".repeat(32),
+            quorum: EconomicQuorumBindingV1 {
+                authorization_slot_id: "0b".repeat(32),
+                authorization_id: "0c".repeat(32),
+                action_digest: "0d".repeat(32),
+                signer_set_digest: "0e".repeat(32),
+            },
+        };
+        let abort = ClearingRoundTransitionV1::BeginAbort {
+            abort_digest: "0f".repeat(32),
+            zero_dispatch_proof_digest: "10".repeat(32),
+            authority_digest: "11".repeat(32),
+            quorum_burn_checkpoint_digest: Some("12".repeat(32)),
+        };
+        assert_eq!(
+            finalizing.advance(&finalize, "13".repeat(32))?.state(),
+            ClearingRoundLifecycleStateV1::Finalized
+        );
+        assert_eq!(
+            finalizing.advance(&abort, "14".repeat(32))?.state(),
+            ClearingRoundLifecycleStateV1::Aborting
+        );
+        Ok(())
+    }
 
     #[test]
     fn round_transition_count_rejects_input_padding_overflow() {

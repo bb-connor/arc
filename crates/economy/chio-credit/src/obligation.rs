@@ -351,7 +351,7 @@ impl ObligationDispositionV1 {
                 validate_text("channel_id", channel_id)?;
                 validate_text("reservation_id", reservation_id)
             }
-            Self::ClearingReserved { round_id } => validate_text("round_id", round_id),
+            Self::ClearingReserved { round_id } => validate_clearing_round_id(round_id),
             Self::ClearingSatisfied {
                 round_id,
                 satisfaction_digest,
@@ -436,7 +436,7 @@ impl ObligationDispositionTransitionV1 {
                 round_id,
                 authority_digest,
             } => {
-                validate_text("round_id", round_id)?;
+                validate_clearing_round_id(round_id)?;
                 validate_digest("authority_digest", authority_digest)
             }
             Self::ReleaseClearing {
@@ -785,6 +785,11 @@ fn domain_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<String, Oblig
     preimage.extend_from_slice(domain);
     preimage.extend_from_slice(&bytes);
     Ok(sha256_hex(&preimage))
+}
+
+fn validate_clearing_round_id(round_id: &str) -> Result<(), ObligationError> {
+    crate::clearing::validate_clearing_identifier("round_id", round_id)
+        .map_err(|_| ObligationError::InvalidField("round_id"))
 }
 
 fn validate_text(field: &'static str, value: &str) -> Result<(), ObligationError> {
