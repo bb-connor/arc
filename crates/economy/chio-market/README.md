@@ -1,64 +1,66 @@
 # chio-market
 
-`chio-market` defines Chio liability-provider, quote, placement, claim, payout,
-and settlement contracts. Its insurance flow consumes governed premium inputs
-and receipt evidence through caller-provided seams. Its parametric module
-verifies policies and evidence corpora, evaluates triggers, and prepares claim
-lifecycle transitions for shared economic state.
+`chio-market` defines liability providers, quotes, placements, coverage,
+claims, payouts and settlement records. It also provides a policy flow for
+hosts that supply fiscal pricing, receipt evidence, trusted verification keys
+and a settlement destination.
 
 ## Usage
 
-Evaluate a linear parametric payout using a count-valued trigger magnitude.
-The arithmetic helper checks currency, magnitude units, overflow, and coverage.
-Policy and evidence authentication precede this step in the full claim flow.
+The default coverage limit is 100 times the quoted premium in minor units.
+This example computes the limit for a $2.50 premium.
 
 ```rust
-use chio_market::{PayoutSchedule, TriggerMagnitude, TriggerMagnitudeUnit,
-                  TriggerPredicate};
-use chio_market::capability::scope::MonetaryAmount;
+use chio_market::CoverageLimit;
 
-let predicate = TriggerPredicate::SettlementFailureCount { min_failures: 1 };
-predicate.validate()?;
-let schedule = PayoutSchedule::Linear {
-    base: MonetaryAmount { units: 100, currency: "USD".into() },
-    per_unit_minor: 50,
-    magnitude_unit: TriggerMagnitudeUnit::Count,
-};
-let coverage = MonetaryAmount { units: 1_000, currency: "USD".into() };
-let payout = schedule.evaluate(
-    &predicate, &TriggerMagnitude::Count { value: 3 }, &coverage,
-)?;
-assert_eq!(payout.units, 250);
-assert_eq!(payout.currency, "USD");
-# Ok::<(), chio_market::ParametricContractError>(())
+let coverage = CoverageLimit::default_from_premium(250, "usd");
+let amount = coverage.to_monetary();
+assert_eq!(amount.units, 25_000);
+assert_eq!(amount.currency, "USD");
 ```
 
-For premium binding, call `quote_and_bind` with a `PremiumSource` and a
-`chio_fiscal::FiscalResolver`. For receipt-backed claims, `BoundPolicy::file_claim`
-uses a `ReceiptEvidenceSource` and a `ClaimSettlementSink` supplied by the host.
+This calculation alone does not bind a policy. Call `quote_and_bind` with a
+`PremiumSource` and a `chio_fiscal::FiscalResolver` to price and bind
+coverage. To file a claim, pass the policy its evidence, the current time,
+a receipt store, a settlement sink and a separately configured key resolver.
 
-## Guarantees
+```rust
+use chio_market::{
+    crypto::RoleKeyResolver, BoundPolicy, ClaimDecision, ClaimEvidence,
+    ClaimSettlementSink, InsuranceFlowError, ReceiptEvidenceSource,
+};
 
-- `quote_and_bind` rejects missing identity/scope, zero duration, unavailable
-  premium inputs, fiscal pricing refusal, and expiry arithmetic overflow.
-- `BoundPolicy::file_claim` checks policy liveness and currency, requires
-  receipt fingerprints, compares resolved digests, verifies signatures using
-  resolved signer keys, and caps payout at coverage. The evidence source must
-  supply trusted keys and correct digest-to-byte bindings.
-- `VerifiedParametricPolicy::verify` checks the configured signer, signed
-  coverage, and policy/context bindings. Its canonical-byte loader bounds and
-  validates the wire input before verification.
-- `PayoutSchedule::evaluate` rejects incompatible units, currencies,
-  arithmetic overflow, zero payouts, and amounts above coverage.
+pub fn submit_claim(
+    policy: &BoundPolicy,
+    evidence: &ClaimEvidence,
+    now: u64,
+    receipts: &dyn ReceiptEvidenceSource,
+    sink: &dyn ClaimSettlementSink,
+    keys: &dyn RoleKeyResolver,
+) -> Result<ClaimDecision, InsuranceFlowError> {
+    policy.file_claim(evidence, now, receipts, sink, keys)
+}
+```
 
-## Status
+An approved claim calls the sink. Inspect the returned `ClaimDecision` for
+approval or denial and handle submission errors separately.
 
-The library implements contract validation and caller-driven insurance and
-parametric flows. Provider support flags default to a curated registry with
-automatic trust admission, permissionless federation, and bound-coverage
-support disabled. A service must configure the supported provider path.
-Persistence, settlement dispatch, and duplicate-effect coordination live in
-the host. The Cargo package is marked `publish = false`.
+## Guarantees and limits
+
+- `quote_and_bind` rejects missing identity or scope, zero duration,
+  unavailable premium inputs, pricing refusal and expiry overflow.
+- `file_claim` checks policy identity, status, time window and currency.
+  Every supporting receipt must match its fingerprint and verify under a
+  trusted `Receipt` key. The settlement amount cannot exceed coverage.
+- For signed market artifacts, verify the outer envelope and validate its
+  body. Validators that accept a `RoleKeyResolver` check nested signatures
+  under the registered roles for those artifacts.
+- Hosts determine whether the evidence supports the incident. They also
+  manage provider admission, durable state, duplicate submissions and
+  settlement reconciliation. A sink reference alone cannot prove finality.
+
+Provider support defaults to a curated registry with automatic trust
+admission, permissionless federation and bound coverage disabled.
 
 ## Related
 
