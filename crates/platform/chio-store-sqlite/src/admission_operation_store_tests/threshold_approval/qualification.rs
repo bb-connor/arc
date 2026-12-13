@@ -207,13 +207,42 @@ fn threshold_reservation_replay_requires_durable_participant_evidence() {
     assert_unchanged(&fixture, &metadata_only, before);
 }
 
+fn assert_threshold_indexes(
+    store: &SqliteAdmissionOperationStore,
+    reservation: &ThresholdApprovalReplayReservationV1,
+) -> AnchoredTestResult {
+    let connection = store.connection()?;
+    let proposal = reservation.proposal();
+    let (subject, proposal_json): (String, Vec<u8>) = connection.query_row(
+        "SELECT subject_fingerprint, proposal_json FROM threshold_approval_proposals
+         WHERE proposal_id = ?1",
+        [&proposal.body.proposal_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(subject, proposal.body.subject.id().to_hex());
+    assert_eq!(proposal_json, canonical_json_bytes(proposal)?);
+    for token in reservation.tokens() {
+        let (approver, digest, token_json): (String, String, Vec<u8>) = connection.query_row(
+            "SELECT approver_fingerprint, canonical_token_digest, token_json
+             FROM threshold_approval_tokens WHERE proposal_id = ?1 AND token_id = ?2",
+            [&proposal.body.proposal_id, &token.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(approver, token.approver.id().to_hex());
+        assert_eq!(digest, token.artifact_digest()?);
+        assert_eq!(token_json, canonical_json_bytes(token)?);
+    }
+    Ok(())
+}
+
 #[test]
-fn threshold_reservation_exact_replay_preserves_rows_and_reopens() {
+fn threshold_reservation_exact_replay_preserves_rows_and_reopens() -> AnchoredTestResult {
     let fixture = fixture();
     let now = now_ms();
     let operation = prepared(&fixture, now);
     let reservation = reservation(now / 1_000);
     let reserved = reserve(&fixture, &operation, &reservation, now).expect("reserve");
+    assert_threshold_indexes(&fixture.store, &reservation)?;
     let command = reservation_command(&fixture, &reserved, &reservation, now);
     let before = counts(&fixture);
     assert!(matches!(
@@ -235,6 +264,7 @@ fn threshold_reservation_exact_replay_preserves_rows_and_reopens() {
     drop(store);
     drop(authority);
     let reopened = crate::test_authority::open_serving(&database, &lock_root).expect("reopen");
+    assert_threshold_indexes(&reopened.admission_operation_store(), &reservation)?;
     assert_eq!(
         reopened
             .admission_operation_store()
@@ -242,6 +272,7 @@ fn threshold_reservation_exact_replay_preserves_rows_and_reopens() {
             .expect("recovered"),
         Some(reserved)
     );
+    Ok(())
 }
 
 fn short_lived_tokens(
@@ -344,15 +375,45 @@ fn threshold_reservation_sql_failures_roll_back_all_participants() {
 
 #[test]
 fn threshold_reservation_replay_rejects_changed_or_missing_storage() {
-    for mutation in [
-        "DROP TRIGGER threshold_approval_tokens_no_delete;
+    const PROPOSAL: &str = "threshold replay lost its exact durable proposal reservation";
+    const TOKEN: &str = "threshold replay lost its exact durable approval token";
+    for (mutation, expected) in [
+        (
+            "DROP TRIGGER threshold_approval_tokens_no_delete;
          DELETE FROM threshold_approval_tokens WHERE token_id = 'qualified-token-a';",
-        "DROP TRIGGER threshold_approval_tokens_immutable;
+            "threshold replay changed its durable token inventory",
+        ),
+        (
+            "DROP TRIGGER threshold_approval_tokens_immutable;
          UPDATE threshold_approval_tokens SET token_json = zeroblob(262144)
          WHERE token_id = 'qualified-token-a';",
-        "DROP TRIGGER threshold_approval_proposals_immutable;
+            TOKEN,
+        ),
+        (
+            "DROP TRIGGER threshold_approval_proposals_immutable;
          UPDATE threshold_approval_proposals SET proposal_json = zeroblob(262144);",
-        "UPDATE threshold_approval_proposals SET state = 'cancelled';",
+            PROPOSAL,
+        ),
+        (
+            "UPDATE threshold_approval_proposals SET state = 'cancelled';",
+            PROPOSAL,
+        ),
+        // Swap just one index with another genuine KeyId. The signed
+        // artifacts, their digests and all participant counts stay intact.
+        (
+            "DROP TRIGGER threshold_approval_proposals_immutable;
+         UPDATE threshold_approval_proposals SET subject_fingerprint =
+           (SELECT approver_fingerprint FROM threshold_approval_tokens
+            WHERE token_id = 'qualified-token-a');",
+            PROPOSAL,
+        ),
+        (
+            "DROP TRIGGER threshold_approval_tokens_immutable;
+         UPDATE threshold_approval_tokens SET approver_fingerprint =
+           (SELECT subject_fingerprint FROM threshold_approval_proposals)
+           WHERE token_id = 'qualified-token-a';",
+            TOKEN,
+        ),
     ] {
         let fixture = fixture();
         let now = now_ms();
@@ -372,7 +433,7 @@ fn threshold_reservation_replay_rejects_changed_or_missing_storage() {
             .reserve_threshold_approval_and_commit_admission(&command, &reservation, now)
             .expect_err("replay must not hide corrupted participant evidence");
         assert!(
-            error.to_string().contains("threshold replay"),
+            matches!(&error, AdmissionOperationStoreError::Invariant(detail) if detail == expected),
             "wrong failure: {error}"
         );
         assert_unchanged(&fixture, &reserved, before);

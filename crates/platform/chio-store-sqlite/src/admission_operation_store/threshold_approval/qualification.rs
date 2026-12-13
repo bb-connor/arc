@@ -87,7 +87,7 @@ pub(super) fn verify_exact_replay(
                 body.proposal_id,
                 body.request_id,
                 body.governed_intent_hash,
-                body.subject.to_hex(),
+                body.subject.id().to_hex(),
                 body.authorizing_capability_digest,
                 body.policy_hash,
                 i64::from(body.threshold),
@@ -133,7 +133,7 @@ pub(super) fn verify_exact_replay(
                 params![
                     body.proposal_id,
                     token.id,
-                    token.approver.to_hex(),
+                    token.approver.id().to_hex(),
                     digest,
                     token_json
                 ],

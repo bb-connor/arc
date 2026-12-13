@@ -87,7 +87,7 @@ impl SqliteAdmissionOperationStore {
                     command.operation_id().as_str(),
                     &proposal.body.request_id,
                     &proposal.body.governed_intent_hash,
-                    proposal.body.subject.to_hex(),
+                    proposal.body.subject.id().to_hex(),
                     &proposal.body.authorizing_capability_digest,
                     &proposal.body.policy_hash,
                     i64::from(proposal.body.threshold),
@@ -119,7 +119,7 @@ impl SqliteAdmissionOperationStore {
                     params![
                         &token.id,
                         &proposal.body.proposal_id,
-                        token.approver.to_hex(),
+                        token.approver.id().to_hex(),
                         token_digest,
                         token_json,
                     ],

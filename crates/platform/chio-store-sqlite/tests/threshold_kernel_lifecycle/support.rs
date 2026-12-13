@@ -13,12 +13,15 @@ use chio_core::capability::scope::{ChioScope, Constraint, MonetaryAmount, Operat
 use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
-use chio_core::{canonical::canonical_json_bytes, crypto::Keypair, sha256_hex};
+use chio_core::{
+    canonical::canonical_json_bytes, sha256_hex, AuthorityRole, KeySet, Keypair, RoleSigner,
+};
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
 use chio_kernel::threshold_approval::ThresholdApprovalCollectionPolicy;
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ThresholdApprovalCollector,
-    ToolCallOutput, ToolCallRequest, ToolServerConnection, Verdict,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ThresholdApprovalCollector, ToolCallOutput, ToolCallRequest,
+    ToolServerConnection, Verdict,
 };
 use chio_store_sqlite::{SqliteApprovalStore, SqliteAuthorityStore, SqliteReceiptStore};
 
@@ -35,7 +38,11 @@ pub fn now() -> u64 {
 
 pub struct Fixture {
     pub directory: tempfile::TempDir,
+    /// The Capability signer can be shared by the missing-source control.
     pub signer: Keypair,
+    receipt: Arc<Keypair>,
+    dispatch: Arc<Keypair>,
+    checkpoint: Arc<Keypair>,
     pub agent: Keypair,
     pub reviewer: Keypair,
     pub policy_hash: String,
@@ -73,6 +80,9 @@ impl Fixture {
         let fixture = Self {
             directory,
             signer,
+            receipt: Arc::new(Keypair::generate()),
+            dispatch: Arc::new(Keypair::generate()),
+            checkpoint: Arc::new(Keypair::generate()),
             agent,
             reviewer,
             policy_hash,
@@ -119,10 +129,31 @@ impl Fixture {
             self.directory.path().join("locks"),
             chio_test_support::clock::clock(),
         )?;
+        // Reopen with the same slots. Read the Capability pin from this
+        // fixture on each open so replacing only its issuer remains explicit.
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, self.receipt.clone()),
+                dispatch: RoleSigner::new(AuthorityRole::Dispatch, self.dispatch.clone()),
+                capability: RoleSigner::new(
+                    AuthorityRole::Capability,
+                    Arc::new(self.signer.clone()),
+                ),
+                checkpoint: Some(RoleSigner::new(
+                    AuthorityRole::Checkpoint,
+                    self.checkpoint.clone(),
+                )),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )?;
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
-                keypair: self.signer.clone(),
-                ca_public_keys: vec![self.signer.public_key()],
+                authorities: Arc::new(authorities),
+                verify_only_keys: Default::default(),
+                capability_issuers: KeySet::from_untrusted_keys([self.signer.public_key()])?,
+                capability_trust_roots: Default::default(),
                 max_delegation_depth: 5,
                 policy_hash: policy_hash.into(),
                 allow_sampling: false,
@@ -139,7 +170,7 @@ impl Fixture {
                 deadlines: chio_kernel::HotPathDeadlineConfig::default(),
             },
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_receipt_store_handle(Arc::new(SqliteReceiptStore::open(
             self.directory.path().join("receipts.db"),
         )?))?;
@@ -190,8 +221,9 @@ impl Fixture {
     }
 
     pub fn request(&self, runtime: &Runtime, id: &str) -> TestResult<ToolCallRequest> {
+        let agent = self.agent.public_key();
         let capability = runtime.kernel.issue_capability(
-            &self.agent.public_key(),
+            &agent,
             ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "collector-server".into(),
@@ -215,9 +247,11 @@ impl Fixture {
             },
             600,
         )?;
+        assert_eq!(capability.subject, agent.id());
+        assert_eq!(capability.issuer, self.signer.public_key().id());
         let mut request: ToolCallRequest = serde_json::from_value(serde_json::json!({
             "request_id": id, "capability": capability, "tool_name": "mutate", "server_id": "collector-server",
-            "agent_id": self.agent.public_key().to_hex(), "arguments": {"record": "original", "private": "no substitution"}
+            "agent_id": agent.id().to_hex(), "arguments": {"record": "original", "private": "no substitution"}
         }))?;
         request.governed_intent = Some(GovernedTransactionIntent {
             id: format!("intent:{id}"),
@@ -258,11 +292,16 @@ impl Fixture {
         proposal: &ThresholdApprovalProposal,
         signer: &Keypair,
     ) -> TestResult<GovernedApprovalToken> {
+        let subject = self.agent.public_key();
+        assert_eq!(proposal.body.subject.as_bytes(), subject.as_bytes());
+        assert!(proposal.verify_signature(&self.signer.public_key())?);
+        let approver = signer.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(signer.clone()));
         Ok(GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
-                id: format!("vote:{}", signer.public_key().to_hex()),
-                approver: signer.public_key(),
-                subject: proposal.body.subject.clone(),
+                id: format!("vote:{}", approver.id().to_hex()),
+                approver,
+                subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
                 threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -270,7 +309,7 @@ impl Fixture {
                 expires_at: proposal.body.proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,
             },
-            signer,
+            &signer,
         )?)
     }
 }
