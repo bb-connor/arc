@@ -30,12 +30,14 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 const MAX_PERSISTED_APPROVAL_MEMBERS_JSON_BYTES: usize = 262_144;
 
 mod decision;
+pub use decision::{ApprovalRequestUse, OriginalApprovalRequests};
 mod threshold_collector;
 
 /// SQLite-backed `ApprovalStore`.
 ///
 pub struct SqliteApprovalStore {
     pool: Pool<SqliteConnectionManager>,
+    decisions: Option<decision::Authority>,
 }
 
 const APPROVAL_STORE_SCHEMA_KEY: &str = "approval";
@@ -226,7 +228,10 @@ impl SqliteApprovalStore {
             .max_size(8)
             .build(manager)
             .map_err(|e| ApprovalStoreError::Backend(format!("pool build: {e}")))?;
-        let store = Self { pool };
+        let store = Self {
+            pool,
+            decisions: None,
+        };
         store.open_schema(colocated)?;
         Ok(store)
     }
@@ -238,9 +243,35 @@ impl SqliteApprovalStore {
             .max_size(1)
             .build(manager)
             .map_err(|e| ApprovalStoreError::Backend(format!("pool build: {e}")))?;
-        let store = Self { pool };
+        let store = Self {
+            pool,
+            decisions: None,
+        };
         store.open_schema(false)?;
         Ok(store)
+    }
+
+    /// Enable ordinary HITL requests on a new handle. Supply the original
+    /// request archive and trusted clock again on reopen. Without these, only
+    /// the independent collector and operation-owned reservation paths are usable.
+    pub fn with_original_requests(
+        mut self,
+        originals: std::sync::Arc<dyn OriginalApprovalRequests>,
+        clock: std::sync::Arc<dyn chio_security_types::clock::Clock>,
+    ) -> Result<Self, ApprovalStoreError> {
+        if self.decisions.is_some() {
+            return Err(ApprovalStoreError::Invalid(
+                "original approval provider already bound".into(),
+            ));
+        }
+        self.decisions = Some(decision::Authority::new(originals, clock));
+        Ok(self)
+    }
+
+    fn decision_authority(&self) -> Result<&decision::Authority, ApprovalStoreError> {
+        self.decisions.as_ref().ok_or_else(|| {
+            ApprovalStoreError::Invalid("original approval authority unavailable".into())
+        })
     }
 
     fn open_schema(&self, colocated: bool) -> Result<(), ApprovalStoreError> {
@@ -300,17 +331,36 @@ impl ApprovalStore for SqliteApprovalStore {
     }
 
     fn store_pending(&self, request: &ApprovalRequest) -> Result<(), ApprovalStoreError> {
+        let authority = self.decision_authority()?;
         let payload = serialize_payload(request)?;
         if payload.len() > decision::ARTIFACT_LIMIT {
             return Err(ApprovalStoreError::Invalid(
                 "approval request exceeds storage limit".into(),
             ));
         }
-        let conn = self
+        let mut conn = self
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let returned_payload = conn
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ApprovalStoreError::Backend(format!("begin pending: {e}")))?;
+        let bound = authority.bind(&request.approval_id, payload, ApprovalRequestUse::Fresh)?;
+        bound.check_live(authority.now()?)?;
+        let request = bound.request();
+        if tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chio_hitl_resolved WHERE approval_id = ?1)",
+                [&request.approval_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("pending resolution: {e}")))?
+        {
+            return Err(ApprovalStoreError::AlreadyResolved(
+                request.approval_id.clone(),
+            ));
+        }
+        let returned_payload = tx
             .query_row(
                 r#"
             INSERT INTO chio_hitl_pending (approval_id, policy_id, subject_id, tool_server, tool_name, parameter_hash, expires_at, created_at, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(approval_id) DO UPDATE SET payload = excluded.payload WHERE chio_hitl_pending.payload = excluded.payload
@@ -332,18 +382,22 @@ impl ApprovalStore for SqliteApprovalStore {
                     request.parameter_hash,
                     crate::integer::checked::<_, i64>(request.expires_at)?,
                     crate::integer::checked::<_, i64>(request.created_at)?,
-                    payload,
+                    bound.payload,
                 ],
                 |row| row.get::<_, String>(0),
             )
             .optional()
             .map_err(|e| ApprovalStoreError::Backend(format!("insert pending: {e}")))?;
-        if returned_payload.is_none() {
+        if returned_payload.as_ref() != Some(&bound.payload) {
             return Err(ApprovalStoreError::Backend(format!(
                 "approval_id {} already exists with different payload",
                 request.approval_id
             )));
         }
+        bound.check_live(authority.now()?)?;
+        tx.commit()
+            .map_err(|e| ApprovalStoreError::Backend(format!("commit pending: {e}")))?;
+        drop(bound);
         Ok(())
     }
 
@@ -352,7 +406,13 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        Ok(decision::pending(&conn, id)?.map(|(request, _)| request))
+        Ok(decision::pending(
+            &conn,
+            id,
+            self.decision_authority()?,
+            ApprovalRequestUse::Historical,
+        )?
+        .map(|bound| bound.request().clone()))
     }
 
     fn list_pending(
@@ -363,6 +423,7 @@ impl ApprovalStore for SqliteApprovalStore {
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
+        let authority = self.decision_authority()?;
         let mut sql = format!("{} WHERE 1=1", decision::PENDING);
         if filter.subject_id.is_some() {
             sql.push_str(" AND subject_id = :subject_id");
@@ -420,7 +481,11 @@ impl ApprovalStore for SqliteApprovalStore {
         let mut out = Vec::new();
         for row in rows {
             let raw = row.map_err(|e| ApprovalStoreError::Backend(format!("row: {e}")))?;
-            out.push(raw.verify()?.0);
+            out.push(
+                raw.verify(authority, ApprovalRequestUse::Historical)?
+                    .request()
+                    .clone(),
+            );
         }
         Ok(out)
     }
@@ -435,13 +500,23 @@ impl ApprovalStore for SqliteApprovalStore {
             .map_err(|e| ApprovalStoreError::Backend(format!("begin tx: {e}")))?;
 
         // Pull pending record inside the tx to avoid TOCTOU races.
-        let (pending_request, request_json) = decision::pending(&tx, id)?
+        let authority = self.decision_authority()?;
+        // Authenticate consumption before acquiring the Fresh guard. The
+        // signed intent must still match the original parameter hash below.
+        let already = decision::consumed(
+            &tx,
+            authority,
+            &decision.token.id,
+            &decision.token.governed_intent_hash,
+        )?;
+        let pending = decision::pending(&tx, id, authority, ApprovalRequestUse::Fresh)?
             .ok_or_else(|| ApprovalStoreError::NotFound(id.to_owned()))?;
-        let parameter_hash = &pending_request.parameter_hash;
+        let parameter_hash = &pending.request().parameter_hash;
+        let resolved_at = authority.now()?;
         decision::verify_decision(
-            &pending_request,
+            &pending,
             &chio_kernel::ApprovalToken::from_decision(decision),
-            decision.received_at,
+            resolved_at,
             &decision.outcome,
         )?;
         let token_json = chio_core::canonical_json_bytes(&decision.token)
@@ -459,15 +534,7 @@ impl ApprovalStore for SqliteApprovalStore {
             .map_err(|error| ApprovalStoreError::Serialization(error.to_string()))?;
 
         // Replay guard: the bound token must not already be consumed.
-        let already: Option<i64> = tx
-            .query_row(
-                "SELECT 1 FROM chio_hitl_consumed_tokens WHERE token_id = ?1 AND parameter_hash = ?2",
-                params![decision.token.id, parameter_hash],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| ApprovalStoreError::Backend(format!("replay check: {e}")))?;
-        if already.is_some() {
+        if already {
             return Err(ApprovalStoreError::Replay(id.to_string()));
         }
 
@@ -489,70 +556,120 @@ impl ApprovalStore for SqliteApprovalStore {
             ApprovalOutcome::Denied => "denied",
         };
 
-        tx.execute(
-            r#"INSERT INTO chio_hitl_resolved (
+        let resolved = tx
+            .execute(
+                r#"INSERT INTO chio_hitl_resolved (
                 approval_id, policy_id, subject_id, outcome, resolved_at,
                 approver_hex, token_id
             ) SELECT approval_id, policy_id, subject_id, ?2, ?3, ?4, ?5
             FROM chio_hitl_pending WHERE approval_id = ?1"#,
-            params![
-                id,
-                outcome,
-                crate::integer::checked::<_, i64>(decision.received_at)?,
-                decision.approver.id().to_hex(),
-                decision.token.id,
-            ],
-        )
-        .map_err(|e| ApprovalStoreError::Backend(format!("insert resolved: {e}")))?;
+                params![
+                    id,
+                    outcome,
+                    crate::integer::checked::<_, i64>(resolved_at)?,
+                    decision.token.approver.to_hex(),
+                    decision.token.id,
+                ],
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("insert resolved: {e}")))?;
 
-        tx.execute(
-            "INSERT INTO chio_hitl_consumed_tokens (token_id, parameter_hash, token_digest, consumed_at) VALUES (?1, ?2, ?3, ?4)",
-            params![decision.token.id, parameter_hash, token_digest, crate::integer::checked::<_, i64>(decision.received_at)?],
-        )
-        .map_err(|e| ApprovalStoreError::Backend(format!("insert consumed: {e}")))?;
+        let consumed = tx
+            .execute(
+                "INSERT INTO chio_hitl_consumed_tokens
+             (token_id, parameter_hash, token_digest, consumed_at) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    decision.token.id,
+                    parameter_hash,
+                    token_digest,
+                    crate::integer::checked::<_, i64>(resolved_at)?,
+                ],
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("insert consumed: {e}")))?;
 
-        tx.execute(
-            "INSERT INTO chio_hitl_decision_artifacts (approval_id, request_json, token_json) VALUES (?1, ?2, ?3)",
-            params![id, request_json, token_json],
-        ).map_err(|error| ApprovalStoreError::Backend(format!("retain decision artifacts: {error}")))?;
+        let retained = tx
+            .execute(
+                "INSERT INTO chio_hitl_decision_artifacts
+             (approval_id, request_json, token_json) VALUES (?1, ?2, ?3)",
+                params![id, pending.payload, token_json],
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("retain decision artifacts: {e}")))?;
 
-        tx.execute(
-            "DELETE FROM chio_hitl_pending WHERE approval_id = ?1",
-            params![id],
-        )
-        .map_err(|e| ApprovalStoreError::Backend(format!("delete pending: {e}")))?;
+        let removed = tx
+            .execute(
+                "DELETE FROM chio_hitl_pending WHERE approval_id = ?1",
+                params![id],
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("delete pending: {e}")))?;
 
+        if [resolved, consumed, retained, removed] != [1; 4] {
+            return Err(ApprovalStoreError::Backend(
+                "incomplete approval decision write".into(),
+            ));
+        }
+
+        // A queued writer or a slow signature check may have crossed a
+        // deadline. Recheck before publishing any of the tentative rows.
+        let commit_time = authority.now()?;
+        pending.check_live(commit_time)?;
+        if !decision.token.is_valid_at(commit_time) {
+            return Err(ApprovalStoreError::Invalid(
+                "approval token expired before commit".into(),
+            ));
+        }
         tx.commit()
             .map_err(|e| ApprovalStoreError::Backend(format!("commit: {e}")))?;
+        drop(pending);
 
         Ok(())
     }
 
     fn count_approved(&self, subject_id: &str, policy_id: &str) -> Result<u64, ApprovalStoreError> {
-        let conn = self
+        let mut conn = self
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        // An indexed outcome alone cannot authorize threshold accounting.
-        // Stream both outcomes so an incorrect denial cannot lower the count.
-        let mut statement = conn
-            .prepare(&format!(
-                "{} WHERE r.subject_id = ?1 AND r.policy_id = ?2",
-                decision::RESOLUTIONS
-            ))
+        // Authenticate before filtering. A forged subject, policy or outcome
+        // index must not hide a row and lower the approval threshold.
+        let authority = self.decision_authority()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ApprovalStoreError::Backend(format!("begin count: {e}")))?;
+        let (artifacts, consumed): (u64, u64) = tx
+            .query_row(
+                "SELECT (SELECT count(*) FROM chio_hitl_decision_artifacts),
+                    (SELECT count(*) FROM chio_hitl_consumed_tokens)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("count evidence: {e}")))?;
+        let mut statement = tx
+            .prepare(decision::RESOLUTIONS)
             .map_err(|e| ApprovalStoreError::Backend(format!("prepare count: {e}")))?;
         let rows = statement
-            .query_map(params![subject_id, policy_id], decision::Resolution::read)
+            .query_map([], decision::Resolution::read)
             .map_err(|e| ApprovalStoreError::Backend(format!("count: {e}")))?;
         let mut approved = 0_u64;
+        let mut verified = 0_u64;
         for row in rows {
             let resolution = row
                 .map_err(|e| ApprovalStoreError::Backend(format!("count row: {e}")))?
-                .verify()?;
-            if resolution.outcome == ApprovalOutcome::Approved {
+                .verify(authority)?;
+            verified += 1;
+            if resolution.request.subject_id == subject_id
+                && resolution.request.policy_id == policy_id
+                && resolution.outcome == ApprovalOutcome::Approved
+            {
                 approved += 1;
             }
         }
+        if verified != artifacts || verified != consumed {
+            return Err(ApprovalStoreError::Serialization(
+                "approval evidence inventory mismatch".into(),
+            ));
+        }
+        drop(statement);
+        tx.commit()
+            .map_err(|e| ApprovalStoreError::Backend(format!("commit count: {e}")))?;
         Ok(approved)
     }
 
@@ -561,22 +678,22 @@ impl ApprovalStore for SqliteApprovalStore {
         token_id: &str,
         parameter_hash: &str,
     ) -> Result<bool, ApprovalStoreError> {
-        let conn = self
+        let authority = self.decision_authority()?;
+        let mut conn = self
             .pool
             .get()
             .map_err(|e| ApprovalStoreError::Backend(format!("pool get: {e}")))?;
-        let row: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM chio_hitl_consumed_tokens WHERE token_id = ?1 AND parameter_hash = ?2",
-                params![token_id, parameter_hash],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| ApprovalStoreError::Backend(format!("is_consumed: {e}")))?;
-        Ok(row.is_some())
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ApprovalStoreError::Backend(format!("begin replay read: {e}")))?;
+        let found = decision::consumed(&tx, authority, token_id, parameter_hash)?;
+        tx.commit()
+            .map_err(|e| ApprovalStoreError::Backend(format!("commit replay read: {e}")))?;
+        Ok(found)
     }
 
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError> {
+        let authority = self.decision_authority()?;
         let conn = self
             .pool
             .get()
@@ -588,7 +705,7 @@ impl ApprovalStore for SqliteApprovalStore {
         )
         .optional()
         .map_err(|e| ApprovalStoreError::Backend(format!("get_resolution: {e}")))?
-        .map(decision::Resolution::verify)
+        .map(|row| row.verify(authority))
         .transpose()
     }
 
@@ -1014,8 +1131,11 @@ mod tests {
         let store = SqliteApprovalStore::open_colocated_with_receipt_store(uri.as_str())
             .expect("open colocated approval store from a file: URI");
         // The store must be usable once its real parent directory exists.
+        let request = sample_request("uri-1", "hash-uri");
+        let store =
+            decision_tests::original_store(store, std::slice::from_ref(&request), 100).unwrap();
         store
-            .store_pending(&sample_request("uri-1", "hash-uri"))
+            .store_pending(&request)
             .expect("store a pending approval");
 
         assert!(
@@ -1120,6 +1240,7 @@ mod tests {
         let store = SqliteApprovalStore::open_in_memory().unwrap();
         let r1 = sample_request("a-1", "h-1");
         let r2 = sample_request("a-2", "h-2");
+        let store = decision_tests::original_store(store, &[r1.clone(), r2.clone()], 100).unwrap();
         store.store_pending(&r1).unwrap();
         store.store_pending(&r2).unwrap();
 
@@ -1139,15 +1260,20 @@ mod tests {
         let mut mismatched = original.clone();
         mismatched.parameter_hash = "hash-b".into();
 
+        let store =
+            decision_tests::original_store(store, std::slice::from_ref(&original), 100).unwrap();
         store.store_pending(&original).unwrap();
         store.store_pending(&identical).unwrap();
 
         let err = store.store_pending(&mismatched).unwrap_err();
         match err {
-            ApprovalStoreError::Backend(message) => {
-                assert!(message.contains("already exists with different payload"));
+            ApprovalStoreError::Invalid(message) => {
+                assert_eq!(
+                    message,
+                    "approval request does not match its original binding"
+                );
             }
-            other => panic!("expected Backend mismatch error, got {other:?}"),
+            other => panic!("expected invalid approval binding, got {other:?}"),
         }
 
         let fetched = store.get_pending("dup-1").unwrap().unwrap();
@@ -1167,9 +1293,10 @@ mod tests {
 
         let store = SqliteApprovalStore::open_colocated_with_receipt_store(&path)
             .expect("co-located open must validate the declared pair");
-        store
-            .store_pending(&sample_request("pair-1", "hash-pair"))
-            .unwrap();
+        let request = sample_request("pair-1", "hash-pair");
+        let store =
+            decision_tests::original_store(store, std::slice::from_ref(&request), 100).unwrap();
+        store.store_pending(&request).unwrap();
         assert!(store.get_pending("pair-1").unwrap().is_some());
     }
 
@@ -1179,14 +1306,17 @@ mod tests {
         // open reopens it across restarts without co-location.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("approval.sqlite3");
+        let request = sample_request("reopen-1", "hash-reopen");
         {
             let store = SqliteApprovalStore::open(&path).unwrap();
-            store
-                .store_pending(&sample_request("reopen-1", "hash-reopen"))
-                .unwrap();
+            let store =
+                decision_tests::original_store(store, std::slice::from_ref(&request), 100).unwrap();
+            store.store_pending(&request).unwrap();
         }
         let store = SqliteApprovalStore::open(&path)
             .expect("a genuine approval database must reopen standalone");
+        let store =
+            decision_tests::original_store(store, std::slice::from_ref(&request), 101).unwrap();
         assert!(store.get_pending("reopen-1").unwrap().is_some());
     }
 
