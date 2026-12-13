@@ -1,8 +1,22 @@
 use super::*;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::kernel::tests::drop_guard_proptest::{drop_owned_post_effect, issue_drop_capability};
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 use chio_core_types::crypto::AuthorityRole;
+
+fn local_retention_authority<'a>(
+    kernel: &'a ChioKernel,
+    snapshot: &'a Arc<KernelAuthoritySnapshot>,
+    request: &'a ToolCallRequest,
+) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
+    crate::OriginalEvaluationAuthority::for_test_evaluation(
+        kernel,
+        snapshot,
+        request,
+        ReceiptTenant::LocalSystem,
+    )
+}
 
 fn original_drop_receipt_key(
     snapshot: &KernelAuthoritySnapshot,
@@ -37,12 +51,8 @@ fn chio_runtime_admission_does_not_release_destructive_lease_after_dispatch_fail
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-dispatch-error",
         &cap,
@@ -51,7 +61,11 @@ fn chio_runtime_admission_does_not_release_destructive_lease_after_dispatch_fail
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -104,12 +118,8 @@ fn chio_runtime_admission_retains_reservations_on_non_durable_url_elicitation(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-url-elicitation",
         &cap,
@@ -118,8 +128,9 @@ fn chio_runtime_admission_retains_reservations_on_non_durable_url_elicitation(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
     let error = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect_err("URL elicitation must surface to the caller");
 
     assert!(matches!(error, KernelError::UrlElicitationsRequired { .. }));
@@ -136,7 +147,7 @@ fn chio_runtime_admission_retains_reservations_on_non_durable_url_elicitation(
         .get(0)
         .ok_or_else(|| std::io::Error::other("URL elicitation ambiguity receipt missing"))?;
     assert!(receipt.is_cancelled());
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
     Ok(())
 }
 
@@ -163,12 +174,8 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_cancellation(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-cancelled",
         &cap,
@@ -177,7 +184,11 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_cancellation(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -223,12 +234,8 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_incomplete(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-incomplete",
         &cap,
@@ -237,7 +244,11 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_incomplete(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -545,12 +556,8 @@ fn request_cancelled_marks_reservations_retained() -> Result<(), Box<dyn std::er
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-cancel-marked",
         &cap,
@@ -559,7 +566,11 @@ fn request_cancelled_marks_reservations_retained() -> Result<(), Box<dyn std::er
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(side_effects.load(Ordering::SeqCst), 1);
@@ -609,12 +620,8 @@ fn request_incomplete_marks_reservations_retained() -> Result<(), Box<dyn std::e
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-incomplete-marked",
         &cap,
@@ -623,7 +630,11 @@ fn request_incomplete_marks_reservations_retained() -> Result<(), Box<dyn std::e
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(side_effects.load(Ordering::SeqCst), 1);
@@ -676,12 +687,8 @@ fn incomplete_stream_output_marks_reservations_retained() -> Result<(), Box<dyn 
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-incomplete-stream-marked",
         &cap,
@@ -690,7 +697,11 @@ fn incomplete_stream_output_marks_reservations_retained() -> Result<(), Box<dyn 
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(side_effects.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -746,12 +757,8 @@ fn post_invocation_block_marks_reservations_retained() -> Result<(), Box<dyn std
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-post-invocation-block",
         &cap,
@@ -760,7 +767,11 @@ fn post_invocation_block_marks_reservations_retained() -> Result<(), Box<dyn std
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -814,12 +825,8 @@ fn connector_tool_not_registered_after_side_effect_retains_admission(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-tool-not-registered",
         &cap,
@@ -828,7 +835,11 @@ fn connector_tool_not_registered_after_side_effect_retains_admission(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response
@@ -867,16 +878,15 @@ fn dispatch_not_registered_retains_full_budget_state() -> Result<(), Box<dyn std
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_invocation_limited_grant(
-            "srv-chio-runtime",
-            "destructive_update",
-            1,
-        )]),
-        300,
-    );
+    let scope = make_scope(vec![make_invocation_limited_grant(
+        "srv-chio-runtime",
+        "destructive_update",
+        1,
+    )]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-dispatch-not-registered-full-budget-async",
         &cap,
@@ -885,7 +895,11 @@ fn dispatch_not_registered_retains_full_budget_state() -> Result<(), Box<dyn std
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
     assert_eq!(response.verdict, Verdict::Deny);
 
     assert_eq!(side_effects.load(Ordering::SeqCst), 1);
@@ -979,16 +993,15 @@ fn non_durable_url_elicitation_retains_full_budget_state() -> Result<(), Box<dyn
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_invocation_limited_grant(
-            "srv-chio-runtime",
-            "destructive_update",
-            1,
-        )]),
-        300,
-    );
+    let scope = make_scope(vec![make_invocation_limited_grant(
+        "srv-chio-runtime",
+        "destructive_update",
+        1,
+    )]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-url-elicitation-full-budget-async",
         &cap,
@@ -997,7 +1010,8 @@ fn non_durable_url_elicitation_retains_full_budget_state() -> Result<(), Box<dyn
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let result = kernel.evaluate_tool_call_blocking(&request);
+    let original = local_retention_authority(&kernel, &snapshot, &request)?;
+    let result = kernel.evaluate_tool_call_blocking(original, &request);
     assert!(
         matches!(result, Err(KernelError::UrlElicitationsRequired { .. })),
         "URL elicitation must surface as an error to the caller"
@@ -1016,7 +1030,13 @@ fn non_durable_url_elicitation_retains_full_budget_state() -> Result<(), Box<dyn
     );
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
     assert_eq!(releases.load(Ordering::SeqCst), 0);
-    assert_eq!(kernel.receipt_log().len(), 1);
+    let log = kernel.receipt_log();
+    assert_eq!(log.len(), 1);
+    let receipt = log
+        .get(0)
+        .ok_or_else(|| std::io::Error::other("URL elicitation receipt missing"))?;
+    assert!(receipt.is_cancelled());
+    assert!(receipt.verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
     Ok(())
 }
 
