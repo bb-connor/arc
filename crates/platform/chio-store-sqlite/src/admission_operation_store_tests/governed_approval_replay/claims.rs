@@ -13,11 +13,56 @@ use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent,
 };
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleSigner};
 use chio_kernel::admission_operation::governed_approval_claim::{
     GovernedApprovalAuthorityBindingV1, GovernedApprovalClaimDisposition,
     GovernedApprovalClaimIntentInput, GovernedApprovalClaimIntentV1, GovernedApprovalClaimPhase,
     GovernedApprovalCredentialV1,
 };
+
+// Provision the trusted Subject before issuing a token. Neither the token
+// nor the kernel's signing slots may select an approver.
+struct ApprovalSubject {
+    pinned: PublicKey,
+    keys: DisjointRoleKeys,
+    signer: RoleSigner,
+}
+
+impl ApprovalSubject {
+    fn new() -> AnchoredTestResult<Self> {
+        let key = Arc::new(Keypair::generate());
+        let pinned = key.public_key();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pinned.clone())])?;
+        Ok(Self {
+            pinned,
+            keys,
+            signer: RoleSigner::new(AuthorityRole::Subject, key),
+        })
+    }
+
+    fn approve(
+        &self,
+        request_id: &str,
+        subject: KeyId,
+        intent: &GovernedTransactionIntent,
+        expires_at: u64,
+    ) -> AnchoredTestResult<GovernedApprovalToken> {
+        Ok(GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                id: format!("approval-{request_id}"),
+                approver: self.pinned.id(),
+                subject,
+                governed_intent_hash: intent.binding_hash()?,
+                request_id: request_id.into(),
+                threshold_proposal_hash: None,
+                issued_at: now_ms() / 1000 - 1,
+                expires_at,
+                decision: GovernedApprovalDecision::Approved,
+            },
+            &self.signer,
+        )?)
+    }
+}
 
 fn setup(
     fixture: &Fixture,
@@ -39,7 +84,11 @@ fn setup_for_phase(
     AdmissionRecoveryLease,
     GovernedApprovalCredentialV1,
 )> {
-    let intent = GovernedTransactionIntent {
+    setup_with_expiry(fixture, name, phase, now_ms() / 1000 + 300)
+}
+
+fn custody_intent(name: &str) -> GovernedTransactionIntent {
+    GovernedTransactionIntent {
         id: name.into(),
         server_id: "server".into(),
         tool_name: "tool".into(),
@@ -52,7 +101,19 @@ fn setup_for_phase(
         autonomy: None,
         context: None,
         body: Default::default(),
-    };
+    }
+}
+
+fn setup_with_expiry(
+    fixture: &Fixture,
+    name: &str,
+    phase: GovernedApprovalClaimPhase,
+    expires_at: u64,
+) -> AnchoredTestResult<(
+    AdmissionOperationV1,
+    AdmissionRecoveryLease,
+    GovernedApprovalCredentialV1,
+)> {
     let (operation, retained) = super::super::retained_request::original_with_intent(
         &fixture.fence,
         name,
@@ -62,7 +123,7 @@ fn setup_for_phase(
             execution_nonce: phase == GovernedApprovalClaimPhase::NoncePreflight,
             ..AdmissionParticipantRequirements::NONE
         },
-        Some(intent),
+        Some(custody_intent(name)),
     )?;
     let profile =
         super::super::retained_request::authority_profile::selection(None, Some(binding()), None)?;
@@ -71,26 +132,19 @@ fn setup_for_phase(
             operation, retained, profile,
         )?;
     let request = retained.request_for_revalidation();
-    let key = Keypair::generate();
-    let token = GovernedApprovalToken::sign(
-        GovernedApprovalTokenBody {
-            id: format!("approval-{name}"),
-            approver: key.public_key(),
-            subject: request.capability.subject.clone(),
-            governed_intent_hash: request
-                .governed_intent
-                .as_ref()
-                .ok_or("intent missing")?
-                .binding_hash()?,
-            request_id: name.into(),
-            threshold_proposal_hash: None,
-            issued_at: now_ms() / 1000 - 1,
-            expires_at: now_ms() / 1000 + 300,
-            decision: GovernedApprovalDecision::Approved,
-        },
-        &key,
+    let approver = ApprovalSubject::new()?;
+    let subject = super::super::retained_request::original_subject()
+        .public_key()
+        .id();
+    assert_eq!(request.capability.subject, subject);
+    let token = approver.approve(
+        name,
+        subject,
+        request.governed_intent.as_ref().ok_or("intent missing")?,
+        expires_at,
     )?;
-    let credential = GovernedApprovalCredentialV1::from_token(&token)?;
+    let credential =
+        GovernedApprovalCredentialV1::from_token(&token, &approver.pinned.id(), &approver.keys)?;
     fixture.store.begin_with_retained_tool_request(
         &operation,
         &retained,
@@ -153,6 +207,62 @@ fn candidate(
             credential,
         },
     )?)
+}
+
+#[test]
+fn approval_credential_keeps_one_identity_across_fresh_subject_signatures() -> AnchoredTestResult {
+    let approver = ApprovalSubject::new()?;
+    let pinned = approver.pinned.id();
+    let subject = Keypair::generate().public_key().id();
+    let request = "approval-identity";
+    let intent = custody_intent(request);
+    let token = approver.approve(request, subject, &intent, now_ms() / 1000 + 300)?;
+    let credential = GovernedApprovalCredentialV1::from_token(&token, &pinned, &approver.keys)?;
+    assert_eq!(credential.subject_id.as_str(), subject.to_hex());
+    assert_eq!(credential.approver_id.as_str(), pinned.to_hex());
+    assert_eq!(credential.request_id.as_str(), request);
+    assert_eq!(credential.intent_hash.as_str(), intent.binding_hash()?);
+    assert_eq!(credential.token_digest.as_str(), token.artifact_digest()?);
+
+    let resigned = GovernedApprovalToken::sign(token.body(), &approver.signer)?;
+    let repeated = GovernedApprovalCredentialV1::from_token(&resigned, &pinned, &approver.keys)?;
+    assert!(credential == repeated);
+    Ok(())
+}
+
+#[test]
+fn approval_credential_requires_the_pinned_subject_role_and_an_approved_signature(
+) -> AnchoredTestResult {
+    let approver = ApprovalSubject::new()?;
+    let other = ApprovalSubject::new()?;
+    let pinned = approver.pinned.id();
+    let subject = Keypair::generate().public_key().id();
+    let request = "approval-pin";
+    let intent = custody_intent(request);
+    let expires = now_ms() / 1000 + 300;
+    let both = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, approver.pinned.clone()),
+        (AuthorityRole::Subject, other.pinned.clone()),
+    ])?;
+    let wrong_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, approver.pinned.clone())])?;
+    let token = approver.approve(request, subject, &intent, expires)?;
+    let foreign = other.approve(request, subject, &intent, expires)?;
+    GovernedApprovalCredentialV1::from_token(&token, &pinned, &both)?;
+    GovernedApprovalCredentialV1::from_token(&foreign, &other.pinned.id(), &both)?;
+    assert!(GovernedApprovalCredentialV1::from_token(&foreign, &pinned, &both).is_err());
+    assert!(GovernedApprovalCredentialV1::from_token(&token, &pinned, &wrong_role).is_err());
+    assert!(GovernedApprovalCredentialV1::from_token(&token, &pinned, &other.keys).is_err());
+
+    let mut denial = token.body();
+    denial.decision = GovernedApprovalDecision::Denied;
+    let denied = GovernedApprovalToken::sign(denial, &approver.signer)?;
+    assert!(denied.verify_signature(&pinned, &both)?);
+    assert!(GovernedApprovalCredentialV1::from_token(&denied, &pinned, &both).is_err());
+    let mut tampered = token;
+    tampered.signature = foreign.signature;
+    assert!(GovernedApprovalCredentialV1::from_token(&tampered, &pinned, &both).is_err());
+    Ok(())
 }
 
 #[test]
@@ -259,9 +369,13 @@ fn uninstalled_wrong_generation_or_original_provenance_cannot_claim() -> Anchore
 fn expired_predispatch_claim_can_be_read_and_released_but_not_used() -> AnchoredTestResult {
     let fixture = fixture();
     let binding = install(&fixture)?;
-    let (operation, lease, mut credential) = setup(&fixture, "approval-expiry")?;
     let expires = now_ms() / 1000 + 60;
-    credential.expires_at_unix_secs = expires;
+    let (operation, lease, credential) = setup_with_expiry(
+        &fixture,
+        "approval-expiry",
+        GovernedApprovalClaimPhase::Dispatch,
+        expires,
+    )?;
     let intent = candidate(&operation, &binding, "expiring", credential)?;
     let (operation, _) =
         fixture
