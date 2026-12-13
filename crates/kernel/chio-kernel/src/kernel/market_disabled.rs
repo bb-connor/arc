@@ -178,7 +178,7 @@ impl ChioKernel {
     pub(crate) fn claim_finding_pool_delivery(
         &self,
         _purchase: &VerifiedFindingPurchase,
-        _request_id: &str,
+        _tenant_id: Option<&str>,
         _trusted_now_unix_ms: u64,
         _durable_admission_operation_id: Option<&str>,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
@@ -207,20 +207,35 @@ impl ChioKernel {
         ))
     }
 
-    pub(crate) fn settle_finding_pool_delivery_terminal(
+    pub(crate) fn require_finding_pool_delivery_terminal(
         &self,
-        _durable_admission_operation_id: &str,
+        _operation_id: &str,
+        _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
         _disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), KernelError> {
+    ) -> Result<Option<()>, KernelError> {
         Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
     }
 
-    pub(crate) fn require_finding_pool_delivery_terminal(
+    pub(crate) fn lookup_finding_pool_delivery_terminal(
         &self,
+        _operation_id: &str,
+        _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
         _disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), KernelError> {
+        _receipt: &chio_core::receipt::body::ChioReceipt,
+    ) -> Result<crate::finding_purchase::FindingPoolDelivery<()>, KernelError> {
+        Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
+    }
+
+    pub(crate) fn settle_finding_pool_delivery_terminal(
+        &self,
+        _pending: (),
+    ) -> Result<bool, KernelError> {
+        Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
+    }
+
+    pub(crate) fn publish_finding_pool_delivery_terminal(&self) -> Result<(), KernelError> {
         Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))
     }
 }

@@ -1717,6 +1717,63 @@ impl ChioKernel {
         Ok(())
     }
 
+    /// The original request selects the tenant. Neither a session lookup
+    /// nor a persisted local-system marker can establish that provenance.
+    pub(super) fn finding_pool_claim_tenant<'a>(
+        &self,
+        authority: super::evaluation::EvaluationAuthority<'a>,
+        verified: &chio_kernel_core::VerifiedCapability,
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+        session: Option<&crate::SessionId>,
+    ) -> Result<Option<&'a str>, KernelError> {
+        let mismatch = || {
+            KernelError::DurableAdmission(
+                "finding pool claim differs from the authenticated admission".into(),
+            )
+        };
+        let runtime = self.durable_runtime()?;
+        let operation = admission.operation();
+        let binding = operation.binding();
+        if operation.state() != AdmissionOperationState::CapturePending
+            || operation.dispatch_state() != AdmissionDispatchState::CapturePending
+            || binding.request_id().as_str() != request.request_id.as_str()
+            || binding.coordinator_authority_id().as_str() != runtime.fence.store_uuid.as_str()
+        {
+            return Err(mismatch());
+        }
+        // This shared check resolves the operation's original keys with
+        // Fresh usage and compares the retained request, full verified
+        // capability, frozen Receipt and both selected snapshot slots.
+        runtime.terminal_authority(
+            authority.snapshot.as_ref(),
+            verified,
+            admission,
+            request,
+            AdmissionAuthorityUse::Fresh,
+        )?;
+        let namespace =
+            self.receipt_namespace_for_tenant(authority.snapshot.as_ref(), authority.tenant)?;
+        if namespace.digest() != binding.request_namespace_digest() {
+            return Err(mismatch());
+        }
+        let persisted = binding.to_persisted();
+        let bound = persisted.authenticated_tenant_id.as_str();
+        let tenant = match authority.tenant {
+            ReceiptTenant::Authenticated(id) if id != LOCAL_SYSTEM_TENANT_ID && id == bound => {
+                Some(id)
+            }
+            ReceiptTenant::LocalSystem if bound == LOCAL_SYSTEM_TENANT_ID => None,
+            _ => return Err(mismatch()),
+        };
+        if let Some(id) = session {
+            if authority.checked_session_tenant(self, Some(id))?.as_deref() != tenant {
+                return Err(mismatch());
+            }
+        }
+        Ok(tenant)
+    }
+
     pub(crate) fn mark_durable_capture_pending(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,

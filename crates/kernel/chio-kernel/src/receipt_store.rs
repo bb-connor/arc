@@ -1281,6 +1281,36 @@ impl ThresholdApprovalReplayReservationV1 {
 pub trait QualifiedAdmissionProjectionStore:
     ReceiptStore + crate::admission_operation::QualifiedAdmissionOperationStore
 {
+    /// Read the original canonical signed receipt in a single read-only snapshot.
+    ///
+    /// Authenticate the current serving lease against all fields of `active_fence`.
+    /// Verify the latest operation commitment and require exact equality with
+    /// `expected`, including its binding, attachments, version, terminal state,
+    /// dispatch commit, lease epoch and receipt replay identity.
+    ///
+    /// Check the projection's historical fence, chronology, participants and
+    /// canonical manifest against that operation. Verify the projection body
+    /// digest, replay projection digest and all record commitments. Require
+    /// exactly one receipt record and match its ID to the replay ID. Enforce
+    /// `MAX_ADMISSION_TERMINAL_RECORD_BYTES` before allocation. Check canonical
+    /// encoding and the SHA-256 of the complete signed record against the
+    /// manifest. Any receipt in the projection must agree with those signed
+    /// bytes. Return the exact stored record.
+    ///
+    /// Missing, ambiguous, stale or inconsistent evidence must fail. A point
+    /// lookup, re-encoding a receipt or comparing a body reference cannot
+    /// replace this read. Stores lacking this evidence must return
+    /// [`ReceiptStoreError::Unsupported`].
+    fn load_terminal_receipt_bytes(
+        &self,
+        _expected: &crate::admission_operation::AdmissionOperationV1,
+        _active_fence: &crate::admission_operation::StoreMutationFence,
+    ) -> Result<Vec<u8>, ReceiptStoreError> {
+        Err(ReceiptStoreError::Unsupported(
+            "verified terminal receipt bytes".into(),
+        ))
+    }
+
     fn load_payment_journal(
         &self,
         operation_id: &str,
@@ -1464,6 +1494,51 @@ pub trait QualifiedAdmissionProjectionStore:
         after_receipt_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChioReceipt>, ReceiptStoreError>;
+}
+
+/// Corroborate a receipt already verified by the caller under the original
+/// Receipt authority, with its expected subject and full admission binding.
+/// Exact signed bytes must agree even when two signatures cover the same body.
+pub(crate) fn verify_retained_terminal_receipt(
+    store: &dyn QualifiedAdmissionProjectionStore,
+    expected: &crate::admission_operation::AdmissionOperationV1,
+    active_fence: &crate::admission_operation::StoreMutationFence,
+    receipt: &ChioReceipt,
+) -> Result<(), ReceiptStoreError> {
+    use crate::admission_operation::{
+        AdmissionTerminalReplay, MAX_ADMISSION_TERMINAL_RECORD_BYTES,
+    };
+    use chio_core::canonical::{canonical_json_bytes, UntrustedJsonText};
+    use chio_core::receipt::receipt_body_ref;
+
+    let mismatch = || ReceiptStoreError::Conflict("terminal receipt evidence mismatch".into());
+    expected.validate().map_err(|_| mismatch())?;
+    let Some(AdmissionTerminalReplay::Receipt { receipt_id, .. }) = expected.terminal_replay()
+    else {
+        return Err(mismatch());
+    };
+    if receipt.id != receipt_id.as_str() {
+        return Err(mismatch());
+    }
+
+    let bytes = store.load_terminal_receipt_bytes(expected, active_fence)?;
+    let retained: ChioReceipt =
+        UntrustedJsonText::from_wire(&bytes, MAX_ADMISSION_TERMINAL_RECORD_BYTES)?
+            .decode_canonical()?;
+    let signed = canonical_json_bytes(receipt)
+        .map_err(|_| ReceiptStoreError::Canonical("terminal receipt encoding failed".into()))?;
+    if retained.id != receipt.id || bytes != signed {
+        return Err(mismatch());
+    }
+    let body_ref = |value: &ChioReceipt| {
+        receipt_body_ref(value).map_err(|_| {
+            ReceiptStoreError::Canonical("terminal receipt body encoding failed".into())
+        })
+    };
+    if body_ref(&retained)? != body_ref(receipt)? {
+        return Err(mismatch());
+    }
+    Ok(())
 }
 
 fn claimed_authorization_error(

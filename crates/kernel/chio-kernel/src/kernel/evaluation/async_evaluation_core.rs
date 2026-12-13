@@ -1770,9 +1770,9 @@ impl ChioKernel {
                     matched_grant,
                     request,
                     time.get(),
-                    durable_admission
-                        .as_ref()
-                        .map(|admission| admission.operation().binding().operation_id().as_str()),
+                    durable_admission.as_ref(),
+                    (authority, &final_verified),
+                    session_id,
                 )
             });
         if let Ok(purchase) = &pool_claim {

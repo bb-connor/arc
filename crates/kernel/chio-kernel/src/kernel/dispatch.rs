@@ -938,12 +938,17 @@ impl ChioKernel {
     /// before the tool server receives control. Earlier revalidation remains
     /// pure so a later capture, payment, credential, or cancellation failure
     /// cannot strand a claimed reservation.
-    pub(crate) fn claim_finding_pool_immediately_before_dispatch(
+    pub(super) fn claim_finding_pool_immediately_before_dispatch(
         &self,
         matched_grant: &ToolGrant,
         request: &ToolCallRequest,
         now_unix_ms: u64,
-        durable_admission_operation_id: Option<&str>,
+        admission: Option<&DurableToolAdmission>,
+        (authority, verified): (
+            super::evaluation::EvaluationAuthority<'_>,
+            &VerifiedCapability,
+        ),
+        session: Option<&SessionId>,
     ) -> Result<Option<crate::finding_purchase::VerifiedFindingPurchase>, KernelError> {
         let purchase = self
             .verify_purchase_admission(matched_grant, request, now_unix_ms / 1_000)
@@ -953,11 +958,18 @@ impl ChioKernel {
                 )
             })?;
         if let Some(purchase) = purchase.as_ref() {
+            let admission = admission.ok_or_else(|| {
+                KernelError::DurableAdmission(
+                    "finding pool claim requires a durable operation".into(),
+                )
+            })?;
+            let tenant =
+                self.finding_pool_claim_tenant(authority, verified, admission, request, session)?;
             self.claim_finding_pool_delivery(
                 purchase,
-                &request.request_id,
+                tenant,
                 now_unix_ms,
-                durable_admission_operation_id,
+                Some(admission.operation_id()),
             )
             .map_err(|error| {
                 KernelError::DurableAdmission(format!(

@@ -479,7 +479,7 @@ fn durable_startup_reconciliation_rejects_late_pool_ledger_installation() {
 
 #[test]
 fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
-    use crate::finding_pool::tests::{purchase, RecordingLedger};
+    use crate::finding_pool::tests::{funding, purchase, RecordingLedger};
 
     let (mut kernel, _request, _store, _invocations) =
         durable_admission_fixture("startup-pool-outbox-drain");
@@ -494,13 +494,10 @@ fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
     kernel
         .set_finding_pool_ledger(ledger.clone())
         .expect("qualified finding pool ledger");
+    // This standalone outbox fixture is explicitly local, outside a session.
+    funding::install(&mut kernel, funding::Mandate::StartupOutbox);
     kernel
-        .claim_finding_pool_delivery(
-            &purchase(),
-            "request:startup-outbox",
-            12_345,
-            Some("operation:startup-outbox"),
-        )
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:startup-outbox"))
         .expect("commit a pool mutation with a pending signed receipt");
     ledger.clear_active_claim_operations();
     assert_eq!(

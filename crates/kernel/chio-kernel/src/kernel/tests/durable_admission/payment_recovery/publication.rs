@@ -40,7 +40,7 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         )));
     grant
         .constraints
-        .push(Constraint::OutputDigestSha256(output_digest));
+        .push(Constraint::OutputDigestSha256(output_digest.clone()));
     let buyer = Keypair::generate();
     request.capability =
         kernel.issue_capability(&buyer.public_key(), make_scope(vec![grant]), 300)?;
@@ -83,7 +83,15 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         revoked: std::sync::atomic::AtomicBool::new(false),
         calls: AtomicU64::new(0),
     });
-    kernel.set_finding_purchase_verifier(Arc::new(PurchaseVerifier(proof)));
+    let payer = buyer.public_key();
+    assert_eq!(request.capability.subject, payer.id());
+    kernel.set_finding_purchase_verifier(Arc::new(PurchaseVerifier::new(
+        payer,
+        request.request_id.clone(),
+        request.capability.id.clone(),
+        output_digest,
+        proof,
+    )));
     kernel.set_finding_status_proof_verifier(status.clone());
     let mut intent = make_mustprepay_intent(
         "review-publication-current-status",

@@ -606,6 +606,12 @@ impl ChioKernel {
                 .ok_or_else(mismatch)?,
             _ => return Err(mismatch()),
         };
+        crate::receipt_store::verify_retained_terminal_receipt(
+            runtime.store.as_ref(),
+            admission.operation(),
+            &runtime.fence,
+            &receipt,
+        )?;
         // Delivery can append the receipt or enqueue a settlement observation.
         // Historical verification alone cannot authorize those effects.
         require_fresh_refusal_pins(runtime, operation, &historical)?;

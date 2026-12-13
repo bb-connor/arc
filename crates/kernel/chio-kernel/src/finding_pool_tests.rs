@@ -15,6 +15,8 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct RecordingLedger {
     debit_pins: Vec<RecordedDebitPins>,
+    allocation: std::sync::OnceLock<Result<RecordedAllocation, FindingPoolLedgerError>>,
+    deliveries: Mutex<RecordedDeliveries>,
     decisions: Mutex<Vec<FindingPoolTerminalDecision>>,
     claims: Mutex<Vec<(String, u64, Option<String>)>>,
     active_claim_operations: Mutex<Vec<String>>,
@@ -34,7 +36,87 @@ pub(crate) struct RecordingLedger {
     trusted_time_high_water_unix_ms: AtomicU64,
 }
 
+struct RecordedAllocation {
+    id: String,
+    reference: SignedBodyRef,
+    envelope_sha256: String,
+}
+
+#[derive(Default)]
+struct RecordedDeliveries {
+    claims: Vec<AuthorizedFindingPoolClaim>,
+    terminals: Vec<AuthorizedFindingPoolTerminal>,
+    // In-process responses produced only by a successful settle under this lock.
+    settlements: Vec<FindingPoolDebitReceipt>,
+    // Same live fixture only. Never consumed by startup lookup.
+    signed: Vec<LiveMutation>,
+}
+
+struct LiveMutation {
+    mutation: FindingPoolMutation,
+    pin: PublicKey,
+    receipt_id: String,
+    bytes: Vec<u8>,
+}
+
+impl LiveMutation {
+    fn verify(&self, receipt: &ChioReceipt) -> Result<(), FindingPoolLedgerError> {
+        let mismatch =
+            || FindingPoolLedgerError::Receipt("test mutation evidence differs".to_owned());
+        let metadata = receipt
+            .metadata
+            .as_ref()
+            .and_then(|v| v.get("finding_pool_mutation"))
+            .ok_or_else(mismatch)?;
+        if self.receipt_id != receipt.id
+            || self.bytes != canonical_json_bytes(receipt).map_err(|_| mismatch())?
+            || receipt.tenant_id != self.mutation.tenant_id
+            || receipt.capability_id != self.mutation.allocation_envelope_sha256
+            || receipt.tool_name != "finding_pool_mutation"
+            || receipt.tool_server != "chio-kernel"
+            || !matches!(
+                receipt.decision.as_ref(),
+                Some(chio_core_types::receipt::decision::Decision::Allow)
+            )
+            || receipt.timestamp
+                != self
+                    .mutation
+                    .occurred_at_unix_ms
+                    .parse::<u64>()
+                    .map_err(|_| mismatch())?
+                    / 1_000
+            || receipt.content_hash
+                != sha256_hex(&canonical_json_bytes(&self.mutation).map_err(|_| mismatch())?)
+            || serde_json::from_value::<FindingPoolMutation>(metadata.clone())
+                .map_err(|_| mismatch())?
+                != self.mutation
+            || !matches!(receipt.verify_signature(&self.pin), Ok(true))
+        {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+}
+
 impl RecordingLedger {
+    fn recorded_allocation(&self) -> Result<&RecordedAllocation, FindingPoolLedgerError> {
+        self.allocation
+            .get_or_init(|| {
+                debit_authorities::recording_allocation(self, "nonce:first")
+                    .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn deliveries(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, RecordedDeliveries>, FindingPoolLedgerError> {
+        self.deliveries.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test delivery lock was poisoned".to_owned())
+        })
+    }
+
     pub(crate) fn receipt_sink_id(&self) -> Option<String> {
         self.receipt_sink_id
             .lock()
@@ -72,11 +154,59 @@ impl RecordingLedger {
             .clear();
     }
 
-    fn store_attestation(
+    fn signed_delivery(
         &self,
         mutation: FindingPoolMutation,
         attestor: &FindingPoolMutationAttestor<'_>,
+    ) -> Result<(LiveMutation, ChioReceipt), FindingPoolLedgerError> {
+        let pin = self
+            .receipt_authority
+            .lock()
+            .map_err(|_| {
+                FindingPoolLedgerError::Storage("test authority lock was poisoned".to_owned())
+            })?
+            .clone()
+            .ok_or(FindingPoolLedgerError::ReceiptAuthorityMissing)?;
+        let receipt = self.prepare_attestation(mutation.clone(), attestor)?;
+        let signed = LiveMutation {
+            mutation,
+            pin,
+            receipt_id: receipt.id.clone(),
+            bytes: canonical_json_bytes(&receipt)
+                .map_err(|e| FindingPoolLedgerError::Receipt(e.to_string()))?,
+        };
+        signed.verify(&receipt)?;
+        Ok((signed, receipt))
+    }
+
+    fn verify_live_mutation(
+        &self,
+        history: &RecordedDeliveries,
+        expected: &FindingPoolMutation,
     ) -> Result<(), FindingPoolLedgerError> {
+        let mismatch =
+            || FindingPoolLedgerError::Receipt("missing or ambiguous live mutation".to_owned());
+        let mut signed = history
+            .signed
+            .iter()
+            .filter(|entry| &entry.mutation == expected);
+        let evidence = signed.next().ok_or_else(mismatch)?;
+        let outbox = self.outbox.lock().map_err(|_| mismatch())?;
+        let mut receipts = outbox
+            .iter()
+            .filter(|receipt| receipt.id == evidence.receipt_id);
+        let receipt = receipts.next().ok_or_else(mismatch)?;
+        if receipts.next().is_some() || signed.next().is_some() {
+            return Err(mismatch());
+        }
+        evidence.verify(receipt)
+    }
+
+    fn prepare_attestation(
+        &self,
+        mutation: FindingPoolMutation,
+        attestor: &FindingPoolMutationAttestor<'_>,
+    ) -> Result<ChioReceipt, FindingPoolLedgerError> {
         let receipt = attestor(&mutation)?;
         let Ok(receipt_authority) = self.receipt_authority.lock() else {
             return Err(FindingPoolLedgerError::Storage(
@@ -84,7 +214,8 @@ impl RecordingLedger {
             ));
         };
         match receipt_authority.as_ref() {
-            Some(authority) if authority != &receipt.kernel_key => {
+            // Index correspondence only. This cannot authenticate a CR-6 mutation.
+            Some(authority) if authority.id() != receipt.signer => {
                 return Err(FindingPoolLedgerError::Receipt(
                     "finding pool mutation receipt authority changed".to_owned(),
                 ));
@@ -92,7 +223,15 @@ impl RecordingLedger {
             Some(_) => {}
             None => return Err(FindingPoolLedgerError::ReceiptAuthorityMissing),
         }
-        drop(receipt_authority);
+        Ok(receipt)
+    }
+
+    fn store_attestation(
+        &self,
+        mutation: FindingPoolMutation,
+        attestor: &FindingPoolMutationAttestor<'_>,
+    ) -> Result<(), FindingPoolLedgerError> {
+        let receipt = self.prepare_attestation(mutation, attestor)?;
         let Ok(mut outbox) = self.outbox.lock() else {
             return Err(FindingPoolLedgerError::Storage(
                 "test outbox lock was poisoned".to_owned(),
@@ -100,6 +239,107 @@ impl RecordingLedger {
         };
         outbox.push(receipt);
         Ok(())
+    }
+}
+
+fn claim_mutation(
+    claim: &AuthorizedFindingPoolClaim,
+    allocation: &RecordedAllocation,
+) -> FindingPoolMutation {
+    FindingPoolMutation {
+        schema: FINDING_POOL_MUTATION_SCHEMA_V1.to_owned(),
+        kind: FindingPoolMutationKind::Claim,
+        purchase_id: claim.purchase_id().to_owned(),
+        tenant_id: claim.tenant_id().map(str::to_owned),
+        allocation_id: allocation.id.clone(),
+        allocation_envelope_sha256: allocation.envelope_sha256.clone(),
+        amount_units: claim.amount_units().to_string(),
+        currency: claim.currency().to_owned(),
+        state: FindingPoolDebitState::Reserved,
+        reserved_after_units: claim.amount_units().to_string(),
+        spent_after_units: "0".to_owned(),
+        remaining_after_units: "75".to_owned(),
+        occurred_at_unix_ms: claim.claimed_at_unix_ms().to_string(),
+        durable_admission_operation_id: Some(claim.durable_admission_operation_id().to_owned()),
+    }
+}
+
+fn matches_claim(
+    claim: &AuthorizedFindingPoolClaim,
+    terminal: &AuthorizedFindingPoolTerminal,
+) -> bool {
+    claim.durable_admission_operation_id() == terminal.durable_admission_operation_id()
+        && claim.purchase_id() == terminal.purchase_id()
+        && claim.tenant_id() == terminal.tenant_id()
+        && claim.allocation_body_ref() == terminal.allocation_body_ref()
+        && claim.finding_id() == terminal.finding_id()
+        && claim.listing_id() == terminal.listing_id()
+        && claim.reservation_id() == terminal.reservation_id()
+        && claim.authoritative_payment_operation_id()
+            == terminal.authoritative_payment_operation_id()
+        && claim.accepted_bid_envelope_sha256() == terminal.accepted_bid_envelope_sha256()
+        && claim.venue_admission_envelope_sha256() == terminal.venue_admission_envelope_sha256()
+        && claim.amount_units() == terminal.amount_units()
+        && claim.currency() == terminal.currency()
+}
+
+fn settlement_mutation(
+    terminal: &AuthorizedFindingPoolTerminal,
+    allocation: &RecordedAllocation,
+) -> FindingPoolMutation {
+    let (kind, state, spent_after, remaining_after) = match terminal.decision() {
+        FindingPoolTerminalDecision::Finalize => (
+            FindingPoolMutationKind::Finalize,
+            FindingPoolDebitState::Finalized,
+            terminal.amount_units(),
+            75,
+        ),
+        FindingPoolTerminalDecision::Release => (
+            FindingPoolMutationKind::Release,
+            FindingPoolDebitState::Released,
+            0,
+            100,
+        ),
+    };
+    FindingPoolMutation {
+        schema: FINDING_POOL_MUTATION_SCHEMA_V1.to_owned(),
+        kind,
+        purchase_id: terminal.purchase_id().to_owned(),
+        tenant_id: terminal.tenant_id().map(str::to_owned),
+        allocation_id: allocation.id.clone(),
+        allocation_envelope_sha256: allocation.envelope_sha256.clone(),
+        amount_units: terminal.amount_units().to_string(),
+        currency: terminal.currency().to_owned(),
+        state,
+        reserved_after_units: "0".to_owned(),
+        spent_after_units: spent_after.to_string(),
+        remaining_after_units: remaining_after.to_string(),
+        occurred_at_unix_ms: terminal.occurred_at_unix_ms().to_string(),
+        durable_admission_operation_id: Some(terminal.durable_admission_operation_id().to_owned()),
+    }
+}
+
+fn settlement_response(
+    terminal: &AuthorizedFindingPoolTerminal,
+    allocation: &RecordedAllocation,
+    mutation: &FindingPoolMutation,
+) -> FindingPoolDebitReceipt {
+    let finalized = terminal.decision() == FindingPoolTerminalDecision::Finalize;
+    FindingPoolDebitReceipt {
+        purchase_id: terminal.purchase_id().to_owned(),
+        allocation_id: allocation.id.clone(),
+        allocation_body_ref: allocation.reference,
+        amount_units: terminal.amount_units(),
+        currency: terminal.currency().to_owned(),
+        state: mutation.state,
+        reserved_after_units: 0,
+        spent_after_units: if finalized {
+            terminal.amount_units()
+        } else {
+            0
+        },
+        remaining_after_units: if finalized { 75 } else { 100 },
+        replayed: false,
     }
 }
 
@@ -153,48 +393,38 @@ impl FindingPoolLedger for RecordingLedger {
         claim: &AuthorizedFindingPoolClaim,
         attestor: &FindingPoolMutationAttestor<'_>,
     ) -> Result<(), FindingPoolLedgerError> {
+        let mut history = self.deliveries()?;
+        let allocation = self.recorded_allocation()?;
+        if claim.allocation_body_ref() != allocation.reference {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
         let Ok(mut claims) = self.claims.lock() else {
             return Err(FindingPoolLedgerError::Storage(
                 "test claim lock was poisoned".to_owned(),
             ));
         };
+        let mut active = self.active_claim_operations.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test active claim lock was poisoned".to_owned())
+        })?;
+        let (evidence, receipt) =
+            self.signed_delivery(claim_mutation(claim, allocation), attestor)?;
+        let mut outbox = self.outbox.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test outbox lock was poisoned".to_owned())
+        })?;
         claims.push((
             claim.purchase_id().to_owned(),
             claim.claimed_at_unix_ms(),
             claim.tenant_id().map(str::to_owned),
         ));
-        drop(claims);
-        let mut active_claim_operations = self.active_claim_operations.lock().map_err(|_| {
-            FindingPoolLedgerError::Storage("test active claim lock was poisoned".to_owned())
-        })?;
-        if !active_claim_operations
+        if !active
             .iter()
-            .any(|operation_id| operation_id == claim.durable_admission_operation_id())
+            .any(|id| id == claim.durable_admission_operation_id())
         {
-            active_claim_operations.push(claim.durable_admission_operation_id().to_owned());
+            active.push(claim.durable_admission_operation_id().to_owned());
         }
-        drop(active_claim_operations);
-        self.store_attestation(
-            FindingPoolMutation {
-                schema: FINDING_POOL_MUTATION_SCHEMA_V1.to_owned(),
-                kind: FindingPoolMutationKind::Claim,
-                purchase_id: claim.purchase_id().to_owned(),
-                tenant_id: claim.tenant_id().map(str::to_owned),
-                allocation_id: "allocation:test".to_owned(),
-                allocation_envelope_sha256: "a".repeat(64),
-                amount_units: claim.amount_units().to_string(),
-                currency: claim.currency().to_owned(),
-                state: FindingPoolDebitState::Reserved,
-                reserved_after_units: claim.amount_units().to_string(),
-                spent_after_units: "0".to_owned(),
-                remaining_after_units: "75".to_owned(),
-                occurred_at_unix_ms: claim.claimed_at_unix_ms().to_string(),
-                durable_admission_operation_id: Some(
-                    claim.durable_admission_operation_id().to_owned(),
-                ),
-            },
-            attestor,
-        )?;
+        history.claims.push(claim.clone());
+        history.signed.push(evidence);
+        outbox.push(receipt);
         Ok(())
     }
 
@@ -203,6 +433,8 @@ impl FindingPoolLedger for RecordingLedger {
         release: &AuthorizedFindingPoolRecoveryRelease,
         attestor: &FindingPoolMutationAttestor<'_>,
     ) -> Result<(), FindingPoolLedgerError> {
+        let _writer = self.deliveries()?;
+        let allocation = self.recorded_allocation()?;
         self.active_claim_operations
             .lock()
             .map_err(|_| {
@@ -223,8 +455,8 @@ impl FindingPoolLedger for RecordingLedger {
                 kind: FindingPoolMutationKind::Release,
                 purchase_id: "purchase:test".to_owned(),
                 tenant_id: None,
-                allocation_id: "allocation:test".to_owned(),
-                allocation_envelope_sha256: "a".repeat(64),
+                allocation_id: allocation.id.clone(),
+                allocation_envelope_sha256: allocation.envelope_sha256.clone(),
                 amount_units: "25".to_owned(),
                 currency: "USD".to_owned(),
                 state: FindingPoolDebitState::Released,
@@ -253,6 +485,8 @@ impl FindingPoolLedger for RecordingLedger {
         terminal: &AuthorizedFindingPoolUnknownDispatchTerminal,
         attestor: &FindingPoolMutationAttestor<'_>,
     ) -> Result<(), FindingPoolLedgerError> {
+        let _writer = self.deliveries()?;
+        let allocation = self.recorded_allocation()?;
         self.active_claim_operations
             .lock()
             .map_err(|_| {
@@ -273,8 +507,8 @@ impl FindingPoolLedger for RecordingLedger {
                 kind: FindingPoolMutationKind::Finalize,
                 purchase_id: "purchase:test".to_owned(),
                 tenant_id: None,
-                allocation_id: "allocation:test".to_owned(),
-                allocation_envelope_sha256: "a".repeat(64),
+                allocation_id: allocation.id.clone(),
+                allocation_envelope_sha256: allocation.envelope_sha256.clone(),
                 amount_units: "25".to_owned(),
                 currency: "USD".to_owned(),
                 state: FindingPoolDebitState::Finalized,
@@ -290,66 +524,183 @@ impl FindingPoolLedger for RecordingLedger {
         )
     }
 
+    fn lookup_delivery_terminal(
+        &self,
+        expected: &FindingPoolTerminalBinding<'_>,
+    ) -> Result<FindingPoolTerminalState, FindingPoolLedgerError> {
+        // The caller verifies the delivery receipt independently. Its content ID
+        // is not an operation ID and it cannot prove a ledger mutation.
+        let operation_id = expected.durable_admission_operation_id;
+        let admission = expected.receipt.metadata.as_ref().and_then(|metadata| {
+            metadata.get(crate::admission_operation::ADMISSION_RECEIPT_METADATA_KEY)
+        });
+        if expected.receipt.tenant_id.as_deref() != expected.tenant_id
+            || admission.is_some_and(|metadata| {
+                metadata
+                    .get("operation_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(operation_id)
+            })
+        {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+
+        let history = self.deliveries()?;
+        let mut claims = history.claims.iter().filter(|claim| {
+            claim.durable_admission_operation_id() == operation_id
+                || claim.purchase_id() == expected.purchase_id
+        });
+        let claim = claims
+            .next()
+            .ok_or(FindingPoolLedgerError::ReservationMissing)?;
+        if claims.next().is_some()
+            || claim.durable_admission_operation_id() != expected.durable_admission_operation_id
+            || claim.purchase_id() != expected.purchase_id
+            || claim.allocation_body_ref() != expected.allocation_body_ref
+            || claim.tenant_id() != expected.tenant_id
+            || claim.finding_id() != expected.finding_id
+            || claim.listing_id() != expected.listing_id
+            || claim.reservation_id() != expected.reservation_id
+            || claim.authoritative_payment_operation_id()
+                != expected.authoritative_payment_operation_id
+            || claim.accepted_bid_envelope_sha256() != expected.accepted_bid_envelope_sha256
+            || claim.venue_admission_envelope_sha256() != expected.venue_admission_envelope_sha256
+            || claim.amount_units() != expected.amount_units
+            || claim.currency() != expected.currency
+        {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+        let mut terminals = history.terminals.iter().filter(|terminal| {
+            terminal.durable_admission_operation_id() == operation_id
+                || terminal.purchase_id() == expected.purchase_id
+        });
+        if let Some(terminal) = terminals.next() {
+            if terminals.next().is_some()
+                || terminal.durable_admission_operation_id()
+                    != expected.durable_admission_operation_id
+                || terminal.purchase_id() != expected.purchase_id
+                || terminal.allocation_body_ref() != expected.allocation_body_ref
+                || terminal.tenant_id() != expected.tenant_id
+                || terminal.finding_id() != expected.finding_id
+                || terminal.listing_id() != expected.listing_id
+                || terminal.reservation_id() != expected.reservation_id
+                || terminal.authoritative_payment_operation_id()
+                    != expected.authoritative_payment_operation_id
+                || terminal.accepted_bid_envelope_sha256() != expected.accepted_bid_envelope_sha256
+                || terminal.venue_admission_envelope_sha256()
+                    != expected.venue_admission_envelope_sha256
+                || terminal.amount_units() != expected.amount_units
+                || terminal.currency() != expected.currency
+                || terminal.decision() != expected.decision
+            {
+                return Err(FindingPoolLedgerError::TerminalConflict);
+            }
+        } else if !self
+            .active_claim_operations
+            .lock()
+            .map_err(|_| {
+                FindingPoolLedgerError::Storage("test active claim lock was poisoned".to_owned())
+            })?
+            .iter()
+            .any(|active| active == operation_id)
+        {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+
+        // Neither matching recorded terms nor an indexed outbox signer proves
+        // the claim or terminal was signed under the dedicated CR-6 schema.
+        Err(FindingPoolLedgerError::Receipt(
+            "recording ledger lacks authenticated CR-6 mutation evidence".to_owned(),
+        ))
+    }
+
     fn settle(
         &self,
         terminal: &AuthorizedFindingPoolTerminal,
         attestor: &FindingPoolMutationAttestor<'_>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
-        let Ok(mut decisions) = self.decisions.lock() else {
-            return Err(FindingPoolLedgerError::Storage(
-                "test decision lock was poisoned".to_owned(),
-            ));
-        };
-        decisions.push(terminal.decision());
-        drop(decisions);
-        let (kind, state, spent_after, remaining_after) = match terminal.decision() {
-            FindingPoolTerminalDecision::Finalize => (
-                FindingPoolMutationKind::Finalize,
-                FindingPoolDebitState::Finalized,
-                terminal.amount_units(),
-                75,
-            ),
-            FindingPoolTerminalDecision::Release => (
-                FindingPoolMutationKind::Release,
-                FindingPoolDebitState::Released,
-                0,
-                100,
-            ),
-        };
-        self.store_attestation(
-            FindingPoolMutation {
-                schema: FINDING_POOL_MUTATION_SCHEMA_V1.to_owned(),
-                kind,
-                purchase_id: terminal.purchase_id().to_owned(),
-                tenant_id: None,
-                allocation_id: "allocation:test".to_owned(),
-                allocation_envelope_sha256: "a".repeat(64),
-                amount_units: terminal.amount_units().to_string(),
-                currency: terminal.currency().to_owned(),
-                state,
-                reserved_after_units: "0".to_owned(),
-                spent_after_units: spent_after.to_string(),
-                remaining_after_units: remaining_after.to_string(),
-                occurred_at_unix_ms: terminal.occurred_at_unix_ms().to_string(),
-                durable_admission_operation_id: None,
-            },
-            attestor,
-        )?;
-        Ok(FindingPoolDebitReceipt {
-            purchase_id: terminal.purchase_id().to_owned(),
-            allocation_id: "allocation:test".to_owned(),
-            allocation_envelope_sha256: "a".repeat(64),
-            amount_units: terminal.amount_units(),
-            currency: terminal.currency().to_owned(),
-            state: match terminal.decision() {
-                FindingPoolTerminalDecision::Finalize => FindingPoolDebitState::Finalized,
-                FindingPoolTerminalDecision::Release => FindingPoolDebitState::Released,
-            },
-            reserved_after_units: 0,
-            spent_after_units: terminal.amount_units(),
-            remaining_after_units: 0,
-            replayed: false,
-        })
+        let mut history = self.deliveries()?;
+        let op = terminal.durable_admission_operation_id();
+        let purchase = terminal.purchase_id();
+        let mut claims = history.claims.iter().filter(|claim| {
+            claim.durable_admission_operation_id() == op || claim.purchase_id() == purchase
+        });
+        let claim = claims
+            .next()
+            .ok_or(FindingPoolLedgerError::ReservationMissing)?;
+        if claims.next().is_some() || !matches_claim(claim, terminal) {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+        let allocation = self
+            .allocation
+            .get()
+            .ok_or(FindingPoolLedgerError::ReservationMissing)?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if terminal.allocation_body_ref() != allocation.reference {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+        self.verify_live_mutation(&history, &claim_mutation(claim, allocation))?;
+        let mut prior = history.terminals.iter().filter(|saved| {
+            saved.durable_admission_operation_id() == op || saved.purchase_id() == purchase
+        });
+        let mut responses = history
+            .settlements
+            .iter()
+            .filter(|saved| saved.purchase_id == purchase);
+        if let Some(saved) = prior.next() {
+            if prior.next().is_some()
+                || !matches_claim(claim, saved)
+                || saved.decision() != terminal.decision()
+            {
+                return Err(FindingPoolLedgerError::TerminalConflict);
+            }
+            let mutation = settlement_mutation(saved, allocation);
+            self.verify_live_mutation(&history, &mutation)?;
+            let response = responses
+                .next()
+                .ok_or(FindingPoolLedgerError::TerminalConflict)?;
+            if responses.next().is_some()
+                || *response != settlement_response(saved, allocation, &mutation)
+            {
+                return Err(FindingPoolLedgerError::TerminalConflict);
+            }
+            return Ok(FindingPoolDebitReceipt {
+                replayed: true,
+                ..response.clone()
+            });
+        }
+        let mut active = self.active_claim_operations.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test active claim lock was poisoned".to_owned())
+        })?;
+        if responses.next().is_some() || !active.iter().any(|id| id == op) {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+
+        // Only an exact pending claim can observe time. Publish the maximum
+        // and the signed mutation together under the same writer lock.
+        let mut committed = terminal.clone();
+        committed.occurred_at_unix_ms = terminal
+            .occurred_at_unix_ms()
+            .max(self.trusted_time_high_water_unix_ms.load(Ordering::SeqCst));
+        let mutation = settlement_mutation(&committed, allocation);
+        let response = settlement_response(&committed, allocation, &mutation);
+        let (evidence, receipt) = self.signed_delivery(mutation, attestor)?;
+        let mut decisions = self.decisions.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test decision lock was poisoned".to_owned())
+        })?;
+        let mut outbox = self.outbox.lock().map_err(|_| {
+            FindingPoolLedgerError::Storage("test outbox lock was poisoned".to_owned())
+        })?;
+        self.trusted_time_high_water_unix_ms
+            .store(committed.occurred_at_unix_ms(), Ordering::SeqCst);
+        decisions.push(committed.decision());
+        active.retain(|id| id != op);
+        history.terminals.push(committed);
+        history.settlements.push(response.clone());
+        history.signed.push(evidence);
+        outbox.push(receipt);
+        Ok(response)
     }
 
     fn claim_pending_mutation_receipts(
@@ -506,10 +857,22 @@ impl QualifiedFindingPoolLedger for RecordingLedger {
         &self,
         observed_unix_ms: u64,
     ) -> Result<u64, FindingPoolLedgerError> {
+        let _writer = self.deliveries()?;
         Ok(self
             .trusted_time_high_water_unix_ms
             .fetch_max(observed_unix_ms, Ordering::SeqCst)
             .max(observed_unix_ms))
+    }
+
+    fn observe_expired_debit(
+        &self,
+        _purchase_id: &str,
+        _observed_unix_ms: u64,
+    ) -> Result<bool, FindingPoolLedgerError> {
+        // contains_purchase is a fixture stub, not authoritative debit storage.
+        Err(FindingPoolLedgerError::Storage(
+            "recording ledger has no qualified expired debit history".to_owned(),
+        ))
     }
 
     fn bind_receipt_authority(
@@ -690,6 +1053,7 @@ fn kernel_with_keys_and_store(
     receipt_store: Arc<RecordingReceiptStore>,
 ) -> ChioKernel {
     let mut kernel = kernel_without_receipt_store(kernel_key_seed, pool_authority_seed);
+    funding::install(&mut kernel, funding::Mandate::LocalDelivery);
     assert!(kernel.set_receipt_store_handle(receipt_store).is_ok());
     assert!(kernel.set_finding_pool_ledger(ledger).is_ok());
     kernel
@@ -772,7 +1136,7 @@ pub(crate) fn purchase() -> crate::finding_purchase::VerifiedFindingPurchase {
             units: 25,
             currency: "USD".to_owned(),
         },
-        payer_key_hex: "d".repeat(64),
+        payer_key_hex: Keypair::from_seed(&[42; 32]).public_key().to_text(),
         reservation_id: "reservation:test".to_owned(),
         purchase_intent_id: "purchase:test".to_owned(),
         authoritative_payment_operation_id: "payment:test".to_owned(),
@@ -797,8 +1161,12 @@ fn pool_mutation_from_receipt(receipt: &ChioReceipt) -> FindingPoolMutation {
 
 fn recorded_pool_mutation(kernel: &ChioKernel) -> FindingPoolMutation {
     let receipts = kernel.receipt_log().receipts();
-    assert_eq!(receipts.len(), 1);
-    pool_mutation_from_receipt(&receipts[0])
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(
+        pool_mutation_from_receipt(&receipts[0]).kind,
+        FindingPoolMutationKind::Claim
+    );
+    pool_mutation_from_receipt(&receipts[1])
 }
 
 #[test]
@@ -889,8 +1257,12 @@ fn pool_receipt_authority_validation_rejects_invalid_keys() {
 fn delivery_capture_finalizes_the_configured_pool_reservation() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    assert!(kernel
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
+        .is_ok());
     let result = kernel.settle_finding_pool_delivery(
         "operation:test",
+        None,
         &purchase(),
         &crate::tool_outcome::SettlementDispositionV1::Capture {
             amount: MonetaryAmount {
@@ -899,7 +1271,7 @@ fn delivery_capture_finalizes_the_configured_pool_reservation() {
             },
         },
     );
-    assert!(result.is_ok());
+    assert!(result.is_ok_and(|applied| applied));
     let Ok(decisions) = ledger.decisions.lock() else {
         panic!("test decision lock was poisoned");
     };
@@ -916,15 +1288,19 @@ fn delivery_capture_finalizes_the_configured_pool_reservation() {
 #[test]
 fn delivery_terminal_uses_the_persisted_nondecreasing_time_floor() {
     let ledger = Arc::new(RecordingLedger::default());
+    let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    assert!(kernel
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
+        .is_ok());
     let future_floor = crate::kernel::current_unix_timestamp_ms() + 60_000;
     assert_eq!(
         ledger.advance_trusted_time_floor(future_floor),
         Ok(future_floor)
     );
-    let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .settle_finding_pool_delivery(
             "operation:test",
+            None,
             &purchase(),
             &crate::tool_outcome::SettlementDispositionV1::Capture {
                 amount: MonetaryAmount {
@@ -933,7 +1309,7 @@ fn delivery_terminal_uses_the_persisted_nondecreasing_time_floor() {
                 },
             },
         )
-        .is_ok());
+        .is_ok_and(|applied| applied));
     assert_eq!(
         recorded_pool_mutation(&kernel).occurred_at_unix_ms,
         future_floor.to_string()
@@ -941,11 +1317,125 @@ fn delivery_terminal_uses_the_persisted_nondecreasing_time_floor() {
 }
 
 #[test]
+fn recording_ledger_rejects_unsupported_expired_debit_without_observation() {
+    let ledger = RecordingLedger::default();
+    assert!(matches!(
+        ledger.observe_expired_debit("purchase:test", 50_000),
+        Err(FindingPoolLedgerError::Storage(reason))
+            if reason == "recording ledger has no qualified expired debit history"
+    ));
+    assert_eq!(
+        ledger
+            .trusted_time_high_water_unix_ms
+            .load(Ordering::SeqCst),
+        0
+    );
+}
+
+#[test]
+fn live_terminal_exact_retry_preserves_floor_evidence_and_decision(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ledger = Arc::new(RecordingLedger::default());
+    let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    kernel.claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))?;
+    assert!(kernel.settle_finding_pool_delivery(
+        "operation:test",
+        None,
+        &purchase(),
+        &crate::tool_outcome::SettlementDispositionV1::Capture {
+            amount: purchase().accepted_price
+        },
+    )?);
+    let (mut retry, mut expected) = {
+        let history = ledger.deliveries()?;
+        let [terminal] = history.terminals.as_slice() else {
+            return Err("expected one terminal".into());
+        };
+        let [response] = history.settlements.as_slice() else {
+            return Err("expected one settlement".into());
+        };
+        (terminal.clone(), response.clone())
+    };
+    let floor = || {
+        ledger
+            .trusted_time_high_water_unix_ms
+            .load(Ordering::SeqCst)
+    };
+    let original = retry.occurred_at_unix_ms();
+    assert_eq!(floor(), original);
+    assert!(!expected.replayed);
+    expected.replayed = true;
+    retry.occurred_at_unix_ms = original.checked_add(1).ok_or("time overflow")?;
+    let must_not_sign = |_: &FindingPoolMutation| -> Result<ChioReceipt, FindingPoolLedgerError> {
+        panic!("retry must never request another attestation")
+    };
+    let outbox_bytes =
+        || canonical_json_bytes(&*ledger.outbox.lock().unwrap_or_else(|e| e.into_inner()));
+    let before = outbox_bytes()?;
+    assert_eq!(ledger.settle(&retry, &must_not_sign)?, expected);
+    assert_eq!(
+        RecordingLedger::default().settle(&retry, &must_not_sign),
+        Err(FindingPoolLedgerError::ReservationMissing)
+    );
+    let mut conflict = retry.clone();
+    conflict.decision = FindingPoolTerminalDecision::Release;
+    assert_eq!(
+        ledger.settle(&conflict, &must_not_sign),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    );
+    conflict = retry.clone();
+    conflict.tenant_id = Some("tenant:other".to_owned());
+    assert_eq!(
+        ledger.settle(&conflict, &must_not_sign),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    );
+    assert_eq!(outbox_bytes()?, before);
+    assert_eq!(floor(), original);
+    {
+        let history = ledger.deliveries()?;
+        assert_eq!(history.signed.len(), 2);
+        assert_eq!(history.terminals.len(), 1);
+        assert_eq!(history.settlements.len(), 1);
+        assert_eq!(
+            ledger
+                .decisions
+                .lock()
+                .map_err(|_| "decision lock")?
+                .as_slice(),
+            &[FindingPoolTerminalDecision::Finalize]
+        );
+    }
+    {
+        let mut outbox = ledger.outbox.lock().map_err(|_| "outbox lock")?;
+        let [claim, terminal] = outbox.as_mut_slice() else {
+            return Err("expected two signed mutations".into());
+        };
+        terminal.signature = claim.signature.clone();
+    }
+    assert!(matches!(
+        ledger.settle(&retry, &must_not_sign),
+        Err(FindingPoolLedgerError::Receipt(_))
+    ));
+    ledger
+        .outbox
+        .lock()
+        .map_err(|_| "outbox lock")?
+        .pop()
+        .ok_or("missing terminal")?;
+    assert!(matches!(
+        ledger.settle(&retry, &must_not_sign),
+        Err(FindingPoolLedgerError::Receipt(_))
+    ));
+    assert_eq!(floor(), original);
+    Ok(())
+}
+
+#[test]
 fn dispatch_claims_the_configured_pool_reservation() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     let Ok(claims) = ledger.claims.lock() else {
         panic!("test claim lock was poisoned");
@@ -972,7 +1462,7 @@ fn dispatch_claim_uses_the_persisted_nondecreasing_time_floor() {
     assert_eq!(ledger.advance_trusted_time_floor(50_000), Ok(50_000));
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     let Ok(claims) = ledger.claims.lock() else {
         panic!("test claim lock was poisoned");
@@ -986,12 +1476,25 @@ fn dispatch_claim_uses_the_persisted_nondecreasing_time_floor() {
 #[test]
 fn dispatch_claim_uses_the_request_scoped_authenticated_tenant() {
     let ledger = Arc::new(RecordingLedger::default());
-    let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    let mut kernel = kernel_without_receipt_store(91, 92);
+    funding::install(&mut kernel, funding::Mandate::TenantDelivery);
+    let sink_id = format!("receipt-sink:{:p}", Arc::as_ptr(&ledger));
+    assert!(kernel
+        .set_receipt_store_handle(Arc::new(RecordingReceiptStore::new(sink_id)))
+        .is_ok());
+    assert!(kernel.set_finding_pool_ledger(ledger.clone()).is_ok());
     let _tenant_scope =
         kernel.scope_receipt_tenant_id_for_request("request:test", Some("tenant-A".to_owned()));
     let _thread_scope = crate::kernel::scope_receipt_tenant_id(None);
+    let tenant = kernel.receipt_tenant_id_for_request(Some("request:test"));
+    assert_eq!(tenant.as_deref(), Some("tenant-A"));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(
+            &purchase(),
+            tenant.as_deref(),
+            12_345,
+            Some("operation:test")
+        )
         .is_ok());
     let Ok(claims) = ledger.claims.lock() else {
         panic!("test claim lock was poisoned");
@@ -1011,7 +1514,7 @@ fn startup_reconciliation_does_not_complete_behind_an_active_outbox_lease() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     let now = crate::kernel::current_unix_timestamp_ms();
     let claimed = ledger
@@ -1032,7 +1535,7 @@ fn pre_dispatch_recovery_releases_the_bound_pool_claim() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     assert_eq!(ledger.advance_trusted_time_floor(50_000), Ok(50_000));
     assert!(kernel
@@ -1059,7 +1562,7 @@ fn verified_post_commit_no_effect_releases_the_bound_pool_claim() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     assert_eq!(ledger.advance_trusted_time_floor(50_000), Ok(50_000));
     assert!(kernel
@@ -1086,7 +1589,7 @@ fn unknown_dispatch_recovery_finalizes_the_bound_pool_claim() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     assert_eq!(ledger.advance_trusted_time_floor(50_000), Ok(50_000));
     assert!(kernel
@@ -1114,7 +1617,7 @@ fn dispatch_rejects_a_pool_reservation_without_durable_admission() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
 
     assert_eq!(
-        kernel.claim_finding_pool_delivery(&purchase(), "request:test", 12_345, None),
+        kernel.claim_finding_pool_delivery(&purchase(), None, 12_345, None),
         Err(FindingPoolLedgerError::DurableAdmissionRequired)
     );
     assert!(ledger
@@ -1184,7 +1687,7 @@ fn pending_pool_receipt_is_not_acknowledged_without_a_durable_store() {
     let ledger = Arc::new(RecordingLedger::default());
     let first_kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(first_kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     assert_eq!(
         ledger
@@ -1223,7 +1726,7 @@ fn concurrent_pool_outbox_flushers_project_each_receipt_once() {
         Arc::clone(&shared_receipt_store),
     );
     assert!(producer
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     ledger.delay_pending_reads.store(true, Ordering::SeqCst);
     let barrier = Arc::new(Barrier::new(5));
@@ -1374,7 +1877,7 @@ fn pool_outbox_retry_after_durable_append_does_not_duplicate_projection() {
         .store(true, Ordering::SeqCst);
 
     assert!(kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
     assert!(kernel
         .flush_finding_pool_mutation_receipts(ledger.as_ref())
@@ -1473,13 +1976,14 @@ fn stable_pool_receipt_authority_survives_ordinary_kernel_key_rotation() {
     let ledger = Arc::new(RecordingLedger::default());
     let first_kernel = kernel_with_keys(Arc::clone(&ledger), 91, 92);
     assert!(first_kernel
-        .claim_finding_pool_delivery(&purchase(), "request:test", 12_345, Some("operation:test"))
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
         .is_ok());
 
     let rotated_kernel = kernel_with_keys(Arc::clone(&ledger), 93, 92);
     assert!(rotated_kernel
         .settle_finding_pool_delivery(
             "operation:test",
+            None,
             &purchase(),
             &crate::tool_outcome::SettlementDispositionV1::Capture {
                 amount: MonetaryAmount {
@@ -1488,7 +1992,7 @@ fn stable_pool_receipt_authority_survives_ordinary_kernel_key_rotation() {
                 },
             },
         )
-        .is_ok());
+        .is_ok_and(|applied| applied));
 
     let stable_key = Keypair::from_seed(&[92_u8; 32]).public_key();
     let ordinary_rotated_key = Keypair::from_seed(&[93_u8; 32]).public_key();
@@ -1509,14 +2013,18 @@ fn stable_pool_receipt_authority_survives_ordinary_kernel_key_rotation() {
 fn delivery_zero_charge_releases_the_configured_pool_reservation() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    assert!(kernel
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
+        .is_ok());
     let result = kernel.settle_finding_pool_delivery(
         "operation:test",
+        None,
         &purchase(),
         &crate::tool_outcome::SettlementDispositionV1::ContractualZeroCharge {
             currency: "USD".to_owned(),
         },
     );
-    assert!(result.is_ok());
+    assert!(result.is_ok_and(|applied| applied));
     let Ok(decisions) = ledger.decisions.lock() else {
         panic!("test decision lock was poisoned");
     };
@@ -1534,8 +2042,12 @@ fn delivery_zero_charge_releases_the_configured_pool_reservation() {
 fn pool_terminal_rejects_a_divergent_settlement_amount() {
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
+    assert!(kernel
+        .claim_finding_pool_delivery(&purchase(), None, 12_345, Some("operation:test"))
+        .is_ok());
     let result = kernel.settle_finding_pool_delivery(
         "operation:test",
+        None,
         &purchase(),
         &crate::tool_outcome::SettlementDispositionV1::Capture {
             amount: MonetaryAmount {
@@ -1685,6 +2197,82 @@ mod debit_authorities {
         Ok(kernel)
     }
 
+    pub(super) fn signed_allocation(
+        domain: &str,
+        store: &str,
+        original: &FindingPoolDebitAuthorities,
+        pool_signer: &RoleSigner,
+        nonce: &str,
+    ) -> Result<(SwarmBudgetPool, SignedFindingPoolAllocation), Box<dyn std::error::Error>> {
+        let pool = SwarmBudgetPool {
+            schema: CHIO_SWARM_BUDGET_POOL_SCHEMA.to_owned(),
+            pool_id: "pool:debit".to_owned(),
+            graph_id: "graph:debit".to_owned(),
+            currency: "USD".to_owned(),
+            total_units: 25,
+            allocations: Vec::new(),
+        };
+        let first = sign_finding_pool_allocation(
+            FindingPoolAllocation {
+                schema: FINDING_POOL_ALLOCATION_SCHEMA_V1.to_owned(),
+                allocation_id: String::new(),
+                ledger_domain: domain.to_owned(),
+                ledger_store_binding_sha256: store.to_owned(),
+                pool_id: pool.pool_id.clone(),
+                pool_sha256: swarm_budget_pool_sha256(&pool)?,
+                graph_id: pool.graph_id.clone(),
+                purpose: FINDING_POOL_PURPOSE_V1.to_owned(),
+                purchaser_id: "buyer:debit".to_owned(),
+                purchaser_key: original.purchaser.id(),
+                currency: pool.currency.clone(),
+                amount_units: "25".to_owned(),
+                nonce: nonce.to_owned(),
+                authority: original.allocation.id(),
+                issued_at_unix_ms: 1_000,
+                expires_at_unix_ms: 5_000,
+            },
+            pool_signer,
+        )?;
+        Ok((pool, first))
+    }
+
+    // A stable, verified allocation for this in-memory ledger's response fields.
+    // It is not evidence of funding or of an authenticated mutation.
+    pub(super) fn recording_allocation(
+        ledger: &RecordingLedger,
+        nonce: &str,
+    ) -> Result<RecordedAllocation, Box<dyn std::error::Error>> {
+        let pins = FindingPoolDebitAuthorities {
+            allocation: Keypair::from_seed(&[41; 32]).public_key(),
+            purchaser: Keypair::from_seed(&[42; 32]).public_key(),
+        };
+        let signer = RoleSigner::new(
+            AuthorityRole::FindingPool,
+            Arc::new(Keypair::from_seed(&[41; 32])),
+        );
+        let (pool, envelope) = signed_allocation(
+            ledger.ledger_domain(),
+            ledger.ledger_store_binding_sha256(),
+            &pins,
+            &signer,
+            nonce,
+        )?;
+        let verified = verify_finding_pool_allocation(
+            &envelope,
+            &pool,
+            &pins.role_pins()?,
+            ledger.ledger_domain(),
+            ledger.ledger_store_binding_sha256(),
+            2_000,
+        )?;
+        assert_eq!(verified.purchaser_key, pins.purchaser.id());
+        Ok(RecordedAllocation {
+            id: verified.allocation_id,
+            reference: verified.body_ref,
+            envelope_sha256: allocation_evidence_digest(&envelope)?,
+        })
+    }
+
     #[test]
     fn signed_debit_replay_binds_verified_allocation_across_rotation(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1709,34 +2297,12 @@ mod debit_authorities {
             AuthorityRole::Subject,
             Arc::new(Keypair::from_seed(&[42; 32])),
         );
-        let pool = SwarmBudgetPool {
-            schema: CHIO_SWARM_BUDGET_POOL_SCHEMA.to_owned(),
-            pool_id: "pool:debit".to_owned(),
-            graph_id: "graph:debit".to_owned(),
-            currency: "USD".to_owned(),
-            total_units: 25,
-            allocations: Vec::new(),
-        };
-        let first = sign_finding_pool_allocation(
-            FindingPoolAllocation {
-                schema: FINDING_POOL_ALLOCATION_SCHEMA_V1.to_owned(),
-                allocation_id: String::new(),
-                ledger_domain: ledger.ledger_domain().to_owned(),
-                ledger_store_binding_sha256: ledger.ledger_store_binding_sha256().to_owned(),
-                pool_id: pool.pool_id.clone(),
-                pool_sha256: swarm_budget_pool_sha256(&pool)?,
-                graph_id: pool.graph_id.clone(),
-                purpose: FINDING_POOL_PURPOSE_V1.to_owned(),
-                purchaser_id: "buyer:debit".to_owned(),
-                purchaser_key: original.purchaser.id(),
-                currency: pool.currency.clone(),
-                amount_units: "25".to_owned(),
-                nonce: "nonce:first".to_owned(),
-                authority: original.allocation.id(),
-                issued_at_unix_ms: 1_000,
-                expires_at_unix_ms: 5_000,
-            },
+        let (pool, first) = signed_allocation(
+            ledger.ledger_domain(),
+            ledger.ledger_store_binding_sha256(),
+            &original,
             &pool_signer,
+            "nonce:first",
         )?;
         let second = sign_finding_pool_allocation(first.body.clone(), &pool_signer)?;
         assert_ne!(first.signature, second.signature);
@@ -1901,6 +2467,401 @@ mod debit_authorities {
                 Err(FindingPoolDebitError::PurchaserAuthorization(reason)) if reason == "signature is invalid"
             ));
         }
+        Ok(())
+    }
+}
+
+#[test]
+fn delivery_lookup_refuses_unproven_mutations_without_advancing_state(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    use chio_core_types::receipt::{
+        body::ChioReceiptBody,
+        decision::{Decision, ToolCallAction},
+        kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
+    };
+    use chio_kernel_core::{sign_receipt, ReceiptSigner};
+
+    let ledger = RecordingLedger::default();
+    let purchase = purchase();
+    let operation = "operation:test";
+    let tenant = "tenant:test";
+    let key = Keypair::from_seed(&[61; 32]);
+    let pin = key.public_key();
+    let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
+    let signer = ReceiptSigner::new(&role)?;
+    // Ordinary delivery evidence only. Never enroll this key for pool mutations.
+    let delivery = |id: &str| -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+        let content = br#"{"ok":true}"#;
+        let receipt = sign_receipt(
+            ChioReceiptBody {
+                id: "request:test".to_owned(),
+                timestamp: 1_710_000_000,
+                capability_id: "capability:test".to_owned(),
+                tool_server: "server:test".to_owned(),
+                tool_name: "read_finding".to_owned(),
+                action: ToolCallAction::from_parameters(
+                    serde_json::json!({"finding_id":purchase.finding_id}),
+                )?,
+                decision: Some(Decision::Allow),
+                receipt_kind: ReceiptKind::MediatedDecision,
+                boundary_class: BoundaryClass::Prevent,
+                observation_outcome: None,
+                tool_origin: ToolOrigin::CallerExecuted,
+                redaction_mode: RedactionMode::None,
+                actor_chain: Vec::new(),
+                content_hash: sha256_hex(content),
+                policy_hash: sha256_hex(b"policy"),
+                evidence: Vec::new(),
+                metadata: Some(serde_json::json!({"admission_operation":{"operation_id":id}})),
+                trust_level: TrustLevel::Mediated,
+                tenant_id: Some(tenant.to_owned()),
+                signer: pin.id(),
+                subject: None,
+            },
+            &signer,
+            content,
+        )?;
+        assert!(receipt.verify_signature(&pin)?);
+        Ok(receipt)
+    };
+    let receipt = delivery(operation)?;
+    let wrong_receipt = delivery("operation:other")?;
+    // Signed fixture evidence only, never a provider funding decision.
+    let original = debit_authorities::recording_allocation(&ledger, "nonce:first")?;
+    let repeated = debit_authorities::recording_allocation(&ledger, "nonce:first")?;
+    let changed = debit_authorities::recording_allocation(&ledger, "nonce:other")?;
+    assert_ne!(original.envelope_sha256, repeated.envelope_sha256);
+    assert_eq!(original.reference, repeated.reference);
+    assert_ne!(original.reference, changed.reference);
+    let mut expected = FindingPoolTerminalBinding {
+        allocation_body_ref: repeated.reference,
+        durable_admission_operation_id: operation,
+        purchase_id: &purchase.purchase_intent_id,
+        finding_id: &purchase.finding_id,
+        listing_id: &purchase.listing_id,
+        reservation_id: &purchase.reservation_id,
+        authoritative_payment_operation_id: &purchase.authoritative_payment_operation_id,
+        accepted_bid_envelope_sha256: &purchase.accepted_bid_envelope_sha256,
+        venue_admission_envelope_sha256: &purchase.venue_admission_envelope_sha256,
+        tenant_id: Some(tenant),
+        amount_units: purchase.accepted_price.units,
+        currency: &purchase.accepted_price.currency,
+        decision: FindingPoolTerminalDecision::Finalize,
+        receipt: &receipt,
+    };
+    let lookup =
+        |binding: &FindingPoolTerminalBinding<'_>| ledger.lookup_delivery_terminal(binding);
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::ReservationMissing)
+    ));
+    // Seed retained coordinates independently from the lookup, without minting
+    // a mutation attestation or performing a transition.
+    let claim = AuthorizedFindingPoolClaim {
+        allocation_body_ref: original.reference,
+        purchase_id: "purchase:test".to_owned(),
+        tenant_id: Some("tenant:test".to_owned()),
+        finding_id: "b".repeat(64),
+        listing_id: "listing:test".to_owned(),
+        reservation_id: "reservation:test".to_owned(),
+        authoritative_payment_operation_id: "payment:test".to_owned(),
+        accepted_bid_envelope_sha256: "e".repeat(64),
+        venue_admission_envelope_sha256: "f".repeat(64),
+        amount_units: 25,
+        currency: "USD".to_owned(),
+        claimed_at_unix_ms: 123,
+        durable_admission_operation_id: "operation:test".to_owned(),
+    };
+    ledger.deliveries()?.claims.push(claim.clone());
+    ledger
+        .active_claim_operations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(operation.to_owned());
+    let held = |result| {
+        matches!(result, Err(FindingPoolLedgerError::Receipt(reason))
+            if reason == "recording ledger lacks authenticated CR-6 mutation evidence")
+    };
+    assert!(held(lookup(&expected)));
+    expected.allocation_body_ref = changed.reference;
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    expected.allocation_body_ref = repeated.reference;
+    expected.receipt = &wrong_receipt;
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    expected.receipt = &receipt;
+    expected.tenant_id = None;
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    expected.tenant_id = Some(tenant);
+    expected.amount_units = 24;
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    expected.amount_units = 25;
+    ledger
+        .deliveries()?
+        .terminals
+        .push(AuthorizedFindingPoolTerminal {
+            allocation_body_ref: changed.reference,
+            durable_admission_operation_id: claim.durable_admission_operation_id,
+            purchase_id: claim.purchase_id,
+            tenant_id: claim.tenant_id,
+            finding_id: claim.finding_id,
+            listing_id: claim.listing_id,
+            reservation_id: claim.reservation_id,
+            authoritative_payment_operation_id: claim.authoritative_payment_operation_id,
+            accepted_bid_envelope_sha256: claim.accepted_bid_envelope_sha256,
+            venue_admission_envelope_sha256: claim.venue_admission_envelope_sha256,
+            amount_units: claim.amount_units,
+            currency: claim.currency,
+            decision: FindingPoolTerminalDecision::Finalize,
+            occurred_at_unix_ms: 124,
+        });
+    ledger.clear_active_claim_operations();
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    {
+        let mut history = ledger.deliveries()?;
+        let [terminal] = history.terminals.as_mut_slice() else {
+            return Err("expected one retained delivery terminal".into());
+        };
+        terminal.allocation_body_ref = original.reference;
+    }
+    assert!(held(lookup(&expected)));
+    expected.decision = FindingPoolTerminalDecision::Release;
+    assert!(matches!(
+        lookup(&expected),
+        Err(FindingPoolLedgerError::TerminalConflict)
+    ));
+    assert_eq!(
+        ledger
+            .trusted_time_high_water_unix_ms
+            .load(Ordering::SeqCst),
+        0
+    );
+    assert!(ledger
+        .decisions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty());
+    assert!(ledger.pending_mutation_receipts()?.is_empty());
+    assert!(ledger.allocation.get().is_none());
+    assert_eq!(ledger.deliveries()?.claims.len(), 1);
+    assert_eq!(ledger.deliveries()?.terminals.len(), 1);
+    Ok(())
+}
+
+// An immutable original funding enrollment for one test invocation. It does
+// not implement purchase admission, payment capture or mutation attestation.
+pub(crate) mod funding {
+    use super::*;
+    use crate::finding_denial::{FindingDenial, FindingDenialCode};
+    use crate::finding_purchase::{
+        FindingPoolFunding, FindingPurchaseVerifier, PurchaseSubjectUse, VerifiedFindingPurchase,
+    };
+    use chio_core_types::crypto::{AuthorityRole, KeyId, RoleSigner};
+
+    const DOMAIN: &str = "ledger:test-recording";
+    const STORE: &str = "abababababababababababababababababababababababababababababababab";
+
+    pub(crate) enum Mandate {
+        LocalDelivery,
+        TenantDelivery,
+        StartupOutbox,
+    }
+
+    struct Enrollment {
+        purchase: VerifiedFindingPurchase,
+        operation: &'static str,
+        tenant: Option<&'static str>,
+        reference: SignedBodyRef,
+    }
+
+    struct Verifier(Option<Enrollment>);
+
+    fn enroll(mandate: Mandate) -> Result<Verifier, Box<dyn std::error::Error>> {
+        let (operation, tenant) = match mandate {
+            Mandate::LocalDelivery => ("operation:test", None),
+            Mandate::TenantDelivery => ("operation:test", Some("tenant-A")),
+            Mandate::StartupOutbox => ("operation:startup-outbox", None),
+        };
+        let pins = FindingPoolDebitAuthorities {
+            allocation: Keypair::from_seed(&[41; 32]).public_key(),
+            purchaser: Keypair::from_seed(&[42; 32]).public_key(),
+        };
+        let signer = RoleSigner::new(
+            AuthorityRole::FindingPool,
+            Arc::new(Keypair::from_seed(&[41; 32])),
+        );
+        let (pool, allocation) =
+            debit_authorities::signed_allocation(DOMAIN, STORE, &pins, &signer, "nonce:first")?;
+        let verified = verify_finding_pool_allocation(
+            &allocation,
+            &pool,
+            &pins.role_pins()?,
+            DOMAIN,
+            STORE,
+            2_000,
+        )?;
+        let purchase = purchase();
+        if verified.purchaser_key != pins.purchaser.id()
+            || purchase.payer_key_hex != pins.purchaser.to_text()
+            || verified.currency != purchase.accepted_price.currency
+            || verified.amount_units != purchase.accepted_price.units
+        {
+            return Err("funding enrollment conflicts with the signed allocation".into());
+        }
+        Ok(Verifier(Some(Enrollment {
+            purchase,
+            operation,
+            tenant,
+            reference: verified.body_ref,
+        })))
+    }
+
+    pub(crate) fn install(kernel: &mut ChioKernel, mandate: Mandate) {
+        let verifier =
+            enroll(mandate).unwrap_or_else(|error| panic!("enroll test funding: {error}"));
+        kernel.set_finding_purchase_verifier(Arc::new(verifier));
+    }
+
+    impl FindingPurchaseVerifier for Verifier {
+        fn verify_funding(
+            &self,
+            purchase: &VerifiedFindingPurchase,
+            durable_operation_id: &str,
+            tenant_id: Option<&str>,
+        ) -> Result<FindingPoolFunding, FindingDenial> {
+            let enrolled = self
+                .0
+                .as_ref()
+                .ok_or_else(|| FindingDenial::unavailable("missing funding enrollment"))?;
+            if purchase != &enrolled.purchase
+                || durable_operation_id != enrolled.operation
+                || tenant_id != enrolled.tenant
+            {
+                return Err(FindingDenial::binding_mismatch("funding mandate differs"));
+            }
+            Ok(FindingPoolFunding::Pool {
+                ledger_domain: DOMAIN.to_owned(),
+                ledger_store_binding_sha256: STORE.to_owned(),
+                allocation_body_ref: enrolled.reference,
+            })
+        }
+
+        fn verify_purchase(
+            &self,
+            _: &FindingPurchaseContextView<'_>,
+        ) -> Result<VerifiedFindingPurchase, FindingDenial> {
+            Err(FindingDenial::unavailable(
+                "funding fixture cannot verify purchases",
+            ))
+        }
+
+        fn resolve_purchase_subject(
+            &self,
+            _: &str,
+            _: &str,
+            _: &VerifiedFindingPurchase,
+            _: &KeyId,
+            _: PurchaseSubjectUse,
+        ) -> Result<PublicKey, FindingDenial> {
+            Err(FindingDenial::unavailable(
+                "funding fixture cannot resolve subjects",
+            ))
+        }
+
+        fn verify_purchase_admission(
+            &self,
+            _: &FindingPurchaseContextView<'_>,
+            _: &VerifiedFindingPurchase,
+            _: u64,
+        ) -> Result<(), FindingDenial> {
+            Err(FindingDenial::unavailable(
+                "funding fixture cannot admit purchases",
+            ))
+        }
+
+        fn mark_capture_pending(
+            &self,
+            _: &VerifiedFindingPurchase,
+            _: u64,
+        ) -> Result<(), FindingDenial> {
+            Err(FindingDenial::unavailable(
+                "funding fixture cannot capture payments",
+            ))
+        }
+    }
+
+    #[test]
+    fn funding_requires_the_enrolled_purchase_operation_and_tenant(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let original = purchase();
+        let ledger = RecordingLedger::default();
+        let expected = FindingPoolFunding::Pool {
+            ledger_domain: ledger.ledger_domain().to_owned(),
+            ledger_store_binding_sha256: ledger.ledger_store_binding_sha256().to_owned(),
+            allocation_body_ref: ledger.recorded_allocation()?.reference,
+        };
+        let verifier = enroll(Mandate::TenantDelivery)?;
+        let lookup = |purchase: &VerifiedFindingPurchase, operation: &str, tenant| {
+            verifier.verify_funding(purchase, operation, tenant)
+        };
+        assert_eq!(
+            lookup(&original, "operation:test", Some("tenant-A")),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            enroll(Mandate::StartupOutbox)?.verify_funding(
+                &original,
+                "operation:startup-outbox",
+                None
+            ),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            enroll(Mandate::LocalDelivery)?.verify_funding(&original, "operation:test", None),
+            Ok(expected)
+        );
+        let mut changed = original.clone();
+        changed.venue_admission_envelope_sha256 = "0".repeat(64);
+        let mut other_purchase = original.clone();
+        other_purchase.purchase_intent_id = "purchase:other".to_owned();
+        let mut other_amount = original.clone();
+        other_amount.accepted_price.units += 1;
+        let mut other_payer = original.clone();
+        other_payer.payer_key_hex = Keypair::from_seed(&[44; 32]).public_key().to_text();
+        for result in [
+            lookup(&original, "operation:test", None),
+            lookup(&original, "operation:test", Some("tenant-B")),
+            lookup(&original, "operation:startup-outbox", Some("tenant-A")),
+            lookup(&changed, "operation:test", Some("tenant-A")),
+            lookup(&other_purchase, "operation:test", Some("tenant-A")),
+            lookup(&other_amount, "operation:test", Some("tenant-A")),
+            lookup(&other_payer, "operation:test", Some("tenant-A")),
+        ] {
+            assert!(
+                matches!(result, Err(error) if error.code() == FindingDenialCode::BindingMismatch)
+            );
+        }
+        assert!(
+            matches!(Verifier(None).verify_funding(&original, "operation:test", Some("tenant-A")),
+            Err(error) if error.code() == FindingDenialCode::Unavailable)
+        );
+        assert!(matches!(verifier.mark_capture_pending(&original, 2),
+            Err(error) if error.code() == FindingDenialCode::Unavailable));
         Ok(())
     }
 }
