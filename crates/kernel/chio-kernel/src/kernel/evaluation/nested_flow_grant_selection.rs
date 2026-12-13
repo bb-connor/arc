@@ -150,6 +150,7 @@ impl ChioKernel {
                 }
             };
             let runtime_admission = self.run_pre_budget_admission(
+                snapshot,
                 request,
                 security_context,
                 extra_metadata.as_ref(),
