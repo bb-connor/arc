@@ -1689,6 +1689,56 @@ fn direct_token(id: &str, issuer: &Keypair, subject: &Keypair) -> CapabilityToke
 }
 
 #[test]
+fn retained_token_body_requires_original_full_verification() {
+    let issuer = Keypair::generate();
+    let token = direct_token("retained-proof", &issuer, &Keypair::generate());
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(token.issued_at);
+    let local = verify_capability(&token, &keys, &clock).expect("local verification");
+    assert!(!local.matches_verified_token_body(&token));
+    let full = verify_capability_full(
+        &token,
+        &keys,
+        &clock,
+        &CapabilityNegotiation::v1_default(),
+        &counting_resolver_for(&issuer),
+        &mut NoopBudgetRegistry,
+    )
+    .expect("independently pinned scope");
+    assert!(full.matches_verified_token_body(&token));
+    let mut changed = token.body();
+    changed.expires_at -= 1;
+    let substituted = CapabilityToken::sign(changed, &capability_signer(&issuer))
+        .expect("same issuer and id with a distinct signed expiry");
+    verify_capability(&substituted, &keys, &clock).expect("valid substituted token");
+    assert!(!full.matches_verified_token_body(&substituted));
+}
+
+#[test]
+fn retained_body_equality_does_not_authenticate_the_outer_signature() {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let token = direct_token("original-proof", &issuer, &subject);
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(token.issued_at);
+    let full = verify_capability_full(
+        &token,
+        &keys,
+        &clock,
+        &CapabilityNegotiation::v1_default(),
+        &counting_resolver_for(&issuer),
+        &mut NoopBudgetRegistry,
+    )
+    .expect("original full verification");
+    let mut second = CapabilityToken::sign(token.body(), &capability_signer(&issuer))
+        .expect("same body signed again");
+    assert!(full.matches_verified_token_body(&second));
+    second.signature = direct_token("different-proof", &issuer, &subject).signature;
+    assert!(full.matches_verified_token_body(&second));
+    assert!(verify_capability(&second, &keys, &clock).is_err());
+}
+
+#[test]
 fn signed_capability_skew_and_expiry_match_across_public_verifiers() {
     let issuer = Keypair::generate();
     let token = direct_token("cap-time-boundaries", &issuer, &Keypair::generate());

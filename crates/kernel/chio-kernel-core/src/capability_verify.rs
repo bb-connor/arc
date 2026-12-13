@@ -176,6 +176,21 @@ impl VerifiedCapability {
     pub fn same_verified_body(&self, other: &Self) -> bool {
         self.verified_body.is_some() && self.verified_body == other.verified_body
     }
+
+    /// Corroborate a retained token's signing body against the original full
+    /// admission. Local verification alone cannot establish this binding.
+    ///
+    /// This comparison excludes the outer signature. The caller must verify
+    /// that signature separately when authenticating a presented token. A match
+    /// neither authorizes fresh use nor establishes current validity.
+    #[must_use]
+    pub fn matches_verified_token_body(&self, token: &CapabilityToken) -> bool {
+        let Some(expected) = self.verified_body.as_ref() else {
+            return false;
+        };
+        signing_body_hash(token).is_ok_and(|actual| &actual == expected)
+    }
+
     pub(crate) fn delegation_depth(&self) -> usize {
         self.delegation_depth
     }
@@ -644,12 +659,16 @@ pub fn verify_capability_full_with_evidence(
     }
     // A capability id and grant projection do not identify the signed
     // caveats, delegation prefix or share. Capture the full signing input
-    // before mutating budgets. This comparison is local to the two checks.
-    let canonical = chio_core_types::crypto::canonical_json_bytes(&token.signing_body())
-        .map_err(map_optional_feature_error)?;
-    verified.verified_body = Some(chio_core_types::sha256(&canonical));
+    // before mutating budgets for both admission and later corroboration.
+    verified.verified_body = Some(signing_body_hash(token)?);
     admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
+}
+
+fn signing_body_hash(token: &CapabilityToken) -> Result<chio_core_types::Hash, CapabilityError> {
+    let canonical = chio_core_types::crypto::canonical_json_bytes(&token.signing_body())
+        .map_err(map_optional_feature_error)?;
+    Ok(chio_core_types::sha256(&canonical))
 }
 
 #[path = "capability_verify/lineage.rs"]
