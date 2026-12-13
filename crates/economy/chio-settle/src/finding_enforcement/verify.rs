@@ -23,6 +23,8 @@ use crate::SettlementError;
 /// Finality policy naming deterministic chain finality.
 const DETERMINISTIC_FINALITY_POLICY: &str = "finalized";
 
+pub(super) const MAX_FINALITY_DEPTH: u64 = (1 << 53) - 1;
+
 /// Prefix of the probabilistic finality policy, completed by the minimum
 /// confirmation depth the observer must have seen.
 const CONFIRMATION_FINALITY_PREFIX: &str = "confirmations>=";
@@ -44,6 +46,8 @@ pub struct FindingEnforcementPins {
     /// not its owner, so the owner is pinned here and checked against the
     /// snapshot rather than inferred.
     pub seller: KeyId,
+    /// Operator selected independently for the retained bond offer and vault.
+    pub operator_key_id: KeyId,
     /// Chain finality the deployment requires before collateral may be
     /// impaired. This is operator configuration, never a value selected by
     /// the observer signing the snapshot.
@@ -84,6 +88,11 @@ impl FindingEnforcementPins {
                     "{label} must be distinct keys"
                 )));
             }
+        }
+        if self.operator_key_id == KeyId::from_bytes([0; 32]) {
+            return Err(SettlementError::InvalidInput(
+                "the pinned bond operator must be nonzero".to_owned(),
+            ));
         }
         if self.max_snapshot_age_secs == 0 {
             return Err(SettlementError::InvalidInput(
@@ -153,6 +162,8 @@ pub struct FindingSettlementObserverEvidence<'a> {
     pub status_authority: &'a KeyId,
     /// Seller selected by the authenticated allocation, independently of the snapshot.
     pub seller: &'a KeyId,
+    /// Expected immutable operator, independent of the signed snapshot.
+    pub operator_key_id: &'a KeyId,
     pub max_status_age_secs: u64,
 }
 
@@ -293,6 +304,7 @@ pub struct VerifiedFindingEnforcement {
     live_allocated_collateral: u64,
     seller_impair_intent_id: String,
     root_intent_id: String,
+    expected_operator: KeyId,
     finality_requirement: FindingFinalityRequirement,
 }
 
@@ -517,6 +529,7 @@ impl DispatchEvidence<'_> {
             signed_status: &self.policy.settlement_observer_status,
             status_authority: &self.policy.authority_status_authority,
             seller: &pins.seller,
+            operator_key_id: &pins.operator_key_id,
             max_status_age_secs: self.policy.max_authority_status_age_secs,
         }
     }
@@ -578,6 +591,7 @@ fn verify_finding_enforcement_inner(
             "bond snapshot seller does not match the pinned seller",
         ));
     }
+    require_pinned_operator(snapshot, &pins.operator_key_id)?;
     if let Some(evidence) = dispatch {
         evidence.validate_pins(pins, enforcement, signed_snapshot)?;
     }
@@ -686,8 +700,23 @@ fn verify_finding_enforcement_inner(
         live_allocated_collateral,
         seller_impair_intent_id,
         root_intent_id,
+        expected_operator: pins.operator_key_id,
         finality_requirement: pins.finality_requirement,
     })
+}
+
+fn require_pinned_operator(
+    snapshot: &FindingFinalizedBondSnapshot,
+    expected_operator: &KeyId,
+) -> Result<(), SettlementError> {
+    if *expected_operator == KeyId::from_bytes([0; 32])
+        || snapshot.operator_key_id != *expected_operator
+    {
+        return Err(reject(
+            "bond snapshot operator_key_id differs from the pinned operator",
+        ));
+    }
+    Ok(())
 }
 
 impl FindingSettlementObserverEvidence<'_> {
@@ -720,6 +749,7 @@ impl FindingSettlementObserverEvidence<'_> {
                 "bond snapshot seller does not match the pinned seller",
             ));
         }
+        require_pinned_operator(&snapshot.body, self.operator_key_id)?;
         if self.signed_status.signer != *self.status_authority
             || self.signed_status.body.key != *observer
         {
@@ -1038,9 +1068,11 @@ pub enum FindingFinalityRequirement {
 impl FindingFinalityRequirement {
     /// Reject a deployment policy that cannot establish finality.
     pub fn validate(self) -> Result<(), SettlementError> {
-        if matches!(self, Self::Confirmations { min_depth: 0 }) {
+        if matches!(self, Self::Confirmations { min_depth } if !(1..=MAX_FINALITY_DEPTH).contains(&min_depth))
+        {
             return Err(SettlementError::InvalidInput(
-                "finding finality confirmation depth must be nonzero".to_string(),
+                "finding finality confirmation depth must be a positive JSON safe integer"
+                    .to_string(),
             ));
         }
         Ok(())
@@ -1082,7 +1114,7 @@ const fn observed_finality_satisfies(
         (
             FindingFinalityRequirement::Confirmations { min_depth },
             FindingObservedFinality::Confirmations { depth },
-        ) => depth >= min_depth,
+        ) => min_depth > 0 && depth >= min_depth && depth <= MAX_FINALITY_DEPTH,
         _ => false,
     }
 }
@@ -1105,6 +1137,11 @@ fn parse_finality_policy(policy: &str) -> Result<FindingFinalityRequirement, Set
     let min_depth = depth
         .parse::<u64>()
         .map_err(|_| reject("bond snapshot finality policy confirmation depth is out of range"))?;
+    if min_depth > MAX_FINALITY_DEPTH {
+        return Err(reject(
+            "bond snapshot finality policy confirmation depth exceeds the JSON safe integer range",
+        ));
+    }
     Ok(FindingFinalityRequirement::Confirmations { min_depth })
 }
 
@@ -1162,34 +1199,38 @@ fn ensure_snapshot_is_not_from_future(
     Ok(())
 }
 
-/// Which part of the operator qualification moved since the snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FindingOperatorQualification {
-    /// The identity registry record naming the observing operator.
-    IdentityRegistryRecord,
-    /// The operator key hash bound to that record.
-    OperatorKeyHash,
-    /// The operator key epoch.
-    OperatorKeyEpoch,
+/// Independent read of the canonical block and its immutable bond terms.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingBondObservationRecheck {
+    /// Null denotes a missing block. Omitting the field is malformed.
+    pub block_hash: Option<String>,
+    pub observed_finality: FindingObservedFinality,
+    /// Observed on the finalized chain by the configured source.
+    pub operator_key_id: KeyId,
 }
 
-/// Chain and identity state re-read after the snapshot was verified.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FindingBondObservationRecheck {
-    /// Block hash currently canonical at the snapshot's block number, or
-    /// `None` when the chain no longer carries a block at that height.
-    pub block_hash: Option<String>,
-    /// Current finality assessment for that same canonical block.
-    pub observed_finality: FindingObservedFinality,
-    /// Identity registry record currently naming the observing operator.
-    pub identity_registry_record: String,
-    /// Operator key hash currently bound to that record.
-    pub operator_key_hash: String,
-    /// Operator key epoch currently in force.
-    pub operator_key_epoch: u64,
-    /// Whether the identity registry still lists the operator as active.
-    pub operator_active: bool,
+impl<'de> serde::Deserialize<'de> for FindingBondObservationRecheck {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use chio_core::canonical::JsonObject;
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            #[serde(deserialize_with = "Option::<String>::deserialize")]
+            block_hash: Option<String>,
+            observed_finality: FindingObservedFinality,
+            operator_key_id: KeyId,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            block_hash: wire.block_hash,
+            observed_finality: wire.observed_finality,
+            operator_key_id: wire.operator_key_id,
+        })
+    }
 }
 
 /// Typed result of re-reading the chain and identity state behind a verified
@@ -1202,7 +1243,7 @@ pub struct FindingBondObservationRecheck {
 pub enum FindingBondObservationVerdict {
     /// The observed block and the operator qualification are unchanged.
     Qualified,
-    /// The legacy observation cannot prove an independent matching allocation hold.
+    /// The observation cannot prove an independent matching allocation hold.
     AllocationHoldUnavailable,
     /// The block the snapshot observed is no longer the canonical block at
     /// that height, so the collateral state it reported is unknown.
@@ -1219,13 +1260,9 @@ pub enum FindingBondObservationVerdict {
         required: FindingFinalityRequirement,
         observed: FindingObservedFinality,
     },
-    /// The operator identity behind the observation rotated.
-    OperatorRotated {
-        /// Which part of the qualification moved.
-        field: FindingOperatorQualification,
-    },
-    /// The identity registry no longer lists the observing operator as
-    /// active.
+    /// The finalized bond or the signed snapshot names another operator.
+    OperatorTermsMismatch,
+    /// The independent operator policy no longer authorizes this operator.
     OperatorNotActive,
 }
 
@@ -1247,18 +1284,10 @@ impl FindingBondObservationVerdict {
             Self::FinalityRegressed { .. } => {
                 "the bond snapshot block no longer meets the pinned finality requirement"
             }
-            Self::OperatorRotated {
-                field: FindingOperatorQualification::IdentityRegistryRecord,
-            } => "the identity registry record behind the observation changed",
-            Self::OperatorRotated {
-                field: FindingOperatorQualification::OperatorKeyHash,
-            } => "the operator key hash behind the observation rotated",
-            Self::OperatorRotated {
-                field: FindingOperatorQualification::OperatorKeyEpoch,
-            } => "the operator key epoch behind the observation advanced",
-            Self::OperatorNotActive => {
-                "the identity registry no longer lists the observing operator as active"
+            Self::OperatorTermsMismatch => {
+                "the immutable bond operator differs from the pinned operator"
             }
+            Self::OperatorNotActive => "the pinned bond operator is no longer authorized",
         }
     }
 }
@@ -1299,15 +1328,26 @@ pub trait FindingBondObservationSource: Send + Sync {
     }
 }
 
-/// Check the observed block and finality for reconciliation diagnostics.
-/// The legacy observation cannot establish a bond operator or allocation hold,
-/// so matching those two fields never qualifies a dispatch or confirmation.
+/// Compare fresh observations with the independent pin retained at admission.
 #[must_use]
 pub fn recheck_finding_bond_observation(
     verified: &VerifiedFindingEnforcement,
     observed: &FindingBondObservationRecheck,
 ) -> FindingBondObservationVerdict {
-    let snapshot = verified.snapshot();
+    classify_bond_observation(
+        verified.snapshot(),
+        &verified.expected_operator,
+        verified.finality_requirement(),
+        observed,
+    )
+}
+
+pub(super) fn classify_bond_observation(
+    snapshot: &FindingFinalizedBondSnapshot,
+    expected_operator: &KeyId,
+    required: FindingFinalityRequirement,
+    observed: &FindingBondObservationRecheck,
+) -> FindingBondObservationVerdict {
     let expected_block_hash = normalize_chain_hash(&snapshot.block_hash);
     let observed_block_hash = observed.block_hash.as_deref().map(normalize_chain_hash);
     if observed_block_hash.as_deref() != Some(expected_block_hash.as_str()) {
@@ -1316,16 +1356,18 @@ pub fn recheck_finding_bond_observation(
             observed_block_hash: observed.block_hash.clone(),
         };
     }
-    let required = verified.finality_requirement();
     if !observed_finality_satisfies(required, observed.observed_finality) {
         return FindingBondObservationVerdict::FinalityRegressed {
             required,
             observed: observed.observed_finality,
         };
     }
-    // The legacy registry fields are not a verified bond operator or hold.
-    // In particular, never map an unknown operator to OperatorRotated:
-    // confirmed recovery accepts that verdict for policy-only rotations.
+    if require_pinned_operator(snapshot, expected_operator).is_err()
+        || observed.operator_key_id != *expected_operator
+    {
+        return FindingBondObservationVerdict::OperatorTermsMismatch;
+    }
+    // Matching terms alone cannot prove a fresh authenticated allocation hold.
     FindingBondObservationVerdict::AllocationHoldUnavailable
 }
 
@@ -1428,6 +1470,7 @@ mod trusted_roles {
                     signed_status: &self.policy.settlement_observer_status,
                     status_authority: &self.policy.authority_status_authority,
                     seller: &self.pins.seller,
+                    operator_key_id: &self.pins.operator_key_id,
                     max_status_age_secs: self.policy.max_authority_status_age_secs,
                 },
                 self.pins.finality_requirement,
@@ -1500,6 +1543,7 @@ mod trusted_roles {
             finalization_authority: finalizer.public_key()?.id(),
             settlement_observer: observer.public_key()?.id(),
             seller: seller.public_key()?.id(),
+            operator_key_id: KeyId::from_bytes([0xa5; 32]),
             finality_requirement: FindingFinalityRequirement::Deterministic,
             max_snapshot_age_secs: 20,
         };
@@ -1531,10 +1575,7 @@ mod trusted_roles {
             block_hash: "a4".repeat(32),
             finality_policy: "finalized".into(),
             observed_finality: FindingObservedFinality::Finalized,
-            // Legacy fields are present only to exercise the existing producer.
-            identity_registry_record: "legacy".into(),
-            operator_key_hash: "a5".repeat(32),
-            operator_key_epoch: 1,
+            operator_key_id: pins.operator_key_id,
             observed_at: 90,
         };
         snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
@@ -1776,6 +1817,94 @@ mod trusted_roles {
                 Err(SettlementError::FindingAllocationHoldUnavailable)
             ));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn bond_confirmation_depth_is_a_positive_safe_integer() {
+        for min_depth in [0, MAX_FINALITY_DEPTH + 1, u64::MAX] {
+            assert!(FindingFinalityRequirement::Confirmations { min_depth }
+                .validate()
+                .is_err());
+            assert!(
+                parse_finality_policy(&format!("{CONFIRMATION_FINALITY_PREFIX}{min_depth}"))
+                    .is_err()
+            );
+        }
+        let max = FindingFinalityRequirement::Confirmations {
+            min_depth: MAX_FINALITY_DEPTH,
+        };
+        assert!(max.validate().is_ok());
+        assert!(observed_finality_satisfies(
+            max,
+            FindingObservedFinality::Confirmations {
+                depth: MAX_FINALITY_DEPTH
+            }
+        ));
+        assert!(!observed_finality_satisfies(
+            max,
+            FindingObservedFinality::Confirmations {
+                depth: MAX_FINALITY_DEPTH + 1
+            }
+        ));
+    }
+
+    #[test]
+    fn substituted_bond_operator_is_refused_before_lookup() -> TestResult {
+        let mut bundle = fixture(0)?;
+        for operator in [KeyId::from_bytes([0x55; 32]), KeyId::from_bytes([0; 32])] {
+            bundle.pins.operator_key_id = operator;
+            let counting = CountingKeys {
+                keys: &bundle.keys,
+                lookups: Cell::new(0),
+            };
+            assert!(bundle.verify(&counting).is_err());
+            assert!(bundle.verify_collateral(&counting).is_err());
+            assert!(verify_finding_enforcement_for_reconciliation(
+                &bundle.enforcement,
+                &bundle.snapshot,
+                &bundle.pins,
+                NOW,
+                &counting,
+            )
+            .is_err());
+            assert_eq!(counting.lookups.get(), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bond_terms_and_hold_are_independent_of_block_finality() -> TestResult {
+        let bundle = fixture(0)?;
+        let snapshot = &bundle.snapshot.body;
+        let operator = &bundle.pins.operator_key_id;
+        let mut observed = FindingBondObservationRecheck {
+            block_hash: Some(snapshot.block_hash.clone()),
+            observed_finality: snapshot.observed_finality,
+            operator_key_id: *operator,
+        };
+        let classify = |observation: &FindingBondObservationRecheck| {
+            classify_bond_observation(
+                snapshot,
+                operator,
+                bundle.pins.finality_requirement,
+                observation,
+            )
+        };
+        assert_eq!(
+            classify(&observed),
+            FindingBondObservationVerdict::AllocationHoldUnavailable
+        );
+        observed.operator_key_id = KeyId::from_bytes([0x66; 32]);
+        assert_eq!(
+            classify(&observed),
+            FindingBondObservationVerdict::OperatorTermsMismatch
+        );
+        observed.block_hash = None;
+        assert!(matches!(
+            classify(&observed),
+            FindingBondObservationVerdict::Reorged { .. }
+        ));
         Ok(())
     }
 
