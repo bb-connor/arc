@@ -330,3 +330,247 @@ fn signature_relabelled_for_a_different_scope_or_domain_is_refused() {
     ok(transplanted.validate());
     assert!(verify_quorum_signatures(&transplanted, &f.verify()).is_err());
 }
+
+// The public certificate decoder has no trusted sealed reader. Keep the
+// randomized property on the actual member verifier, alongside the exhaustive
+// subset walk above.
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        cases: 32,
+        failure_persistence: None,
+        ..proptest::test_runner::Config::default()
+    })]
+    #[test]
+    fn exactly_t_signatures_verify(selection in proptest::prop_oneof![
+        proptest::collection::btree_set(0usize..3, 2),
+        proptest::collection::btree_set(0usize..5, 3),
+    ]) {
+        let (domain, seeds) = if selection.len() == 2 {
+            (CLEARING, &[1, 2, 3][..])
+        } else {
+            (ROTATE, &[1, 2, 3, 4, 5][..])
+        };
+        let roster = genesis(SCOPE, domain, seeds);
+        let body = body(&roster, domain, None);
+        let signed = votes(&body, seeds);
+        let subset = selection.into_iter().map(|i| signed[i].clone()).collect::<Vec<_>>();
+        let proof = QuorumAuthorizationV1 {
+            schema: CHIO_QUORUM_AUTHORIZATION_SCHEMA.into(),
+            body,
+            signatures: ok(QuorumSignatures::try_from(subset)),
+        };
+        let f = Fixture::with_proof(roster, proof, seeds);
+        proptest::prop_assert!(verify_quorum_signatures(&f.proof, &f.verify()).is_ok());
+        proptest::prop_assert!(f.execute().is_ok());
+    }
+}
+
+fn reject_vote(mutate: impl FnOnce(&Fixture, &mut Vec<QuorumMemberSignatureV1>)) {
+    let f = Fixture::new();
+    let verified = f.verify();
+    ok(verify_quorum_signatures(&f.proof, &verified));
+    let mut entries = f.proof.signatures.as_slice().to_vec();
+    mutate(&f, &mut entries);
+    let forged = QuorumAuthorizationV1 {
+        signatures: ok(QuorumSignatures::try_from(entries)),
+        ..f.proof.clone()
+    };
+    assert_eq!(
+        verify_quorum_signatures(&forged, &verified),
+        Err(QuorumVerificationError::MemberSignature)
+    );
+}
+
+#[test]
+fn signature_copied_under_another_member_id_is_refused() {
+    reject_vote(|_, entries| entries[1].signature = entries[0].signature.clone());
+}
+
+#[test]
+fn non_member_id_is_refused() {
+    reject_vote(|_, entries| entries[1].member_id = seat(3));
+}
+
+#[test]
+fn valid_signature_by_a_key_outside_the_roster_is_refused() {
+    reject_vote(|f, entries| {
+        entries[1].signature = sign(&member(77), CHIO_QUORUM_AUTHORIZATION_SCHEMA, &f.proof.body)
+    });
+}
+
+#[test]
+fn roster_acceptance_signature_offered_as_an_authorization_is_refused() {
+    reject_vote(|f, entries| {
+        entries[0].signature = f.links.0[&f.roster.roster_digest]
+            .link
+            .acceptances
+            .as_slice()[0]
+            .signature
+            .clone()
+    });
+}
+
+#[test]
+fn signature_bit_flip_refuses() {
+    for i in 0..2 {
+        reject_vote(|_, entries| {
+            let mut bytes = entries[i].signature.as_bytes().to_vec();
+            bytes[0] ^= 1;
+            entries[i].signature = ok(Signature::from_bytes(&bytes));
+        });
+    }
+}
+
+#[test]
+fn rogue_key_has_nothing_to_aggregate() {
+    // Give the final member a key selected after seeing the honest keys.
+    // Its one valid vote cannot fill a second seat on the same statement.
+    let mut seed_input = public(1).as_bytes().to_vec();
+    seed_input.extend_from_slice(public(2).as_bytes());
+    let derived = Digest32::hash(&seed_input);
+    let rogue = RoleSigner::new(
+        AuthorityRole::QuorumMember,
+        Arc::new(Keypair::from_seed(derived.as_bytes())),
+    );
+    let key = ok(rogue.public_key());
+    let mut roster = genesis(SCOPE, CLEARING, &[1, 2, 3]);
+    let mut seats = roster.members.as_slice().to_vec();
+    seats[2].key = key.id();
+    roster.members = ok(QuorumMembers::try_from(seats));
+    roster.roster_digest = ok(roster.recompute_roster_digest());
+    let mut log = TestLog::default();
+    let mut links = Links::default();
+    let owners = [member(1), member(2), rogue];
+    let consents = owners
+        .iter()
+        .enumerate()
+        .map(|(i, owner)| {
+            ok(accept_roster(
+                &roster,
+                &RosterExpectation {
+                    roster_digest: roster.roster_digest,
+                    own_seat: seat(i),
+                },
+                owner,
+            ))
+        })
+        .collect::<Vec<_>>();
+    log.insert_link(
+        &mut links,
+        QuorumRosterLinkV1 {
+            schema: CHIO_QUORUM_ROSTER_LINK_SCHEMA.into(),
+            roster: roster.clone(),
+            keys: ok(KeySet::from_untrusted_keys([public(1), public(2), key])),
+            acceptances: ok(QuorumSignatures::try_from(consents)),
+            rotation: None,
+        },
+        None,
+    );
+    let pins = trust(vec![(SCOPE.to_owned(), roster.roster_digest)]);
+    let verified = ok(verify_roster_chain(
+        &roster.roster_digest,
+        &links,
+        &log,
+        &pins,
+        &mut VerifiedRosterCache::new(),
+    ));
+    let b = body(&roster, CLEARING, Some(&clearing()));
+    let mut votes = vec![
+        QuorumMemberSignatureV1 {
+            member_id: seat(0),
+            signature: sign(&owners[0], CHIO_QUORUM_AUTHORIZATION_SCHEMA, &b),
+        },
+        QuorumMemberSignatureV1 {
+            member_id: seat(2),
+            signature: sign(&owners[2], CHIO_QUORUM_AUTHORIZATION_SCHEMA, &b),
+        },
+    ];
+    ok(assemble_certificate(b.clone(), votes.clone(), &verified));
+    votes[0].signature = votes[1].signature.clone();
+    assert!(assemble_certificate(b, votes, &verified).is_err());
+}
+
+#[test]
+fn verifier_reads_t_from_the_registry_not_the_roster() {
+    let mut weakened = genesis(SCOPE, CLEARING, &[1, 2, 3]);
+    weakened.threshold = 1;
+    weakened.roster_digest = ok(weakened.recompute_roster_digest());
+    let mut downgrade = body(&weakened, CLEARING, Some(&clearing()));
+    downgrade.quorum_n = 1;
+    downgrade.authorization_id = ok(downgrade.recompute_authorization_id());
+    assert!(weakened.validate().is_err());
+    assert!(downgrade.validate().is_err());
+    let expected = RosterExpectation {
+        roster_digest: weakened.roster_digest,
+        own_seat: seat(0),
+    };
+    assert!(accept_roster(&weakened, &expected, &member(1)).is_err());
+}
+
+fn check_certificate_replay(mut replacement: QuorumRosterV1) {
+    let original = Fixture::new();
+    ok(original.execute());
+    replacement.roster_digest = ok(replacement.recompute_roster_digest());
+    let rebound = body(&replacement, CLEARING, Some(&clearing()));
+    let new_proof = certificate(rebound.clone(), &[1, 2, 3]);
+    let current = Fixture::with_proof(replacement, new_proof, &[1, 2, 3]);
+    ok(current.execute());
+    let verified = current.verify();
+    assert!(matches!(
+        verify_quorum_signatures(&original.proof, &verified),
+        Err(QuorumVerificationError::Roster("authorization binding"))
+    ));
+    let forged = QuorumAuthorizationV1 {
+        body: rebound,
+        ..original.proof
+    };
+    ok(forged.validate());
+    assert_eq!(
+        verify_quorum_signatures(&forged, &verified),
+        Err(QuorumVerificationError::MemberSignature)
+    );
+}
+
+#[test]
+fn certificate_replayed_against_another_scope_is_refused() {
+    let mut other = genesis(SCOPE, CLEARING, &[1, 2, 3]);
+    other.scope_id = "other".into();
+    check_certificate_replay(other);
+}
+
+#[test]
+fn certificate_replayed_against_another_roster_digest_is_refused() {
+    let mut later = genesis(SCOPE, CLEARING, &[1, 2, 3]);
+    later.valid_until += 1;
+    check_certificate_replay(later);
+}
+
+#[test]
+fn signatures_reattached_to_another_domain_or_action_digest_are_refused() {
+    let channel = QuorumAuthorizationDomain::ChannelClose;
+    let seeds = [1, 2, 3];
+    let mut roster = genesis(SCOPE, CLEARING, &seeds);
+    roster.allowed_domains = vec![channel, CLEARING];
+    roster.roster_digest = ok(roster.recompute_roster_digest());
+    let proof = certificate(body(&roster, CLEARING, None), &seeds);
+    let other_domain = body(&roster, channel, None);
+    let mut other_action = proof.body.clone();
+    other_action.action_digest = ok(clearing().action_digest());
+    other_action.authorization_id = ok(other_action.recompute_authorization_id());
+    let f = Fixture::with_proof(roster, proof, &seeds);
+    let result = f.verify();
+    for statement in [other_domain, other_action] {
+        ok(verify_quorum_signatures(
+            &certificate(statement.clone(), &seeds),
+            &result,
+        ));
+        let transplanted = QuorumAuthorizationV1 {
+            body: statement,
+            ..f.proof.clone()
+        };
+        assert_eq!(
+            verify_quorum_signatures(&transplanted, &result),
+            Err(QuorumVerificationError::MemberSignature)
+        );
+    }
+}

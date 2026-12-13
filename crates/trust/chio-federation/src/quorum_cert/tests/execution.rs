@@ -412,3 +412,265 @@ fn completed_slot_is_refused_after_a_restart() {
         verify_quorum_authorization_slot_burn(&f.proof.body, &reopened, &f.trust, 120).is_err()
     );
 }
+
+#[test]
+fn verification_refuses_every_expected_field_mismatch() {
+    let f = Fixture::new();
+    for field in 0..8 {
+        let mut expected = f.expected();
+        match field {
+            0 => expected.domain = ROTATE,
+            1 => expected.ladder_action_class = "channel.close",
+            2 => expected.ladder_contract_digest = ZERO,
+            3 => expected.scope_id = "other",
+            4 => expected.resource_id = "other",
+            5 => expected.resource_version += 1,
+            6 => expected.resource_fence += 1,
+            _ => expected.action_digest = ZERO,
+        }
+        assert!(matches!(
+            verify_for_execution(&f.proof, &expected, &f.context(), 120),
+            Err(QuorumVerificationError::ExpectedMismatch)
+        ));
+    }
+    assert_eq!((f.epoch_reads.get(), f.slot_reads.get()), (0, 0));
+    ok(f.execute());
+}
+
+#[test]
+fn verification_refuses_clocks_behind_the_anchored_high_waters() {
+    let mut f = Fixture::new();
+    let mut epoch = f.epoch.checkpoint.body.clone();
+    epoch.clock_high_water = 121;
+    f.epoch.inclusion = f.log.push(QuorumLogLeafKind::EpochCheckpoint, &epoch);
+    f.epoch.checkpoint = QuorumEpochCheckpointV1 {
+        signature: sign(
+            &signer(AuthorityRole::EpochAnchor, EPOCH),
+            CHIO_QUORUM_EPOCH_CHECKPOINT_SCHEMA,
+            &epoch,
+        ),
+        body: epoch,
+    };
+    assert!(matches!(
+        f.execute(),
+        Err(QuorumVerificationError::NotCurrent)
+    ));
+    assert_eq!(f.slot_reads.get(), 0);
+    ok(verify_for_execution(
+        &f.proof,
+        &f.expected(),
+        &f.context(),
+        121,
+    ));
+    let mut slot = f.slot.checkpoint.body.clone();
+    slot.clock_high_water = 122;
+    f.slot.inclusion = Some(f.log.push(QuorumLogLeafKind::CompletedSlot, &slot));
+    f.slot.checkpoint = signed_slot(slot);
+    assert!(verify_for_execution(&f.proof, &f.expected(), &f.context(), 121).is_err());
+    ok(verify_for_execution(
+        &f.proof,
+        &f.expected(),
+        &f.context(),
+        122,
+    ));
+}
+
+#[test]
+fn active_roster_resolution_refuses_absent_or_misclassified_scopes() {
+    let mut f = Fixture::new();
+    ok(f.execute());
+    f.links.0.clear();
+    assert!(matches!(
+        f.execute(),
+        Err(QuorumVerificationError::MissingEvidence)
+    ));
+    let mut f = Fixture::new();
+    f.trust = trust(vec![("other".to_owned(), f.roster.roster_digest)]);
+    assert!(matches!(
+        f.execute(),
+        Err(QuorumVerificationError::Trust(QuorumTrustError::Genesis))
+    ));
+    let mut changed = f.roster.clone();
+    changed.authority_scope = "another".into();
+    changed.roster_digest = ok(changed.recompute_roster_digest());
+    assert!(changed.validate().is_err());
+}
+
+#[test]
+fn anchor_change_between_calls_cannot_combine_old_roster_with_new_checkpoint() {
+    let mut f = Fixture::new();
+    let first = ok(f.execute());
+    let other = genesis(SCOPE, CLEARING, &[4, 5, 6]);
+    f.log
+        .insert_link(&mut f.links, link(other.clone(), &[4, 5, 6], None), None);
+    f.trust = trust(vec![(SCOPE.into(), other.roster_digest)]);
+    f.epoch = epoch(&other, &mut f.log);
+    ok(f.epoch.verify(&f.history()));
+    assert_ne!(
+        first.epoch_checkpoint_id(),
+        ok(f.epoch.checkpoint.checkpoint_id())
+    );
+    assert!(matches!(
+        f.execute(),
+        Err(QuorumVerificationError::Roster(_))
+    ));
+    assert_eq!(f.slot_reads.get(), 1);
+}
+
+#[test]
+fn historical_verification_refuses_absent_and_rebound_rosters() {
+    let mut f = Fixture::new();
+    let binding = bound(&f.proof.body);
+    let digest = f.roster.roster_digest;
+    let resolved = f
+        .links
+        .0
+        .remove(&digest)
+        .unwrap_or_else(|| panic!("missing genesis"));
+    assert!(
+        verify_historical_completed_authorization(&f.proof, &binding, &f.slot, &f.history())
+            .is_err()
+    );
+    let mut replaced = resolved;
+    let other = genesis(SCOPE, CLEARING, &[4, 5, 6]);
+    replaced.link = link(other, &[4, 5, 6], None);
+    f.links.0.insert(digest, replaced);
+    assert!(
+        verify_historical_completed_authorization(&f.proof, &binding, &f.slot, &f.history())
+            .is_err()
+    );
+    let mut premature = genesis(SCOPE, CLEARING, &[1, 2, 3]);
+    premature.valid_from = 101;
+    premature.roster_digest = ok(premature.recompute_roster_digest());
+    let proof = certificate(body(&premature, CLEARING, Some(&clearing())), &[1, 2, 3]);
+    let f = Fixture::with_proof(premature, proof, &[1, 2, 3]);
+    assert!(matches!(
+        verify_historical_completed_authorization(
+            &f.proof,
+            &bound(&f.proof.body),
+            &f.slot,
+            &f.history()
+        ),
+        Err(QuorumVerificationError::NotCurrent)
+    ));
+}
+
+#[test]
+fn historical_completion_requires_the_exact_bound_slot_and_live_completion_window() {
+    let mut f = Fixture::new();
+    let original = bound(&f.proof.body);
+    let verified = ok(verify_historical_completed_authorization(
+        &f.proof,
+        &original,
+        &f.slot,
+        &f.history(),
+    ));
+    assert_eq!(
+        verified.reference().authorization_id,
+        f.proof.body.authorization_id
+    );
+    assert_eq!(verified.body().action_digest, f.proof.body.action_digest);
+    assert_eq!(verified.completed_at(), 110);
+    for change in 0..4 {
+        let mut b = original.body.clone();
+        let mut terminal = f.slot.checkpoint.body.clone();
+        match change {
+            0 => {
+                b.action_digest = ZERO;
+                terminal.action_digest = ZERO;
+            }
+            1 => terminal.clock_high_water = f.proof.body.expires_at,
+            2 => terminal.clock_high_water = b.clock_high_water - 1,
+            _ => {
+                b.clock_high_water = f.proof.body.issued_at - 1;
+            }
+        }
+        let binding = signed_slot(b);
+        terminal.predecessor_checkpoint_id = Some(ok(binding.checkpoint_id()));
+        let slot = QuorumAnchoredSlot {
+            inclusion: Some(f.log.push(QuorumLogLeafKind::CompletedSlot, &terminal)),
+            checkpoint: signed_slot(terminal),
+            bound: Some(binding.clone()),
+            authorization_blob: f.slot.authorization_blob.clone(),
+        };
+        assert!(
+            verify_historical_completed_authorization(&f.proof, &binding, &slot, &f.history())
+                .is_err(),
+            "mutation {change}"
+        );
+    }
+}
+
+#[test]
+fn resigned_certificate_by_the_same_members_is_accepted() {
+    let mut f = Fixture::new();
+    let reference = ok(f.execute()).into_reference();
+    let refreshed = certificate(f.proof.body.clone(), &[1, 2, 3]);
+    f.slot.authorization_blob = Some(ok(refreshed.canonical_bytes()));
+    assert_eq!(ok(f.execute()).into_reference(), reference);
+    let mut noncanonical = ok(refreshed.canonical_bytes());
+    noncanonical.push(b' ');
+    f.slot.authorization_blob = Some(noncanonical);
+    assert!(f.execute().is_err());
+    let mut different = refreshed.body.clone();
+    different.resource_fence += 1;
+    different.authorization_id = ok(different.recompute_authorization_id());
+    f.slot.authorization_blob = Some(ok(certificate(different, &[1, 2, 3]).canonical_bytes()));
+    assert!(f.execute().is_err());
+}
+
+#[test]
+fn member_refuses_when_not_seated() {
+    let mut f = Fixture::new();
+    let request = QuorumSignRequestV1 {
+        body: f.proof.body.clone(),
+        action_preimage: clearing(),
+    };
+    f.set_bound(&request.body);
+    let ledger = Count::default();
+    assert!(matches!(
+        authorize_and_sign(&request, &f.context(), &seat(4), &member(1), &ledger),
+        Err(QuorumSignerError::Seat)
+    ));
+    assert!(matches!(
+        authorize_and_sign(&request, &f.context(), &seat(0), &member(2), &ledger),
+        Err(QuorumSignerError::Seat)
+    ));
+    assert_eq!(ledger.0.get(), 0);
+}
+
+#[test]
+fn sign_once_refuses_a_second_authorization_for_one_slot() {
+    let dir = TestDir::new();
+    let ledger = DiskLedger {
+        dir: &dir,
+        interrupt: false,
+    };
+    let mut f = Fixture::new();
+    let mut request = QuorumSignRequestV1 {
+        body: f.proof.body.clone(),
+        action_preimage: clearing(),
+    };
+    f.set_bound(&request.body);
+    ok(authorize_and_sign(
+        &request,
+        &f.context(),
+        &seat(0),
+        &member(1),
+        &ledger,
+    ));
+    request.body.expires_at -= 1;
+    request.body.authorization_id = ok(request.body.recompute_authorization_id());
+    f.set_bound(&request.body);
+    assert!(matches!(
+        authorize_and_sign(&request, &f.context(), &seat(0), &member(1), &ledger),
+        Err(QuorumSignerError::Ledger(_))
+    ));
+    ok(authorize_and_sign(
+        &request,
+        &f.context(),
+        &seat(1),
+        &member(2),
+        &ledger,
+    ));
+}

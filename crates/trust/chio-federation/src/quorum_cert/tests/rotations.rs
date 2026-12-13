@@ -472,3 +472,360 @@ fn fork_two_successors_execution_follows_the_anchor_and_refuses_the_other() {
     assert!(verify_for_execution(&other, &f.expected(), &f.context(), 120).is_err());
     assert_eq!(f.slot_reads.get(), before);
 }
+
+fn delegated_rotation(
+    signer_scope: &str,
+) -> (
+    Fixture,
+    QuorumAnchoredEpoch,
+    QuorumRosterV1,
+    QuorumRosterRotateActionV1,
+    QuorumSessionBurnSummaryV1,
+) {
+    // Both governance rosters are pinned and have the same members. Only the
+    // scope named in the predecessor may authorize its successor.
+    let mut old = genesis("settlement", CLEARING, &[11, 12, 13]);
+    old.rotation_scope_id = "governance".into();
+    old.roster_digest = ok(old.recompute_roster_digest());
+    let next = successor(&old, &[11, 12, 14], 120);
+    let mut links = Links::default();
+    let mut log = TestLog::default();
+    let mut pins = vec![(old.scope_id.clone(), old.roster_digest)];
+    for scope in ["governance", "other"] {
+        let authority = genesis(scope, ROTATE, &OLD);
+        pins.push((scope.to_owned(), authority.roster_digest));
+        log.insert_link(&mut links, link(authority, &OLD, None), None);
+    }
+    log.insert_link(&mut links, link(old.clone(), &[11, 12, 13], None), None);
+    let predecessor = epoch(&old, &mut log);
+    let roster = genesis(signer_scope, ROTATE, &OLD);
+    let epoch = epoch(&roster, &mut log);
+    let (proof, action, burns) = rotation(&old, &next, &roster, &OLD, 100);
+    let slot = completed(&proof, &mut log);
+    log.insert_link(
+        &mut links,
+        link(next.clone(), &[11, 12, 14], Some(proof.clone())),
+        Some(action.clone()),
+    );
+    let f = Fixture {
+        roster,
+        proof,
+        log,
+        links,
+        trust: trust(pins),
+        epoch,
+        slot,
+        epoch_reads: Cell::new(0),
+        slot_reads: Cell::new(0),
+    };
+    (f, predecessor, next, action, burns)
+}
+
+#[test]
+fn epoch_advance_requires_the_designated_governance_quorum_and_matching_burn_root() {
+    let (f, previous, next, action, burns) = delegated_rotation("governance");
+    let verified = ok(verify_quorum_epoch_advance(
+        &previous,
+        &next,
+        ok(f.execute()),
+        &action,
+        &burns,
+        &f.history(),
+        120,
+    ));
+    assert_eq!(verified.predecessor(), &previous.checkpoint);
+    assert_eq!(verified.target_roster(), &next);
+    assert_eq!(verified.burn_summary(), &burns);
+    assert_eq!(verified.activation_fence(), 2);
+    assert_eq!(verified.clock_high_water(), 120);
+    let wrong = ok(QuorumSessionBurnSummaryV1::new("settlement", 1, vec![ZERO]));
+    assert!(matches!(
+        verify_quorum_epoch_advance(
+            &previous,
+            &next,
+            ok(f.execute()),
+            &action,
+            &wrong,
+            &f.history(),
+            120
+        ),
+        Err(QuorumEpochAdvanceError::Invalid("session burns"))
+    ));
+}
+
+#[test]
+fn rotation_from_a_roster_outside_rotation_scope_is_refused() {
+    let (f, previous, next, action, burns) = delegated_rotation("other");
+    let valid_elsewhere = ok(f.execute());
+    assert_eq!(valid_elsewhere.scope_id(), "other");
+    assert!(matches!(
+        verify_quorum_epoch_advance(
+            &previous,
+            &next,
+            valid_elsewhere,
+            &action,
+            &burns,
+            &f.history(),
+            120
+        ),
+        Err(QuorumEpochAdvanceError::Verification(
+            QuorumVerificationError::Roster("rotation binding or time")
+        ))
+    ));
+}
+
+#[test]
+fn acceptance_moved_to_another_seat_is_refused() {
+    let (mut f, next, _, _) = rotating();
+    ok(f.history().roster(&next.roster_digest));
+    let mut moved = f.links.0[&next.roster_digest].clone();
+    let mut votes = moved.link.acceptances.as_slice().to_vec();
+    let (first, rest) = votes.split_at_mut(1);
+    std::mem::swap(&mut first[0].signature, &mut rest[0].signature);
+    moved.link.acceptances = ok(QuorumSignatures::try_from(votes));
+    f.links.0.insert(next.roster_digest, moved);
+    assert!(f.history().roster(&next.roster_digest).is_err());
+}
+
+#[test]
+fn link_without_inclusion_proof_is_refused() {
+    let (mut f, next, _, _) = rotating();
+    let mut cache = VerifiedRosterCache::new();
+    ok(verify_roster_chain(
+        &next.roster_digest,
+        &f.links,
+        &f.log,
+        &f.trust,
+        &mut cache,
+    ));
+    let mut missing = f.links.0[&next.roster_digest].clone();
+    assert!(!missing.inclusion.proof.audit_path.is_empty());
+    missing.inclusion.proof.audit_path.clear();
+    f.links.0.insert(next.roster_digest, missing);
+    for mut cache in [cache, VerifiedRosterCache::new()] {
+        assert!(
+            verify_roster_chain(&next.roster_digest, &f.links, &f.log, &f.trust, &mut cache)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn and_completed_before_it_is_accepted_historically() {
+    let (mut f, next, _, _) = rotating();
+    let old = ok(f.execute()).into_reference();
+    let mut anchored = f.epoch.checkpoint.body.clone();
+    anchored.active_roster_digest = next.roster_digest;
+    anchored.key_epoch = next.key_epoch;
+    anchored.clock_high_water = 120;
+    anchored.checkpoint_sequence = 2;
+    anchored.activation_fence = 2;
+    anchored.predecessor_checkpoint_id = Some(ok(f.epoch.checkpoint.checkpoint_id()));
+    anchored.rotation_authorization_id = Some(old.authorization_id);
+    anchored.rotation_signer_set_digest = Some(old.signer_set_digest);
+    f.epoch.inclusion = f.log.push(QuorumLogLeafKind::EpochCheckpoint, &anchored);
+    f.epoch.checkpoint = QuorumEpochCheckpointV1 {
+        signature: sign(
+            &signer(AuthorityRole::EpochAnchor, EPOCH),
+            CHIO_QUORUM_EPOCH_CHECKPOINT_SCHEMA,
+            &anchored,
+        ),
+        body: anchored,
+    };
+    let current = ok(f.epoch.verify(&f.history()));
+    assert!(current.retired().contains(&public(1).id()));
+    assert!(matches!(
+        f.execute(),
+        Err(QuorumVerificationError::Roster(_))
+    ));
+    let earlier = ok(verify_historical_completed_authorization(
+        &f.proof,
+        &bound(&f.proof.body),
+        &f.slot,
+        &f.history(),
+    ));
+    assert_eq!(earlier.reference(), &old);
+    assert!(earlier.position() < current.position());
+}
+
+// The governance window deliberately extends beyond the predecessor at
+// both ends, so a refusal at a boundary cannot come from an expired signer.
+fn verify_transition(
+    issued: u64,
+    change: impl FnOnce(&mut QuorumRosterV1),
+) -> Result<VerifiedQuorumRoster, QuorumVerificationError> {
+    let authority = genesis("governance", ROTATE, &OLD);
+    let mut old = genesis(SCOPE, CLEARING, &[11, 12, 13]);
+    old.rotation_scope_id = authority.scope_id.clone();
+    old.valid_from = 100;
+    old.valid_until = 200;
+    old.roster_digest = ok(old.recompute_roster_digest());
+    let mut next = successor(&old, &[11, 12, 14], 200);
+    change(&mut next);
+    next.roster_digest = ok(next.recompute_roster_digest());
+    ok(next.validate());
+    let pins = trust(vec![
+        (old.scope_id.clone(), old.roster_digest),
+        (authority.scope_id.clone(), authority.roster_digest),
+    ]);
+    let mut links = Links::default();
+    let mut log = TestLog::default();
+    log.insert_link(&mut links, link(authority.clone(), &OLD, None), None);
+    log.insert_link(&mut links, link(old.clone(), &[11, 12, 13], None), None);
+    // The action always promises the next epoch, even when the proposed
+    // roster committed by its digest actually skips an epoch.
+    let mut target = next.clone();
+    target.key_epoch = old.key_epoch + 1;
+    let (proof, action, _) = rotation(&old, &target, &authority, &OLD, issued);
+    let mut cache = VerifiedRosterCache::new();
+    let signer = ok(verify_roster_chain(
+        &authority.roster_digest,
+        &links,
+        &log,
+        &pins,
+        &mut cache,
+    ));
+    ok(verify::verify_quorum_signatures(&proof, &signer));
+    log.insert_link(
+        &mut links,
+        link(next.clone(), &[11, 12, 14], Some(proof)),
+        Some(action),
+    );
+    verify_roster_chain(
+        &next.roster_digest,
+        &links,
+        &log,
+        &pins,
+        &mut VerifiedRosterCache::new(),
+    )
+}
+
+#[test]
+fn skipped_epoch_is_refused() {
+    assert!(matches!(
+        verify_transition(100, |next| next.key_epoch += 1),
+        Err(QuorumVerificationError::Roster("discontinuous successor"))
+    ));
+}
+
+#[test]
+fn chain_deeper_than_the_cap_is_refused() {
+    let limit = ok(u64::try_from(MAX_ROSTER_CHAIN_DEPTH));
+    assert!(matches!(
+        verify_transition(100, |next| next.key_epoch = limit),
+        Err(QuorumVerificationError::Roster("discontinuous successor"))
+    ));
+    assert!(matches!(
+        verify_transition(100, |next| next.key_epoch = limit + 1),
+        Err(QuorumVerificationError::Roster(
+            "unexpected digest or excessive epoch"
+        ))
+    ));
+}
+
+#[test]
+fn changed_scope_or_domains_or_rotation_scope_is_refused() {
+    for change in 0..3 {
+        let actual = verify_transition(100, |next| match change {
+            0 => next.scope_id = "substitute".into(),
+            1 => next.rotation_scope_id = "substitute".into(),
+            _ => next.allowed_domains = vec![QuorumAuthorizationDomain::ChannelClose],
+        });
+        assert!(matches!(
+            actual,
+            Err(QuorumVerificationError::Roster("discontinuous successor"))
+        ));
+    }
+}
+
+#[test]
+fn rotation_issued_before_predecessor_window_is_refused() {
+    ok(verify_transition(100, |_| {}));
+    assert!(matches!(
+        verify_transition(99, |_| {}),
+        Err(QuorumVerificationError::Roster("rotation binding or time"))
+    ));
+}
+
+#[test]
+fn rotation_issued_after_predecessor_window_is_refused() {
+    ok(verify_transition(199, |_| {}));
+    assert!(matches!(
+        verify_transition(200, |_| {}),
+        Err(QuorumVerificationError::Roster("rotation binding or time"))
+    ));
+}
+
+#[test]
+fn successor_valid_from_before_rotation_issued_at_is_refused() {
+    ok(verify_transition(150, |next| next.valid_from = 150));
+    assert!(matches!(
+        verify_transition(150, |next| next.valid_from = 149),
+        Err(QuorumVerificationError::Roster("rotation binding or time"))
+    ));
+}
+
+#[test]
+fn removed_member_key_is_recorded_as_retired() {
+    let removed = public(13).id();
+    let verified = ok(verify_transition(100, |_| {}));
+    assert_eq!(verified.roster().retired_member_keys, vec![removed]);
+    assert_eq!(verified.retired(), &BTreeSet::from([removed]));
+    assert!(!verified.retired().contains(&public(14).id()));
+}
+
+#[test]
+fn retired_member_list_that_differs_from_the_difference_is_refused() {
+    for retired in [vec![], vec![public(50).id()]] {
+        assert!(matches!(
+            verify_transition(100, |next| next.retired_member_keys = retired),
+            Err(QuorumVerificationError::Roster(
+                "retirement mismatch or retired key reused"
+            ))
+        ));
+    }
+}
+
+#[test]
+fn rotation_from_a_superseded_epoch_of_the_rotation_scope_is_refused() {
+    // Both authorities keep the very same seats and keys. Their epoch and
+    // digest differ, and the log has already advanced before this rotation.
+    let initial = genesis("governance", ROTATE, &OLD);
+    let active = successor(&initial, &OLD, 120);
+    let mut old = genesis(SCOPE, CLEARING, &[11, 12, 13]);
+    old.rotation_scope_id = initial.scope_id.clone();
+    old.roster_digest = ok(old.recompute_roster_digest());
+    let next = successor(&old, &[11, 12, 14], 150);
+    let pins = trust(vec![
+        (old.scope_id.clone(), old.roster_digest),
+        (initial.scope_id.clone(), initial.roster_digest),
+    ]);
+    let mut links = Links::default();
+    let mut log = TestLog::default();
+    log.insert_link(&mut links, link(initial.clone(), &OLD, None), None);
+    log.insert_link(&mut links, link(old.clone(), &[11, 12, 13], None), None);
+    let (proof, action, _) = rotation(&initial, &active, &initial, &OLD, 100);
+    log.insert_link(
+        &mut links,
+        link(active.clone(), &OLD, Some(proof)),
+        Some(action),
+    );
+    for (signer, allowed) in [(&active, true), (&initial, false)] {
+        let (proof, action, _) = rotation(&old, &next, signer, &OLD, 130);
+        let mut branch = log.clone();
+        let mut candidates = links.clone();
+        branch.insert_link(
+            &mut candidates,
+            link(next.clone(), &[11, 12, 14], Some(proof)),
+            Some(action),
+        );
+        let outcome = verify_roster_chain(
+            &next.roster_digest,
+            &candidates,
+            &branch,
+            &pins,
+            &mut VerifiedRosterCache::new(),
+        );
+        assert_eq!(outcome.is_ok(), allowed);
+    }
+}
