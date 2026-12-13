@@ -381,7 +381,12 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
         .await
         .map_err(|_| std::io::Error::other("parking tool server was never invoked"))?;
     eval.abort();
-    assert!(eval.await.is_err(), "aborted evaluation must not complete");
+    let joined = eval.await;
+    assert!(joined.is_err(), "aborted evaluation must not complete");
+    assert!(
+        joined.is_err_and(|error| error.is_cancelled()),
+        "the parked evaluation must report task cancellation"
+    );
 
     wait_for_post_effect_evidence(&kernel);
     let receipt_log = kernel.receipt_log();
@@ -436,13 +441,11 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
         continuation_id: Some("continuation-drop-retained"),
     }));
 
+    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let agent_kp = make_keypair();
-    let cap = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-        300,
-    );
+    let subject = agent_kp.public_key().id();
+    let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
+    let receipt_pin = original_drop_receipt_key(&snapshot)?;
     let request = make_request_with_arguments(
         "req-chio-runtime-drop-retained",
         &cap,
@@ -454,14 +457,25 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        tokio::spawn(async move { kernel.evaluate_tool_call(&request).await })
+        let snapshot = std::sync::Arc::clone(&snapshot);
+        tokio::spawn(async move {
+            let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+                &kernel, &snapshot, &request, tenant,
+            )?;
+            kernel.evaluate_tool_call(original, &request).await
+        })
     };
 
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .map_err(|_| std::io::Error::other("parking tool server was never invoked"))?;
     eval.abort();
-    assert!(eval.await.is_err(), "aborted evaluation must not complete");
+    let joined = eval.await;
+    assert!(joined.is_err(), "aborted evaluation must not complete");
+    assert!(
+        joined.is_err_and(|error| error.is_cancelled()),
+        "the parked evaluation must report task cancellation"
+    );
 
     // Retention: the mock hook's release_reserved was never called, so the
     // consumed lease stays consumed (a retry would be rejected with
@@ -479,6 +493,7 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
         .get(0)
         .ok_or_else(|| std::io::Error::other("drop receipt missing"))?;
     assert!(receipt.is_cancelled());
+    assert!(receipt.verify_signature_for_subject(receipt_pin, &subject)?);
     let metadata = receipt
         .metadata
         .as_ref()
