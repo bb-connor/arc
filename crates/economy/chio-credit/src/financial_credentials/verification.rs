@@ -6,9 +6,13 @@ pub(super) fn verify_issuance_input(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
+    if subject.family() != request.source_family || subject.id() != request.subject.as_str() {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
+    }
     let source_evidence_class =
-        verify_source_completeness_attestation(&request, proof, checkpoint, now)?;
+        verify_source_completeness_attestation(&request, proof, checkpoint, now, trust)?;
     Ok(VerifiedFinancialCredentialIssuanceV1 {
         subject,
         evidence: FinancialCredentialEvidenceV1 {
@@ -27,6 +31,7 @@ pub(super) fn verify_source_completeness_attestation(
     proof: &SignedFinancialSourceCompletenessAttestationV1,
     checkpoint: &QualifiedFinancialSourceCheckpointV1,
     now: u64,
+    trust: &FinancialSourceTrustV1,
 ) -> Result<ProvenanceEvidenceClass, FinancialCredentialProjectionError> {
     let body = &proof.body;
     let checkpoint_body = &checkpoint.body;
@@ -34,10 +39,11 @@ pub(super) fn verify_source_completeness_attestation(
         || body.source_id != checkpoint_body.source_id
         || body.source_family != request.source_family
         || body.subject != request.subject
-        || body.source_signer_key != request.source_signer_key
+        || request.source_signer_key != trust.source_signer
+        || body.source_signer_key != trust.source_signer
         || body.checkpoint_authority_epoch != checkpoint_body.checkpoint_authority_epoch
         || body.checkpoint_authority_key != checkpoint_body.checkpoint_authority_key
-        || proof.signer_key != checkpoint_body.checkpoint_authority_key
+        || proof.signer != checkpoint_body.checkpoint_authority_key
         || body.store_generation != checkpoint_body.store_generation
         || body.checkpoint_sequence != checkpoint_body.checkpoint_sequence
         || body.checkpoint_digest != checkpoint.checkpoint_digest
@@ -50,23 +56,24 @@ pub(super) fn verify_source_completeness_attestation(
         || body.lower_boundary != checkpoint_body.lower_boundary
         || body.upper_boundary != checkpoint_body.upper_boundary
         || body.disclosure_digest != request.disclosure_digest
+        || body.committed_leaves.is_empty()
+        || body.committed_leaves.len() > MAX_SOURCE_ARTIFACTS
+        || body.committed_leaves.len() != request.expected_members.len()
+        || body.source_artifact_digests.is_empty()
+        || body.source_artifact_digests.len() > MAX_SOURCE_ARTIFACTS
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
-    if !proof
-        .verify_signature(&checkpoint_body.checkpoint_authority_key)
-        .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAttestationSignature)?
-    {
-        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationSignature);
-    }
+    checkpoint.verify_attestation(proof)?;
     let validated_disclosure = validate_financial_source_disclosure(
         request.source_family,
         &request.subject,
-        &request.source_signer_key,
+        trust,
         &request.disclosure,
     )?;
     if validated_disclosure.expected_members != request.expected_members
         || validated_disclosure.source_artifact_digests != request.source_artifact_digests
+        || source_disclosure_digest(&request.disclosure)? != request.disclosure_digest
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
@@ -86,8 +93,6 @@ pub(super) fn verify_source_completeness_attestation(
     if body.checkpoint_authority_epoch == 0
         || body.store_generation == 0
         || body.checkpoint_sequence == 0
-        || body.committed_leaves.is_empty()
-        || body.committed_leaves.len() > MAX_SOURCE_ARTIFACTS
         || body.window.starts_at >= body.window.ends_at
         || body.cutoff != body.window.ends_at
     {
@@ -108,18 +113,11 @@ pub(super) fn verify_source_completeness_attestation(
         || !valid_digest(&body.range_root)
         || !valid_digest(&body.index_root)
         || !valid_digest(&body.disclosure_digest)
-        || body
-            .source_artifact_digests
-            .iter()
-            .any(|digest| !valid_digest(digest))
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
     let index_root = Hash::from_hex(&body.index_root)
         .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAttestationBinding)?;
-    if body.committed_leaves.len() != request.expected_members.len() {
-        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
-    }
     let mut previous_index = None;
     let mut previous_query_key = None;
     let mut range_leaves = Vec::with_capacity(body.committed_leaves.len());
@@ -132,13 +130,14 @@ pub(super) fn verify_source_completeness_attestation(
                 .as_ref()
                 .is_some_and(|key| key >= &committed.leaf.query_key)
             || committed.leaf.query_key != expected.query_key
+            || !query_key_in_requested_range(&committed.leaf.query_key, request)
             || committed.leaf.source_artifact_digest != expected.source_artifact_digest
         {
             return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
         }
         previous_index = Some(committed.leaf.index);
         previous_query_key = Some(committed.leaf.query_key.clone());
-        disclosed_artifacts.insert(committed.leaf.source_artifact_digest.clone());
+        disclosed_artifacts.insert(committed.leaf.source_artifact_digest);
         if evidence_class_rank(expected.evidence_class) < evidence_class_rank(source_evidence_class)
         {
             source_evidence_class = expected.evidence_class;
@@ -198,10 +197,11 @@ pub(super) fn verify_source_completeness_attestation(
     let expected_artifacts = request
         .expected_members
         .iter()
-        .map(|member| member.source_artifact_digest.clone())
+        .map(|member| member.source_artifact_digest)
         .collect::<BTreeSet<_>>();
     if disclosed_artifacts != expected_artifacts
         || body.source_artifact_digests != request.source_artifact_digests
+        || source_evidence_class != validated_disclosure.source_evidence_class
         || body.source_evidence_class != source_evidence_class
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
@@ -260,7 +260,6 @@ fn verify_committed_leaf_proof(
     ensure_i_json(committed.leaf.query_key.occurred_at)?;
     if !valid_identifier(&committed.leaf.query_key.subject)
         || !valid_identifier(&committed.leaf.query_key.artifact_id)
-        || !valid_digest(&committed.leaf.source_artifact_digest)
         || committed.index_proof.tree_size != index_size
         || committed.index_proof.leaf_index != committed.leaf.index
         || committed.index_proof.audit_path.len() > 64
@@ -354,7 +353,7 @@ fn query_key_in_requested_range(
 pub(super) fn prepare_request(
     source_family: FinancialCredentialFamilyV1,
     subject: String,
-    source_signer_key: PublicKey,
+    trust: &FinancialSourceTrustV1,
     window: FinancialCredentialWindowV1,
     mut artifacts: Vec<FinancialSourceBundleArtifactV1>,
     maximum_source_evidence_class: ProvenanceEvidenceClass,
@@ -368,10 +367,14 @@ pub(super) fn prepare_request(
     ensure_i_json(window.starts_at)?;
     ensure_i_json(window.ends_at)?;
     let member_count = count_i_json(expected_members.len())?;
-    if window.starts_at >= window.ends_at || cutoff != window.ends_at || member_count == 0 {
+    if window.starts_at >= window.ends_at
+        || cutoff != window.ends_at
+        || member_count == 0
+        || expected_members.len() > MAX_SOURCE_ARTIFACTS
+    {
         return Err(FinancialCredentialProjectionError::IncompleteSource);
     }
-    artifacts.sort_by(|left, right| left.artifact_digest.cmp(&right.artifact_digest));
+    artifacts.sort_by_key(|artifact| artifact.artifact_digest);
     if artifacts
         .windows(2)
         .any(|pair| pair[0].artifact_digest == pair[1].artifact_digest)
@@ -393,11 +396,11 @@ pub(super) fn prepare_request(
     let bundled_member_digests = artifacts
         .iter()
         .filter(|artifact| artifact.role == FinancialSourceArtifactRoleV1::Member)
-        .map(|artifact| artifact.artifact_digest.as_str())
+        .map(|artifact| artifact.artifact_digest)
         .collect::<BTreeSet<_>>();
     let expected_member_digests = expected_members
         .iter()
-        .map(|member| member.source_artifact_digest.as_str())
+        .map(|member| member.source_artifact_digest)
         .collect::<BTreeSet<_>>();
     if bundled_member_digests != expected_member_digests
         || bundled_member_digests.len() != expected_members.len()
@@ -406,21 +409,12 @@ pub(super) fn prepare_request(
     }
     let source_artifact_digests = artifacts
         .iter()
-        .map(|artifact| artifact.artifact_digest.clone())
+        .map(|artifact| artifact.artifact_digest)
         .collect::<Vec<_>>();
     let disclosure = FinancialSourceDisclosureV1::Bundled { artifacts };
-    let disclosure_digest = domain_digest(
-        FINANCIAL_SOURCE_DISCLOSURE_DIGEST_DOMAIN,
-        &canonical_json_bytes(&disclosure).map_err(|error| {
-            FinancialCredentialProjectionError::InvalidSource(error.to_string())
-        })?,
-    );
-    let validated = validate_financial_source_disclosure(
-        source_family,
-        &subject,
-        &source_signer_key,
-        &disclosure,
-    )?;
+    let validated =
+        validate_financial_source_disclosure(source_family, &subject, trust, &disclosure)?;
+    let disclosure_digest = source_disclosure_digest(&disclosure)?;
     if validated.source_artifact_digests != source_artifact_digests
         || validated.expected_members != expected_members
         || evidence_class_rank(validated.source_evidence_class)
@@ -431,7 +425,7 @@ pub(super) fn prepare_request(
     Ok(FinancialSourceCompletenessAttestationRequestV1 {
         source_family,
         subject,
-        source_signer_key,
+        source_signer_key: trust.source_signer,
         cutoff,
         window,
         source_artifact_digests,

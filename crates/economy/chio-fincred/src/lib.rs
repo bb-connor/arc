@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod domains;
+#[cfg(test)]
+mod statement_tests;
 pub use domains::{
     FINANCIAL_SOURCE_ARTIFACT_DIGEST_DOMAIN, FINANCIAL_SOURCE_DISCLOSURE_DIGEST_DOMAIN,
 };
@@ -10,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chio_core_types::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
     crypto::KeyId,
-    receipt::lineage::SignedExportEnvelope,
+    receipt::lineage::{SignedBodyRef, SignedExportEnvelope},
 };
 use serde::{Deserialize, Serialize};
 
@@ -262,7 +264,9 @@ pub enum FinancialSourceArtifactRoleV1 {
 pub struct FinancialSourceBundleArtifactV1 {
     pub role: FinancialSourceArtifactRoleV1,
     pub artifact_schema: String,
-    pub artifact_digest: String,
+    /// Logical identity of the source statement. The carried envelope is
+    /// authenticated separately, including when a signature is replaced.
+    pub artifact_digest: SignedBodyRef,
     pub canonical_artifact: String,
 }
 
@@ -272,7 +276,7 @@ pub struct FinancialSourceArtifactReferenceV1 {
     pub role: FinancialSourceArtifactRoleV1,
     pub artifact_schema: String,
     pub artifact_id: String,
-    pub artifact_digest: String,
+    pub artifact_digest: SignedBodyRef,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -290,6 +294,60 @@ pub enum FinancialSourceDisclosureV1 {
         resolver_id: String,
         references: Vec<FinancialSourceArtifactReferenceV1>,
     },
+}
+
+impl FinancialSourceDisclosureV1 {
+    /// Commit to the ordered source statements, including each role and
+    /// schema. Callers must verify every carried envelope and compare its
+    /// recomputed body reference with the declared reference separately.
+    pub fn statement_digest(&self) -> chio_core_types::Result<String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Entry<'a> {
+            role: FinancialSourceArtifactRoleV1,
+            artifact_schema: &'a str,
+            artifact_digest: SignedBodyRef,
+        }
+
+        #[derive(Serialize)]
+        #[serde(
+            tag = "kind",
+            rename_all = "snake_case",
+            rename_all_fields = "camelCase"
+        )]
+        enum Statements<'a> {
+            Bundled {
+                artifacts: Vec<Entry<'a>>,
+            },
+            Resolver {
+                resolver_id: &'a str,
+                references: &'a [FinancialSourceArtifactReferenceV1],
+            },
+        }
+
+        let statements = match self {
+            Self::Bundled { artifacts } => Statements::Bundled {
+                artifacts: artifacts
+                    .iter()
+                    .map(|item| Entry {
+                        role: item.role,
+                        artifact_schema: &item.artifact_schema,
+                        artifact_digest: item.artifact_digest,
+                    })
+                    .collect(),
+            },
+            Self::Resolver {
+                resolver_id,
+                references,
+            } => Statements::Resolver {
+                resolver_id,
+                references,
+            },
+        };
+        let mut preimage = FINANCIAL_SOURCE_DISCLOSURE_DIGEST_DOMAIN.to_vec();
+        preimage.extend_from_slice(&chio_core_types::canonical_json_bytes(&statements)?);
+        Ok(chio_core_types::sha256_hex(&preimage))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -325,7 +383,7 @@ pub type SignedFinancialSourceMemberV1 = SignedExportEnvelope<FinancialSourceMem
 pub struct FinancialSourceCommittedLeafV1 {
     pub index: u64,
     pub query_key: FinancialSourceQueryKeyV1,
-    pub source_artifact_digest: String,
+    pub source_artifact_digest: SignedBodyRef,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -391,7 +449,7 @@ pub struct FinancialSourceCompletenessAttestationBodyV1 {
     pub index_root: String,
     pub lower_boundary: FinancialSourceCompletenessBoundaryV1,
     pub upper_boundary: FinancialSourceCompletenessBoundaryV1,
-    pub source_artifact_digests: Vec<String>,
+    pub source_artifact_digests: Vec<SignedBodyRef>,
     pub disclosure_digest: String,
     pub attestation_reference: String,
     pub issued_at: u64,
