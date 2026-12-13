@@ -59,10 +59,9 @@ impl DurableAdmissionRuntime {
                         .matches_receipt_key(authority.receipt_key())
                 })
             || authority.dispatch_key() != snapshot.dispatch_key()
-            || !snapshot
-                .authorities()
-                .slot_keys()
-                .any(|(role, key)| role == AuthorityRole::Receipt && key == authority.receipt_key())
+            || authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
+            || !snapshot.matches_active_key(AuthorityRole::Dispatch, authority.dispatch_key())
+            || !snapshot.matches_active_key(AuthorityRole::Receipt, authority.receipt_key())
         {
             return Err(recovery_required(
                 "release differs from the original Receipt or Dispatch selection",

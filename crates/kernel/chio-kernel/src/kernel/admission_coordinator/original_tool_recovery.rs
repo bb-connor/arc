@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
 use chio_kernel_core::VerifiedCapability;
 
 use super::durable_store_error;
@@ -149,22 +149,16 @@ impl OriginalToolRecovery {
             .original_receipt_key(self.original.authorities())
             .ok_or(AdmissionOperationStoreError::Fenced)?;
         let dispatch = self.original.dispatch_key();
-        let selected = |role, key: &PublicKey| {
-            self.original
-                .authorities()
-                .slot_keys()
-                .any(|(slot, pin)| slot == role && same_key(pin, key))
-                && self
-                    .original
-                    .resolve(role, &key.id())
-                    .is_some_and(|pin| same_key(&pin, key))
-        };
         if receipt.id() == dispatch.id()
             || self.issuer.id() == receipt.id()
             || self.issuer.id() == dispatch.id()
             || self.original.dispatch_id() != dispatch.id()
-            || !selected(AuthorityRole::Receipt, receipt)
-            || !selected(AuthorityRole::Dispatch, dispatch)
+            || !self
+                .original
+                .matches_active_key(AuthorityRole::Receipt, receipt)
+            || !self
+                .original
+                .matches_active_key(AuthorityRole::Dispatch, dispatch)
         {
             return Err(AdmissionOperationStoreError::Fenced);
         }

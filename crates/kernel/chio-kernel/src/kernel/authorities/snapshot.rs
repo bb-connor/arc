@@ -203,6 +203,20 @@ impl KernelAuthoritySnapshot {
         &self.authorities
     }
 
+    /// Check an independently pinned public key against both the installed
+    /// signing slot and the role resolver in this exact snapshot. PublicKey
+    /// equality compares IDs, while original custody also binds the key bytes.
+    pub(crate) fn matches_active_key(&self, role: AuthorityRole, expected: &PublicKey) -> bool {
+        let exact =
+            |key: &PublicKey| key.id() == expected.id() && key.as_bytes() == expected.as_bytes();
+        self.authorities()
+            .slot_keys()
+            .any(|(slot, key)| slot == role && exact(key))
+            && self
+                .resolve(role, &expected.id())
+                .is_some_and(|key| exact(&key))
+    }
+
     pub(crate) fn resolver(&self) -> &KernelKeyResolver {
         &self.resolver
     }

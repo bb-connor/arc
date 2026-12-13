@@ -671,3 +671,43 @@ fn temporal_golden_is_the_generator_output() -> TestResult {
     assert_eq!(std::fs::read_to_string(TEMPORAL_GOLDEN)?, generated);
     Ok(())
 }
+
+#[test]
+fn caller_frame_matches_both_original_slots_before_historical_use() -> TestResult {
+    use serde_json::json;
+
+    let Fixture {
+        snapshot,
+        executor_key,
+        ..
+    } = fixture()?;
+    let dispatch = snapshot.dispatch_id();
+    let receipt = snapshot.authorities().freeze(AuthorityRole::Receipt)?;
+    let dispatch_slot = snapshot.authorities().freeze(AuthorityRole::Dispatch)?;
+    let receipt_key = receipt
+        .original_receipt_key(snapshot.authorities())
+        .ok_or("missing enrolled Receipt slot")?;
+    assert!(snapshot.matches_active_key(AuthorityRole::Dispatch, snapshot.dispatch_key()));
+    assert!(snapshot.matches_active_key(AuthorityRole::Receipt, receipt_key));
+    assert!(!snapshot.matches_active_key(AuthorityRole::Receipt, snapshot.dispatch_key()));
+    assert!(!snapshot.matches_active_key(AuthorityRole::Dispatch, &executor_key.public_key()));
+
+    let check = |value| retained::check_frozen_signers(&value, dispatch, &receipt);
+    check(json!({"signer": dispatch, "receipt_signing_identity": receipt}))?;
+    for other in [
+        json!({"signer": dispatch}),
+        json!({"signer": dispatch, "receipt_signing_identity": null}),
+        json!({"receipt_signing_identity": receipt}),
+        json!({"signer": receipt.key_id(), "receipt_signing_identity": receipt}),
+        json!({"signer": dispatch, "receipt_signing_identity": dispatch_slot}),
+        json!({"signer": dispatch, "receipt_signing_identity": {
+            "role": AuthorityRole::Dispatch, "key_id": receipt.key_id()
+        }}),
+        json!({"signer": dispatch, "receipt_signing_identity": {
+            "role": AuthorityRole::Receipt, "key_id": executor_key.public_key().id()
+        }}),
+    ] {
+        assert!(matches!(check(other), Err(CallerDeliveryError::Binding)));
+    }
+    Ok(())
+}

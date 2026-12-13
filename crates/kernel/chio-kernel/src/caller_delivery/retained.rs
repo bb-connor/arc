@@ -170,6 +170,11 @@ impl CallerDeliveryEvidenceV1 {
         {
             return Err(CallerDeliveryError::Binding);
         }
+        check_frozen_signers(
+            &payload,
+            dispatch.id(),
+            original.frozen_receipt_signing_identity(),
+        )?;
         check_frozen_participants(&payload, operation)?;
         let horizon =
             original_nonce_horizon(operation, original, nonce, authorities, not_before_unix_ms)?;
@@ -215,6 +220,24 @@ impl CallerDeliveryEvidenceV1 {
         }
         Ok(custody)
     }
+}
+
+/// The signed frame digest commits to bytes. Check that those bytes name
+/// exactly the original Dispatch signer and the independently bound Receipt.
+pub(super) fn check_frozen_signers(
+    payload: &serde_json::Value,
+    dispatch: KeyId,
+    receipt: &crate::FrozenSignerIdentityV1,
+) -> Result<(), CallerDeliveryError> {
+    let field = |name: &str| payload.get(name).ok_or(CallerDeliveryError::Binding);
+    let signer = KeyId::deserialize(field("signer")?).map_err(|_| CallerDeliveryError::Binding)?;
+    let selection =
+        crate::FrozenSignerIdentityV1::deserialize_receipt(field("receipt_signing_identity")?)
+            .map_err(|_| CallerDeliveryError::Binding)?;
+    if signer != dispatch || selection.key_id() == signer || &selection != receipt {
+        return Err(CallerDeliveryError::Binding);
+    }
+    Ok(())
 }
 
 /// Match the dispatch-signed participant commitments before deciding

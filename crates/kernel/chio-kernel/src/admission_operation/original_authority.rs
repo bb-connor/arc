@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
+#[cfg(any(test, feature = "admission-test-support"))]
+use chio_core_types::crypto::RoleKeyResolver;
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
 
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
@@ -127,23 +129,16 @@ impl OriginalAdmissionAuthority {
     ) -> Result<(), AdmissionOperationStoreError> {
         let dispatch = self.original.dispatch_id();
         let receipt = self.receipt.id();
-        let slots = self.original.authorities();
         if self.usage != usage
             || &self.binding != binding
             || receipt == dispatch
-            || slots.key_id(AuthorityRole::Receipt) != Some(receipt)
-            || slots.key_id(AuthorityRole::Dispatch) != Some(dispatch)
             || self.dispatch_key().id() != dispatch
-            || self
+            || !self
                 .original
-                .resolve(AuthorityRole::Receipt, &receipt)
-                .as_ref()
-                != Some(&self.receipt)
-            || self
+                .matches_active_key(AuthorityRole::Receipt, &self.receipt)
+            || !self
                 .original
-                .resolve(AuthorityRole::Dispatch, &dispatch)
-                .as_ref()
-                != Some(self.dispatch_key())
+                .matches_active_key(AuthorityRole::Dispatch, self.dispatch_key())
         {
             return Err(AdmissionOperationStoreError::Fenced);
         }
