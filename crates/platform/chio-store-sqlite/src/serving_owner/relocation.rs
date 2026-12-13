@@ -23,7 +23,12 @@
 //! only. Where they happen to coincide with the copy's own, a copied marker
 //! reads as bound and refuses the import, and a copied lock holding the
 //! retirement record reads as the export's own location.
+//!
+//! The caller supplies independent admission authority for the entire offline
+//! operation, including any retry. The relocation seal identifies the exported
+//! history. It cannot supply the original keys needed to authenticate that history.
 
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 use chio_security_types::clock::{Clock, ClockError, SystemClock, UnixMillis};
 use std::fs::{self, File};
 use std::path::Path;
@@ -246,8 +251,14 @@ impl SqliteAuthorityStore {
     pub fn export_for_relocation(
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationSeal, SqliteServingOwnerError> {
-        Self::export_for_relocation_with_clock(database_path, lock_root, Arc::new(SystemClock))
+        Self::export_for_relocation_with_clock(
+            database_path,
+            lock_root,
+            Arc::new(SystemClock),
+            authorities,
+        )
     }
 
     /// Execute this offline composition command with the supplied time authority.
@@ -255,6 +266,7 @@ impl SqliteAuthorityStore {
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
         clock: Arc<dyn Clock>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationSeal, SqliteServingOwnerError> {
         Self::ensure_serving_supported()?;
         let clock = crate::store_clock::StoreClock::new(clock);
@@ -294,12 +306,12 @@ impl SqliteAuthorityStore {
             PRAGMA foreign_keys = ON;
             "#,
         )?;
-        validate_serving_schema(&mut connection)?;
+        validate_serving_schema(&mut connection, authorities)?;
         let prior_export = match relocation_state(&connection)? {
             RelocationState::Exported(seal) => Some(seal),
             _ => None,
         };
-        verify_authority_store_invariants(&connection)?;
+        verify_authority_store_invariants(&connection, authorities)?;
         let rollback_anchor = RollbackAnchor::new(
             lock_file,
             &lock_root,
@@ -308,13 +320,13 @@ impl SqliteAuthorityStore {
             record.lock_inode,
         )?;
         let admission = verify_admission_commit_chain(&connection)?;
-        let global = verify_global_commit_chain(&connection)?;
+        let global = verify_global_commit_chain(&connection, authorities)?;
         relocation_time(
             &clock,
             &connection,
             admission.trusted_time_high_water_unix_ms,
         )?;
-        rollback_anchor.reconcile_startup(&connection)?;
+        rollback_anchor.reconcile_startup(&connection, authorities)?;
         if let Some(seal) = prior_export {
             if seal.store_uuid != record.store_uuid
                 || seal.owner_epoch != record.owner_epoch
@@ -378,7 +390,7 @@ impl SqliteAuthorityStore {
                 "relocation export did not record exactly one seal".to_string(),
             ));
         }
-        verify_authority_store_invariants(&transaction)?;
+        verify_authority_store_invariants(&transaction, authorities)?;
         transaction.commit().map_err(|error| {
             SqliteServingOwnerError::OutcomeUnknown(format!(
                 "sqlite relocation export commit outcome is unknown: {error}"
@@ -386,7 +398,7 @@ impl SqliteAuthorityStore {
         })?;
         // Retirement is protected outside SQLite before an export can be
         // acknowledged. Restoring an older database cannot erase this fence.
-        rollback_anchor.sync_after_commit(&connection)?;
+        rollback_anchor.sync_after_commit(&connection, authorities)?;
         finish_export(&connection, &database_path, &expected_database)?;
         Ok(seal)
     }
@@ -405,8 +417,14 @@ impl SqliteAuthorityStore {
     pub fn import_relocated(
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
-        Self::import_relocated_with_clock(database_path, lock_root, Arc::new(SystemClock))
+        Self::import_relocated_with_clock(
+            database_path,
+            lock_root,
+            Arc::new(SystemClock),
+            authorities,
+        )
     }
 
     /// Execute this offline composition command with the supplied time authority.
@@ -414,8 +432,16 @@ impl SqliteAuthorityStore {
         database_path: impl AsRef<Path>,
         lock_root: impl AsRef<Path>,
         clock: Arc<dyn Clock>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
-        Self::import_relocated_inner(database_path, lock_root, None, |_| Ok(()), clock)
+        Self::import_relocated_inner(
+            database_path,
+            lock_root,
+            None,
+            |_| Ok(()),
+            clock,
+            authorities,
+        )
     }
 
     /// Verify an external manifest before the first import mutation. A retry
@@ -428,6 +454,7 @@ impl SqliteAuthorityStore {
         lock_root: impl AsRef<Path>,
         expected: &RelocationSeal,
         verify_exported: impl FnOnce() -> Result<(), SqliteServingOwnerError>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
         Self::import_relocated_checked_with_clock(
             database_path,
@@ -435,6 +462,7 @@ impl SqliteAuthorityStore {
             expected,
             verify_exported,
             Arc::new(SystemClock),
+            authorities,
         )
     }
 
@@ -445,6 +473,7 @@ impl SqliteAuthorityStore {
         expected: &RelocationSeal,
         verify_exported: impl FnOnce() -> Result<(), SqliteServingOwnerError>,
         clock: Arc<dyn Clock>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
         Self::import_relocated_inner(
             database_path,
@@ -457,6 +486,7 @@ impl SqliteAuthorityStore {
                 Ok(())
             },
             clock,
+            authorities,
         )
     }
 
@@ -469,6 +499,7 @@ impl SqliteAuthorityStore {
         lock_root: impl AsRef<Path>,
         expected: &RelocationSeal,
         verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), SqliteServingOwnerError>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
         Self::import_relocated_checked_with_phase_and_clock(
             database_path,
@@ -476,6 +507,7 @@ impl SqliteAuthorityStore {
             expected,
             verify_files,
             Arc::new(SystemClock),
+            authorities,
         )
     }
 
@@ -486,6 +518,7 @@ impl SqliteAuthorityStore {
         expected: &RelocationSeal,
         verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), SqliteServingOwnerError>,
         clock: Arc<dyn Clock>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
         Self::import_relocated_inner(
             database_path,
@@ -493,6 +526,7 @@ impl SqliteAuthorityStore {
             Some(expected),
             verify_files,
             clock,
+            authorities,
         )
     }
 
@@ -502,6 +536,7 @@ impl SqliteAuthorityStore {
         expected: Option<&RelocationSeal>,
         verify_files: impl FnOnce(RelocationImportPhase) -> Result<(), SqliteServingOwnerError>,
         clock: Arc<dyn Clock>,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<RelocationImport, SqliteServingOwnerError> {
         Self::ensure_serving_supported()?;
         let clock = crate::store_clock::StoreClock::new(clock);
@@ -544,7 +579,7 @@ impl SqliteAuthorityStore {
             ));
         }
         let admission = verify_admission_commit_chain(&connection)?;
-        let global = verify_global_commit_chain(&connection)?;
+        let global = verify_global_commit_chain(&connection, authorities)?;
         if record.store_uuid != seal.store_uuid
             || record.owner_epoch != seal.owner_epoch
             || admission.head_sequence != seal.admission_commit_head
@@ -556,7 +591,7 @@ impl SqliteAuthorityStore {
                 "authority store content does not match its relocation seal".to_string(),
             ));
         }
-        verify_authority_store_invariants(&connection)?;
+        verify_authority_store_invariants(&connection, authorities)?;
 
         if let Some(import_id) = imported_id {
             // The database commit already bound this inode and location. Keep
@@ -572,7 +607,7 @@ impl SqliteAuthorityStore {
                 record.lock_device,
                 record.lock_inode,
             )?;
-            anchor.verify_extends(&connection, &anchor.committed_record()?)?;
+            anchor.verify_extends(&connection, &anchor.committed_record()?, authorities)?;
             verify_files(RelocationImportPhase::Committed)?;
             relocation_time(
                 &clock,
@@ -581,7 +616,7 @@ impl SqliteAuthorityStore {
                     .max(admission.trusted_time_high_water_unix_ms),
             )?;
             connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
-            anchor.reconcile_startup(&connection)?;
+            anchor.reconcile_startup(&connection, authorities)?;
             path_identity::ensure(&lock_root, &database_path, &record.store_uuid)?;
             File::open(&database_path)?.sync_all()?;
             File::open(database_parent(&database_path))?.sync_all()?;
@@ -690,10 +725,10 @@ impl SqliteAuthorityStore {
                 "relocation import did not close exactly one export".to_string(),
             ));
         }
-        verify_authority_store_invariants(&transaction)?;
+        verify_authority_store_invariants(&transaction, authorities)?;
         // Seed the new location with the imported state. Seeding the exported
         // source state would carry its permanent retirement fence here.
-        rollback_anchor.seed_new(&transaction)?;
+        rollback_anchor.seed_new(&transaction, authorities)?;
         #[cfg(test)]
         if import_commit_cutpoint::take() {
             return Err(SqliteServingOwnerError::OutcomeUnknown(
@@ -705,7 +740,7 @@ impl SqliteAuthorityStore {
                 "sqlite relocation import commit outcome is unknown: {error}"
             ))
         })?;
-        rollback_anchor.sync_after_commit(&connection)?;
+        rollback_anchor.sync_after_commit(&connection, authorities)?;
         path_identity::ensure(&lock_root, &database_path, &record.store_uuid)?;
         File::open(&database_path)?.sync_all()?;
         File::open(database_parent(&database_path))?.sync_all()?;
