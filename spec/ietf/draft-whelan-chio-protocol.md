@@ -60,77 +60,158 @@ informative:
 
 --- abstract
 
-Chio is a post-quantum protocol for delegated computation across
-administrative domains. A principal can authorize an agent to
-pursue a task without prescribing the sequence of operations by
-which it will do so. The protocol specifies how the limits of
-that authority survive further delegation, concurrent execution,
-and failure.
+This document specifies Chio, a post-quantum protocol for agentic
+computation across independently administered systems.
 
-Chio distinguishes decisions that an operator can make on the
-strength of signed evidence from decisions that require
-coordination among operators. A kernel can verify a chain of
-grants and apply local policy independently. Kernels that can
-consume the same quota must agree on its use. The protocol
-defines the signed statements, durable operation records, and
-rules for admission and recovery that give these decisions
-effect.
+An agentic computation may acquire new participants,
+dependencies, and economic commitments during execution. Chio
+defines how authority originating with a principal is conveyed
+through such a computation, how participating kernels
+independently govern access to their resources, and how the
+resulting decisions and observations are represented for
+examination by other parties.
+
+The protocol specifies a capability model, a post-quantum
+signature profile, and a kernel execution model with durable
+operation identity and recovery. It distinguishes restrictions
+that a kernel can enforce on the strength of independently
+verifiable statements from those that require coordination over
+shared state. Extensions define mechanisms for cross-kernel task
+execution, historical verification, collective authorization,
+resource accounting, and economic exchange.
 
 --- middle
 
 # Introduction {#introduction}
 
-An engineering firm can delegate the search for a design to a
-hundred agents and authorize the fabrication of a single
-prototype.
+The participants in an agentic computation need not be known when
+the computation begins.
 
-The firm need not know in advance which agent will produce the
-design, which fabrication service will accept it, or even the
-sequence of computations that will lead to it. It can
-nevertheless specify who may commit its funds, how much may be
-spent, and whether a further delegation is permitted. Each
-fabrication service, in turn, sets its own conditions for
-accepting work.
+An agent commissioned to solve a problem may elect to divide it
+among several workers, acquire a dataset, reserve computing
+capacity, or engage a specialist operated by another
+organization. The choice of a subsequent operation may depend on
+the result of an earlier one. A participant admitted during
+execution may itself have occasion to delegate work. In this
+manner, a computation acquires structure as it proceeds.
 
-Suppose two agents submit different designs to different
-services. Both requests can be authentic, both grants valid, and
-both designs acceptable under local policy. The signatures on
-either request convey no information about the other. If either
-service can consume the firm's one remaining invocation, the two
-admission decisions have a common dependency.
+The authority to conduct the computation originates elsewhere. A
+person or institution supplies the resources, determines the
+purposes for which they may be used, and bears some consequence
+of their use. The principal can delegate considerable discretion
+over the conduct of the work while placing narrow limits on the
+commitments it is prepared to undertake.
 
-Chio makes that dependency explicit. Under the aggregate budget
-extension, grants issued to different agents can refer to the
-same quota. Each kernel verifies the authority conveyed to its
-caller and checks the proposed operation against local policy.
-Before dispatch, it reserves the invocation against the common
-quota. The services need to agree on the disposition of that
-invocation even if they share no other part of their scheduling
-policy ({{budget-shares}}).
+An engineering firm, for example, can delegate the search for a
+design to a hundred agents and authorize the fabrication of a
+single prototype.
 
-A second difficulty arises if a service accepts a design but its
-reply is lost. The agent can authenticate a new request. The
-service must determine whether the agent is asking about the
-original order or placing another one. Chio assigns an identity
-to the operation that persists across attempts. If dispatch was
-possible and the outcome remains unknown, the kernel retains the
-reservation while it seeks evidence of what occurred
-({{dispatch}}).
+The difficulty becomes more apparent when the participants
+operate under separate administrations. A design agent may run on
+infrastructure belonging to the engineering firm, a simulation
+agent on infrastructure belonging to a university, and a
+fabrication service on infrastructure belonging to a
+manufacturer. Each organization controls its own resources,
+establishes its own trust relationships, and determines the
+conditions under which it will accept work. The computation
+encompasses all three.
 
-Suppose the firm commissions an independent inspection. The
-inspector can rely on a signed receipt from the fabrication
-service for the facts it attests to, subject to the inspector's
-own trust policy. Authority to order the inspection comes
-separately from the firm. The coordination extension applies this
-principle at each handoff between kernels
-({{call-chain-continuation}}).
+Chio specifies a protocol for conducting such computations. Its
+principal architectural component is a kernel that mediates the
+exercise of delegated authority over the resources under its
+control. A kernel authenticates a request, determines the
+authority under which it was made, applies local policy, and
+records its decision. Kernels participate in a common computation
+through the exchange of signed statements whose interpretation is
+specified by the protocol.
 
-The signature profile defines how to produce and verify
-individual statements. The kernel profile adds the rules for
-admission, dispatch, recovery, and evidence. An application
-profile defines the signed bodies and the request binding. The
-protocol leaves the choice of network endpoint and tool catalog
-to the application.
+An important distinction concerns the extent to which these
+decisions can be made independently. A kernel can establish that
+a grant descends from an issuer it trusts and that each
+delegation preserves the restrictions imposed by its
+predecessors. Establishing that an invocation remains available
+under a quota shared with another kernel requires additional
+information. Two manufacturers could each receive an otherwise
+valid order for the prototype. The signatures on either order
+convey no information about the existence of the other.
+
+The protocol identifies the state that participants must maintain
+in common for each such restriction. It also specifies the
+evidence required to continue a computation under another kernel,
+to reconcile an operation interrupted by failure, and to
+establish the commitments made by parties to an exchange. The
+extent of coordination depends on the operations the participants
+undertake.
+
+The lifetime of this evidence merits separate consideration. An
+agent may cease to exist upon completing its assignment. Its host
+may be replaced, its credentials revoked, and the keys of its
+operator rotated. An obligation incurred during the assignment
+may remain outstanding. An institution examining the transaction
+years later may have to establish which authority was in force
+when the operation occurred.
+
+Chio adopts a post-quantum signature profile for the statements
+from which these determinations are made. The protocol binds each
+signature to a specified interpretation of the signed data and
+distinguishes the purposes for which a verifier trusts a key.
+Extensions provide for the preservation and examination of
+receipt histories across changes in signing authority.
+
+The resulting architecture admits computations whose participants
+share neither an execution environment nor an administrative
+authority. Each participating kernel remains responsible for the
+operations it admits. The protocol supplies the means by which
+the exercise of that responsibility can be examined by others.
+
+## Scope and Conformance {#scope}
+
+The signature profile defines the representation, signing, and
+verification of individual statements. An implementation of this
+profile can examine protocol artifacts independently of the
+system that produced them.
+
+The kernel profile specifies the additional requirements for the
+exercise of authority, including admission, dispatch, recovery,
+and the production of evidence. Application profiles define the
+signed bodies and request bindings required for interoperability.
+
+The extensions specify additional requirements for coordinated
+execution, historical verification, resource accounting, governed
+transactions, and economic exchange. An implementation declares
+the profiles, extensions, and transport bindings it supports in
+accordance with {{conformance}}.
+
+In {{three-domains}}, the firm issues grants to its design agents
+and maintains the quota for fabrication. Each service applies its
+own admission policy. Every kernel eligible to place a
+fabrication order against that quota reserves through the same
+authority before dispatch ({{budget-shares}}). The simulation
+consumes no part of the fabrication quota.
+
+~~~
+          +------------------------------------------+
+          |             Engineering firm             |
+          | Principal -- grants --> Design agents    |
+          | Local kernel          Fabrication quota  |
+          +------------------------------------------+
+              |      ^                |     ^     ^
+              |      |                |     |     |
+             (1)    (4)              (2)   (3)   (4)
+              |      |                |     |     |
+              v      |                v     |     |
+     +-----------------------+   +-----------------------+
+     |      University       |   |     Manufacturer      |
+     | Local kernel          |   | Local kernel          |
+     | Simulation agents     |   | Fabrication service   |
+     +-----------------------+   +-----------------------+
+
+     (1) Authenticated request for a simulation
+     (2) Authenticated order for a prototype
+     (3) Reservation against the firm's fabrication quota
+     (4) Signed receipt from the respective kernel
+~~~
+{: #three-domains title="One computation across three administrative domains"}
 
 # Conventions and Terminology {#terminology}
 

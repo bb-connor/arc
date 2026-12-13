@@ -13,19 +13,23 @@ Expires: 15 June 2027
 
 Abstract
 
-   Chio is a post-quantum protocol for delegated computation across
-   administrative domains.  A principal can authorize an agent to pursue
-   a task without prescribing the sequence of operations by which it
-   will do so.  The protocol specifies how the limits of that authority
-   survive further delegation, concurrent execution, and failure.
+   This document specifies Chio, a post-quantum protocol for agentic
+   computation across independently administered systems.
 
-   Chio distinguishes decisions that an operator can make on the
-   strength of signed evidence from decisions that require coordination
-   among operators.  A kernel can verify a chain of grants and apply
-   local policy independently.  Kernels that can consume the same quota
-   must agree on its use.  The protocol defines the signed statements,
-   durable operation records, and rules for admission and recovery that
-   give these decisions effect.
+   An agentic computation may acquire new participants, dependencies,
+   and economic commitments during execution.  Chio defines how
+   authority originating with a principal is conveyed through such a
+   computation, how participating kernels independently govern access to
+   their resources, and how the resulting decisions and observations are
+   represented for examination by other parties.
+
+   The protocol specifies a capability model, a post-quantum signature
+   profile, and a kernel execution model with durable operation identity
+   and recovery.  It distinguishes restrictions that a kernel can
+   enforce on the strength of independently verifiable statements from
+   those that require coordination over shared state.  Extensions define
+   mechanisms for cross-kernel task execution, historical verification,
+   collective authorization, resource accounting, and economic exchange.
 
 Status of This Memo
 
@@ -44,10 +48,6 @@ Status of This Memo
 
    This Internet-Draft will expire on 15 June 2027.
 
-Copyright Notice
-
-   Copyright (c) 2026 IETF Trust and the persons identified as the
-   document authors.  All rights reserved.
 
 
 
@@ -57,6 +57,11 @@ Whelan                    Expires 15 June 2027                  [Page 1]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+Copyright Notice
+
+   Copyright (c) 2026 IETF Trust and the persons identified as the
+   document authors.  All rights reserved.
 
    This document is subject to BCP 78 and the IETF Trust's Legal
    Provisions Relating to IETF Documents (https://trustee.ietf.org/
@@ -70,42 +75,37 @@ Internet-Draft                Chio Protocol                December 2026
 Table of Contents
 
    1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   3
-   2.  Conventions and Terminology . . . . . . . . . . . . . . . . .   4
-   3.  Protocol Overview . . . . . . . . . . . . . . . . . . . . . .   5
-   4.  Encoding and Cryptography . . . . . . . . . . . . . . . . . .   5
-     4.1.  Inputs and trust  . . . . . . . . . . . . . . . . . . . .   5
-     4.2.  Canonical body  . . . . . . . . . . . . . . . . . . . . .   7
-     4.3.  Keys and signatures . . . . . . . . . . . . . . . . . . .   7
-     4.4.  Signing and verification  . . . . . . . . . . . . . . . .   8
-   5.  Capability Tokens . . . . . . . . . . . . . . . . . . . . . .   9
-     5.1.  Capability Structure  . . . . . . . . . . . . . . . . . .   9
-     5.2.  Scope and Grants  . . . . . . . . . . . . . . . . . . . .  10
-     5.3.  Delegation  . . . . . . . . . . . . . . . . . . . . . . .  11
-     5.4.  Attenuation and Chain Binding . . . . . . . . . . . . . .  12
-     5.5.  Invocation Proof  . . . . . . . . . . . . . . . . . . . .  12
-   6.  Decision and Execution Lifecycle  . . . . . . . . . . . . . .  14
-     6.1.  Operation binding . . . . . . . . . . . . . . . . . . . .  14
-     6.2.  Admission procedure . . . . . . . . . . . . . . . . . . .  14
-   7.  Dispatch and Recovery . . . . . . . . . . . . . . . . . . . .  16
-     7.1.  A lost payment reply  . . . . . . . . . . . . . . . . . .  17
-   8.  Receipts  . . . . . . . . . . . . . . . . . . . . . . . . . .  17
-     8.1.  Receipt fields  . . . . . . . . . . . . . . . . . . . . .  17
-     8.2.  Decisions and observations  . . . . . . . . . . . . . . .  19
-     8.3.  Content binding . . . . . . . . . . . . . . . . . . . . .  20
-     8.4.  Identification and signing  . . . . . . . . . . . . . . .  20
-     8.5.  Operation binding and lineage . . . . . . . . . . . . . .  21
-   9.  Receipt Checkpoints . . . . . . . . . . . . . . . . . . . . .  21
-     9.1.  Receipt tree and checkpoint chain . . . . . . . . . . . .  22
-     9.2.  Historical verification . . . . . . . . . . . . . . . . .  22
-   10. Trust Control . . . . . . . . . . . . . . . . . . . . . . . .  23
-     10.1.  Establishing a log . . . . . . . . . . . . . . . . . . .  23
-     10.2.  Rotation and revocation  . . . . . . . . . . . . . . . .  24
-     10.3.  Checkpoint seals . . . . . . . . . . . . . . . . . . . .  25
-   11. Stop and Recovery . . . . . . . . . . . . . . . . . . . . . .  26
-   12. Coordination  . . . . . . . . . . . . . . . . . . . . . . . .  26
-     12.1.  Task graphs and cross-kernel continuation  . . . . . . .  27
-     12.2.  Quorum certificates  . . . . . . . . . . . . . . . . . .  27
-   13. Budgets and Metering  . . . . . . . . . . . . . . . . . . . .  29
+     1.1.  Scope and Conformance . . . . . . . . . . . . . . . . . .   5
+   2.  Conventions and Terminology . . . . . . . . . . . . . . . . .   6
+   3.  Protocol Overview . . . . . . . . . . . . . . . . . . . . . .   7
+   4.  Encoding and Cryptography . . . . . . . . . . . . . . . . . .   7
+     4.1.  Inputs and trust  . . . . . . . . . . . . . . . . . . . .   7
+     4.2.  Canonical body  . . . . . . . . . . . . . . . . . . . . .   9
+     4.3.  Keys and signatures . . . . . . . . . . . . . . . . . . .   9
+     4.4.  Signing and verification  . . . . . . . . . . . . . . . .  10
+   5.  Capability Tokens . . . . . . . . . . . . . . . . . . . . . .  11
+     5.1.  Capability Structure  . . . . . . . . . . . . . . . . . .  11
+     5.2.  Scope and Grants  . . . . . . . . . . . . . . . . . . . .  12
+     5.3.  Delegation  . . . . . . . . . . . . . . . . . . . . . . .  13
+     5.4.  Attenuation and Chain Binding . . . . . . . . . . . . . .  14
+     5.5.  Invocation Proof  . . . . . . . . . . . . . . . . . . . .  14
+   6.  Decision and Execution Lifecycle  . . . . . . . . . . . . . .  16
+     6.1.  Operation binding . . . . . . . . . . . . . . . . . . . .  16
+     6.2.  Admission procedure . . . . . . . . . . . . . . . . . . .  16
+   7.  Dispatch and Recovery . . . . . . . . . . . . . . . . . . . .  18
+     7.1.  A lost payment reply  . . . . . . . . . . . . . . . . . .  19
+   8.  Receipts  . . . . . . . . . . . . . . . . . . . . . . . . . .  19
+     8.1.  Receipt fields  . . . . . . . . . . . . . . . . . . . . .  19
+     8.2.  Decisions and observations  . . . . . . . . . . . . . . .  21
+     8.3.  Content binding . . . . . . . . . . . . . . . . . . . . .  22
+     8.4.  Identification and signing  . . . . . . . . . . . . . . .  22
+     8.5.  Operation binding and lineage . . . . . . . . . . . . . .  23
+   9.  Receipt Checkpoints . . . . . . . . . . . . . . . . . . . . .  23
+     9.1.  Receipt tree and checkpoint chain . . . . . . . . . . . .  24
+     9.2.  Historical verification . . . . . . . . . . . . . . . . .  24
+   10. Trust Control . . . . . . . . . . . . . . . . . . . . . . . .  25
+     10.1.  Establishing a log . . . . . . . . . . . . . . . . . . .  25
+     10.2.  Rotation and revocation  . . . . . . . . . . . . . . . .  26
 
 
 
@@ -114,54 +114,54 @@ Whelan                    Expires 15 June 2027                  [Page 2]
 Internet-Draft                Chio Protocol                December 2026
 
 
-     13.1.  Admission and holds  . . . . . . . . . . . . . . . . . .  29
-     13.2.  Delegated limits . . . . . . . . . . . . . . . . . . . .  30
-     13.3.  Metering evidence  . . . . . . . . . . . . . . . . . . .  31
-   14. Governed Transactions . . . . . . . . . . . . . . . . . . . .  33
-     14.1.  Intent and price . . . . . . . . . . . . . . . . . . . .  33
-     14.2.  Approval and replay  . . . . . . . . . . . . . . . . . .  34
-       14.2.1.  Authorizing capability identity  . . . . . . . . . .  35
-       14.2.2.  Proposal and vote identities . . . . . . . . . . . .  36
-   15. Economic Exchange . . . . . . . . . . . . . . . . . . . . . .  36
-     15.1.  Channels and bilateral consent . . . . . . . . . . . . .  36
-     15.2.  Consistent economic state  . . . . . . . . . . . . . . .  37
-     15.3.  Fiscal and credential authority  . . . . . . . . . . . .  38
-   16. Versioning and Negotiation  . . . . . . . . . . . . . . . . .  38
-   17. Transport Bindings  . . . . . . . . . . . . . . . . . . . . .  39
-     17.1.  Native Transport . . . . . . . . . . . . . . . . . . . .  39
-     17.2.  Hosted MCP . . . . . . . . . . . . . . . . . . . . . . .  40
-   18. Error Model . . . . . . . . . . . . . . . . . . . . . . . . .  40
-   19. Conformance . . . . . . . . . . . . . . . . . . . . . . . . .  41
-     19.1.  Extension observations . . . . . . . . . . . . . . . . .  41
-   20. Security Considerations . . . . . . . . . . . . . . . . . . .  42
-   21. Privacy Considerations  . . . . . . . . . . . . . . . . . . .  43
-   22. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  43
-   23. Implementation Status . . . . . . . . . . . . . . . . . . . .  43
-   24. References  . . . . . . . . . . . . . . . . . . . . . . . . .  43
-     24.1.  Normative References . . . . . . . . . . . . . . . . . .  43
-     24.2.  Informative References . . . . . . . . . . . . . . . . .  44
-   Appendix A.  Worked Example . . . . . . . . . . . . . . . . . . .  45
-     A.1.  Constructing the Message  . . . . . . . . . . . . . . . .  45
-     A.2.  Verifying the Signature . . . . . . . . . . . . . . . . .  46
-   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  49
-     B.1.  Expected Results  . . . . . . . . . . . . . . . . . . . .  50
-   Appendix C.  Document History . . . . . . . . . . . . . . . . . .  50
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  50
+     10.3.  Checkpoint seals . . . . . . . . . . . . . . . . . . . .  27
+   11. Stop and Recovery . . . . . . . . . . . . . . . . . . . . . .  28
+   12. Coordination  . . . . . . . . . . . . . . . . . . . . . . . .  28
+     12.1.  Task graphs and cross-kernel continuation  . . . . . . .  29
+     12.2.  Quorum certificates  . . . . . . . . . . . . . . . . . .  29
+   13. Budgets and Metering  . . . . . . . . . . . . . . . . . . . .  31
+     13.1.  Admission and holds  . . . . . . . . . . . . . . . . . .  31
+     13.2.  Delegated limits . . . . . . . . . . . . . . . . . . . .  32
+     13.3.  Metering evidence  . . . . . . . . . . . . . . . . . . .  33
+   14. Governed Transactions . . . . . . . . . . . . . . . . . . . .  35
+     14.1.  Intent and price . . . . . . . . . . . . . . . . . . . .  35
+     14.2.  Approval and replay  . . . . . . . . . . . . . . . . . .  36
+       14.2.1.  Authorizing capability identity  . . . . . . . . . .  37
+       14.2.2.  Proposal and vote identities . . . . . . . . . . . .  38
+   15. Economic Exchange . . . . . . . . . . . . . . . . . . . . . .  38
+     15.1.  Channels and bilateral consent . . . . . . . . . . . . .  38
+     15.2.  Consistent economic state  . . . . . . . . . . . . . . .  39
+     15.3.  Fiscal and credential authority  . . . . . . . . . . . .  40
+   16. Versioning and Negotiation  . . . . . . . . . . . . . . . . .  40
+   17. Transport Bindings  . . . . . . . . . . . . . . . . . . . . .  41
+     17.1.  Native Transport . . . . . . . . . . . . . . . . . . . .  41
+     17.2.  Hosted MCP . . . . . . . . . . . . . . . . . . . . . . .  42
+   18. Error Model . . . . . . . . . . . . . . . . . . . . . . . . .  42
+   19. Conformance . . . . . . . . . . . . . . . . . . . . . . . . .  43
+     19.1.  Extension observations . . . . . . . . . . . . . . . . .  43
+   20. Security Considerations . . . . . . . . . . . . . . . . . . .  44
+   21. Privacy Considerations  . . . . . . . . . . . . . . . . . . .  45
+   22. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  45
+   23. Implementation Status . . . . . . . . . . . . . . . . . . . .  45
+   24. References  . . . . . . . . . . . . . . . . . . . . . . . . .  45
+     24.1.  Normative References . . . . . . . . . . . . . . . . . .  45
+     24.2.  Informative References . . . . . . . . . . . . . . . . .  46
+   Appendix A.  Worked Example . . . . . . . . . . . . . . . . . . .  47
+     A.1.  Constructing the Message  . . . . . . . . . . . . . . . .  47
+     A.2.  Verifying the Signature . . . . . . . . . . . . . . . . .  48
+   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  51
+     B.1.  Expected Results  . . . . . . . . . . . . . . . . . . . .  52
+   Appendix C.  Document History . . . . . . . . . . . . . . . . . .  52
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  52
 
 1.  Introduction
 
-   An engineering firm can delegate the search for a design to a hundred
-   agents and authorize the fabrication of a single prototype.
+   The participants in an agentic computation need not be known when the
+   computation begins.
 
-   The firm need not know in advance which agent will produce the
-   design, which fabrication service will accept it, or even the
-   sequence of computations that will lead to it.  It can nevertheless
-   specify who may commit its funds, how much may be spent, and whether
-   a further delegation is permitted.  Each fabrication service, in
-   turn, sets its own conditions for accepting work.
-
-
-
+   An agent commissioned to solve a problem may elect to divide it among
+   several workers, acquire a dataset, reserve computing capacity, or
+   engage a specialist operated by another organization.  The choice of
 
 
 
@@ -170,41 +170,147 @@ Whelan                    Expires 15 June 2027                  [Page 3]
 Internet-Draft                Chio Protocol                December 2026
 
 
-   Suppose two agents submit different designs to different services.
-   Both requests can be authentic, both grants valid, and both designs
-   acceptable under local policy.  The signatures on either request
-   convey no information about the other.  If either service can consume
-   the firm's one remaining invocation, the two admission decisions have
-   a common dependency.
+   a subsequent operation may depend on the result of an earlier one.  A
+   participant admitted during execution may itself have occasion to
+   delegate work.  In this manner, a computation acquires structure as
+   it proceeds.
 
-   Chio makes that dependency explicit.  Under the aggregate budget
-   extension, grants issued to different agents can refer to the same
-   quota.  Each kernel verifies the authority conveyed to its caller and
-   checks the proposed operation against local policy.  Before dispatch,
-   it reserves the invocation against the common quota.  The services
-   need to agree on the disposition of that invocation even if they
-   share no other part of their scheduling policy (Section 13.2).
+   The authority to conduct the computation originates elsewhere.  A
+   person or institution supplies the resources, determines the purposes
+   for which they may be used, and bears some consequence of their use.
+   The principal can delegate considerable discretion over the conduct
+   of the work while placing narrow limits on the commitments it is
+   prepared to undertake.
 
-   A second difficulty arises if a service accepts a design but its
-   reply is lost.  The agent can authenticate a new request.  The
-   service must determine whether the agent is asking about the original
-   order or placing another one.  Chio assigns an identity to the
-   operation that persists across attempts.  If dispatch was possible
-   and the outcome remains unknown, the kernel retains the reservation
-   while it seeks evidence of what occurred (Section 7).
+   An engineering firm, for example, can delegate the search for a
+   design to a hundred agents and authorize the fabrication of a single
+   prototype.
 
-   Suppose the firm commissions an independent inspection.  The
-   inspector can rely on a signed receipt from the fabrication service
-   for the facts it attests to, subject to the inspector's own trust
-   policy.  Authority to order the inspection comes separately from the
-   firm.  The coordination extension applies this principle at each
-   handoff between kernels (Section 12.1).
+   The difficulty becomes more apparent when the participants operate
+   under separate administrations.  A design agent may run on
+   infrastructure belonging to the engineering firm, a simulation agent
+   on infrastructure belonging to a university, and a fabrication
+   service on infrastructure belonging to a manufacturer.  Each
+   organization controls its own resources, establishes its own trust
+   relationships, and determines the conditions under which it will
+   accept work.  The computation encompasses all three.
 
-   The signature profile defines how to produce and verify individual
-   statements.  The kernel profile adds the rules for admission,
-   dispatch, recovery, and evidence.  An application profile defines the
-   signed bodies and the request binding.  The protocol leaves the
-   choice of network endpoint and tool catalog to the application.
+   Chio specifies a protocol for conducting such computations.  Its
+   principal architectural component is a kernel that mediates the
+   exercise of delegated authority over the resources under its control.
+   A kernel authenticates a request, determines the authority under
+   which it was made, applies local policy, and records its decision.
+   Kernels participate in a common computation through the exchange of
+   signed statements whose interpretation is specified by the protocol.
+
+   An important distinction concerns the extent to which these decisions
+   can be made independently.  A kernel can establish that a grant
+   descends from an issuer it trusts and that each delegation preserves
+   the restrictions imposed by its predecessors.  Establishing that an
+   invocation remains available under a quota shared with another kernel
+   requires additional information.  Two manufacturers could each
+   receive an otherwise valid order for the prototype.  The signatures
+   on either order convey no information about the existence of the
+   other.
+
+
+
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                  [Page 4]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
+   The protocol identifies the state that participants must maintain in
+   common for each such restriction.  It also specifies the evidence
+   required to continue a computation under another kernel, to reconcile
+   an operation interrupted by failure, and to establish the commitments
+   made by parties to an exchange.  The extent of coordination depends
+   on the operations the participants undertake.
+
+   The lifetime of this evidence merits separate consideration.  An
+   agent may cease to exist upon completing its assignment.  Its host
+   may be replaced, its credentials revoked, and the keys of its
+   operator rotated.  An obligation incurred during the assignment may
+   remain outstanding.  An institution examining the transaction years
+   later may have to establish which authority was in force when the
+   operation occurred.
+
+   Chio adopts a post-quantum signature profile for the statements from
+   which these determinations are made.  The protocol binds each
+   signature to a specified interpretation of the signed data and
+   distinguishes the purposes for which a verifier trusts a key.
+   Extensions provide for the preservation and examination of receipt
+   histories across changes in signing authority.
+
+   The resulting architecture admits computations whose participants
+   share neither an execution environment nor an administrative
+   authority.  Each participating kernel remains responsible for the
+   operations it admits.  The protocol supplies the means by which the
+   exercise of that responsibility can be examined by others.
+
+1.1.  Scope and Conformance
+
+   The signature profile defines the representation, signing, and
+   verification of individual statements.  An implementation of this
+   profile can examine protocol artifacts independently of the system
+   that produced them.
+
+   The kernel profile specifies the additional requirements for the
+   exercise of authority, including admission, dispatch, recovery, and
+   the production of evidence.  Application profiles define the signed
+   bodies and request bindings required for interoperability.
+
+   The extensions specify additional requirements for coordinated
+   execution, historical verification, resource accounting, governed
+   transactions, and economic exchange.  An implementation declares the
+   profiles, extensions, and transport bindings it supports in
+   accordance with Section 19.
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                  [Page 5]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
+   In Figure 1, the firm issues grants to its design agents and
+   maintains the quota for fabrication.  Each service applies its own
+   admission policy.  Every kernel eligible to place a fabrication order
+   against that quota reserves through the same authority before
+   dispatch (Section 13.2).  The simulation consumes no part of the
+   fabrication quota.
+
+             +------------------------------------------+
+             |             Engineering firm             |
+             | Principal -- grants --> Design agents    |
+             | Local kernel          Fabrication quota  |
+             +------------------------------------------+
+                 |      ^                |     ^     ^
+                 |      |                |     |     |
+                (1)    (4)              (2)   (3)   (4)
+                 |      |                |     |     |
+                 v      |                v     |     |
+        +-----------------------+   +-----------------------+
+        |      University       |   |     Manufacturer      |
+        | Local kernel          |   | Local kernel          |
+        | Simulation agents     |   | Fabrication service   |
+        +-----------------------+   +-----------------------+
+
+        (1) Authenticated request for a simulation
+        (2) Authenticated order for a prototype
+        (3) Reservation against the firm's fabrication quota
+        (4) Signed receipt from the respective kernel
+
+       Figure 1: One computation across three administrative domains
 
 2.  Conventions and Terminology
 
@@ -219,18 +325,18 @@ Internet-Draft                Chio Protocol                December 2026
    Kernel:  The mediator responsible for deciding whether to dispatch a
       call and recording what it authorized and observed.
 
-
-
-Whelan                    Expires 15 June 2027                  [Page 4]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    Capability:  A signed grant to a subject for a bounded set of
       operations.
 
    Role:  The purpose for which a verifier independently trusts a key in
       a particular authority domain.
+
+
+
+Whelan                    Expires 15 June 2027                  [Page 6]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
    Receipt:  An assertion by the kernel about one operation.  A receipt
       for admission alone cannot establish completion.
@@ -274,19 +380,19 @@ Internet-Draft                Chio Protocol                December 2026
    It MUST reject conflicting copies.  The interface does not require
    four top-level fields in every application message.
 
-
-
-
-Whelan                    Expires 15 June 2027                  [Page 5]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    The following table lists core schema identifiers and selected
    extension roles.  Each extension MUST pin its additional schemas,
    projections and roles before use.  Names and identifiers are case
    sensitive.  An artifact version and the version of its signature
    wrapper are independent.
+
+
+
+
+Whelan                    Expires 15 June 2027                  [Page 7]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
      +==============================================+===============+
      | Expected schema                              | Required role |
@@ -330,17 +436,19 @@ Internet-Draft                Chio Protocol                December 2026
    A key MUST have one role within a trust domain.  Reject duplicate
    pins even within one role.  A missing key and a key known only under
    a different role MUST produce the same unresolved-signer result.
-
-
-
-Whelan                    Expires 15 June 2027                  [Page 6]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    Reject algorithm selectors and conflicting schema identifiers.  The
    seal keys in Section 10 have separate encodings and cannot serve as
    application keys.
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                  [Page 8]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
 4.2.  Canonical body
 
@@ -386,16 +494,17 @@ Internet-Draft                Chio Protocol                December 2026
    results are raw octets unless explicitly encoded.  SHA-256 and
    SHA-512 are defined by [FIPS180-4].
 
+   KeyId = lowercase_hex(SHA-256(
+       "chio.key-id.v1" || 00 || "pk1" || 00 || public_key))
 
 
 
-Whelan                    Expires 15 June 2027                  [Page 7]
+
+
+Whelan                    Expires 15 June 2027                  [Page 9]
 
 Internet-Draft                Chio Protocol                December 2026
 
-
-   KeyId = lowercase_hex(SHA-256(
-       "chio.key-id.v1" || 00 || "pk1" || 00 || public_key))
 
    Here public_key is the raw public key.  A KeyId MUST be exactly 64
    lowercase hexadecimal characters.  It identifies the key.  It conveys
@@ -440,19 +549,18 @@ Internet-Draft                Chio Protocol                December 2026
        bindings before relying on it.  Successful signature verification
        alone MUST NOT authorize a call.
 
-
-
-
-
-
-Whelan                    Expires 15 June 2027                  [Page 8]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    A test of the primitive may supply a synthetic body directly to the
    wrapper.  Such a test bypasses application admission and MUST NOT
    yield an accepted application statement.
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 10]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
 5.  Capability Tokens
 
@@ -492,20 +600,6 @@ Internet-Draft                Chio Protocol                December 2026
 
                                   Table 2
 
-
-
-
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                  [Page 9]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    The optional members are delegation_chain (array of links),
    attenuation_proof (object), budget_share_bps (integer),
    aggregate_invocation_budget (object), caveats (array) and
@@ -513,6 +607,16 @@ Internet-Draft                Chio Protocol                December 2026
    and absent members.  Receivers MUST reject explicit empty optional
    arrays and null substitutes.  The numeric limits in Section 4.2 apply
    throughout.
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 11]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
    A token MUST carry a top-level keys object exactly when it has a
    delegation chain.  It maps exactly the distinct delegator KeyIds to
@@ -554,19 +658,21 @@ Internet-Draft                Chio Protocol                December 2026
    A tool grant can also carry constraints (a nonempty array),
    max_invocations (an unsigned 32-bit integer), max_cost_per_invocation
    and max_total_cost (each an object with nonnegative integer units in
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 10]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    minor units and a currency string), and dpop_required (boolean).  An
    application profile MUST define each supported constraint's type
    string, any value payload and its evaluation.  For example,
    max_length with an integer value of 64 limits every string leaf of
    the arguments to 64 UTF-8 octets.
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 12]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
    For invocation, match server, tool and operation, then require all
    argument constraints to hold.  An evaluation error on a candidate
@@ -613,7 +719,13 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 11]
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 13]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -669,7 +781,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 12]
+Whelan                    Expires 15 June 2027                 [Page 14]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -725,7 +837,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 13]
+Whelan                    Expires 15 June 2027                 [Page 15]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -781,7 +893,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 14]
+Whelan                    Expires 15 June 2027                 [Page 16]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -837,7 +949,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 15]
+Whelan                    Expires 15 June 2027                 [Page 17]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -893,7 +1005,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 16]
+Whelan                    Expires 15 June 2027                 [Page 18]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -949,7 +1061,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 17]
+Whelan                    Expires 15 June 2027                 [Page 19]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1005,7 +1117,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 18]
+Whelan                    Expires 15 June 2027                 [Page 20]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1061,7 +1173,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 19]
+Whelan                    Expires 15 June 2027                 [Page 21]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1117,7 +1229,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 20]
+Whelan                    Expires 15 June 2027                 [Page 22]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1173,7 +1285,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 21]
+Whelan                    Expires 15 June 2027                 [Page 23]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1229,7 +1341,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 22]
+Whelan                    Expires 15 June 2027                 [Page 24]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1285,7 +1397,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 23]
+Whelan                    Expires 15 June 2027                 [Page 25]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1341,7 +1453,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 24]
+Whelan                    Expires 15 June 2027                 [Page 26]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1397,7 +1509,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 25]
+Whelan                    Expires 15 June 2027                 [Page 27]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1453,7 +1565,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 26]
+Whelan                    Expires 15 June 2027                 [Page 28]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1509,7 +1621,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 27]
+Whelan                    Expires 15 June 2027                 [Page 29]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1565,7 +1677,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 28]
+Whelan                    Expires 15 June 2027                 [Page 30]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1621,7 +1733,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 29]
+Whelan                    Expires 15 June 2027                 [Page 31]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1677,7 +1789,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 30]
+Whelan                    Expires 15 June 2027                 [Page 32]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1733,7 +1845,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 31]
+Whelan                    Expires 15 June 2027                 [Page 33]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1789,7 +1901,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 32]
+Whelan                    Expires 15 June 2027                 [Page 34]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1845,7 +1957,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 33]
+Whelan                    Expires 15 June 2027                 [Page 35]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1901,7 +2013,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 34]
+Whelan                    Expires 15 June 2027                 [Page 36]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -1957,7 +2069,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 35]
+Whelan                    Expires 15 June 2027                 [Page 37]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2013,7 +2125,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 36]
+Whelan                    Expires 15 June 2027                 [Page 38]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2069,7 +2181,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 37]
+Whelan                    Expires 15 June 2027                 [Page 39]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2125,7 +2237,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 38]
+Whelan                    Expires 15 June 2027                 [Page 40]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2181,7 +2293,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 39]
+Whelan                    Expires 15 June 2027                 [Page 41]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2237,7 +2349,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 40]
+Whelan                    Expires 15 June 2027                 [Page 42]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2293,7 +2405,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 41]
+Whelan                    Expires 15 June 2027                 [Page 43]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2349,7 +2461,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 42]
+Whelan                    Expires 15 June 2027                 [Page 44]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2405,7 +2517,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 43]
+Whelan                    Expires 15 June 2027                 [Page 45]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2461,7 +2573,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 44]
+Whelan                    Expires 15 June 2027                 [Page 46]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2517,7 +2629,7 @@ A.1.  Constructing the Message
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 45]
+Whelan                    Expires 15 June 2027                 [Page 47]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2573,7 +2685,7 @@ A.2.  Verifying the Signature
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 46]
+Whelan                    Expires 15 June 2027                 [Page 48]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2629,7 +2741,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 47]
+Whelan                    Expires 15 June 2027                 [Page 49]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2685,7 +2797,7 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 48]
+Whelan                    Expires 15 June 2027                 [Page 50]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2741,7 +2853,7 @@ Appendix B.  Test Vectors
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 49]
+Whelan                    Expires 15 June 2027                 [Page 51]
 
 Internet-Draft                Chio Protocol                December 2026
 
@@ -2797,4 +2909,4 @@ Author's Address
 
 
 
-Whelan                    Expires 15 June 2027                 [Page 50]
+Whelan                    Expires 15 June 2027                 [Page 52]
