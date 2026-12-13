@@ -937,7 +937,11 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<ToolOutcomeInsertResultV1, ToolOutcomeStoreError> {
-        let raw = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())
+        // Carry the checked local return until serialization. Detached bytes
+        // cannot independently authenticate a caller's delivery.
+        let raw = record
+            .validate_canonical_blob(operation, blob)
+            .and_then(|()| blob.decode())
             .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?;
         let result: ToolOutcomeInsertResultWire = self
             .call(
@@ -954,12 +958,54 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
             .map_err(outcome_error)?;
         let outcome = ToolOutcomeRecordV1::from_persisted(result.outcome)
             .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?;
-        let operation = AdmissionOperationV1::from_persisted(result.operation)
+        let updated = AdmissionOperationV1::from_persisted(result.operation)
             .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?;
-        Ok(if result.inserted {
-            ToolOutcomeInsertResultV1::Inserted { outcome, operation }
-        } else {
-            ToolOutcomeInsertResultV1::ExactReplay { outcome, operation }
+        if updated.binding() != operation.binding()
+            || updated.version() < operation.version()
+            || !matches!(
+                updated.state(),
+                AdmissionOperationState::Finalizing | AdmissionOperationState::Completed
+            )
+            || updated.tool_outcome_id() != Some(record.outcome_id())
+            || !outcome.same_immutable_outcome(record)
+        {
+            return Err(ToolOutcomeStoreError::Conflict);
+        }
+        outcome
+            .validate_canonical_blob(&updated, blob)
+            .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?;
+        if !result.inserted {
+            return Ok(ToolOutcomeInsertResultV1::ExactReplay {
+                outcome,
+                operation: updated,
+            });
+        }
+        // The first writer must acknowledge the exact transition that the
+        // local owner would commit. A replay can already be further along.
+        let command = AdmissionOperationCommand::new(
+            operation.binding().operation_id().clone(),
+            operation.version(),
+            recovery_lease.clone(),
+            vec![
+                chio_kernel::admission_operation::AdmissionAttachment::ToolOutcomeId(
+                    record.outcome_id().clone(),
+                ),
+            ],
+            Some(AdmissionOperationState::Finalizing),
+            None,
+            None,
+        )
+        .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?;
+        let expected = operation
+            .apply_command(&command, trusted_now_unix_ms)
+            .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))?
+            .into_operation();
+        if updated != expected || &outcome != record {
+            return Err(ToolOutcomeStoreError::Conflict);
+        }
+        Ok(ToolOutcomeInsertResultV1::Inserted {
+            outcome,
+            operation: updated,
         })
     }
 

@@ -208,7 +208,7 @@ pub(super) fn handle(
     }
 }
 
-fn original_lease(
+pub(super) fn original_lease(
     operations: &SqliteAdmissionOperationStore,
     operation: &AdmissionOperationV1,
     wire: RecoveryClaimWire,

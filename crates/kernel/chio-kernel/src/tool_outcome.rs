@@ -1141,6 +1141,9 @@ impl ToolOutcomeRecordV1 {
             .dispatch_commit()
             .ok_or(ToolOutcomeError::Binding("outcome.dispatch_commit"))?;
         validate_committed_operation(operation, commit)?;
+        if self.version != 1 || !matches!(self.disposition, ResolvedToolOutcomeV1::Returned) {
+            return Err(ToolOutcomeError::Binding("outcome.initial_disposition"));
+        }
         self.validate_canonical_blob(operation, blob)?;
         validate_store_fence(active_fence)?;
         positive("outcome.store_trusted_now", trusted_now_unix_ms)?;

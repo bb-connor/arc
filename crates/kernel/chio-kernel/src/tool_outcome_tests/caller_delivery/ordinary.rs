@@ -635,3 +635,55 @@ fn ordinary_caller_reopens_with_original_history() -> TestResult {
     assert_eq!(restored.canonical_blob()?, blob);
     Ok(())
 }
+
+#[test]
+fn persisted_caller_wire_recovers_the_signed_pair_under_original_history() -> TestResult {
+    let caller = committed_caller()?;
+    let history = caller.history();
+    let receipt = caller
+        .enrollment
+        .snapshot
+        .authorities()
+        .freeze(AuthorityRole::Receipt)?;
+    assert!(receipt.matches_receipt_key(history.authority.receipt_key()));
+
+    // Drop the checked blob before recovery. The outcome decoder receives
+    // only the persisted bytes and independently retained history.
+    let (outcome, wire, signed_pair) = {
+        let raw = caller.checked_return()?;
+        let blob = raw.canonical_blob()?;
+        let outcome = ToolOutcomeRecordV1::record_tool_returned(
+            history.operation,
+            &raw,
+            &blob,
+            fence(),
+            OBSERVED_MS,
+        )?;
+        let pair = raw
+            .caller_delivery_evidence()
+            .ok_or("missing checked caller pair")?;
+        let persisted = raw.to_persisted();
+        assert_eq!(persisted.receipt_signing_identity, receipt);
+        assert!(persisted.caller_delivery_evidence.as_deref() == Some(pair));
+        let wire = canonical_json_bytes(&persisted)?;
+        assert!(wire.as_slice() == blob.bytes());
+        assert_eq!(outcome.raw_output_digest().as_str(), sha256_hex(&wire));
+        (outcome, wire, canonical_json_bytes(pair)?)
+    };
+
+    let recovered = outcome.decode_canonical_bytes_with_history(&history, &wire)?;
+    history
+        .original
+        .validate_request_material(&recovered.recovery_request()?)?;
+    let pair = recovered
+        .caller_delivery_evidence()
+        .ok_or("missing recovered caller pair")?;
+    assert!(canonical_json_bytes(pair)? == signed_pair);
+    let persisted = recovered.to_persisted();
+    assert_eq!(persisted.receipt_signing_identity, receipt);
+    assert!(canonical_json_bytes(&persisted)? == wire);
+    let restored_blob = recovered.canonical_blob()?;
+    outcome.validate_canonical_blob(history.operation, &restored_blob)?;
+    assert!(restored_blob.bytes() == wire.as_slice());
+    Ok(())
+}

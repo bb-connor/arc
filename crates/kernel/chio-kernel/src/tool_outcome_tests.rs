@@ -1342,6 +1342,28 @@ impl ToolOutcomeStore for MemoryOutcomeStore {
 }
 
 #[test]
+fn initial_return_cannot_import_a_later_outcome_disposition() -> Result<(), ToolOutcomeError> {
+    let operation = committed_operation("initial-return-disposition");
+    let (blob, original) = returned_with_blob(&operation, json!({"raw": true}));
+    original.validate_for_store_insert(&operation, &blob, &fence(), 900)?;
+    let (resolved, _) = resolve(
+        &operation,
+        &original,
+        SettlementDispositionV1::NotApplicable,
+    );
+    let reopened = ToolOutcomeRecordV1::from_persisted(resolved.to_persisted())?;
+    // Immutable output bytes survive resolution, but may not be submitted
+    // as an initial return already carrying a later decision.
+    assert!(original.same_immutable_outcome(&reopened));
+    reopened.validate_canonical_blob(&operation, &blob)?;
+    assert!(matches!(
+        reopened.validate_for_store_insert(&operation, &blob, &fence(), 900),
+        Err(ToolOutcomeError::Binding("outcome.initial_disposition"))
+    ));
+    Ok(())
+}
+
+#[test]
 fn store_insert_is_once_replay_or_conflict() {
     let operation = committed_operation("request-store");
     let (first_blob, first) = returned_with_blob(&operation, json!(1));

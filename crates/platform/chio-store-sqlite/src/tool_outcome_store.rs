@@ -9,10 +9,10 @@ use chio_kernel::admission_operation::{
 };
 use chio_kernel::tool_outcome::{
     AcknowledgedSecurityReleaseV1, CanonicalInvocationBlobV1, CanonicalResolvedOutputBlobV1,
-    PersistedPostReturnEvaluationRecordV1, PersistedToolOutcomeRecordV1,
-    PostReturnEvaluationRecordV1, QualifiedToolOutcomeStore, RawInvocationOutcomeV1,
-    SecurityReleaseRecordV1, ToolOutcomeInsertResultV1, ToolOutcomeRecordV1, ToolOutcomeStore,
-    ToolOutcomeStoreError,
+    PersistedPostReturnEvaluationRecordV1, PersistedRawInvocationOutcomeV1,
+    PersistedToolOutcomeRecordV1, PostReturnEvaluationRecordV1, QualifiedToolOutcomeStore,
+    RawInvocationOutcomeV1, SecurityReleaseRecordV1, ToolOutcomeInsertResultV1,
+    ToolOutcomeRecordV1, ToolOutcomeStore, ToolOutcomeStoreError,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
@@ -48,6 +48,89 @@ pub use payload_compaction::{ToolOutcomeCompactionLimits, ToolOutcomeCompactionP
 enum StoredInvocationBlob {
     Present(CanonicalInvocationBlobV1),
     Compacted { size_bytes: u64 },
+}
+
+/// Checked local submissions retain their in-memory proof. A transported caller
+/// report supplies bytes only. The store authenticates them against the original
+/// dispatch, nonce and request under the same transaction as the insert.
+#[derive(Clone, Copy)]
+enum ReturnInput<'a> {
+    Checked(&'a CanonicalInvocationBlobV1),
+    CallerWire(&'a [u8]),
+}
+
+struct VerifiedReturn<'a> {
+    raw: RawInvocationOutcomeV1,
+    blob: std::borrow::Cow<'a, CanonicalInvocationBlobV1>,
+    // Keep permission for this new write alive through commit and anchor sync.
+    _caller_grant: Option<chio_kernel::admission_operation::OriginalAdmissionAuthority>,
+}
+
+impl<'a> ReturnInput<'a> {
+    fn authenticate(
+        self,
+        transaction: &Transaction<'_>,
+        operation: &AdmissionOperationV1,
+        record: &ToolOutcomeRecordV1,
+        authorities: &dyn OriginalAdmissionAuthorities,
+        active_fence: &StoreMutationFence,
+        trusted_now_unix_ms: u64,
+    ) -> Result<VerifiedReturn<'a>, ToolOutcomeStoreError> {
+        // Authenticate even a checked in-memory return against the physical
+        // admission. Only a new write needs a live grant, held through commit.
+        crate::admission_operation_store::with_caller_history(
+            transaction,
+            operation,
+            authorities,
+            |history| {
+                if matches!(self, ReturnInput::CallerWire(_)) && history.is_none() {
+                    return Err(AdmissionOperationStoreError::Invariant(
+                        "remote caller return lacks original history".into(),
+                    ));
+                }
+                let raw = decode_bound_return(operation, record, self.bytes(), history)?;
+                let blob = match self {
+                    ReturnInput::Checked(blob) => std::borrow::Cow::Borrowed(blob),
+                    ReturnInput::CallerWire(_) => {
+                        std::borrow::Cow::Owned(raw.canonical_blob().map_err(|error| {
+                            AdmissionOperationStoreError::Invariant(error.to_string())
+                        })?)
+                    }
+                };
+                record
+                    .validate_for_store_insert(operation, &blob, active_fence, trusted_now_unix_ms)
+                    .map_err(|error| AdmissionOperationStoreError::Invariant(error.to_string()))?;
+                let grant = history
+                    .map(crate::admission_operation_store::fresh_caller_authority)
+                    .transpose()?;
+                Ok(VerifiedReturn {
+                    raw,
+                    blob,
+                    _caller_grant: grant,
+                })
+            },
+        )
+        .map_err(admission_error)
+    }
+
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Checked(blob) => blob.bytes(),
+            Self::CallerWire(bytes) => bytes,
+        }
+    }
+
+    fn matches(self, stored: &StoredInvocationBlob, existing: &ToolOutcomeRecordV1) -> bool {
+        match (self, stored) {
+            (_, StoredInvocationBlob::Present(blob)) => blob.bytes() == self.bytes(),
+            // Only non-caller payloads may have been compacted. A remote
+            // caller report always needs the exact original signed bytes.
+            (Self::Checked(blob), StoredInvocationBlob::Compacted { .. }) => {
+                existing.raw_output_digest() == blob.blob_ref().digest()
+            }
+            (Self::CallerWire(_), StoredInvocationBlob::Compacted { .. }) => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -124,11 +207,47 @@ impl SqliteToolOutcomeStore {
 }
 
 impl SqliteToolOutcomeStore {
+    /// Record a remote caller report using a previously qualified recovery lease.
+    /// No signing or caller authority is imported from the wire representation.
+    ///
+    /// # Errors
+    /// Refuse mismatched caller evidence, absent originals, or an unqualified write.
+    pub fn record_caller_returned_from_wire(
+        &self,
+        operation: &AdmissionOperationV1,
+        recovery_lease: &AdmissionRecoveryLease,
+        raw: &PersistedRawInvocationOutcomeV1,
+        record: &ToolOutcomeRecordV1,
+        active_fence: &StoreMutationFence,
+        trusted_now_unix_ms: u64,
+    ) -> Result<ToolOutcomeInsertResultV1, ToolOutcomeStoreError> {
+        if !raw.provider_attempt.is_caller_report()
+            || operation.provider_attempt() != Some(&raw.provider_attempt)
+            || raw.caller_delivery_evidence.is_none()
+        {
+            return Err(invariant(
+                "remote caller return lacks its registered attempt",
+            ));
+        }
+        record
+            .validate_against(operation)
+            .map_err(|error| invariant(error.to_string()))?;
+        let bytes = canonical_json_bytes(raw).map_err(|error| invariant(error.to_string()))?;
+        self.record_tool_returned_under(
+            RecoveryAuthority::Lease(recovery_lease),
+            operation,
+            ReturnInput::CallerWire(&bytes),
+            record,
+            active_fence,
+            trusted_now_unix_ms,
+        )
+    }
+
     fn record_tool_returned_under(
         &self,
         recovery: RecoveryAuthority<'_, '_>,
         operation: &AdmissionOperationV1,
-        blob: &CanonicalInvocationBlobV1,
+        input: ReturnInput<'_>,
         record: &ToolOutcomeRecordV1,
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
@@ -150,18 +269,9 @@ impl SqliteToolOutcomeStore {
                 self.serving_owner.original_authorities(),
             )?
             .ok_or_else(|| invariant("tool outcome lost its canonical blob"))?;
-            let blob_matches = match &stored_blob {
-                StoredInvocationBlob::Present(existing_blob) => {
-                    existing_blob.bytes() == blob.bytes()
-                }
-                // The payload was compacted under retention. Blobs are
-                // content-addressed, so an equal digest is an equal payload.
-                StoredInvocationBlob::Compacted { .. } => {
-                    existing.raw_output_digest() == blob.blob_ref().digest()
-                }
-            };
-            if !existing.same_immutable_outcome(record)
-                || !blob_matches
+            if stored_operation.binding() != operation.binding()
+                || !existing.same_immutable_outcome(record)
+                || !input.matches(&stored_blob, &existing)
                 || stored_operation.tool_outcome_id() != Some(existing.outcome_id())
                 || !matches!(
                     stored_operation.state(),
@@ -184,28 +294,18 @@ impl SqliteToolOutcomeStore {
         if stored_operation != *operation {
             return Err(ToolOutcomeStoreError::CasConflict);
         }
-        record
-            .validate_for_store_insert(operation, blob, active_fence, trusted_now_unix_ms)
-            .map_err(|error| invariant(error.to_string()))?;
-        // Independently authenticate even a checked in-memory return against
-        // the physical admission under this store's own transaction.
-        let (raw, _caller_grant) = crate::admission_operation_store::with_caller_history(
+        let verified = input.authenticate(
             &transaction,
             &stored_operation,
+            record,
             self.serving_owner.original_authorities(),
-            |history| {
-                let raw = decode_bound_return(&stored_operation, record, blob.bytes(), history)?;
-                let grant = history
-                    .map(crate::admission_operation_store::fresh_caller_authority)
-                    .transpose()?;
-                Ok((raw, grant))
-            },
-        )
-        .map_err(admission_error)?;
+            active_fence,
+            trusted_now_unix_ms,
+        )?;
         crate::SqliteAdmissionOperationStore::verify_original_native_return_tx(
             &transaction,
             operation,
-            &raw,
+            &verified.raw,
             true,
         )
         .map_err(admission_error)?;
@@ -215,7 +315,12 @@ impl SqliteToolOutcomeStore {
             record.raw_output_digest().as_str(),
             &outcome_json,
         )?;
-        insert_blob_tx(&transaction, blob, active_fence, trusted_now_unix_ms)?;
+        insert_blob_tx(
+            &transaction,
+            &verified.blob,
+            active_fence,
+            trusted_now_unix_ms,
+        )?;
         insert_outcome_tx(
             &transaction,
             record,
@@ -367,7 +472,7 @@ impl ToolOutcomeStore for SqliteToolOutcomeStore {
         self.record_tool_returned_under(
             RecoveryAuthority::Lease(recovery_lease),
             operation,
-            blob,
+            ReturnInput::Checked(blob),
             record,
             active_fence,
             trusted_now_unix_ms,
@@ -391,7 +496,7 @@ impl ToolOutcomeStore for SqliteToolOutcomeStore {
                 lease,
             },
             operation,
-            blob,
+            ReturnInput::Checked(blob),
             record,
             active_fence,
             trusted_now_unix_ms,
