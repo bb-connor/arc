@@ -1,4 +1,41 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use chio_core::crypto::AuthorityRole;
+
+// Install the fixture's single invocation grant before issuance. Keep this
+// selection through evaluation and any verification of the resulting receipt.
+fn guard_snapshot(kernel: &ChioKernel, scope: &ChioScope) -> Arc<KernelAuthoritySnapshot> {
+    set_capability_trust_root_for_scope(kernel, scope);
+    kernel.authority_snapshot()
+}
+
+fn local_guard_authority<'a>(
+    kernel: &'a ChioKernel,
+    snapshot: &'a Arc<KernelAuthoritySnapshot>,
+    request: &'a ToolCallRequest,
+    agent: &Keypair,
+) -> OriginalEvaluationAuthority<'a> {
+    let subject = agent.public_key().id();
+    assert_eq!(request.capability.subject, subject);
+    assert_eq!(request.agent_id, subject.to_hex());
+    OriginalEvaluationAuthority::for_test_evaluation(
+        kernel,
+        snapshot,
+        request,
+        ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll the original local guard request")
+}
+
+fn guard_receipt_key(snapshot: &KernelAuthoritySnapshot) -> &PublicKey {
+    snapshot
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == AuthorityRole::Receipt).then_some(key))
+        .expect("original Receipt slot")
+}
+
 #[test]
 fn guard_denies_request() {
     let mut kernel = make_kernel(make_config());
@@ -20,10 +57,14 @@ fn guard_denies_request() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "dangerous")]);
+    let snapshot = guard_snapshot(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "dangerous", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
     assert!(reason.contains("deny-all"), "reason was: {reason}");
@@ -54,16 +95,25 @@ fn allowing_guard_evidence_is_signed_into_success_receipt() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    let snapshot = guard_snapshot(&kernel, &scope);
+    let pin = guard_receipt_key(&snapshot);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-evidence", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,
         "unexpected deny reason: {:?}",
         response.reason
     );
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(pin, &agent_kp.public_key().id())
+        .expect("verify the guard Allow receipt"));
     assert_eq!(response.receipt.evidence.len(), 1);
     assert_eq!(response.receipt.evidence[0].guard_name, "evidence-allow");
     assert!(response.receipt.evidence[0].verdict);
@@ -126,11 +176,18 @@ async fn async_allowing_guard_evidence_is_signed_into_success_receipt() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    let snapshot = guard_snapshot(&kernel, &scope);
+    let pin = guard_receipt_key(&snapshot);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-async-evidence", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call(&request).await.unwrap();
+    let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
+    let response = kernel.evaluate_tool_call(original, &request).await.unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(pin, &agent_kp.public_key().id())
+        .expect("verify the guard Allow receipt"));
     assert_eq!(response.receipt.evidence.len(), 1);
     assert_eq!(
         response.receipt.evidence[0].guard_name,
@@ -165,11 +222,20 @@ fn denying_guard_evidence_is_signed_into_deny_receipt() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "dangerous")]);
+    let snapshot = guard_snapshot(&kernel, &scope);
+    let pin = guard_receipt_key(&snapshot);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-deny-evidence", &cap, "dangerous", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
+    assert!(response
+        .receipt
+        .verify_signature(pin)
+        .expect("verify the guard Deny receipt"));
     assert_eq!(response.receipt.evidence.len(), 1);
     assert_eq!(response.receipt.evidence[0].guard_name, "evidence-deny");
     assert!(!response.receipt.evidence[0].verdict);
@@ -418,10 +484,14 @@ fn guard_error_treated_as_deny() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "tool")]);
+    let snapshot = guard_snapshot(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "tool", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
     assert!(reason.contains("fail-closed"), "reason was: {reason}");
@@ -590,8 +660,11 @@ fn velocity_guard_denial_produces_signed_deny_receipt_no_panic() {
     kernel.add_guard(Box::new(guard));
 
     let grant = make_grant("srv", "echo");
+    let scope = make_scope(vec![grant]);
+    let snapshot = guard_snapshot(&kernel, &scope);
+    let pin = guard_receipt_key(&snapshot);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let make_req = |id: &str| ToolCallRequest {
@@ -613,20 +686,22 @@ fn velocity_guard_denial_produces_signed_deny_receipt_no_panic() {
         declassification_grant: None,
     };
 
+    // Bind each distinct request before the guard observes the first one.
+    let req1 = make_req("req-1");
+    let req2 = make_req("req-2");
+    let req3 = make_req("req-3");
+    let first = local_guard_authority(&kernel, &snapshot, &req1, &agent_kp);
+    let second = local_guard_authority(&kernel, &snapshot, &req2, &agent_kp);
+    let third = local_guard_authority(&kernel, &snapshot, &req3, &agent_kp);
+
     // First two invocations allowed.
-    let r1 = kernel
-        .evaluate_tool_call_blocking(&make_req("req-1"))
-        .unwrap();
+    let r1 = kernel.evaluate_tool_call_blocking(first, &req1).unwrap();
     assert_eq!(r1.verdict, Verdict::Allow);
-    let r2 = kernel
-        .evaluate_tool_call_blocking(&make_req("req-2"))
-        .unwrap();
+    let r2 = kernel.evaluate_tool_call_blocking(second, &req2).unwrap();
     assert_eq!(r2.verdict, Verdict::Allow);
 
     // Third invocation should be denied by the counting guard.
-    let r3 = kernel
-        .evaluate_tool_call_blocking(&make_req("req-3"))
-        .unwrap();
+    let r3 = kernel.evaluate_tool_call_blocking(third, &req3).unwrap();
     assert_eq!(
         r3.verdict,
         Verdict::Deny,
@@ -634,6 +709,10 @@ fn velocity_guard_denial_produces_signed_deny_receipt_no_panic() {
     );
     // Verify it's a properly signed deny receipt (not a panic/unwrap).
     assert_content_addressed_receipt_id(&r3.receipt.id);
+    assert!(r3
+        .receipt
+        .verify_signature(pin)
+        .expect("verify the rate-limit receipt"));
     assert!(r3.reason.is_some(), "denial should have a reason");
 }
 
@@ -659,16 +738,15 @@ fn async_evaluate_current_thread_runtime_bypasses_sync_bridge() {
         let mut kernel = make_kernel(make_config());
         let agent_kp = Keypair::generate();
         kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
+        let scope = make_scope(vec![make_grant("srv", "echo")]);
+        let snapshot = guard_snapshot(&kernel, &scope);
         let cap = kernel
-            .issue_capability(
-                &agent_kp.public_key(),
-                make_scope(vec![make_grant("srv", "echo")]),
-                3600,
-            )
+            .issue_capability(&agent_kp.public_key(), scope, 3600)
             .unwrap();
         let request = make_request("req-async-current-thread", &cap, "echo", "srv");
+        let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
 
-        let response = kernel.evaluate_tool_call(&request).await.unwrap();
+        let response = kernel.evaluate_tool_call(original, &request).await.unwrap();
 
         assert_eq!(response.verdict, Verdict::Allow);
         assert_eq!(kernel.receipt_log().len(), 1);
@@ -686,16 +764,17 @@ fn blocking_evaluate_current_thread_runtime_fails_before_receipt_side_effects() 
         let mut kernel = make_kernel(make_config());
         let agent_kp = Keypair::generate();
         kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
+        let scope = make_scope(vec![make_grant("srv", "echo")]);
+        let snapshot = guard_snapshot(&kernel, &scope);
         let cap = kernel
-            .issue_capability(
-                &agent_kp.public_key(),
-                make_scope(vec![make_grant("srv", "echo")]),
-                3600,
-            )
+            .issue_capability(&agent_kp.public_key(), scope, 3600)
             .unwrap();
         let request = make_request("req-blocking-current-thread", &cap, "echo", "srv");
+        let original = local_guard_authority(&kernel, &snapshot, &request, &agent_kp);
 
-        let error = kernel.evaluate_tool_call_blocking(&request).unwrap_err();
+        let error = kernel
+            .evaluate_tool_call_blocking(original, &request)
+            .unwrap_err();
 
         assert!(matches!(
             error,
