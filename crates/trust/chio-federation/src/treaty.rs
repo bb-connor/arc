@@ -667,7 +667,7 @@ pub fn validate_treaty_scope(scope: &TreatyScope) -> Result<(), FederationTreaty
     }
     let mut public_keys = BTreeSet::new();
     for public_key in &scope.participant_public_keys {
-        if !public_keys.insert(public_key.to_hex()) {
+        if !public_keys.insert(public_key.id()) {
             return rejected(
                 "treaty_scope_duplicate_participant_key",
                 "treaty scope contains duplicate participant public key",

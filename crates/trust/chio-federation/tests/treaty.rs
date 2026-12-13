@@ -30,6 +30,21 @@ fn chio_treaty_intersection_emits_chio_schema() -> Result<(), Box<dyn std::error
 }
 
 #[test]
+fn treaty_scope_rejects_one_key_for_distinct_participants() -> Result<(), Box<dyn std::error::Error>>
+{
+    let buyer = treaty_manifest("kernel.buyer", treaty_action("receipt_backed", false));
+    let vendor = treaty_manifest("kernel.vendor", treaty_action("receipt_backed", false));
+    let mut scope = treaty_scope(&buyer, &vendor)?;
+    let repeated = Keypair::generate().public_key();
+    scope.participant_public_keys = vec![repeated.clone(), repeated];
+    let error = chio_federation::treaty::validate_treaty_scope(&scope)
+        .err()
+        .ok_or("one public key must not count for both participants")?;
+    assert_eq!(error.code(), "treaty_scope_duplicate_participant_key");
+    Ok(())
+}
+
+#[test]
 fn chio_treaty_intersection_rejects_destructive_crdt() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_a = treaty_manifest("kernel.buyer", treaty_action("receipt_backed", true));
     let manifest_b = treaty_manifest("kernel.vendor", treaty_action("receipt_backed", true));

@@ -4,13 +4,11 @@
 
 This crate owns authority input documents, local signing-key custody, issuance
 of leases and governance receipts, revocation checkpoint construction, and
-verifier trust-bundle assembly. It also exposes FROST distributed key generation,
-local signer operations, and coordinator aggregation through `lib.rs`.
+verifier trust-bundle assembly.
 
-The public surface returns artifact values and cryptographic transitions.
-Callers own operator approval, transport, persistent custody, checkpoint
-history, roster publication, and runtime execution. Signing an artifact does
-not install it into a kernel or establish its issuer as trusted.
+Callers authorize issuance, transport the resulting artifacts, and maintain
+persistent key custody and checkpoint history. The kernel makes the runtime
+admission decision using its own trust configuration.
 
 ## Structure
 
@@ -19,19 +17,13 @@ not install it into a kernel or establish its issuer as trusted.
 | `lib.rs` | Document types, requests, seed custody, validators, issuance, and assembly. |
 | `profile.rs` | Authority identity, key ID, validity, status, and role validation. |
 | `input.rs` | Bounded JSON readers, public serializers, explicit private-key export. |
-| `frost_ceremony.rs` | Configuration, authenticated DKG transitions, and transcripts. |
-| `frost_ceremony/packages.rs` | Round-one package wire boundary. |
-| `frost_ceremony/sealing.rs` | Recipient-bound sealed round-two envelopes and opening. |
-| `frost_ceremony/sealing/keys.rs` | X25519 public-key validation and sealing-key custody. |
-| `frost_signer.rs` | Key inspection, fresh commitments, nonce custody, signature shares. |
-| `frost_coordinator.rs` | Sorted threshold signing sets, share checks, and aggregation. |
 
 ## Data and control flow
 
 1. Public JSON readers pass supplied bytes through `UntrustedJsonText` with a
    sixteen-MiB limit and duplicate-aware signed decoding, then validate the
-   resulting documents. This bounds supplied text; callers must bound file or
-   network reads before constructing that text.
+   resulting documents. Callers must bound file or network reads before
+   constructing that text.
 2. `issue_authority_bundle` validates all inputs and locates named lease and
    governance authorities. It derives local keypairs from secret seeds and
    checks their public keys against the profile pins.
@@ -44,12 +36,6 @@ not install it into a kernel or establish its issuer as trusted.
 5. `assemble_verifier_trust_bundle` combines profile roots, peer/vendor/action
    pins, a canonical workflow-intersection digest, disclosure policy, and the
    supplied checkpoint, then runs `ChioVerifierTrustBundle::from_document`.
-6. FROST participants begin round one, authenticate the full transcript,
-   advance to sealed recipient-specific round-two packages, and complete DKG
-   using the validated transcript and successfully opened local inbox.
-7. Signers prepare commitments, consume nonces to sign a bound package, and
-   return shares. The coordinator selects a sorted threshold subset, checks
-   shares against roster verification shares, and aggregates the authorization.
 
 ## Trust and invariants
 
@@ -57,14 +43,14 @@ not install it into a kernel or establish its issuer as trusted.
 collections, unique authority identities, key IDs matching public keys,
 validity intervals, statuses, and allowed operations. Runtime policy issuer
 keys must be unique and distinct from lease, governance, and revocation keys.
-BBS key strings are checked for hexadecimal shape; profile validation does not
-perform a BBS proof or authenticate the profile itself.
+Profile validation checks BBS key strings for hexadecimal shape. The caller
+remains responsible for proof verification and profile authentication.
 
 Issuance additionally requires selected authorities to be active and local
 seed-derived keys to match their pins. It validates action authorization and
 contains artifact intervals within authority intervals. Destructive governance
 intervals must also fit within their associated leases. Caller-supplied issue
-times are used; issuance does not read a wall clock or maintain replay state.
+times determine the validity checks. Callers maintain replay state.
 
 `RevocationPublicationRequest::validate` compares the requested epoch to
 `previous_epoch_height` when present. No stored high-water mark is maintained.
@@ -78,44 +64,20 @@ the intended revocation authority and maintain its freshness and history.
 
 Local signing documents deserialize into `SecretString` fields and expose
 neither general serialization nor cloning. `signing_keys_json` is an explicit
-canonical custody export returning `Zeroizing<String>`. FROST secret and nonce
-bytes use `Zeroizing`; authenticated round-two plaintext has no public serde
-construction and wipes initialized plaintext on drop.
-
-Ceremony configuration requires sorted unique participant IDs, independent
-Ed25519 transport keys, separate sealing key IDs, valid X25519 keys, and
-thresholds between two and the participant count. Rotated epochs require a
-predecessor roster digest. Sealing uses X25519, HKDF-SHA256, and
-ChaCha20-Poly1305, with signed metadata binding sender, recipient, ceremony,
-participant set, epoch, and transport key.
-
-`create_frost_signature_share` consumes its Rust nonce object. Custody bytes
-can be explicitly exported and reopened, so crash-safe single use requires
-caller-enforced durable consumption. Aggregation produces a cryptographic
-proof; `chio-federation` execution verification separately checks current
-roster, epoch, slot, action, and time bindings.
+canonical custody export returning `Zeroizing<String>`.
 
 ## Dependencies
 
 `chio-attest-buyer-core` supplies workflow claims, authority roots, disclosure,
 and trust-bundle validation. `chio-governance` supplies lease and governance
-receipt artifacts; `chio-core-types` supplies canonical JSON and signing.
-`chio-federation` supplies FROST authorization and roster contracts.
-`frost-ed25519` and `frost-core` supply DKG, signing, share verification, and
-aggregation. AWS-LC supplies X25519 and HKDF; `chacha20poly1305` supplies AEAD.
-`secrecy` and `zeroize` protect owned secret buffers; `rand_core` supplies the
-cryptographic random-source interfaces.
+receipt artifacts. `chio-core-types` provides canonical JSON and signing.
+The peer pins refer to ladder manifests from `chio-federation`.
+`secrecy` and `zeroize` protect owned secret buffers.
 
 ## Verification
 
 Run `cargo test -p chio-federation-authority` from the workspace root.
-Unit tests exercise verifier-compatible issuance, authority/key mismatches,
-action restrictions, interval containment, profile roots, checkpoint epochs,
-input decoding, and trust-bundle assembly.
-
-`tests/frost_ceremony.rs` covers exact custody restoration, participant drift,
-duplicate/tampered packages, recipient-only opening, and bounded mutations.
-`tests/frost_signer.rs` checks message/commitment binding and fresh-nonce retries.
-`tests/frost_coordinator.rs` checks sorted signing sets and share verification.
-Compile-fail doctests cover private document serialization/cloning and
-round-two plaintext construction boundaries.
+Unit tests in `src/tests.rs` exercise issuance, profile roots, authority key
+IDs, checkpoint epochs, duplicate inputs, signing-key custody, and trust-bundle
+assembly. Compile-fail doctests check that private signing-key documents cannot
+be serialized through serde or cloned.

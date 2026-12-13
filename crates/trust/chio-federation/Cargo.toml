@@ -17,20 +17,20 @@ typestate = []
 
 [dependencies]
 chio-core-types = { workspace = true }
+chio-keyring = { workspace = true }
 chio-listing = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-open-market = { workspace = true }
 chio-revocation-oracle = { workspace = true }
-frost-ed25519 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 # DSSE signature-slice bilateral envelope. The strict treaty-bound bilateral
 # invocation schema is deferred until the producer
 # receives the missing invocation fields; this slice still serialises the
-# canonical-JSON in-toto Statement as Base64 and binds keyid as SHA-256 of
-# the passport public key (hex-encoded, via the `hex` crate). base64, sha2,
-# and hex are also used by bilateral_verifier.rs and its submodules.
+# canonical-JSON in-toto Statement as Base64 and binds keyid to the
+# participant's canonical KeyId. The bilateral verifier also uses base64,
+# sha2 and hex.
 base64 = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
@@ -44,8 +44,7 @@ hex = { workspace = true }
 chio-kernel-core = { workspace = true }
 chio-spec-validate = { workspace = true }
 criterion = { workspace = true }
-rand_chacha = { workspace = true }
-rand_core = { workspace = true }
+proptest = { workspace = true }
 
 [[bench]]
 name = "bilateral_verify"

@@ -86,7 +86,6 @@ chio-store-sqlite = { workspace = true, features = ["admission-test-support", "s
 chio-test-support = { workspace = true }
 chio-open-market = { workspace = true }
 criterion = { workspace = true }
-frost-ed25519 = { workspace = true }
 loom = { workspace = true }
 proptest = { workspace = true }
 rand_chacha = { workspace = true }

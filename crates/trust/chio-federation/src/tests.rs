@@ -1,4 +1,3 @@
-use crate::activation::*;
 use crate::artifacts::*;
 use crate::capability::scope::MonetaryAmount;
 use crate::error::*;
@@ -12,20 +11,6 @@ use crate::qualification::*;
 use crate::quorum::*;
 use crate::reputation::*;
 use crate::validation::*;
-
-fn must<T, E: core::fmt::Debug>(result: std::result::Result<T, E>, context: &str) -> T {
-    match result {
-        Ok(value) => value,
-        Err(err) => panic!("{context}: {err:?}"),
-    }
-}
-
-fn must_some<T>(option: Option<T>, context: &str) -> T {
-    match option {
-        Some(value) => value,
-        None => panic!("{context}"),
-    }
-}
 
 fn hex(seed: char) -> String {
     std::iter::repeat_n(seed, 64).collect()
@@ -67,379 +52,117 @@ fn sample_reference(
     }
 }
 
-fn sample_activation_exchange() -> FederationActivationExchangeArtifact {
-    FederationActivationExchangeArtifact {
-        schema: CHIO_FEDERATION_ACTIVATION_EXCHANGE_SCHEMA.to_string(),
-        exchange_id: "fex-1".to_string(),
-        issued_at: 1_743_552_000,
-        expires_at: 1_743_638_400,
-        source_operator_id: "origin-operator".to_string(),
-        target_operator_id: "consumer-operator".to_string(),
-        listing_id: "listing-liability-provider-1".to_string(),
-        activation_ref: sample_reference(
-            FederationArtifactKind::TrustActivation,
-            "chio.registry.trust-activation.v1",
-            "activation-1",
-            "origin-operator",
-            'a',
-        ),
-        listing_ref: sample_reference(
-            FederationArtifactKind::Listing,
-            "chio.registry.listing.v1",
-            "listing-liability-provider-1",
-            "origin-operator",
-            'b',
-        ),
-        governing_charter_ref: Some(sample_reference(
-            FederationArtifactKind::GovernanceCharter,
-            "chio.registry.governance-charter.v1",
-            "charter-1",
-            "origin-operator",
-            'c',
-        )),
-        scope: FederationTrustScope {
-            namespace: "registry.chio.example/liability".to_string(),
-            subject_operator_id: "origin-operator".to_string(),
-            allowed_actor_kinds: vec![GenericListingActorKind::LiabilityProvider],
-            allowed_admission_classes: vec![
-                GenericTrustAdmissionClass::Reviewable,
-                GenericTrustAdmissionClass::BondBacked,
-            ],
-            policy_reference: Some("policy/federation/default".to_string()),
-        },
-        delegation_control: FederationDelegationControl {
-            delegator_operator_id: "origin-operator".to_string(),
-            delegate_operator_id: "consumer-operator".to_string(),
-            max_hops: 2,
-            attenuation_required: true,
-            visibility_only_until_local_activation: true,
-        },
-        import_control: FederationImportControl::default(),
-        note: Some(
-            "Shares one reviewed trust activation without widening runtime trust.".to_string(),
-        ),
+fn sample_scope() -> FederationTrustScope {
+    FederationTrustScope {
+        namespace: "registry.chio.example/liability".to_string(),
+        subject_operator_id: "origin-operator".to_string(),
+        allowed_actor_kinds: vec![GenericListingActorKind::LiabilityProvider],
+        allowed_admission_classes: vec![
+            GenericTrustAdmissionClass::Reviewable,
+            GenericTrustAdmissionClass::BondBacked,
+        ],
+        policy_reference: Some("policy/federation/default".to_string()),
     }
 }
 
-fn sample_quorum_report() -> FederationQuorumReport {
-    FederationQuorumReport {
-            schema: CHIO_FEDERATION_QUORUM_REPORT_SCHEMA.to_string(),
-            report_id: "fqr-1".to_string(),
-            generated_at: 1_743_552_060,
-            namespace: "registry.chio.example/liability".to_string(),
-            listing_id: "listing-liability-provider-1".to_string(),
-            origin_operator_id: "origin-operator".to_string(),
-            quorum_threshold: 2,
-            max_replica_age_secs: 300,
-            publishers: vec![
-                FederationPublisherObservation {
-                    publisher: GenericRegistryPublisher {
-                        role: GenericRegistryPublisherRole::Origin,
-                        operator_id: "origin-operator".to_string(),
-                        operator_name: Some("Origin Operator".to_string()),
-                        registry_url: "https://origin.chio.example/registry".to_string(),
-                        upstream_registry_urls: vec![],
-                    },
-                    report_ref: sample_reference(
-                        FederationArtifactKind::ListingReport,
-                        "chio.registry.listing-report.v1",
-                        "report-origin-1",
-                        "origin-operator",
-                        'd',
-                    ),
-                    observed_listing_sha256: hex('1'),
-                    freshness: GenericListingReplicaFreshness {
-                        state: GenericListingFreshnessState::Fresh,
-                        age_secs: 30,
-                        max_age_secs: 300,
-                        valid_until: 1_743_552_360,
-                        generated_at: 1_743_552_030,
-                    },
-                    observed_at: 1_743_552_030,
-                    upstream_hop_count: 0,
-                },
-                FederationPublisherObservation {
-                    publisher: GenericRegistryPublisher {
-                        role: GenericRegistryPublisherRole::Mirror,
-                        operator_id: "mirror-operator-a".to_string(),
-                        operator_name: Some("Mirror Operator A".to_string()),
-                        registry_url: "https://mirror-a.chio.example/registry".to_string(),
-                        upstream_registry_urls: vec![
-                            "https://origin.chio.example/registry".to_string(),
-                        ],
-                    },
-                    report_ref: sample_reference(
-                        FederationArtifactKind::ListingReport,
-                        "chio.registry.listing-report.v1",
-                        "report-mirror-a-1",
-                        "mirror-operator-a",
-                        'e',
-                    ),
-                    observed_listing_sha256: hex('1'),
-                    freshness: GenericListingReplicaFreshness {
-                        state: GenericListingFreshnessState::Fresh,
-                        age_secs: 40,
-                        max_age_secs: 300,
-                        valid_until: 1_743_552_360,
-                        generated_at: 1_743_552_020,
-                    },
-                    observed_at: 1_743_552_020,
-                    upstream_hop_count: 1,
-                },
-                FederationPublisherObservation {
-                    publisher: GenericRegistryPublisher {
-                        role: GenericRegistryPublisherRole::Indexer,
-                        operator_id: "indexer-operator-a".to_string(),
-                        operator_name: Some("Indexer Operator A".to_string()),
-                        registry_url: "https://indexer-a.chio.example/registry".to_string(),
-                        upstream_registry_urls: vec![
-                            "https://origin.chio.example/registry".to_string(),
-                        ],
-                    },
-                    report_ref: sample_reference(
-                        FederationArtifactKind::ListingReport,
-                        "chio.registry.listing-report.v1",
-                        "report-indexer-a-1",
-                        "indexer-operator-a",
-                        'f',
-                    ),
-                    observed_listing_sha256: hex('1'),
-                    freshness: GenericListingReplicaFreshness {
-                        state: GenericListingFreshnessState::Fresh,
-                        age_secs: 45,
-                        max_age_secs: 300,
-                        valid_until: 1_743_552_360,
-                        generated_at: 1_743_552_015,
-                    },
-                    observed_at: 1_743_552_015,
-                    upstream_hop_count: 1,
-                },
-            ],
-            conflicts: vec![],
-            anti_eclipse_policy: FederationAntiEclipsePolicy::default(),
-            final_state: FederationQuorumState::Converged,
-            note: Some("Requires origin plus independent mirror/indexer observation before a remote listing is treated as converged."
-                .to_string()),
-        }
+fn sample_delegation() -> FederationDelegationControl {
+    FederationDelegationControl {
+        delegator_operator_id: "origin-operator".to_string(),
+        delegate_operator_id: "consumer-operator".to_string(),
+        max_hops: 2,
+        attenuation_required: true,
+        visibility_only_until_local_activation: true,
+    }
 }
 
 fn sample_open_admission_policy() -> FederatedOpenAdmissionPolicyArtifact {
     FederatedOpenAdmissionPolicyArtifact {
-            schema: CHIO_FEDERATION_OPEN_ADMISSION_POLICY_SCHEMA.to_string(),
-            policy_id: "foap-1".to_string(),
-            issued_at: 1_743_552_120,
-            namespace: "registry.chio.example/liability".to_string(),
-            governing_operator_id: "origin-operator".to_string(),
-            allowed_admission_classes: vec![
-                GenericTrustAdmissionClass::PublicUntrusted,
-                GenericTrustAdmissionClass::Reviewable,
-                GenericTrustAdmissionClass::BondBacked,
-            ],
-            stake_requirements: vec![FederatedStakeRequirement {
-                admission_class: GenericTrustAdmissionClass::BondBacked,
-                required_bond_class: Some(OpenMarketBondClass::Listing),
-                minimum_bond_amount: Some(MonetaryAmount {
-                    units: 10_000,
-                    currency: "USD".to_string(),
-                }),
-                slashable: true,
-                governance_case_required: false,
-            }],
-            governing_charter_ref: sample_reference(
-                FederationArtifactKind::GovernanceCharter,
-                "chio.registry.governance-charter.v1",
-                "charter-1",
-                "origin-operator",
-                '2',
-            ),
-            fee_schedule_ref: sample_reference(
-                FederationArtifactKind::OpenMarketFeeSchedule,
-                "chio.registry.market-fee-schedule.v1",
-                "fee-schedule-1",
-                "origin-operator",
-                '3',
-            ),
-            explicit_local_review_required: true,
-            visibility_only_without_activation: true,
-            note: Some("Allows public visibility, but runtime trust still requires explicit local review or bond-backed admission."
-                .to_string()),
-        }
-}
-
-fn sample_reputation_clearing() -> FederatedReputationClearingArtifact {
-    FederatedReputationClearingArtifact {
-            schema: CHIO_FEDERATION_REPUTATION_CLEARING_SCHEMA.to_string(),
-            clearing_id: "frc-1".to_string(),
-            generated_at: 1_743_552_180,
-            subject_key: "subject-1".to_string(),
-            namespace: "registry.chio.example/liability".to_string(),
-            participating_operator_ids: vec![
-                "origin-operator".to_string(),
-                "mirror-operator-a".to_string(),
-                "indexer-operator-a".to_string(),
-                "consumer-operator".to_string(),
-            ],
-            local_weighting_policy_ref: "policy/reputation/federated-default".to_string(),
-            admission_policy_ref: "foap-1".to_string(),
-            inputs: vec![
-                FederatedReputationInputReference {
-                    kind: FederatedReputationInputKind::ReputationSummary,
-                    artifact_ref: sample_reference(
-                        FederationArtifactKind::PortableReputationSummary,
-                        "chio.portable-reputation-summary.v1",
-                        "summary-origin-1",
-                        "origin-operator",
-                        '4',
-                    ),
-                    subject_key: "subject-1".to_string(),
-                    issuer_operator_id: "origin-operator".to_string(),
-                    issuer_independence_group_id: Some("operator-group-origin".to_string()),
-                    weight_bps: 3_000,
-                    blocking: false,
-                    published_at: 1_743_552_000,
-                    expires_at: Some(1_743_638_400),
-                    note: Some("Origin-issued portable reputation summary.".to_string()),
-                },
-                FederatedReputationInputReference {
-                    kind: FederatedReputationInputKind::ReputationSummary,
-                    artifact_ref: sample_reference(
-                        FederationArtifactKind::PortableReputationSummary,
-                        "chio.portable-reputation-summary.v1",
-                        "summary-mirror-a-1",
-                        "mirror-operator-a",
-                        '5',
-                    ),
-                    subject_key: "subject-1".to_string(),
-                    issuer_operator_id: "mirror-operator-a".to_string(),
-                    issuer_independence_group_id: Some("operator-group-mirror".to_string()),
-                    weight_bps: 2_500,
-                    blocking: false,
-                    published_at: 1_743_552_010,
-                    expires_at: Some(1_743_638_400),
-                    note: Some("Mirror-issued portable reputation summary.".to_string()),
-                },
-                FederatedReputationInputReference {
-                    kind: FederatedReputationInputKind::NegativeEvent,
-                    artifact_ref: sample_reference(
-                        FederationArtifactKind::PortableNegativeEvent,
-                        "chio.portable-negative-event.v1",
-                        "negative-indexer-a-1",
-                        "indexer-operator-a",
-                        '6',
-                    ),
-                    subject_key: "subject-1".to_string(),
-                    issuer_operator_id: "indexer-operator-a".to_string(),
-                    issuer_independence_group_id: Some("operator-group-indexer".to_string()),
-                    weight_bps: 2_000,
-                    blocking: true,
-                    published_at: 1_743_552_020,
-                    expires_at: Some(1_743_595_200),
-                    note: Some("Indexers contribute corroborated negative-event evidence."
-                        .to_string()),
-                },
-                FederatedReputationInputReference {
-                    kind: FederatedReputationInputKind::NegativeEvent,
-                    artifact_ref: sample_reference(
-                        FederationArtifactKind::PortableNegativeEvent,
-                        "chio.portable-negative-event.v1",
-                        "negative-origin-1",
-                        "origin-operator",
-                        '7',
-                    ),
-                    subject_key: "subject-1".to_string(),
-                    issuer_operator_id: "origin-operator".to_string(),
-                    issuer_independence_group_id: Some("operator-group-origin".to_string()),
-                    weight_bps: 1_500,
-                    blocking: true,
-                    published_at: 1_743_552_025,
-                    expires_at: Some(1_743_595_200),
-                    note: Some("Independent corroboration keeps a single issuer from becoming a universal oracle."
-                        .to_string()),
-                },
-            ],
-            sybil_control: FederatedSybilControl::default(),
-            accepted_input_ids: vec![
-                "summary-origin-1".to_string(),
-                "summary-mirror-a-1".to_string(),
-                "negative-indexer-a-1".to_string(),
-                "negative-origin-1".to_string(),
-            ],
-            rejected_input_ids: vec![],
-            effective_admission_class: GenericTrustAdmissionClass::Reviewable,
-            continuity: Some(FederatedReputationClearingContinuity {
-                continuity_id: "registry.chio.example/liability:subject-1".to_string(),
-                previous_clearing_id: None,
+        schema: CHIO_FEDERATION_OPEN_ADMISSION_POLICY_SCHEMA.to_string(),
+        policy_id: "foap-1".to_string(),
+        issued_at: 1_743_552_120,
+        namespace: "registry.chio.example/liability".to_string(),
+        governing_operator_id: "origin-operator".to_string(),
+        allowed_admission_classes: vec![
+            GenericTrustAdmissionClass::PublicUntrusted,
+            GenericTrustAdmissionClass::Reviewable,
+            GenericTrustAdmissionClass::BondBacked,
+        ],
+        stake_requirements: vec![FederatedStakeRequirement {
+            admission_class: GenericTrustAdmissionClass::BondBacked,
+            required_bond_class: Some(OpenMarketBondClass::Listing),
+            minimum_bond_amount: Some(MonetaryAmount {
+                units: 10_000,
+                currency: "USD".to_string(),
             }),
-            note: Some("Shared reputation clearing preserves local weighting and requires corroborated negative-event inputs."
-                .to_string()),
-        }
+            slashable: true,
+            governance_case_required: false,
+        }],
+        governing_charter_ref: sample_reference(
+            FederationArtifactKind::GovernanceCharter,
+            "chio.registry.governance-charter.v1",
+            "charter-1",
+            "origin-operator",
+            '2',
+        ),
+        fee_schedule_ref: sample_reference(
+            FederationArtifactKind::OpenMarketFeeSchedule,
+            "chio.registry.market-fee-schedule.v1",
+            "fee-schedule-1",
+            "origin-operator",
+            '3',
+        ),
+        explicit_local_review_required: true,
+        visibility_only_without_activation: true,
+        note: Some(
+            concat!(
+                "Allows public visibility, but runtime trust still requires explicit local review ",
+                "or bond-backed admission."
+            )
+            .to_string(),
+        ),
+    }
 }
 
-fn sample_qualification_matrix() -> FederationQualificationMatrix {
-    FederationQualificationMatrix {
-            schema: CHIO_FEDERATION_QUALIFICATION_MATRIX_SCHEMA.to_string(),
-            profile_id: "chio.federation.profile".to_string(),
-            exchange_ref: "fex-1".to_string(),
-            quorum_report_ref: "fqr-1".to_string(),
-            reputation_clearing_ref: "frc-1".to_string(),
-            cases: vec![
-                FederationQualificationCase {
-                    id: "activation-exchange".to_string(),
-                    name: "Federated activation exchange stays visibility-first and locally reviewable"
-                        .to_string(),
-                    requirement_ids: vec!["TRUSTMAX-01".to_string()],
-                    scenario: FederationScenarioKind::ConflictingActivation,
-                    expected_outcome: FederationQualificationOutcome::Pass,
-                    observed_outcome: FederationQualificationOutcome::Pass,
-                    notes: "Remote trust activation remains an explicit exchange contract and never becomes ambient runtime trust."
-                        .to_string(),
-                },
-                FederationQualificationCase {
-                    id: "quorum-conflict".to_string(),
-                    name: "Quorum, freshness, and anti-eclipse posture remain machine-reviewable"
-                        .to_string(),
-                    requirement_ids: vec!["TRUSTMAX-02".to_string()],
-                    scenario: FederationScenarioKind::InsufficientQuorum,
-                    expected_outcome: FederationQualificationOutcome::Pass,
-                    observed_outcome: FederationQualificationOutcome::Pass,
-                    notes: "Conflicting or stale publisher state fails closed instead of silently rewriting trust."
-                        .to_string(),
-                },
-                FederationQualificationCase {
-                    id: "open-admission-boundary".to_string(),
-                    name: "Open admission stays bounded by explicit stake and review policy"
-                        .to_string(),
-                    requirement_ids: vec!["TRUSTMAX-03".to_string()],
-                    scenario: FederationScenarioKind::GovernanceInterop,
-                    expected_outcome: FederationQualificationOutcome::Pass,
-                    observed_outcome: FederationQualificationOutcome::Pass,
-                    notes: "Visibility and participation stay distinct from runtime trust, even when bond-backed admission is allowed."
-                        .to_string(),
-                },
-                FederationQualificationCase {
-                    id: "shared-reputation-sybil".to_string(),
-                    name: "Shared reputation clearing resists duplicate-issuer and oracle collapse"
-                        .to_string(),
-                    requirement_ids: vec!["TRUSTMAX-04".to_string()],
-                    scenario: FederationScenarioKind::ReputationSybil,
-                    expected_outcome: FederationQualificationOutcome::Pass,
-                    observed_outcome: FederationQualificationOutcome::Pass,
-                    notes: "Accepted summaries come from distinct issuers and blocking negative events require corroboration."
-                        .to_string(),
-                },
-                FederationQualificationCase {
-                    id: "adversarial-federation".to_string(),
-                    name: "Hostile publisher and eclipse attempts fail closed under the federation boundary"
-                        .to_string(),
-                    requirement_ids: vec!["TRUSTMAX-05".to_string()],
-                    scenario: FederationScenarioKind::EclipseAttempt,
-                    expected_outcome: FederationQualificationOutcome::Pass,
-                    observed_outcome: FederationQualificationOutcome::Pass,
-                    notes: "Hostile federation inputs remain visible but do not collapse governance or admission into ambient trust."
-                        .to_string(),
-                },
-            ],
-        }
+fn sample_summary() -> FederatedReputationInputReference {
+    FederatedReputationInputReference {
+        kind: FederatedReputationInputKind::ReputationSummary,
+        artifact_ref: sample_reference(
+            FederationArtifactKind::PortableReputationSummary,
+            "chio.portable-reputation-summary.v1",
+            "summary-origin-1",
+            "origin-operator",
+            '4',
+        ),
+        subject_key: "subject-1".to_string(),
+        issuer_operator_id: "origin-operator".to_string(),
+        issuer_independence_group_id: Some("operator-group-origin".to_string()),
+        weight_bps: 3_000,
+        blocking: false,
+        published_at: 1_743_552_000,
+        expires_at: Some(1_743_638_400),
+        note: Some("Origin-issued portable reputation summary.".to_string()),
+    }
+}
+
+fn sample_negative_event() -> FederatedReputationInputReference {
+    FederatedReputationInputReference {
+        kind: FederatedReputationInputKind::NegativeEvent,
+        artifact_ref: sample_reference(
+            FederationArtifactKind::PortableNegativeEvent,
+            "chio.portable-negative-event.v1",
+            "negative-indexer-a-1",
+            "indexer-operator-a",
+            '6',
+        ),
+        subject_key: "subject-1".to_string(),
+        issuer_operator_id: "indexer-operator-a".to_string(),
+        issuer_independence_group_id: Some("operator-group-indexer".to_string()),
+        weight_bps: 2_000,
+        blocking: true,
+        published_at: 1_743_552_020,
+        expires_at: Some(1_743_595_200),
+        note: Some("Indexers contribute corroborated negative-event evidence.".to_string()),
+    }
 }
 
 fn sample_conflict() -> FederationConflictEvidence {
@@ -454,26 +177,6 @@ fn sample_conflict() -> FederationConflictEvidence {
 }
 
 #[test]
-fn activation_exchange_requires_local_policy_import() {
-    let mut exchange = sample_activation_exchange();
-    exchange.import_control.explicit_local_activation_required = false;
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-}
-
-#[test]
-fn quorum_report_requires_origin_publisher() {
-    let mut report = sample_quorum_report();
-    report.publishers.remove(0);
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-}
-
-#[test]
 fn open_admission_policy_requires_bond_requirement() {
     let mut policy = sample_open_admission_policy();
     policy.stake_requirements.clear();
@@ -484,139 +187,73 @@ fn open_admission_policy_requires_bond_requirement() {
 }
 
 #[test]
-fn reputation_clearing_rejects_duplicate_summary_issuer() {
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs[1].issuer_operator_id = "origin-operator".to_string();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
+fn reference_artifacts_parse_and_validate() -> Result<(), Box<dyn std::error::Error>> {
+    let admission: FederatedOpenAdmissionPolicyArtifact = serde_json::from_str(include_str!(
+        "../../../../docs/standards/CHIO_FEDERATION_OPEN_ADMISSION_POLICY_EXAMPLE.json"
+    ))?;
+    validate_federated_open_admission_policy(&admission)?;
+    Ok(())
 }
 
 #[test]
-fn reference_artifacts_parse_and_validate() {
-    let exchange: FederationActivationExchangeArtifact = must(
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_FEDERATION_ACTIVATION_EXCHANGE_EXAMPLE.json"
-        )),
-        "parse activation exchange reference",
-    );
-    let quorum: FederationQuorumReport = must(
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_FEDERATION_QUORUM_REPORT_EXAMPLE.json"
-        )),
-        "parse quorum report reference",
-    );
-    let admission: FederatedOpenAdmissionPolicyArtifact = must(
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_FEDERATION_OPEN_ADMISSION_POLICY_EXAMPLE.json"
-        )),
-        "parse admission policy reference",
-    );
-    let clearing: FederatedReputationClearingArtifact = must(
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_FEDERATION_REPUTATION_CLEARING_EXAMPLE.json"
-        )),
-        "parse reputation clearing reference",
-    );
-    let matrix: FederationQualificationMatrix = must(
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_FEDERATION_QUALIFICATION_MATRIX.json"
-        )),
-        "parse qualification matrix reference",
-    );
+fn open_admission_policy_requires_federation_identity() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use std::sync::Arc;
 
-    must(
-        validate_federation_activation_exchange(&exchange),
-        "validate activation exchange reference",
-    );
-    must(
-        validate_federation_quorum_report(&quorum),
-        "validate quorum report reference",
-    );
-    must(
-        validate_federated_open_admission_policy(&admission),
-        "validate admission policy reference",
-    );
-    must(
-        validate_federated_reputation_clearing(&clearing),
-        "validate reputation clearing reference",
-    );
-    must(
-        validate_federation_qualification_matrix(&matrix),
-        "validate qualification matrix reference",
-    );
+    let policy = sample_open_admission_policy();
+    validate_federated_open_admission_policy(&policy)?;
+    let identity = Arc::new(Keypair::generate());
+    let public = identity.public_key();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::FederationIdentity, public.clone())])?;
+    let signer = RoleSigner::new(AuthorityRole::FederationIdentity, identity);
+    let signed = SignedFederatedOpenAdmissionPolicy::sign(policy.clone(), &signer)?;
+    let verified = signed.clone().verify(&keys)?;
+    assert_eq!(verified.body(), &policy);
+    assert_eq!(verified.signer(), &public.id());
+
+    let mut changed = signed.clone();
+    changed.body.governing_operator_id = "another-operator".to_owned();
+    validate_federated_open_admission_policy(&changed.body)?;
+    assert!(changed.verify(&keys).is_err());
+
+    let other_identity = DisjointRoleKeys::from_pins([(
+        AuthorityRole::FederationIdentity,
+        Keypair::generate().public_key(),
+    )])?;
+    assert!(matches!(
+        signed.clone().verify(&other_identity),
+        Err(chio_core_types::Error::UnresolvedSigner {
+            role: AuthorityRole::FederationIdentity
+        })
+    ));
+    let other_role = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, public)])?;
+    assert!(matches!(
+        signed.verify(&other_role),
+        Err(chio_core_types::Error::UnresolvedSigner {
+            role: AuthorityRole::FederationIdentity
+        })
+    ));
+    let subject = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+    assert!(matches!(
+        SignedFederatedOpenAdmissionPolicy::sign(policy, &subject),
+        Err(chio_core_types::Error::RoleRefusedSchema {
+            role: AuthorityRole::Subject
+        })
+    ));
+    Ok(())
 }
 
 #[test]
-fn qualification_matrix_requires_requirement_coverage() {
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases.pop();
+fn local_import_and_delegation_require_explicit_activation() {
+    assert!(sample_scope().validate().is_ok());
+    assert!(sample_delegation().validate().is_ok());
+    assert!(FederationImportControl::default().validate().is_ok());
+    let import = FederationImportControl {
+        explicit_local_activation_required: false,
+        ..Default::default()
+    };
     assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
-        Err(FederationContractError::InvalidQualificationCase(_))
-    ));
-}
-
-#[test]
-fn activation_exchange_rejects_schema_reference_and_operator_mismatches() {
-    let mut exchange = sample_activation_exchange();
-    exchange.schema = "chio.federation-activation-exchange.v0".to_string();
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::UnsupportedSchema(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.target_operator_id = exchange.source_operator_id.clone();
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.expires_at = exchange.issued_at;
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.activation_ref.kind = FederationArtifactKind::Listing;
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.listing_ref.kind = FederationArtifactKind::TrustActivation;
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    must_some(
-        exchange.governing_charter_ref.as_mut(),
-        "activation exchange should include governing charter",
-    )
-    .kind = FederationArtifactKind::Listing;
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.delegation_control.delegator_operator_id = "other-operator".to_string();
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
-        Err(FederationContractError::InvalidExchange(_))
-    ));
-
-    let mut exchange = sample_activation_exchange();
-    exchange.delegation_control.delegate_operator_id = "other-operator".to_string();
-    assert!(matches!(
-        validate_federation_activation_exchange(&exchange),
+        import.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 }
@@ -636,52 +273,52 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         Err(FederationContractError::InvalidReference(_))
     ));
 
-    let mut scope = sample_activation_exchange().scope;
+    let mut scope = sample_scope();
     scope.allowed_actor_kinds.clear();
     assert!(matches!(
-        validate_federation_scope(&scope),
+        scope.validate(),
         Err(FederationContractError::MissingField(_))
     ));
 
-    let mut scope = sample_activation_exchange().scope;
+    let mut scope = sample_scope();
     scope.allowed_admission_classes.clear();
     assert!(matches!(
-        validate_federation_scope(&scope),
+        scope.validate(),
         Err(FederationContractError::MissingField(_))
     ));
 
-    let mut scope = sample_activation_exchange().scope;
+    let mut scope = sample_scope();
     scope.policy_reference = Some("   ".to_string());
     assert!(matches!(
-        validate_federation_scope(&scope),
+        scope.validate(),
         Err(FederationContractError::MissingField(_))
     ));
 
-    let mut control = sample_activation_exchange().delegation_control;
+    let mut control = sample_delegation();
     control.delegate_operator_id = control.delegator_operator_id.clone();
     assert!(matches!(
-        validate_delegation_control(&control),
+        control.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
-    let mut control = sample_activation_exchange().delegation_control;
+    let mut control = sample_delegation();
     control.max_hops = 0;
     assert!(matches!(
-        validate_delegation_control(&control),
+        control.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
-    let mut control = sample_activation_exchange().delegation_control;
+    let mut control = sample_delegation();
     control.attenuation_required = false;
     assert!(matches!(
-        validate_delegation_control(&control),
+        control.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
-    let mut control = sample_activation_exchange().delegation_control;
+    let mut control = sample_delegation();
     control.visibility_only_until_local_activation = false;
     assert!(matches!(
-        validate_delegation_control(&control),
+        control.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
@@ -690,7 +327,7 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_import_control(&import),
+        import.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
@@ -699,7 +336,7 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_import_control(&import),
+        import.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
@@ -708,7 +345,7 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_import_control(&import),
+        import.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
@@ -717,7 +354,7 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_import_control(&import),
+        import.validate(),
         Err(FederationContractError::InvalidExchange(_))
     ));
 
@@ -726,7 +363,7 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_anti_eclipse_policy(&anti_eclipse),
+        anti_eclipse.validate(),
         Err(FederationContractError::InvalidQuorum(_))
     ));
 
@@ -779,137 +416,181 @@ fn federation_helper_validators_reject_invalid_boundary_inputs() {
     ));
 }
 
+fn sample_observations() -> Vec<FederationPublisherObservation> {
+    vec![
+        FederationPublisherObservation {
+            publisher: GenericRegistryPublisher {
+                role: GenericRegistryPublisherRole::Origin,
+                operator_id: "origin-operator".to_string(),
+                operator_name: Some("Origin Operator".to_string()),
+                registry_url: "https://origin.chio.example/registry".to_string(),
+                upstream_registry_urls: vec![],
+            },
+            report_ref: sample_reference(
+                FederationArtifactKind::ListingReport,
+                "chio.registry.listing-report.v1",
+                "report-origin-1",
+                "origin-operator",
+                'd',
+            ),
+            observed_listing_sha256: hex('1'),
+            freshness: GenericListingReplicaFreshness {
+                state: GenericListingFreshnessState::Fresh,
+                age_secs: 30,
+                max_age_secs: 300,
+                valid_until: 1_743_552_360,
+                generated_at: 1_743_552_030,
+            },
+            observed_at: 1_743_552_030,
+            upstream_hop_count: 0,
+        },
+        FederationPublisherObservation {
+            publisher: GenericRegistryPublisher {
+                role: GenericRegistryPublisherRole::Mirror,
+                operator_id: "mirror-operator-a".to_string(),
+                operator_name: Some("Mirror Operator A".to_string()),
+                registry_url: "https://mirror-a.chio.example/registry".to_string(),
+                upstream_registry_urls: vec!["https://origin.chio.example/registry".to_string()],
+            },
+            report_ref: sample_reference(
+                FederationArtifactKind::ListingReport,
+                "chio.registry.listing-report.v1",
+                "report-mirror-a-1",
+                "mirror-operator-a",
+                'e',
+            ),
+            observed_listing_sha256: hex('1'),
+            freshness: GenericListingReplicaFreshness {
+                state: GenericListingFreshnessState::Fresh,
+                age_secs: 40,
+                max_age_secs: 300,
+                valid_until: 1_743_552_360,
+                generated_at: 1_743_552_020,
+            },
+            observed_at: 1_743_552_020,
+            upstream_hop_count: 1,
+        },
+        FederationPublisherObservation {
+            publisher: GenericRegistryPublisher {
+                role: GenericRegistryPublisherRole::Indexer,
+                operator_id: "indexer-operator-a".to_string(),
+                operator_name: Some("Indexer Operator A".to_string()),
+                registry_url: "https://indexer-a.chio.example/registry".to_string(),
+                upstream_registry_urls: vec!["https://origin.chio.example/registry".to_string()],
+            },
+            report_ref: sample_reference(
+                FederationArtifactKind::ListingReport,
+                "chio.registry.listing-report.v1",
+                "report-indexer-a-1",
+                "indexer-operator-a",
+                'f',
+            ),
+            observed_listing_sha256: hex('1'),
+            freshness: GenericListingReplicaFreshness {
+                state: GenericListingFreshnessState::Fresh,
+                age_secs: 45,
+                max_age_secs: 300,
+                valid_until: 1_743_552_360,
+                generated_at: 1_743_552_015,
+            },
+            observed_at: 1_743_552_015,
+            upstream_hop_count: 1,
+        },
+    ]
+}
+
 #[test]
-fn quorum_report_rejects_invalid_observations_and_policy_failures() {
-    let mut report = sample_quorum_report();
-    report.schema = "chio.federation-quorum-report.v0".to_string();
+fn publisher_observations_require_origin_and_indexer() {
+    let policy = FederationAntiEclipsePolicy::default();
+    let mut observations = sample_observations();
+    assert!(policy
+        .validate_observations("origin-operator", &observations)
+        .is_ok());
+    observations.retain(|entry| entry.publisher.role != GenericRegistryPublisherRole::Origin);
     assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::UnsupportedSchema(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.quorum_threshold = 0;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
+        policy.validate_observations("origin-operator", &observations),
         Err(FederationContractError::InvalidQuorum(_))
     ));
-
-    let mut report = sample_quorum_report();
-    report.max_replica_age_secs = 0;
+    let mut observations = sample_observations();
+    observations.retain(|entry| entry.publisher.role != GenericRegistryPublisherRole::Indexer);
     assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers.clear();
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::MissingField(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers[0].report_ref.kind = FederationArtifactKind::Listing;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers[0].report_ref.operator_id = "other-operator".to_string();
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers[0].observed_listing_sha256 = "bad-digest".to_string();
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidReference(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers[1].upstream_hop_count = 2;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.publishers[1].publisher.operator_id = report.publishers[0].publisher.operator_id.clone();
-    report.publishers[1].report_ref.operator_id =
-        report.publishers[0].publisher.operator_id.clone();
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::DuplicateValue(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report
-        .publishers
-        .retain(|publisher| publisher.publisher.role != GenericRegistryPublisherRole::Indexer);
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.anti_eclipse_policy.minimum_distinct_operators = 4;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
+        policy.validate_observations("origin-operator", &observations),
         Err(FederationContractError::InvalidQuorum(_))
     ));
 }
 
 #[test]
-fn quorum_report_rejects_invalid_conflict_and_state_combinations() {
-    let mut report = sample_quorum_report();
-    report.conflicts = vec![sample_conflict(), sample_conflict()];
-    report.final_state = FederationQuorumState::Conflicting;
+fn publisher_observations_reject_invalid_references_and_policy_violations() {
+    let policy = FederationAntiEclipsePolicy::default();
+    let check = |observations: &[FederationPublisherObservation]| {
+        policy.validate_observations("origin-operator", observations)
+    };
     assert!(matches!(
-        validate_federation_quorum_report(&report),
+        check(&[]),
+        Err(FederationContractError::MissingField(_))
+    ));
+    let mut observations = sample_observations();
+    observations[0].report_ref.kind = FederationArtifactKind::Listing;
+    assert!(matches!(
+        check(&observations),
+        Err(FederationContractError::InvalidQuorum(_))
+    ));
+    let mut observations = sample_observations();
+    observations[0].report_ref.operator_id = "other".to_owned();
+    assert!(matches!(
+        check(&observations),
+        Err(FederationContractError::InvalidQuorum(_))
+    ));
+    let mut observations = sample_observations();
+    observations[0].observed_listing_sha256 = "bad-digest".to_owned();
+    assert!(matches!(
+        check(&observations),
+        Err(FederationContractError::InvalidReference(_))
+    ));
+    let mut observations = sample_observations();
+    observations[0].freshness.max_age_secs = 0;
+    assert!(matches!(
+        check(&observations),
+        Err(FederationContractError::InvalidQuorum(_))
+    ));
+    let mut observations = sample_observations();
+    observations[1].upstream_hop_count = 2;
+    assert!(matches!(
+        check(&observations),
+        Err(FederationContractError::InvalidQuorum(_))
+    ));
+    let mut observations = sample_observations();
+    observations.push(observations[0].clone());
+    assert!(matches!(
+        check(&observations),
         Err(FederationContractError::DuplicateValue(_))
     ));
-
-    let mut report = sample_quorum_report();
-    report.conflicts.push(sample_conflict());
+    let restrictive = FederationAntiEclipsePolicy {
+        minimum_distinct_operators: 4,
+        ..Default::default()
+    };
     assert!(matches!(
-        validate_federation_quorum_report(&report),
+        restrictive.validate_observations("origin-operator", &sample_observations()),
         Err(FederationContractError::InvalidQuorum(_))
     ));
+}
 
-    let mut report = sample_quorum_report();
-    report.publishers[0].freshness.state = GenericListingFreshnessState::Stale;
-    report.publishers[0].freshness.age_secs = 400;
-    report.publishers[1].freshness.state = GenericListingFreshnessState::Stale;
-    report.publishers[1].freshness.age_secs = 400;
+#[test]
+fn conflict_evidence_rejects_duplicate_publishers_and_empty_reason() {
+    let mut conflict = sample_conflict();
+    assert!(conflict.validate().is_ok());
+    conflict
+        .publisher_operator_ids
+        .push("origin-operator".to_owned());
     assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
+        conflict.validate(),
+        Err(FederationContractError::DuplicateValue(_))
     ));
-
-    let mut report = sample_quorum_report();
-    report.final_state = FederationQuorumState::Conflicting;
+    let mut conflict = sample_conflict();
+    conflict.reason.clear();
     assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.final_state = FederationQuorumState::InsufficientQuorum;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
-    ));
-
-    let mut report = sample_quorum_report();
-    report.final_state = FederationQuorumState::Stale;
-    report.publishers[0].freshness.state = GenericListingFreshnessState::Fresh;
-    assert!(matches!(
-        validate_federation_quorum_report(&report),
-        Err(FederationContractError::InvalidQuorum(_))
+        conflict.validate(),
+        Err(FederationContractError::MissingField(_))
     ));
 }
 
@@ -1065,68 +746,74 @@ fn federated_stake_requirement_rejects_lowercase_bond_currency() {
 
 #[test]
 fn reputation_input_and_sybil_helpers_reject_invalid_values() {
-    let clearing = sample_reputation_clearing();
+    let generated_at = 1_743_552_180;
+    let subject = "subject-1";
+    assert!(sample_summary().validate(generated_at, subject).is_ok());
+    assert!(sample_negative_event()
+        .validate(generated_at, subject)
+        .is_ok());
+    assert!(FederatedSybilControl::default().validate().is_ok());
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.subject_key = "someone-else".to_string();
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.weight_bps = 0;
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
-    input.published_at = clearing.generated_at + 1;
+    let mut input = sample_summary();
+    input.published_at = generated_at + 1;
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.expires_at = Some(input.published_at);
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
-    input.expires_at = Some(clearing.generated_at);
+    let mut input = sample_summary();
+    input.expires_at = Some(generated_at);
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.issuer_independence_group_id = Some("   ".to_string());
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::MissingField(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.blocking = true;
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[0].clone();
+    let mut input = sample_summary();
     input.artifact_ref.kind = FederationArtifactKind::PortableNegativeEvent;
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
-    let mut input = clearing.inputs[2].clone();
+    let mut input = sample_negative_event();
     input.artifact_ref.kind = FederationArtifactKind::PortableReputationSummary;
     assert!(matches!(
-        validate_reputation_input_reference(&input, clearing.generated_at, &clearing.subject_key),
+        input.validate(generated_at, subject),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
@@ -1135,7 +822,7 @@ fn reputation_input_and_sybil_helpers_reject_invalid_values() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_sybil_control(&sybil),
+        sybil.validate(),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
@@ -1144,7 +831,7 @@ fn reputation_input_and_sybil_helpers_reject_invalid_values() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_sybil_control(&sybil),
+        sybil.validate(),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
@@ -1153,7 +840,7 @@ fn reputation_input_and_sybil_helpers_reject_invalid_values() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_sybil_control(&sybil),
+        sybil.validate(),
         Err(FederationContractError::InvalidClearing(_))
     ));
 
@@ -1162,231 +849,39 @@ fn reputation_input_and_sybil_helpers_reject_invalid_values() {
         ..Default::default()
     };
     assert!(matches!(
-        validate_sybil_control(&sybil),
+        sybil.validate(),
         Err(FederationContractError::InvalidClearing(_))
     ));
 }
 
 #[test]
-fn reputation_clearing_rejects_invalid_classification_and_sybil_outcomes() {
-    let mut clearing = sample_reputation_clearing();
-    clearing.schema = "chio.federation-reputation-clearing.v0".to_string();
+fn qualification_case_rejects_missing_or_duplicate_requirements_and_blank_notes() {
+    let case = FederationQualificationCase {
+        id: "admission-review".to_owned(),
+        name: "Review before activation".to_owned(),
+        requirement_ids: vec!["TRUSTMAX-03".to_owned()],
+        scenario: FederationScenarioKind::GovernanceInterop,
+        expected_outcome: FederationQualificationOutcome::Pass,
+        observed_outcome: FederationQualificationOutcome::Pass,
+        notes: "An operator reviewed a remote listing.".to_owned(),
+    };
+    assert!(case.validate().is_ok());
+    let mut empty = case.clone();
+    empty.requirement_ids.clear();
     assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::UnsupportedSchema(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.participating_operator_ids.clear();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::MissingField(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.participating_operator_ids[1] = clearing.participating_operator_ids[0].clone();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::DuplicateValue(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs.clear();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::MissingField(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing
-        .accepted_input_ids
-        .push("summary-origin-1".to_string());
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::DuplicateValue(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.rejected_input_ids = vec![
-        "negative-origin-1".to_string(),
-        "negative-origin-1".to_string(),
-    ];
-    clearing
-        .accepted_input_ids
-        .retain(|id| id != "negative-origin-1");
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::DuplicateValue(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing
-        .rejected_input_ids
-        .push("summary-origin-1".to_string());
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.accepted_input_ids.pop();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs[1].issuer_operator_id = "origin-operator".to_string();
-    clearing.inputs[1].artifact_ref.operator_id = "origin-operator".to_string();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs[0].artifact_ref.operator_id = "other-operator".to_string();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs[0].issuer_operator_id = "other-operator".to_string();
-    clearing.inputs[0].artifact_ref.operator_id = "other-operator".to_string();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.inputs[0].weight_bps = 4_001;
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.accepted_input_ids = vec![
-        "summary-origin-1".to_string(),
-        "negative-origin-1".to_string(),
-    ];
-    clearing.rejected_input_ids = vec![
-        "summary-mirror-a-1".to_string(),
-        "negative-indexer-a-1".to_string(),
-    ];
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.accepted_input_ids = vec![
-        "summary-origin-1".to_string(),
-        "summary-mirror-a-1".to_string(),
-        "negative-indexer-a-1".to_string(),
-    ];
-    clearing.rejected_input_ids = vec!["negative-origin-1".to_string()];
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.sybil_control.minimum_independent_issuers = 3;
-    clearing.inputs[1].issuer_independence_group_id =
-        clearing.inputs[0].issuer_independence_group_id.clone();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    clearing.accepted_input_ids.clear();
-    clearing.rejected_input_ids = clearing
-        .inputs
-        .iter()
-        .map(|input| input.artifact_ref.artifact_id.clone())
-        .collect();
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-
-    let mut clearing = sample_reputation_clearing();
-    let clearing_id = clearing.clearing_id.clone();
-    must_some(
-        clearing.continuity.as_mut(),
-        "reputation clearing should include continuity",
-    )
-    .previous_clearing_id = Some(clearing_id);
-    assert!(matches!(
-        validate_federated_reputation_clearing(&clearing),
-        Err(FederationContractError::InvalidClearing(_))
-    ));
-}
-
-#[test]
-fn qualification_matrix_rejects_case_level_misconfigurations() {
-    let mut matrix = sample_qualification_matrix();
-    matrix.schema = "chio.federation-qualification-matrix.v0".to_string();
-    assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
-        Err(FederationContractError::UnsupportedSchema(_))
-    ));
-
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases.clear();
-    assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
-        Err(FederationContractError::MissingField(_))
-    ));
-
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases[0].requirement_ids.clear();
-    assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
+        empty.validate(),
         Err(FederationContractError::InvalidQualificationCase(_))
     ));
-
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases[0]
-        .requirement_ids
-        .push("TRUSTMAX-01".to_string());
+    let mut duplicate = case.clone();
+    duplicate.requirement_ids.push("TRUSTMAX-03".to_owned());
     assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
+        duplicate.validate(),
         Err(FederationContractError::DuplicateValue(_))
     ));
-
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases[1].id = matrix.cases[0].id.clone();
+    let mut missing = case;
+    missing.notes.clear();
     assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
-        Err(FederationContractError::DuplicateValue(_))
-    ));
-
-    let mut matrix = sample_qualification_matrix();
-    matrix.cases[0].notes.clear();
-    assert!(matches!(
-        validate_federation_qualification_matrix(&matrix),
+        missing.validate(),
         Err(FederationContractError::MissingField(_))
     ));
-}
-
-fn sign_and_verify<T>(body: T) -> Result<(), Box<dyn std::error::Error>>
-where
-    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
-{
-    let keypair = chio_core_types::crypto::Keypair::from_seed(&[7; 32]);
-    let signed = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(body, &keypair)?;
-    assert!(signed.verify_signature(&keypair.public_key())?);
-    Ok(())
-}
-
-#[test]
-fn signed_artifact_capture_federation_artifacts() -> Result<(), Box<dyn std::error::Error>> {
-    sign_and_verify(sample_activation_exchange())?;
-    sign_and_verify(sample_quorum_report())?;
-    sign_and_verify(sample_reputation_clearing())?;
-    sign_and_verify(sample_qualification_matrix())?;
-    Ok(())
 }
