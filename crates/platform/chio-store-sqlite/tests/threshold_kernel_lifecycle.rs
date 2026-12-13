@@ -22,6 +22,14 @@ fn original_request_collects_after_reopen_and_execution_replays_once() -> TestRe
     let registered = collector.create_proposal(proposal.clone(), now())?;
     assert_eq!(registered.submitter, Some(fixture.agent.public_key()));
     assert!(registered.require_submitter_separation);
+    assert_eq!(
+        registered.proposal.body.subject,
+        fixture.agent.public_key().id()
+    );
+    assert_eq!(
+        registered.proposal.body.policy_authority,
+        fixture.signer.public_key().id()
+    );
     collector.submit_token(
         &proposal.body.proposal_id,
         fixture.vote(&proposal, &fixture.reviewer)?,
@@ -40,6 +48,15 @@ fn original_request_collects_after_reopen_and_execution_replays_once() -> TestRe
         .get_proposal(&proposal.body.proposal_id, now())?
         .ok_or("proposal missing after restart")?;
     assert_eq!(retained.state, ThresholdApprovalCollectorState::Ready);
+    assert_eq!(retained.requirement, registered.requirement);
+    assert_eq!(retained.proposal, registered.proposal);
+    let vote = retained.tokens.first().ok_or("missing retained vote")?;
+    assert_eq!(vote.approver, fixture.reviewer.public_key().id());
+    assert_eq!(vote.subject, fixture.agent.public_key().id());
+    assert_eq!(
+        vote.threshold_proposal_hash,
+        Some(proposal.proposal_hash()?)
+    );
     assert_eq!(collector_bytes(&fixture)?, before_restart);
     let delivered = collector.deliver(&proposal.body.proposal_id, now())?;
     assert_eq!(canonical(&delivered.proposal)?, canonical(&proposal)?);

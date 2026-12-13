@@ -984,7 +984,9 @@ mod tests {
     use chio_core::capability::threshold_approval::{
         ThresholdApprovalRequirement, ThresholdApproverIdentity,
     };
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{
+        sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner,
+    };
     use chio_kernel::approval::{
         ThresholdApprovalProposalCreationContext, ThresholdApprovalProposalCreationParameters,
     };
@@ -1231,9 +1233,19 @@ mod tests {
     fn threshold_collector_recovers_votes_and_persists_delivery_before_return() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("threshold.sqlite3");
-        let authority = Keypair::generate();
-        let alice = Keypair::generate();
-        let bob = Keypair::generate();
+        let authority = Arc::new(Keypair::generate());
+        let alice = Arc::new(Keypair::generate());
+        let bob = Arc::new(Keypair::generate());
+        let capability = RoleSigner::new(AuthorityRole::Capability, authority.clone());
+        let policy_id = authority.public_key().id();
+        let keys: Arc<dyn RoleKeyResolver + Send + Sync> = Arc::new(
+            DisjointRoleKeys::from_pins([
+                (AuthorityRole::Capability, authority.public_key()),
+                (AuthorityRole::Subject, alice.public_key()),
+                (AuthorityRole::Subject, bob.public_key()),
+            ])
+            .unwrap(),
+        );
         let subject = Keypair::generate();
         let policy_hash = sha256_hex(b"threshold-policy");
         let requirement = ThresholdApprovalRequirement::new(
@@ -1259,16 +1271,16 @@ mod tests {
                 proposal_id: "durable-proposal".to_string(),
                 request_id: "durable-request".to_string(),
                 governed_intent_hash: sha256_hex(b"durable-intent"),
-                subject: subject.public_key(),
+                subject: subject.public_key().id(),
                 authorizing_capability_digest: sha256_hex(b"durable-capability"),
                 policy_hash: policy_hash.clone(),
                 threshold: 2,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: authority.public_key(),
+                policy_authority: policy_id,
             },
-            &authority,
+            &capability,
         )
         .unwrap();
         let second_proposal = ThresholdApprovalProposal::sign(
@@ -1277,16 +1289,16 @@ mod tests {
                 proposal_id: "durable-proposal-b".to_string(),
                 request_id: "durable-request-b".to_string(),
                 governed_intent_hash: sha256_hex(b"durable-intent-b"),
-                subject: subject.public_key(),
+                subject: subject.public_key().id(),
                 authorizing_capability_digest: sha256_hex(b"durable-capability-b"),
                 policy_hash: policy_hash.clone(),
                 threshold: 2,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: authority.public_key(),
+                policy_authority: policy_id,
             },
-            &authority,
+            &capability,
         )
         .unwrap();
         let contexts = [&proposal, &second_proposal].map(|proposal| {
@@ -1323,22 +1335,22 @@ mod tests {
                     .ok_or_else(|| ApprovalStoreError::NotFound(request_id.to_string()))
             });
         let make_token = |proposal: &ThresholdApprovalProposal,
-                          approver: &Keypair,
+                          approver: &Arc<Keypair>,
                           id: &str,
                           expires_at: u64| {
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: id.to_string(),
-                    approver: approver.public_key(),
-                    subject: proposal.body.subject.clone(),
+                    approver: approver.public_key().id(),
+                    subject: proposal.body.subject,
                     governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                     request_id: proposal.body.request_id.clone(),
-                    threshold_proposal_hash: Some(proposal.artifact_digest().unwrap()),
+                    threshold_proposal_hash: Some(proposal.proposal_hash().unwrap()),
                     issued_at: 101,
                     expires_at,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                approver,
+                &RoleSigner::new(AuthorityRole::Subject, approver.clone()),
             )
             .unwrap()
         };
@@ -1348,7 +1360,8 @@ mod tests {
             let collector = ThresholdApprovalCollector::new(
                 store,
                 policy_hash.clone(),
-                vec![authority.public_key()],
+                policy_id,
+                Arc::clone(&keys),
                 Arc::clone(&resolver),
             );
             collector.create_proposal(proposal.clone(), 100).unwrap();
@@ -1359,7 +1372,8 @@ mod tests {
             let collector = ThresholdApprovalCollector::new(
                 store,
                 policy_hash.clone(),
-                vec![authority.public_key()],
+                policy_id,
+                Arc::clone(&keys),
                 Arc::clone(&resolver),
             );
             assert!(collector
@@ -1380,7 +1394,8 @@ mod tests {
             let collector = ThresholdApprovalCollector::new(
                 store,
                 policy_hash.clone(),
-                vec![authority.public_key()],
+                policy_id,
+                Arc::clone(&keys),
                 Arc::clone(&resolver),
             );
             let recovered = collector
@@ -1403,7 +1418,8 @@ mod tests {
             let collector = ThresholdApprovalCollector::new(
                 store,
                 policy_hash.clone(),
-                vec![authority.public_key()],
+                policy_id,
+                Arc::clone(&keys),
                 Arc::clone(&resolver),
             );
             let ready = collector
@@ -1430,12 +1446,8 @@ mod tests {
         }
 
         let store = Arc::new(SqliteApprovalStore::open(&path).unwrap());
-        let collector = ThresholdApprovalCollector::new(
-            store,
-            policy_hash,
-            vec![authority.public_key()],
-            resolver,
-        );
+        let collector =
+            ThresholdApprovalCollector::new(store, policy_hash, policy_id, keys, resolver);
         assert_eq!(
             collector
                 .get_proposal("durable-proposal", 180)

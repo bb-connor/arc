@@ -298,19 +298,25 @@ impl Fixture {
         proposal: &ThresholdApprovalProposal,
         signer: &Keypair,
     ) -> TestResult<GovernedApprovalToken> {
-        let subject = self.agent.public_key();
-        assert_eq!(proposal.body.subject.as_bytes(), subject.as_bytes());
-        assert!(proposal.verify_signature(&self.signer.public_key())?);
-        let approver = signer.public_key();
+        let subject = self.agent.public_key().id();
+        assert_eq!(proposal.body.subject, subject);
+        let policy_key = self.signer.public_key();
+        let policy_id = policy_key.id();
+        let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::Capability,
+            policy_key,
+        )])?;
+        assert!(proposal.verify_signature(&policy_id, &keys)?);
+        let approver = signer.public_key().id();
         let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(signer.clone()));
         Ok(GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
-                id: format!("vote:{}", approver.id().to_hex()),
+                id: format!("vote:{}", approver.to_hex()),
                 approver,
                 subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
-                threshold_proposal_hash: Some(proposal.artifact_digest()?),
+                threshold_proposal_hash: Some(proposal.proposal_hash()?),
                 issued_at: now(),
                 expires_at: proposal.body.proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,

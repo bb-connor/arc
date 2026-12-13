@@ -9,7 +9,9 @@ use chio_core::capability::governance::{
 use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequest, ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
-use chio_core::crypto::{sha256_hex, Keypair, PublicKey};
+use chio_core::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner,
+};
 use chio_kernel::approval::{
     ThresholdApprovalProposalCreationContext, ThresholdApprovalProposalCreationParameters,
 };
@@ -26,8 +28,9 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
     directory: tempfile::TempDir,
-    authority: Keypair,
-    approver: Keypair,
+    authority: Arc<Keypair>,
+    approver: Arc<Keypair>,
+    keys: Arc<DisjointRoleKeys>,
     initial: ThresholdApprovalCollectorProposal,
     vote: GovernedApprovalToken,
     context: ThresholdApprovalProposalCreationContext,
@@ -40,8 +43,13 @@ impl Fixture {
 
     fn with_submitter(submitter: Option<PublicKey>) -> TestResult<Self> {
         let directory = tempfile::tempdir()?;
-        let authority = Keypair::generate();
-        let approver = Keypair::generate();
+        let authority = Arc::new(Keypair::generate());
+        let approver = Arc::new(Keypair::generate());
+        let subject = Keypair::generate().public_key();
+        let keys = Arc::new(DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, authority.public_key()),
+            (AuthorityRole::Subject, approver.public_key()),
+        ])?);
         let requirement = ThresholdApprovalRequirement::new(
             sha256_hex(b"policy"),
             1,
@@ -58,36 +66,36 @@ impl Fixture {
                 proposal_id: "proposal-1".into(),
                 request_id: "request-1".into(),
                 governed_intent_hash: sha256_hex(b"intent"),
-                subject: Keypair::generate().public_key(),
+                subject: subject.id(),
                 authorizing_capability_digest: sha256_hex(b"capability"),
                 policy_hash: requirement.policy_hash.clone(),
                 threshold: 1,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: authority.public_key(),
+                policy_authority: authority.public_key().id(),
             },
-            &authority,
+            &RoleSigner::new(AuthorityRole::Capability, authority.clone()),
         )?;
         let vote = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "vote-1".into(),
-                approver: approver.public_key(),
-                subject: proposal.body.subject.clone(),
+                approver: approver.public_key().id(),
+                subject: subject.id(),
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
-                threshold_proposal_hash: Some(proposal.artifact_digest()?),
+                threshold_proposal_hash: Some(proposal.proposal_hash()?),
                 issued_at: 101,
                 expires_at: 199,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &RoleSigner::new(AuthorityRole::Subject, approver.clone()),
         )?;
         let context = ThresholdApprovalProposalCreationContext::new(
             ThresholdApprovalProposalCreationParameters {
                 matched_request: ThresholdApprovalRequest::new("request-1", "server", "tool")?,
                 requirement,
-                subject: proposal.body.subject.clone(),
+                subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 authorization_capability_hash: proposal.body.authorizing_capability_digest.clone(),
                 authorizing_capability_expires_at: 200,
@@ -102,7 +110,8 @@ impl Fixture {
         let collector = ThresholdApprovalCollector::new(
             store,
             sha256_hex(b"policy"),
-            vec![authority.public_key()],
+            authority.public_key().id(),
+            keys.clone(),
             fixed_context_resolver(context.clone()),
         );
         let initial = collector.create_proposal(proposal, 100)?;
@@ -111,6 +120,7 @@ impl Fixture {
             directory,
             authority,
             approver,
+            keys,
             initial,
             vote,
             context,
@@ -130,7 +140,8 @@ impl Fixture {
         let collector = ThresholdApprovalCollector::new(
             store.clone(),
             sha256_hex(b"policy"),
-            vec![self.authority.public_key()],
+            self.authority.public_key().id(),
+            self.keys.clone(),
             fixed_context_resolver(self.context.clone()),
         );
         Ok((store, collector))
@@ -144,10 +155,16 @@ impl Fixture {
         assert_eq!(restored.proposal, self.initial.proposal);
         assert_eq!(restored.submitter.as_ref(), self.context.submitter());
         assert_eq!(restored.tokens.as_slice(), std::slice::from_ref(vote));
+        assert_eq!(restored.proposal.body.subject, self.context.subject().id());
+        assert_eq!(&restored.requirement, self.context.requirement());
         assert!(restored
             .proposal
-            .verify_signature(&self.authority.public_key())?);
-        assert!(vote.verify_signature_at(&self.approver.public_key(), now)?);
+            .verify_signature(&self.authority.public_key().id(), self.keys.as_ref())?);
+        assert!(vote.verify_signature_at(
+            &self.approver.public_key().id(),
+            now,
+            self.keys.as_ref()
+        )?);
 
         let conn = self.connection()?;
         let mut statement = conn.prepare(
@@ -162,7 +179,7 @@ impl Fixture {
         let row = rows.next()?.ok_or("missing indexed vote")?;
         assert_eq!(
             row.get::<_, String>("subject_fingerprint")?,
-            self.initial.proposal.body.subject.id().to_hex()
+            self.context.subject().id().to_hex()
         );
         assert_eq!(
             row.get::<_, Option<String>>("submitter_fingerprint")?,
@@ -267,7 +284,10 @@ fn indexed_key_ids_preserve_signed_material_on_insert_and_vote_replacement() -> 
     body.id = "replacement".into();
     body.issued_at = fixture.vote.expires_at;
     body.expires_at = fixture.initial.proposal.body.proposal_deadline;
-    let replacement = GovernedApprovalToken::sign(body, &fixture.approver)?;
+    let replacement = GovernedApprovalToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, fixture.approver.clone()),
+    )?;
     let (_, collector) = fixture.reopen()?;
     let updated =
         collector.submit_token("proposal-1", replacement.clone(), replacement.issued_at)?;
@@ -281,8 +301,13 @@ fn recovery_refuses_swapped_key_ids_and_full_keys_in_each_fingerprint_index() ->
     let submitter = Keypair::generate().public_key();
     let fixture = Fixture::with_submitter(Some(submitter.clone()))?;
     let conn = fixture.connection()?;
-    let subject = &fixture.initial.proposal.body.subject;
-    let approver = &fixture.vote.approver;
+    // Keep the original full pins for the legacy spelling controls. Signed
+    // proposal and vote fields carry only their independently derived ids.
+    let subject = fixture.context.subject();
+    let approver_key = fixture.approver.public_key();
+    let approver = &approver_key;
+    assert_eq!(fixture.initial.proposal.body.subject, subject.id());
+    assert_eq!(fixture.vote.approver, approver.id());
     for (sql, key, wrong_key) in [
         (
             "UPDATE chio_threshold_approval_collectors SET subject_fingerprint = ?1",
@@ -414,7 +439,10 @@ fn concurrent_identical_creations_are_idempotent() -> TestResult {
     let mut initial = fixture.initial.clone();
     let mut body = initial.proposal.body.clone();
     body.proposal_id = "concurrent-proposal".into();
-    initial.proposal = ThresholdApprovalProposal::sign(body, &fixture.authority)?;
+    initial.proposal = ThresholdApprovalProposal::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, fixture.authority.clone()),
+    )?;
     let barrier = Arc::new(Barrier::new(8));
     let workers = (0..8)
         .map(|_| {
@@ -489,6 +517,27 @@ fn integer_overflow_rolls_back_vote_and_parent_changes() -> TestResult {
             120,
         )
         .is_err());
+    // A duplicate vote is refused before SQL. Also exercise a valid
+    // replacement so the overflow occurs after the vote row has changed.
+    let mut replacement = fixture.vote.body();
+    replacement.id = "vote-replacement".into();
+    replacement.issued_at = fixture.vote.expires_at;
+    replacement.expires_at = fixture.initial.proposal.body.proposal_deadline;
+    let replacement = GovernedApprovalToken::sign(
+        replacement,
+        &RoleSigner::new(AuthorityRole::Subject, fixture.approver.clone()),
+    )?;
+    assert!(matches!(
+        store.append_token(
+            "proposal-1",
+            record.version,
+            &replacement,
+            Some(&fixture.vote.id),
+            ThresholdApprovalCollectorState::Ready,
+            replacement.issued_at,
+        ),
+        Err(ThresholdApprovalCollectorStoreError::Backend(_))
+    ));
     assert!(store
         .transition(
             "proposal-1",
@@ -514,7 +563,10 @@ fn creation_retry_compares_canonical_artifacts() -> TestResult {
     let mut initial = fixture.initial.clone();
     let mut body = initial.proposal.body.clone();
     body.proposal_id = "canonical-proposal".into();
-    initial.proposal = ThresholdApprovalProposal::sign(body, &fixture.authority)?;
+    initial.proposal = ThresholdApprovalProposal::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, fixture.authority.clone()),
+    )?;
     store.create(&initial)?;
     store.create(&initial)?;
     assert_eq!(store.get("canonical-proposal")?, Some(initial));
@@ -593,5 +645,156 @@ fn context_migration_overflow_rolls_back_without_rewriting_votes() -> TestResult
         |row| row.get(0),
     )?;
     assert_eq!(received_at, 110);
+    Ok(())
+}
+
+#[test]
+fn equal_body_retries_authenticate_the_presented_signatures_without_rewriting_history() -> TestResult
+{
+    let fixture = Fixture::new()?;
+    let connection = fixture.connection()?;
+    let before = persisted_rows(&connection)?;
+    let (store, collector) = fixture.reopen()?;
+    let ready = store.get("proposal-1")?.ok_or("missing proposal")?;
+    let proposal = ThresholdApprovalProposal::sign(
+        fixture.initial.proposal.body.clone(),
+        &RoleSigner::new(AuthorityRole::Capability, fixture.authority.clone()),
+    )?;
+    let vote = GovernedApprovalToken::sign(
+        fixture.vote.body(),
+        &RoleSigner::new(AuthorityRole::Subject, fixture.approver.clone()),
+    )?;
+    assert_eq!(
+        proposal.proposal_hash()?,
+        fixture.initial.proposal.proposal_hash()?
+    );
+    assert_eq!(vote.artifact_digest()?, fixture.vote.artifact_digest()?);
+    assert_eq!(collector.create_proposal(proposal.clone(), 120)?, ready);
+    assert_eq!(
+        collector.submit_token("proposal-1", vote.clone(), 121)?,
+        ready
+    );
+
+    let mut wrong_proposal = proposal;
+    wrong_proposal.signature = vote.signature.clone();
+    assert_eq!(
+        wrong_proposal.proposal_hash()?,
+        fixture.initial.proposal.proposal_hash()?
+    );
+    assert!(collector.create_proposal(wrong_proposal, 122).is_err());
+    let mut wrong_vote = vote;
+    wrong_vote.signature = fixture.initial.proposal.signature.clone();
+    assert_eq!(
+        wrong_vote.artifact_digest()?,
+        fixture.vote.artifact_digest()?
+    );
+    assert!(collector
+        .submit_token("proposal-1", wrong_vote, 123)
+        .is_err());
+    assert_eq!(persisted_rows(&connection)?, before);
+    Ok(())
+}
+
+#[test]
+fn recovery_requires_the_selected_capability_pin_even_with_the_original_key_available() -> TestResult
+{
+    let fixture = Fixture::new()?;
+    let connection = fixture.connection()?;
+    let before = persisted_rows(&connection)?;
+    let (store, original) = fixture.reopen()?;
+    assert!(original.get_proposal("proposal-1", 120)?.is_some());
+    let previous = fixture.authority.public_key();
+    let replacement = Keypair::generate().public_key();
+    let overlap = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, previous.clone()),
+        (AuthorityRole::Capability, replacement.clone()),
+        (AuthorityRole::Subject, fixture.approver.public_key()),
+    ])?;
+    let wrong_role = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, previous.clone()),
+        (AuthorityRole::Subject, fixture.approver.public_key()),
+    ])?;
+    for (pin, keys) in [(replacement.id(), overlap), (previous.id(), wrong_role)] {
+        let collector = ThresholdApprovalCollector::new(
+            store.clone(),
+            sha256_hex(b"policy"),
+            pin,
+            Arc::new(keys),
+            fixed_context_resolver(fixture.context.clone()),
+        );
+        assert!(collector.get_proposal("proposal-1", 120).is_err());
+        assert!(collector.deliver("proposal-1", 120).is_err());
+        assert_eq!(persisted_rows(&connection)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn recovery_cannot_substitute_a_consistent_stored_requirement_for_live_context() -> TestResult {
+    let fixture = Fixture::new()?;
+    let (store, _) = fixture.reopen()?;
+    let mut retained = store.get("proposal-1")?.ok_or("missing proposal")?;
+    retained.requirement.directory_version = "unapproved-directory".into();
+    retained.requirement.validate()?;
+    assert_eq!(
+        retained.requirement.eligible_set_digest,
+        fixture.initial.requirement.eligible_set_digest
+    );
+    let connection = fixture.connection()?;
+    connection.execute(
+        "UPDATE chio_threshold_approval_collectors SET record_json = ?1, requirement_json = ?2",
+        rusqlite::params![
+            chio_core::canonical_json_bytes(&retained)?,
+            chio_core::canonical_json_bytes(&retained.requirement)?,
+        ],
+    )?;
+    let before = persisted_rows(&connection)?;
+    let (store, collector) = fixture.reopen()?;
+    assert_eq!(store.get("proposal-1")?, Some(retained));
+    assert!(collector.get_proposal("proposal-1", 120).is_err());
+    assert!(collector.deliver("proposal-1", 120).is_err());
+    assert_eq!(persisted_rows(&connection)?, before);
+    Ok(())
+}
+
+#[test]
+fn recovery_authenticates_both_signatures_when_all_copies_agree() -> TestResult {
+    for change_proposal in [false, true] {
+        let fixture = Fixture::new()?;
+        let (store, _) = fixture.reopen()?;
+        let mut retained = store.get("proposal-1")?.ok_or("missing proposal")?;
+        let vote = retained.tokens.first_mut().ok_or("missing vote")?;
+        if change_proposal {
+            retained.proposal.signature = fixture.vote.signature.clone();
+        } else {
+            vote.signature = fixture.initial.proposal.signature.clone();
+        }
+        assert_eq!(vote.artifact_digest()?, fixture.vote.artifact_digest()?);
+        assert_eq!(
+            retained.proposal.proposal_hash()?,
+            fixture.initial.proposal.proposal_hash()?
+        );
+        let connection = fixture.connection()?;
+        connection.execute(
+            "UPDATE chio_threshold_approval_collector_votes SET token_json = ?1",
+            [chio_core::canonical_json_bytes(vote)?],
+        )?;
+        connection.execute(
+            "UPDATE chio_threshold_approval_collectors SET record_json = ?1, proposal_json = ?2",
+            rusqlite::params![
+                chio_core::canonical_json_bytes(&retained)?,
+                chio_core::canonical_json_bytes(&retained.proposal)?,
+            ],
+        )?;
+        let before = persisted_rows(&connection)?;
+        let (store, collector) = fixture.reopen()?;
+        assert_eq!(store.get("proposal-1")?, Some(retained));
+        assert!(collector.get_proposal("proposal-1", 120).is_err());
+        assert!(collector
+            .create_proposal(fixture.initial.proposal.clone(), 120)
+            .is_err());
+        assert!(collector.deliver("proposal-1", 120).is_err());
+        assert_eq!(persisted_rows(&connection)?, before);
+    }
     Ok(())
 }
