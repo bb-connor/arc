@@ -312,6 +312,16 @@ async fn fault_reply(
         )
         .into_response();
     }
+    if mode.load(Ordering::SeqCst) == 4 {
+        // A standalone replay is valid as a value, but carries no request namespace or ID.
+        let replay = chio_kernel::admission_operation::AdmissionTerminalReplay::EconomicMutation {
+            result_id: AdmissionIdentifier::try_new("result_id", "another-result").test_unwrap(),
+            result_digest: AdmissionDigest::try_new("result_digest", "d".repeat(64)).test_unwrap(),
+            projection_digest: AdmissionDigest::try_new("projection_digest", "e".repeat(64))
+                .test_unwrap(),
+        };
+        return Json(AdmissionAuthorityResponse::success(&replay).test_unwrap()).into_response();
+    }
     next.run(request).await
 }
 
@@ -394,6 +404,25 @@ fn remote_recovery_rpc_page_reaches_actual_authority() -> TestResult {
     assert_eq!(page.operations, vec![operation]);
     assert_eq!(page.scanned_candidates, 1);
     assert!(page.next_cursor.is_none());
+    Ok(())
+}
+
+#[test]
+fn remote_terminal_replay_requires_the_operation_for_the_requested_key() -> TestResult {
+    use chio_kernel::admission_operation::AdmissionOperationStoreError;
+
+    let fixture = Fixture::new()?;
+    let prepared = fixture.operation("rpc-terminal-replay")?;
+    let key = prepared.binding().replay_key();
+    let remote = &fixture.remote.operations;
+    assert_eq!(remote.load_by_replay_key(&key)?, Some(prepared));
+    assert_eq!(remote.load_terminal_replay(&key)?, None);
+
+    fixture.reply_fault.store(4, Ordering::SeqCst);
+    assert!(matches!(
+        remote.load_terminal_replay(&key),
+        Err(AdmissionOperationStoreError::Invariant(_))
+    ));
     Ok(())
 }
 

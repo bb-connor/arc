@@ -416,13 +416,10 @@ impl AdmissionOperationStore for RemoteAdmissionAuthority {
         Option<chio_kernel::admission_operation::AdmissionTerminalReplay>,
         AdmissionOperationStoreError,
     > {
-        self.call(
-            AdmissionAuthorityAction::LoadTerminalReplay,
-            &ReplayKeyWire {
-                replay_key: replay_key.clone(),
-            },
-        )
-        .map_err(operation_error)
+        // A standalone terminal value cannot identify its request. Match SQLite's
+        // single snapshot by projecting from the operation bound to both key fields.
+        let operation = self.load_by_replay_key(replay_key)?;
+        Ok(operation.and_then(|record| record.terminal_replay().cloned()))
     }
 }
 
