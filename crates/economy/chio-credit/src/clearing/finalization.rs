@@ -410,6 +410,7 @@ pub fn prepare_clearing_round_finalization(
     trust.validate()?;
     let record = finalizing_record(current_round_head)?;
     trust.require_scope(record.governance_scope_id())?;
+    acceptances.require_unexpired_at(trust.trusted_time_unix_ms)?;
     if record.round_id() != acceptances.round_id
         || record.round_core_digest() != acceptances.round_core_digest
         || record.output_manifest_digest() != Some(acceptances.output_manifest_digest.as_str())

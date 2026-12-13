@@ -751,7 +751,17 @@ fn assert_finalization_expiry(round: &Round, bob_expiry: u64, cutoff: u64) -> Te
     verified_subject(&finalization, &round.trust.clearing_authority_key)?;
     verified.require_unexpired_at(cutoff - 1)?;
     replay.require_unexpired_inputs(cutoff - 1)?;
+    let at = |trusted_time_unix_ms| ClearingAuthorityTrustV1 {
+        trusted_time_unix_ms,
+        ..round.trust.clone()
+    };
+    let last_live = prepare_clearing_round_finalization(&head, &verified, &at(cutoff - 1))?;
+    assert_eq!(last_live.finalized_at_unix_ms, cutoff - 1);
     for now in [cutoff, cutoff + 1] {
+        assert!(matches!(
+            prepare_clearing_round_finalization(&head, &verified, &at(now)),
+            Err(ClearingError::AuthorityVerification)
+        ));
         assert!(matches!(
             verified.require_unexpired_at(now),
             Err(ClearingError::AuthorityVerification)
