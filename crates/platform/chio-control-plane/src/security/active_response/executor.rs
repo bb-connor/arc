@@ -80,7 +80,7 @@ impl<
         readiness("effect port", self.effects.ensure_effects_ready())?;
         readiness("receipt sink", self.receipts.ensure_receipts_ready())?;
         self.receipts
-            .ensure_active_response_receipt_proofs_ready()?;
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
         readiness("alert port", self.alerts.ensure_alerts_ready())
     }
 
@@ -188,6 +188,10 @@ impl<
         source: &Q,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let request = self.validate_execution_request(source.raw_request())?;
+        // Both direct execution and recovery can enter without a preceding
+        // readiness call. Check the configured key before touching dispatch.
+        self.receipts
+            .ensure_active_response_receipt_proofs_ready(self.identity.subject())?;
         let key = ResponseDispatchKey {
             tenant_id: request.raw.response_plan.tenant_id.clone(),
             dispatch_id: request.raw.dispatch_id.clone(),

@@ -76,6 +76,7 @@ pub(super) fn receipt_authority(seed: u8) -> Arc<SecurityReceiptAuthority> {
 #[derive(Default)]
 struct EvidenceStore {
     record: Mutex<Option<ChioReceipt>>,
+    readiness_calls: AtomicUsize,
     appends: AtomicUsize,
     fail_after_write: bool,
     changed_return: Option<ChioReceipt>,
@@ -84,6 +85,7 @@ struct EvidenceStore {
 
 impl IndexedSecurityEvidenceStore for EvidenceStore {
     fn ensure_indexed_security_evidence_ready(&self) -> Result<(), ReceiptStoreError> {
+        self.readiness_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -109,6 +111,30 @@ impl IndexedSecurityEvidenceStore for EvidenceStore {
     ) -> Result<Option<ChioReceipt>, ReceiptStoreError> {
         Ok(self.record.lock().test_unwrap().clone())
     }
+}
+
+#[test]
+fn proof_readiness_requires_the_executor_pin_before_index_callbacks() {
+    let store = Arc::new(EvidenceStore::default());
+    let (signer, backend) = authority(78);
+    let sink = NativeSecurityReceiptSink::new(store.clone(), signer);
+    let other = Keypair::from_seed(&[79; 32]).public_key();
+    assert!(matches!(
+        sink.ensure_active_response_receipt_proofs_ready(&other),
+        Err(ActiveResponseExecutorError::NotReady(_))
+    ));
+    assert_eq!(store.readiness_calls.load(Ordering::SeqCst), 0);
+
+    // The executor supplies its own pin. Historical proof readiness needs
+    // only the enrolled key and the evidence index, even during a signer outage.
+    let executor = Keypair::from_seed(&[78; 32]).public_key();
+    backend.unavailable.store(true, Ordering::SeqCst);
+    sink.ensure_active_response_receipt_proofs_ready(&executor)
+        .test_unwrap();
+    assert_eq!(store.readiness_calls.load(Ordering::SeqCst), 1);
+    assert!(sink.ensure_receipts_ready().is_err());
+    assert_eq!(backend.sign_count.load(Ordering::SeqCst), 0);
+    assert_eq!(store.appends.load(Ordering::SeqCst), 0);
 }
 
 #[test]

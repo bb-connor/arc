@@ -199,3 +199,224 @@ impl OriginalActiveResponseAuthority<'_> {
         selected.recheck_live(None)
     }
 }
+
+/// Borrowed history only. A signature, another dispatch or a recovered
+/// operation needs independent authority. Keep the classified owner alive.
+#[must_use]
+pub(super) struct CommittedResponseProof<'a> {
+    commit: &'a FreshActiveResponseCommit<'a>,
+    completion: &'a ActiveResponseExecutionEvidence,
+}
+
+fn changed() -> KernelError {
+    active_response_denied("completion differs from the original governed commitment")
+}
+
+fn same_executor(
+    original: &ActiveResponseExecutorAuthorityIdentity,
+    observed: &ActiveResponseExecutorAuthorityIdentity,
+) -> bool {
+    original == observed && original.subject().as_bytes() == observed.subject().as_bytes()
+}
+
+fn authorization_seconds(
+    original_at_ms: u64,
+    dispatch_at_ms: u64,
+    operator_evaluated_at: u64,
+    windows: [std::ops::Range<u64>; 3],
+) -> Result<u64, KernelError> {
+    if original_at_ms == 0
+        || dispatch_at_ms != original_at_ms
+        || operator_evaluated_at != original_at_ms / 1_000
+        || !windows
+            .iter()
+            .all(|window| window.contains(&original_at_ms))
+    {
+        return Err(changed());
+    }
+    Ok(original_at_ms / 1_000)
+}
+
+fn require_committed_dispatch(
+    committed: &AdmissionOperation,
+    applied: &ApprovalReservation,
+    permit: &ActiveResponseDispatchPermit,
+    approval: &ActiveResponseExecutionApproval,
+) -> Result<(), KernelError> {
+    let ActiveResponseExecutionApproval::Governed {
+        admission_operation_id,
+        admission_operation_version,
+        approval_set_hash,
+    } = approval
+    else {
+        return Err(changed());
+    };
+    if permit.recovery
+        || &permit.operation != committed
+        || committed.kind() != AdmissionOperationKind::GovernedActiveResponse
+        || committed.state() != AdmissionOperationState::DispatchCommitted
+        || committed.dispatch_state() != AdmissionDispatchState::Committed
+        || applied.state() != ReplayReservationState::Committed
+        || applied.operation_id() != committed.operation_id()
+        || admission_operation_id != committed.operation_id()
+        || *admission_operation_version != committed.version()
+        || approval_set_hash != applied.approval_set().approval_set_hash()
+        || committed.approval_set_hash() != Some(approval_set_hash.as_str())
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+impl FreshActiveResponseCommit<'_> {
+    /// Only the selected commit and its own executor request can be
+    /// corroborated. No lookup here may substitute a new installation.
+    fn check_terminal_installation(&self) -> Result<(), KernelError> {
+        let selected = &self.selection;
+        let kernel = selected.kernel;
+        let original = selected.original_threshold();
+        original.require_live_installation(&kernel.authority_snapshot())?;
+        let installed = kernel
+            .active_response_executor
+            .as_ref()
+            .ok_or_else(changed)?;
+        let expected = selected.execution.executor_authority();
+        let live = installed.authority.identity();
+        if !same_executor(expected, &installed.identity)
+            || !same_executor(expected, &live)
+            || !kernel
+                .approval_store
+                .as_ref()
+                .is_some_and(|approvals| Arc::ptr_eq(approvals, &selected.approvals))
+        {
+            return Err(changed());
+        }
+        original.require_live_installation(&kernel.authority_snapshot())
+    }
+
+    // The signed dispatch commits to the original authorization instant.
+    // A later plan expiry cannot erase an already completed effect.
+    fn check_terminal_authorization(
+        &self,
+        evidence: &ActiveResponseExecutionEvidence,
+    ) -> Result<(), KernelError> {
+        let selected = &self.selection;
+        let request = selected.request;
+        let execution = &selected.execution;
+        let verified = &selected.verified;
+        let operator = &verified.operator;
+        let at = verified.authorized_at_unix_ms;
+        let plan = request.response_plan();
+        let submission = &request.authorization().submission_proof().body;
+        let artifact = &request.artifact_authority_attestation().body;
+        let seconds = authorization_seconds(
+            at,
+            evidence.dispatch_authorization().body.authorized_at_unix_ms,
+            operator.evaluated_at(),
+            [
+                plan.created_at_unix_ms..plan.expires_at_unix_ms,
+                submission.issued_at_unix_ms..submission.expires_at_unix_ms,
+                artifact.issued_at_unix_ms..artifact.expires_at_unix_ms,
+            ],
+        )?;
+        let governed = request
+            .authorization()
+            .governed_intent()
+            .as_active_response_plan()
+            .ok_or_else(changed)?;
+        let proposal = request.threshold_proposal().ok_or_else(changed)?.body();
+        let requirement = &verified.threshold_requirement;
+        if execution.origin() != crate::ActiveResponseExecutionOrigin::Fresh
+            || evidence.recovered()
+            || execution.authorized_at_unix_ms() != at
+            || selected.anchor.authorized_at_unix_ms != at
+            || execution.expires_at_unix_ms() != plan.expires_at_unix_ms
+            || !(operator.issued_at()..operator.expires_at()).contains(&seconds)
+            || seconds >= governed.expires_at()
+            || !(proposal.proposal_created_at..proposal.proposal_deadline).contains(&seconds)
+            || proposal.proposal_deadline != verified.approval_set.proposal_deadline()
+            || proposal.threshold == 0
+            || proposal.threshold != requirement.threshold
+            || usize::try_from(proposal.threshold).map_err(|_| changed())?
+                > request.approval_tokens().len()
+            || proposal.eligible_set_digest != requirement.eligible_set_digest
+            || proposal.policy_hash != requirement.policy_hash
+            || proposal.policy_hash != self.committed.policy_hash()
+            || proposal.subject != operator.subject()
+            || proposal.request_id != self.committed.request_id()
+            || proposal.authorizing_capability_digest
+                != self.committed.authorization_capability_hash()
+            || proposal.governed_intent_hash != execution.governed_intent_hash()
+            || request.approval_tokens().len() != verified.approval_set.members().len()
+            || request.approval_tokens().iter().any(|vote| {
+                !(vote.issued_at..vote.expires_at).contains(&seconds)
+                    || vote.subject != operator.subject()
+            })
+        {
+            return Err(changed());
+        }
+        let executor = execution.executor_authority();
+        let receipt = evidence.completion_receipt();
+        if executor.subject().id() != operator.subject()
+            || executor.subject().as_bytes() != governed.executor_subject().as_bytes()
+            || executor.authority_id() != selected.anchor.executor_authority_id
+            || executor.authority_id() != self.committed.coordinator_authority_id()
+            || executor.generation() != selected.anchor.executor_authority_generation
+            || receipt.signer != executor.subject().id()
+            || receipt.subject.is_some()
+            || execution.request_id() != self.committed.request_id()
+            || execution.authorization_capability_hash()
+                != self.committed.authorization_capability_hash()
+            || execution.admission_artifact_fingerprint() != verified.admission_artifact_fingerprint
+            || execution.policy_decision_hash() != verified.policy_decision_hash
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    /// Check evidence under the dispatch gate, without executing or
+    /// re-admitting the request. A readback cannot create this receiver.
+    pub(super) fn prove_terminal<'a>(
+        &'a self,
+        kernel: &ChioKernel,
+        request: &ActiveResponseAdmissionRequest,
+        permit: &ActiveResponseDispatchPermit,
+        execution: &ActiveResponseExecutionRequest,
+        evidence: &'a ActiveResponseExecutionEvidence,
+    ) -> Result<CommittedResponseProof<'a>, KernelError> {
+        let selected = &self.selection;
+        if !std::ptr::eq(execution, &selected.execution) {
+            return Err(changed());
+        }
+        self.original_authority()
+            .require_binding(kernel, request, &selected.binding()?)?;
+        require_committed_dispatch(&self.committed, &self.applied, permit, execution.approval())?;
+        self.check_terminal_authorization(evidence)?;
+        self.check_terminal_installation()?;
+        // This checks the signature under the selected executor and binds
+        // the exact signed dispatch, response readback, mutation and effects.
+        validate_active_response_execution_evidence(execution, evidence)?;
+        selected.check_state(
+            &self.committed,
+            &self.applied,
+            ReplayReservationState::Committed,
+        )?;
+        self.check_terminal_installation()?;
+        // The executor and store checks above can wait. Re-read the exact
+        // committed version before returning this observation.
+        if kernel.load_active_response_operation(self.committed.operation_id())? != self.committed {
+            return Err(changed());
+        }
+        selected
+            .original_threshold()
+            .require_live_installation(&kernel.authority_snapshot())?;
+        Ok(CommittedResponseProof {
+            commit: self,
+            completion: evidence,
+        })
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests;

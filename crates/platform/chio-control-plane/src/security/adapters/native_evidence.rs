@@ -241,7 +241,16 @@ impl ExactSecurityReceiptSink for NativeSecurityReceiptSink {
 impl ActiveResponseReceiptProofSource for NativeSecurityReceiptSink {
     fn ensure_active_response_receipt_proofs_ready(
         &self,
+        expected_executor: &PublicKey,
     ) -> Result<(), ActiveResponseExecutorError> {
+        let pinned = self.signer.pinned();
+        if pinned.id() != expected_executor.id()
+            || pinned.as_bytes() != expected_executor.as_bytes()
+        {
+            return Err(ActiveResponseExecutorError::NotReady(
+                "active-response receipt signer does not match the configured executor".to_string(),
+            ));
+        }
         self.store
             .ensure_indexed_security_evidence_ready()
             .map_err(|error| {

@@ -345,8 +345,10 @@ impl SecurityReceiptSink for TestReceipts {
 impl ActiveResponseReceiptProofSource for TestReceipts {
     fn ensure_active_response_receipt_proofs_ready(
         &self,
+        expected_executor: &chio_core::PublicKey,
     ) -> Result<(), ActiveResponseExecutorError> {
-        self.inner.ensure_active_response_receipt_proofs_ready()
+        self.inner
+            .ensure_active_response_receipt_proofs_ready(expected_executor)
     }
 
     fn load_signed_active_response_receipt(

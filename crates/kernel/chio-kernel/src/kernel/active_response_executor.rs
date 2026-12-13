@@ -813,9 +813,11 @@ impl ActiveResponseCommittedDispatch {
 
 /// Signed active-defense receipt readback used to prove durable execution.
 pub trait ActiveResponseReceiptProofSource: Send + Sync {
-    /// Check that signed receipt readback is available before dispatch.
+    /// Require the receipt proof source to be bound to the independently
+    /// configured executor key and ready for signed readback before dispatch.
     fn ensure_active_response_receipt_proofs_ready(
         &self,
+        expected_executor: &PublicKey,
     ) -> Result<(), ActiveResponseExecutorError>;
 
     /// Load the exact signed receipt persisted under a deterministic evidence ID.

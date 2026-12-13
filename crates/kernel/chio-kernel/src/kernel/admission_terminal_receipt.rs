@@ -8,6 +8,7 @@ use crate::security_admission_operation::{
     AdmissionOperationStore,
 };
 
+mod executor;
 mod verification;
 use verification::terminal_action;
 
@@ -342,29 +343,13 @@ impl ChioKernel {
             dispatch_committed.coordinator_lease_epoch(),
             None,
         )?;
-        let executor_receipt_bytes = canonical_json_bytes(executor_receipt).map_err(|error| {
-            KernelError::ReceiptSigningFailed(format!(
-                "failed to canonicalize active-response executor receipt: {error}"
-            ))
-        })?;
-        let action = ToolCallAction::from_parameters(serde_json::json!({
-            "operation_id": terminal.operation_id(),
-            "request_binding_hash": terminal.request_binding_hash(),
-            "executor_receipt_id": executor_receipt.id,
-        }))
-        .map_err(|error| {
-            KernelError::ReceiptSigningFailed(format!(
-                "failed to bind active-response terminal receipt action: {error}"
-            ))
-        })?;
+        // The kernel must authenticate the executor before requesting an
+        // outer signature. Recheck the same binding before every write.
+        let evidence = self.verified_terminal_executor(store, &terminal, executor_receipt)?;
         let metadata = merge_metadata_objects(
             Some(security_admission_operation_metadata(&terminal)),
             Some(serde_json::json!({
-                "active_response_terminal_evidence": {
-                    "executor_receipt_id": executor_receipt.id,
-                    "executor_receipt_hash": sha256_hex(&executor_receipt_bytes),
-                    "executor_receipt_key": executor_receipt.kernel_key.to_text(),
-                }
+                "active_response_terminal_evidence": evidence.metadata,
             })),
         );
         let receipt = self.build_and_sign_receipt(ReceiptParams {
@@ -373,9 +358,9 @@ impl ChioKernel {
             tool_name: "governed_active_response",
             server_id: "chio.kernel",
             decision: Decision::Allow,
-            action,
-            content_hash: sha256_hex(&executor_receipt_bytes),
-            canonical_content: executor_receipt_bytes,
+            action: evidence.action,
+            content_hash: evidence.body_ref,
+            canonical_content: evidence.preimage,
             metadata,
             timestamp: self.read_authority_time()?.as_secs(),
             trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
@@ -706,48 +691,8 @@ impl ChioKernel {
                 "completed active-response terminal outbox lacks executor evidence".to_string(),
             )
         })?;
-        let executor_receipt_bytes = canonical_json_bytes(executor_receipt).map_err(|error| {
-            KernelError::Internal(format!(
-                "active-response executor receipt canonicalization failed: {error}"
-            ))
-        })?;
-        let executor_receipt_hash = sha256_hex(&executor_receipt_bytes);
-        let expected_action = ToolCallAction::from_parameters(serde_json::json!({
-            "operation_id": operation.operation_id(),
-            "request_binding_hash": operation.request_binding_hash(),
-            "executor_receipt_id": executor_receipt.id,
-        }))
-        .map_err(|error| {
-            KernelError::Internal(format!(
-                "active-response terminal action derivation failed: {error}"
-            ))
-        })?;
-        let expected_evidence = serde_json::json!({
-            "executor_receipt_id": executor_receipt.id,
-            "executor_receipt_hash": executor_receipt_hash,
-            "executor_receipt_key": executor_receipt.kernel_key.to_text(),
-        });
-        if payload.receipt.content_hash != executor_receipt_hash
-            || payload.receipt.action.parameters != expected_action.parameters
-            || payload.receipt.action.parameter_hash != expected_action.parameter_hash
-            || payload
-                .receipt
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.pointer("/active_response_terminal_evidence"))
-                != Some(&expected_evidence)
-        {
-            return Err(KernelError::Internal(
-                "active-response terminal wrapper changed its canonical executor evidence"
-                    .to_string(),
-            ));
-        }
-        let anchor = self.load_active_response_operation_anchor_with_store(store, operation)?;
-        super::active_response_coordinator::validate_active_response_terminal_executor_receipt(
-            operation,
-            &anchor,
-            executor_receipt,
-        )
+        let evidence = self.verified_terminal_executor(store, operation, executor_receipt)?;
+        evidence.require_wrapper(&payload.receipt)
     }
 }
 
@@ -813,17 +758,11 @@ fn validate_terminal_receipt_payload(
             None,
         ) | (AdmissionOperationKind::ToolDispatch, _, None)
     );
-    let signer_binding_valid = match operation.kind() {
-        AdmissionOperationKind::ToolDispatch => {
-            receipt_authority_id == operation.coordinator_authority_id()
-        }
-        AdmissionOperationKind::GovernedActiveResponse => {
-            &payload.receipt.kernel_key == kernel_public_key
-        }
-    };
     if !evidence_shape_valid
+        || payload.receipt.signer != kernel_public_key.id()
         || payload.receipt_authority_id != receipt_authority_id
-        || !signer_binding_valid
+        || (operation.kind() == AdmissionOperationKind::ToolDispatch
+            && receipt_authority_id != operation.coordinator_authority_id())
         || payload.receipt.trust_level != chio_core::receipt::kinds::TrustLevel::Mediated
         || payload.receipt.capability_id != operation.capability_id()
         || payload.receipt.policy_hash != operation.policy_hash()
@@ -853,7 +792,7 @@ fn validate_terminal_receipt_payload(
     }
     if !payload
         .receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(kernel_public_key)
         .map_err(|error| {
             KernelError::ReceiptSigningFailed(format!(
                 "terminal receipt outbox signature verification failed: {error}"

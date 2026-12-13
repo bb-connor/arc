@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core_types::{
     canonical_json_bytes, canonical_json_bytes_from_str,
+    crypto::{AuthorityRole, KeySet, PublicKey, RoleSigner, PUBLIC_KEY_TEXT_LEN},
     receipt::lineage::{SignedExportEnvelope, SignedExportPayload},
-    Keypair, SigningAlgorithm,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -58,6 +58,8 @@ struct Args {
     repo_root: PathBuf,
     artifact_root: PathBuf,
     signing_seed: Option<PathBuf>,
+    expected_signer: Option<PathBuf>,
+    signer_output: Option<PathBuf>,
     output: PathBuf,
     checksums: PathBuf,
     expected_candidate: Option<String>,
@@ -79,11 +81,20 @@ fn run() -> Result<(), String> {
     if args.verify {
         verify(args)
     } else {
-        qualify(args)
+        let public = qualify(args)?;
+        // Send the exact pin to the invoking process separately from the artifact copy.
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(public.to_text().as_bytes())
+            .and_then(|()| stdout.flush())
+            .map_err(|e| e.to_string())
     }
 }
 
-fn qualify(args: Args) -> Result<(), String> {
+fn qualify(args: Args) -> Result<PublicKey, String> {
+    if args.expected_signer.is_some() {
+        return Err("--expected-signer requires --verify".into());
+    }
     let repo_root = canonical_directory(&args.repo_root, "repository root")?;
     let artifact_root = canonical_directory(&args.artifact_root, "artifact root")?;
     if !artifact_root.starts_with(&repo_root) {
@@ -129,16 +140,43 @@ fn qualify(args: Args) -> Result<(), String> {
     require_git_object_id(&tree, "candidate tree")?;
 
     let cargo_lock_sha256 = hash_file(&repo_root.join("Cargo.lock"))?.0;
-    let mut artifacts = collect_artifacts(&artifact_root, &output, &checksums)?;
-    artifacts.sort_by(|left, right| left.path.cmp(&right.path));
-    if artifacts.is_empty() {
-        return Err("release qualification produced no artifacts".to_owned());
-    }
-
     let seed_text =
         fs::read_to_string(&signing_seed).map_err(|error| format!("read signing seed: {error}"))?;
-    let signer = Keypair::from_seed_hex(seed_text.trim())
+    let key = chio_core_types::crypto::Keypair::from_seed_hex(seed_text.trim())
         .map_err(|_| "release qualification signing seed is invalid".to_owned())?;
+    let public = key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key));
+    let pin = absolute_under(
+        &repo_root,
+        args.signer_output
+            .as_deref()
+            .ok_or("missing --signer-output")?,
+        "signer output",
+    )?;
+    if !pin.starts_with(&artifact_root)
+        || pin == output
+        || pin == checksums
+        || pin.extension() != Some(std::ffi::OsStr::new("pk1"))
+    {
+        return Err("signer output must be a distinct .pk1 artifact".into());
+    }
+    let public_text = public.to_text();
+    write_new_or_replace(&pin, public_text.as_bytes())?;
+    let mut artifacts = collect_artifacts(&artifact_root, &output, &checksums)?;
+    artifacts.sort_by(|left, right| left.path.cmp(&right.path));
+    if artifacts.len() <= 1 {
+        return Err("release qualification produced no artifacts".to_owned());
+    }
+    // Bind the distributed copy to the public key chosen before collection.
+    // The verifier still takes its expected key from a separate source.
+    let pin_digest = hex::encode(Sha256::digest(public_text.as_bytes()));
+    if !artifacts
+        .iter()
+        .any(|artifact| artifact_root.join(&artifact.path) == pin && artifact.sha256 == pin_digest)
+    {
+        return Err("signer artifact changed during qualification".into());
+    }
+
     let github_actions = env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true");
     let manifest = ReleaseQualificationManifest {
         schema: MANIFEST_SCHEMA.to_owned(),
@@ -189,10 +227,13 @@ fn qualify(args: Args) -> Result<(), String> {
     write_new_or_replace(&output, &manifest_bytes)?;
     let checksum_bytes = checksum_bytes(&signed.body.artifacts);
     write_new_or_replace(&checksums, &checksum_bytes)?;
-    Ok(())
+    Ok(public)
 }
 
 fn verify(args: Args) -> Result<(), String> {
+    if args.signer_output.is_some() {
+        return Err("--signer-output is not accepted with --verify".into());
+    }
     if args.signing_seed.is_some() {
         return Err("--signing-seed is not accepted with --verify".to_owned());
     }
@@ -201,6 +242,13 @@ fn verify(args: Args) -> Result<(), String> {
     if !artifact_root.starts_with(&repo_root) {
         return Err("artifact root must be inside the repository".to_owned());
     }
+    let expected = read_expected_signer(
+        &repo_root,
+        &artifact_root,
+        args.expected_signer
+            .as_deref()
+            .ok_or("missing --expected-signer")?,
+    )?;
     let output = absolute_under(&repo_root, &args.output, "manifest input")?;
     let checksums = absolute_under(&repo_root, &args.checksums, "checksum input")?;
     if !output.starts_with(&artifact_root) || !checksums.starts_with(&artifact_root) {
@@ -242,11 +290,11 @@ fn verify(args: Args) -> Result<(), String> {
     let signed: SignedExportEnvelope<ReleaseQualificationManifest> =
         serde_json::from_slice(&manifest_bytes)
             .map_err(|_| "release qualification manifest schema is invalid".to_owned())?;
-    validate_signed_manifest(&signed, &candidate, &tree, &repo_root)?;
+    let manifest = validate_signed_manifest(signed, expected, &candidate, &tree, &repo_root)?;
 
     let mut artifacts = collect_artifacts(&artifact_root, &output, &checksums)?;
     artifacts.sort_by(|left, right| left.path.cmp(&right.path));
-    if artifacts != signed.body.artifacts {
+    if artifacts != manifest.artifacts {
         return Err("release artifacts do not match the signed manifest".to_owned());
     }
     let checksum_file = read_bounded_regular_file(
@@ -254,7 +302,7 @@ fn verify(args: Args) -> Result<(), String> {
         MAX_CHECKSUM_BYTES,
         "release qualification checksums",
     )?;
-    if checksum_file != checksum_bytes(&signed.body.artifacts) {
+    if checksum_file != checksum_bytes(&manifest.artifacts) {
         return Err("release qualification checksums do not match the signed manifest".to_owned());
     }
 
@@ -274,21 +322,62 @@ fn verify(args: Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Trust comes from the caller's copy of the Subject key. The copy in the
+/// artifact manifest is evidence for distribution, never a verification input.
+fn read_expected_signer(
+    repo_root: &Path,
+    artifact_root: &Path,
+    path: &Path,
+) -> Result<PublicKey, String> {
+    let pin = absolute_under(repo_root, path, "expected signer")?;
+    if repo_root.join(path).starts_with(artifact_root) || pin.starts_with(artifact_root) {
+        return Err("expected signer must be outside the artifact root".into());
+    }
+    let metadata =
+        fs::symlink_metadata(&pin).map_err(|e| format!("inspect expected signer: {e}"))?;
+    if !metadata.is_file() {
+        return Err("expected signer is not a regular file".into());
+    }
+    let file = File::open(&pin).map_err(|e| format!("open expected signer: {e}"))?;
+    let opened = file
+        .metadata()
+        .map_err(|e| format!("inspect open expected signer: {e}"))?;
+    if !opened.is_file() {
+        return Err("expected signer is not a regular file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // A second name inside the bundle would let it change the caller's pin.
+        if opened.nlink() != 1 || (opened.dev(), opened.ino()) != (metadata.dev(), metadata.ino()) {
+            return Err("expected signer must be an independent file".into());
+        }
+    }
+    let mut bytes = Vec::with_capacity(PUBLIC_KEY_TEXT_LEN + 1);
+    let limit = u64::try_from(PUBLIC_KEY_TEXT_LEN + 1).map_err(|e| e.to_string())?;
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read expected signer: {e}"))?;
+    if bytes.len() > PUBLIC_KEY_TEXT_LEN {
+        return Err("expected signer exceeds its byte bound".into());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| "invalid expected signer")?;
+    PublicKey::from_text(text).map_err(|_| "invalid expected signer".into())
+}
+
 fn validate_signed_manifest(
-    signed: &SignedExportEnvelope<ReleaseQualificationManifest>,
+    signed: SignedExportEnvelope<ReleaseQualificationManifest>,
+    expected: PublicKey,
     candidate: &str,
     tree: &str,
     repo_root: &Path,
-) -> Result<(), String> {
-    let manifest = &signed.body;
-    if signed.signer_key.algorithm() != SigningAlgorithm::Ed25519
-        || signed.signer_key.is_weak_ed25519()
-        || !signed
-            .verify_signature(&signed.signer_key)
-            .map_err(|_| "release qualification signature verification failed".to_owned())?
-    {
-        return Err("release qualification signature is invalid".to_owned());
-    }
+) -> Result<ReleaseQualificationManifest, String> {
+    let id = expected.id();
+    let keys = KeySet::from_untrusted_keys([expected]).map_err(|_| "invalid expected signer")?;
+    let manifest = signed
+        .verify_as(&id, &keys)
+        .map_err(|_| "release qualification signature is invalid")?
+        .into_body();
     if manifest.schema != MANIFEST_SCHEMA
         || manifest.qualification_scope != QUALIFICATION_SCOPE
         || manifest.candidate_git_commit != candidate
@@ -306,8 +395,9 @@ fn validate_signed_manifest(
     {
         return Err("release qualification generation time is invalid".to_owned());
     }
-    validate_source_metadata(manifest)?;
-    validate_manifest_artifacts(&manifest.artifacts)
+    validate_source_metadata(&manifest)?;
+    validate_manifest_artifacts(&manifest.artifacts)?;
+    Ok(manifest)
 }
 
 fn validate_source_metadata(manifest: &ReleaseQualificationManifest) -> Result<(), String> {
@@ -505,6 +595,8 @@ fn parse_args(raw: Vec<OsString>) -> Result<Args, String> {
     let mut repo_root = None;
     let mut artifact_root = None;
     let mut signing_seed = None;
+    let mut expected_signer = None;
+    let mut signer_output = None;
     let mut output = None;
     let mut checksums = None;
     let mut expected_candidate = None;
@@ -513,6 +605,12 @@ fn parse_args(raw: Vec<OsString>) -> Result<Args, String> {
         match flag.to_string_lossy().as_ref() {
             "--repo-root" => repo_root = Some(next_path(&mut values, "--repo-root")?),
             "--artifact-root" => artifact_root = Some(next_path(&mut values, "--artifact-root")?),
+            "--expected-signer" if expected_signer.is_none() => {
+                expected_signer = Some(next_path(&mut values, "--expected-signer")?)
+            }
+            "--signer-output" if signer_output.is_none() => {
+                signer_output = Some(next_path(&mut values, "--signer-output")?)
+            }
             "--signing-seed" => signing_seed = Some(next_path(&mut values, "--signing-seed")?),
             "--output" => output = Some(next_path(&mut values, "--output")?),
             "--checksums" => checksums = Some(next_path(&mut values, "--checksums")?),
@@ -527,6 +625,8 @@ fn parse_args(raw: Vec<OsString>) -> Result<Args, String> {
         repo_root: repo_root.ok_or("missing --repo-root")?,
         artifact_root: artifact_root.ok_or("missing --artifact-root")?,
         signing_seed,
+        expected_signer,
+        signer_output,
         output: output.ok_or("missing --output")?,
         checksums: checksums.ok_or("missing --checksums")?,
         expected_candidate,
@@ -708,7 +808,129 @@ mod tests {
     }
 
     #[test]
+    fn expected_signer_must_resolve_outside_artifacts() -> Result<(), String> {
+        use super::read_expected_signer;
+        use std::path::Path;
+
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = fs::canonicalize(temp.path()).map_err(|e| e.to_string())?;
+        let repo = root.join("repo");
+        let artifacts = repo.join("artifacts");
+        let nested = artifacts.join("nested");
+        fs::create_dir_all(&nested).map_err(|e| e.to_string())?;
+        fs::create_dir(repo.join("artifacts-private")).map_err(|e| e.to_string())?;
+
+        // Identical bytes in the artifact tree must never supply the expected identity.
+        let public = chio_core_types::crypto::Keypair::from_seed(&[43; 32]).public_key();
+        let text = public.to_text();
+        let external = root.join("expected.pk1");
+        let relative = Path::new("artifacts-private/expected.pk1");
+        let embedded = artifacts.join("signer.pk1");
+        let nested_key = nested.join("signer.pk1");
+        for path in [&external, &repo.join(relative), &embedded, &nested_key] {
+            fs::write(path, &text).map_err(|e| e.to_string())?;
+        }
+        for path in [external.as_path(), relative] {
+            let actual = read_expected_signer(&repo, &artifacts, path)?;
+            assert_eq!(actual.as_bytes(), public.as_bytes());
+        }
+
+        let inside = "expected signer must be outside the artifact root";
+        for path in [
+            embedded.as_path(),
+            Path::new("artifacts-private/../artifacts/nested/signer.pk1"),
+        ] {
+            assert_eq!(
+                read_expected_signer(&repo, &artifacts, path),
+                Err(inside.into())
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = repo.join("signer-link.pk1");
+            symlink(&external, &link).map_err(|e| e.to_string())?;
+            assert_eq!(
+                read_expected_signer(&repo, &artifacts, &link),
+                Err("expected signer is not a regular file".into())
+            );
+
+            let hard_link = repo.join("linked.pk1");
+            fs::hard_link(&embedded, &hard_link).map_err(|e| e.to_string())?;
+            assert_eq!(
+                read_expected_signer(&repo, &artifacts, &hard_link),
+                Err("expected signer must be an independent file".into())
+            );
+
+            let alias = repo.join("outside");
+            symlink(&nested, &alias).map_err(|e| e.to_string())?;
+            assert_eq!(
+                read_expected_signer(&repo, &artifacts, &alias.join("signer.pk1")),
+                Err(inside.into())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn expected_signer_requires_exact_bounded_pk1_text() -> Result<(), String> {
+        use super::read_expected_signer;
+        use chio_core_types::crypto::{Keypair, PUBLIC_KEY_TEXT_LEN};
+
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let repo = fs::canonicalize(temp.path()).map_err(|e| e.to_string())?;
+        let artifacts = repo.join("artifacts");
+        fs::create_dir(&artifacts).map_err(|e| e.to_string())?;
+        let path = repo.join("expected.pk1");
+        let text = Keypair::from_seed(&[44; 32]).public_key().to_text();
+        assert_eq!(text.len(), PUBLIC_KEY_TEXT_LEN);
+        let mut embedded_space = text.clone();
+        embedded_space.replace_range(4..5, " ");
+        let bound = "expected signer exceeds its byte bound";
+        let malformed = "invalid expected signer";
+        for (value, error) in [
+            (format!("{text}x"), bound),
+            (format!("{text}\n"), bound),
+            (format!(" {text}"), bound),
+            (embedded_space, malformed),
+            (text.replacen("pk1.", "pk2.", 1), malformed),
+            ("pk1.".to_owned(), malformed),
+        ] {
+            fs::write(&path, value).map_err(|e| e.to_string())?;
+            assert_eq!(
+                read_expected_signer(&repo, &artifacts, &path),
+                Err(error.into())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verify_without_expected_signer_is_refused() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let args = Args {
+            repo_root: root.path().into(),
+            artifact_root: root.path().into(),
+            signing_seed: None,
+            signer_output: None,
+            expected_signer: None,
+            output: "manifest".into(),
+            checksums: "checksums".into(),
+            expected_candidate: None,
+            verify: true,
+        };
+        assert_eq!(verify(args), Err("missing --expected-signer".into()));
+        Ok(())
+    }
+    #[test]
+    fn manifest_signed_by_another_key_is_refused() -> Result<(), String> {
+        qualification(true)
+    }
+    #[test]
     fn qualification_binds_and_signs_one_clean_git_candidate() -> Result<(), String> {
+        qualification(false)
+    }
+    fn qualification(wrong_key: bool) -> Result<(), String> {
         let repository = tempfile::tempdir().map_err(|error| error.to_string())?;
         let root = repository.path();
         fs::write(root.join(".gitignore"), b"target/\n").map_err(|error| error.to_string())?;
@@ -741,10 +963,13 @@ mod tests {
         let checksum_path = artifact_root.join("SHA256SUMS");
         let candidate = git_value(root, &["rev-parse", "HEAD^{commit}"])?;
 
-        qualify(Args {
+        let pin = secret_root.join("pin.pk1");
+        let public = qualify(Args {
             repo_root: root.to_path_buf(),
             artifact_root: artifact_root.clone(),
             signing_seed: Some(seed),
+            expected_signer: None,
+            signer_output: Some(artifact_root.join("signer.pk1")),
             output: manifest_path.clone(),
             checksums: checksum_path.clone(),
             expected_candidate: Some(candidate.clone()),
@@ -755,31 +980,62 @@ mod tests {
         let signed: SignedExportEnvelope<ReleaseQualificationManifest> =
             serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         assert_eq!(signed.body.candidate_git_commit, candidate);
-        assert_eq!(signed.body.artifacts.len(), 1);
-        assert_eq!(signed.body.artifacts[0].path, "gate.log");
-        assert!(signed
-            .verify_signature(&signed.signer_key)
-            .map_err(|error| error.to_string())?);
+        assert_eq!(signed.body.artifacts.len(), 2);
+        assert_eq!(signed.signer, public.id());
+        assert_eq!(signed.body.artifacts[1].path, "signer.pk1");
         assert_eq!(
-            fs::read_to_string(&checksum_path).map_err(|error| error.to_string())?,
-            format!("{}  gate.log\n", signed.body.artifacts[0].sha256)
+            fs::read(artifact_root.join("signer.pk1")).map_err(|e| e.to_string())?,
+            public.to_text().as_bytes()
         );
-
-        verify(Args {
-            repo_root: root.to_path_buf(),
-            artifact_root: artifact_root.clone(),
-            signing_seed: None,
-            output: manifest_path.clone(),
-            checksums: checksum_path.clone(),
-            expected_candidate: Some(candidate),
-            verify: true,
-        })?;
+        assert_eq!(
+            signed.body.artifacts[1].sha256,
+            chio_core_types::sha256_hex(public.to_text().as_bytes())
+        );
+        let expected = if wrong_key {
+            chio_core_types::crypto::Keypair::from_seed(&[22; 32]).public_key()
+        } else {
+            public
+        };
+        fs::write(&pin, expected.to_text()).map_err(|e| e.to_string())?;
+        assert_eq!(signed.body.artifacts[0].path, "gate.log");
+        assert_eq!(
+            fs::read(&checksum_path).map_err(|e| e.to_string())?,
+            checksum_bytes(&signed.body.artifacts)
+        );
+        let check = |expected_signer| {
+            verify(Args {
+                repo_root: root.to_path_buf(),
+                artifact_root: artifact_root.clone(),
+                signing_seed: None,
+                expected_signer: Some(expected_signer),
+                signer_output: None,
+                output: manifest_path.clone(),
+                checksums: checksum_path.clone(),
+                expected_candidate: Some(candidate.clone()),
+                verify: true,
+            })
+        };
+        assert_eq!(
+            check(artifact_root.join("signer.pk1")),
+            Err("expected signer must be outside the artifact root".into())
+        );
+        let result = check(pin.clone());
+        if wrong_key {
+            assert_eq!(
+                result,
+                Err("release qualification signature is invalid".into())
+            );
+            return Ok(());
+        }
+        result?;
         fs::write(artifact_root.join("gate.log"), b"tampered\n")
             .map_err(|error| error.to_string())?;
         let error = verify(Args {
             repo_root: root.to_path_buf(),
             artifact_root,
             signing_seed: None,
+            expected_signer: Some(pin),
+            signer_output: None,
             output: manifest_path,
             checksums: checksum_path,
             expected_candidate: None,
