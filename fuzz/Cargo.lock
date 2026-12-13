@@ -2218,6 +2218,7 @@ dependencies = [
  "chio-predicate-dag",
  "chio-security-types",
  "chio-weights",
+ "chrono",
  "glob",
  "libc",
  "lru",
