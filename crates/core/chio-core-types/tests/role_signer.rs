@@ -329,7 +329,7 @@ fn role_refuses_a_schema_with_no_row() {
     // Registered ids with no role row: pending deletions and unsigned bodies.
     for schema_id in [
         "chio.anchor_batch.v1",
-        "chio.frost.authorization.v1",
+        "chio.anchor-inclusion-proof.v1",
         "chio.passkey-capability.v1",
         "chio.policy.bundle.v1",
     ] {
@@ -1686,9 +1686,9 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (291, 2, 0, 115, 40)
+        (291, 2, 0, 105, 40)
     );
-    assert_eq!(registry.len(), 448);
+    assert_eq!(registry.len(), 438);
 }
 
 #[test]

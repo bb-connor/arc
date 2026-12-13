@@ -10,12 +10,22 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-// ARC #2054 W3a. The first two wrappers were retired. The last id still
-// describes a stored record and never authorizes a signing operation.
-const RETIRED: [&str; 3] = [
+const RETIRED: [&str; 13] = [
+    // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
     "chio.request_lineage_record.v1",
+    // W2d retires four federation exports and six FROST ids.
+    "chio.federation-activation-exchange.v1",
+    "chio.federation-qualification-matrix.v1",
+    "chio.federation-quorum-report.v1",
+    "chio.federation-reputation-clearing.v1",
+    "chio.frost.authorization-slot-checkpoint.v1",
+    "chio.frost.authorization.v1",
+    "chio.frost.dkg-package.v1",
+    "chio.frost.dkg-round2-sealed.v1",
+    "chio.frost.epoch-checkpoint.v1",
+    "chio.frost.roster.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

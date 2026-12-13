@@ -1511,6 +1511,67 @@ fn assert_unregistered(schema: &str) {
 }
 
 #[test]
+fn retired_federation_and_frost_ids_are_unregistered() -> chio_core_types::Result<()> {
+    use chio_core_types::crypto::{
+        ensure_schema_role, registered_wrapper_schema_role, sign_wrapped, verify_wrapped,
+        AuthorityRole,
+    };
+    use chio_core_types::Error;
+
+    // Keep the body, public key and valid signature fixed. Only the wrapper
+    // schema changes, so both operations must fail at schema lookup.
+    let keypair = Keypair::generate();
+    let body = session_anchor_body(&keypair);
+    let active = chio_core_types::session::CHIO_SESSION_ANCHOR_SCHEMA;
+    let pin = keypair.public_key();
+    let (outcome, _) = sign_wrapped(&keypair, active, &body)?;
+    assert_eq!(outcome.public_key, pin);
+    verify_wrapped(&pin, active, &body, &outcome.signature)?;
+
+    let retired: [&str; 10] = [
+        "chio.federation-activation-exchange.v1",
+        "chio.federation-qualification-matrix.v1",
+        "chio.federation-quorum-report.v1",
+        "chio.federation-reputation-clearing.v1",
+        "chio.frost.authorization-slot-checkpoint.v1",
+        "chio.frost.authorization.v1",
+        "chio.frost.dkg-package.v1",
+        "chio.frost.dkg-round2-sealed.v1",
+        "chio.frost.epoch-checkpoint.v1",
+        "chio.frost.roster.v1",
+    ];
+    assert_eq!(BTreeSet::from(retired).len(), retired.len());
+    for schema in retired {
+        assert_unregistered(schema);
+        assert_eq!(registered_wrapper_schema_role(schema), None, "{schema}");
+        for role in AuthorityRole::ALL {
+            assert!(
+                matches!(
+                    ensure_schema_role(schema, role),
+                    Err(Error::RoleRefusedSchema { role: refused }) if refused == role
+                ),
+                "{role} is trusted for {schema}"
+            );
+        }
+        assert!(
+            matches!(
+                sign_wrapped(&keypair, schema, &body),
+                Err(Error::UnregisteredSchemaId(id)) if id == schema
+            ),
+            "{schema}"
+        );
+        assert!(
+            matches!(
+                verify_wrapped(&pin, schema, &body, &outcome.signature),
+                Err(Error::UnregisteredSchemaId(id)) if id == schema
+            ),
+            "{schema}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn schema_tagged_signers_reject_unsupported_schema_ids() {
     let keypair = Keypair::generate();
 
