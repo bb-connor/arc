@@ -7,7 +7,8 @@ use crate::credit::{
     CreditFacilityDisposition, CreditFacilityLifecycleState, SignedCapitalBookReport,
     SignedCreditFacility, SignedCreditProviderRiskPackage,
 };
-use crate::receipt::lineage::SignedExportEnvelope;
+use crate::crypto::RoleKeyResolver;
+use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use crate::underwriting::{
     SignedUnderwritingDecision, UnderwritingBudgetAction, UnderwritingDecisionLifecycleState,
     UnderwritingReviewState,
@@ -15,9 +16,22 @@ use crate::underwriting::{
 
 use crate::error::MarketError;
 use crate::{
-    validate_currency_code, validate_positive_money, LiabilityCoverageClass,
-    LiabilityEvidenceRequirement,
+    validate_currency_code, validate_positive_money, verify_signed_artifact,
+    LiabilityCoverageClass, LiabilityEvidenceRequirement,
 };
+
+pub(super) fn validate_declared_schema(
+    declared: &str,
+    expected: &str,
+    field_name: &str,
+) -> Result<(), MarketError> {
+    if declared != expected {
+        return Err(MarketError::schema_unsupported(format!(
+            "unsupported {field_name} schema: {declared}"
+        )));
+    }
+    Ok(())
+}
 
 /// Provider disposition for a quote request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -159,7 +173,8 @@ impl LiabilityQuoteRequestArtifact {
     /// Fail closed on the request shape: pinned schema, non-empty
     /// identities, a valid provider policy, positive requested amounts,
     /// and a currency that matches the policy.
-    pub fn validate(&self) -> Result<(), MarketError> {
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "liability quote request")?;
         self.provider_policy.validate()?;
         validate_positive_money(
             &self.requested_coverage_amount,
@@ -181,20 +196,34 @@ impl LiabilityQuoteRequestArtifact {
                 "quote request effective window must have end after start",
             ));
         }
-        if !self
-            .risk_package
-            .verify_signature(&self.risk_package.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "quote request risk package signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "quote request risk package signature verification failed",
-            ));
-        }
-        if self.risk_package.body.subject_key.trim().is_empty() {
+        verify_signed_artifact(&self.risk_package, "quote request risk package", keys)?;
+        let package = &self.risk_package.body;
+        validate_declared_schema(
+            &package.schema,
+            crate::credit::CREDIT_PROVIDER_RISK_PACKAGE_SCHEMA,
+            "quote request risk package",
+        )?;
+        verify_signed_artifact(
+            &package.exposure,
+            "quote request risk package exposure",
+            keys,
+        )?;
+        validate_declared_schema(
+            &package.exposure.body.schema,
+            crate::credit::EXPOSURE_LEDGER_SCHEMA,
+            "quote request risk package exposure",
+        )?;
+        verify_signed_artifact(
+            &package.scorecard,
+            "quote request risk package scorecard",
+            keys,
+        )?;
+        validate_declared_schema(
+            &package.scorecard.body.schema,
+            crate::credit::CREDIT_SCORECARD_SCHEMA,
+            "quote request risk package scorecard",
+        )?;
+        if package.subject_key.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "quote request risk package subject_key must not be empty",
             ));
@@ -319,13 +348,8 @@ impl LiabilityQuoteResponseArtifact {
     /// verify, and the disposition fixes whether quoted_terms or
     /// decline_reason must be present, with quoted terms validated
     /// against the request policy and TTL.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        if self.schema != crate::LIABILITY_QUOTE_RESPONSE_ARTIFACT_SCHEMA {
-            return Err(MarketError::schema_unsupported(format!(
-                "unsupported liability quote response schema: {}",
-                self.schema
-            )));
-        }
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "liability quote response")?;
         let quote_response_id = self.quote_response_id.trim();
         if quote_response_id.is_empty() {
             return Err(MarketError::field_invalid(
@@ -342,20 +366,8 @@ impl LiabilityQuoteResponseArtifact {
                 "quote response quote_response_id must not include control characters",
             ));
         }
-        if !self
-            .quote_request
-            .verify_signature(&self.quote_request.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "quote response quote_request signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "quote response quote_request signature verification failed",
-            ));
-        }
-        self.quote_request.body.validate()?;
+        verify_signed_artifact(&self.quote_request, "quote response quote_request", keys)?;
+        self.quote_request.body.validate(keys)?;
         if self.provider_quote_ref.trim().is_empty() {
             return Err(MarketError::field_invalid(
                 "quote response requires provider_quote_ref",
@@ -423,58 +435,32 @@ impl LiabilityPricingAuthorityArtifact {
     /// Fail closed on the authority shape: pinned schema, a valid
     /// delegation envelope, positive bounds, and a validity window that
     /// has not inverted.
-    pub fn validate(&self) -> Result<(), MarketError> {
-        if !self
-            .quote_request
-            .verify_signature(&self.quote_request.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "pricing authority quote_request signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "pricing authority quote_request signature verification failed",
-            ));
-        }
-        if !self
-            .facility
-            .verify_signature(&self.facility.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "pricing authority facility signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "pricing authority facility signature verification failed",
-            ));
-        }
-        if !self
-            .underwriting_decision
-            .verify_signature(&self.underwriting_decision.signer_key)
-            .map_err(|error| {
- MarketError::signature_invalid(format!("pricing authority underwriting decision signature verification failed: {error}"))
- })?
-        {
-            return Err(MarketError::signature_invalid(
-"pricing authority underwriting decision signature verification failed",
-));
-        }
-        if !self
-            .capital_book
-            .verify_signature(&self.capital_book.signer_key)
-            .map_err(|error| {
-                MarketError::signature_invalid(format!(
-                    "pricing authority capital book signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Err(MarketError::signature_invalid(
-                "pricing authority capital book signature verification failed",
-            ));
-        }
-        self.quote_request.body.validate()?;
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), MarketError> {
+        validate_declared_schema(&self.schema, Self::SCHEMA_ID, "liability pricing authority")?;
+        verify_signed_artifact(&self.quote_request, "pricing authority quote_request", keys)?;
+        verify_signed_artifact(&self.facility, "pricing authority facility", keys)?;
+        verify_signed_artifact(
+            &self.underwriting_decision,
+            "pricing authority underwriting decision",
+            keys,
+        )?;
+        verify_signed_artifact(&self.capital_book, "pricing authority capital book", keys)?;
+        validate_declared_schema(
+            &self.facility.body.schema,
+            crate::credit::CREDIT_FACILITY_ARTIFACT_SCHEMA,
+            "pricing authority facility",
+        )?;
+        validate_declared_schema(
+            &self.underwriting_decision.body.schema,
+            crate::underwriting::UNDERWRITING_DECISION_ARTIFACT_SCHEMA,
+            "pricing authority underwriting decision",
+        )?;
+        validate_declared_schema(
+            &self.capital_book.body.schema,
+            crate::credit::CAPITAL_BOOK_REPORT_SCHEMA,
+            "pricing authority capital book",
+        )?;
+        self.quote_request.body.validate(keys)?;
         self.provider_policy.validate()?;
         self.envelope.validate()?;
         if self.provider_policy != self.quote_request.body.provider_policy {
