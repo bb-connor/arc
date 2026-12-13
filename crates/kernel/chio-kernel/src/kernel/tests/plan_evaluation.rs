@@ -37,6 +37,7 @@ fn plan_evaluation_all_steps_allowed() {
         make_grant("srv-a", "write_file"),
         make_grant("srv-a", "list_dir"),
     ]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = PlanEvaluationRequest {
@@ -104,6 +105,7 @@ fn plan_evaluation_middle_step_out_of_scope() {
         make_grant("srv-a", "read_file"),
         make_grant("srv-a", "list_dir"),
     ]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = PlanEvaluationRequest {
@@ -167,6 +169,7 @@ fn plan_evaluation_first_step_denied_does_not_short_circuit() {
     // Only write_file is granted; step 1 (read_file) is denied, but
     // steps 2 and 3 (write_file, write_file) should be allowed.
     let scope = make_scope(vec![make_grant("srv-a", "write_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let request = PlanEvaluationRequest {
@@ -258,6 +261,7 @@ fn plan_evaluation_model_metadata_scoped_per_step() {
         grants: vec![restricted_grant, permissive_grant],
         ..ChioScope::default()
     };
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     // Step 1: sensitive_read called under a high-tier model => allowed.
