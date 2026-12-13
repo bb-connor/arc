@@ -75,8 +75,13 @@ fn refusing_fixture(
                 calls: cosigns.clone(),
             }));
     }
+    let incident = super::super::unknown_incident_assertions::IncidentOrigin::before_dispatch(
+        &fixture.kernel,
+        &fixture.request,
+    );
     let result = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
     let operation = assert_original_unknown_incident(
+        &incident,
         &fixture.store,
         &fixture.request,
         &unknown_after("transport_return", "CHIO-KERNEL-TOOL-SERVER"),

@@ -128,6 +128,11 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
             let parent = make_operation_context(&session, "owned-parent-request", "owned-parent");
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             let mut client = NoopNestedFlowClient;
+            let incident = matches!(outcome, OwnedOutcome::CancelDispatch).then(|| {
+                super::unknown_incident_assertions::IncidentOrigin::before_dispatch(
+                    &kernel, &request,
+                )
+            });
             let mut evaluation: Pin<
                 Box<dyn Future<Output = Result<ToolCallResponse, KernelError>> + '_>,
             > = if nested {
@@ -153,6 +158,7 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
                     matches!(outcome, OwnedOutcome::CancelDispatch).then(|| store.operation());
                 drop(evaluation);
                 if let Some(committed) = committed {
+                    let incident = incident.expect("pre-dispatch receipt origin");
                     assert_eq!(
                         committed.state(),
                         AdmissionOperationState::DispatchCommitted
@@ -165,6 +171,7 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
                     assert!(kernel.receipt_log().is_empty());
                     kernel.reconcile_recoverable_admissions()?;
                     let terminal = assert_original_unknown_incident(
+                        &incident,
                         &store,
                         &request,
                         &chio_core::receipt::decision::Decision::Deny {
@@ -189,6 +196,7 @@ fn invocation_owned_connections_close_on_completion_denial_and_cancellation() ->
                         "recovery cannot replace the terminal projection"
                     );
                     assert_unknown_replay(
+                        &incident,
                         kernel.evaluate_tool_call_blocking(&request),
                         &terminal,
                         &store,

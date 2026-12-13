@@ -248,6 +248,17 @@ impl ChioKernel {
         )?;
         // The issuer must have independently enrolled this operation and
         // proposal before the first durable write. The command is not proof.
+        #[cfg(test)]
+        if let Some(observer) = self.test_cumulative_observer() {
+            observer.observe_cumulative_issuance(
+                snapshot,
+                request,
+                admission.operation.binding(),
+                (required, trusted_now_unix_ms),
+                &proposal,
+                &requirement,
+            )?;
+        }
         let _issuance_fence = self.require_original_cumulative_issuance(
             &admission.operation,
             &proposal,

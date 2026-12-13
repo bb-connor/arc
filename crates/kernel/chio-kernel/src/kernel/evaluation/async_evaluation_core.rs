@@ -675,6 +675,23 @@ impl ChioKernel {
                 });
             }
 
+            #[cfg(test)]
+            if request.approval_token.is_none()
+                && request.approval_tokens.is_empty()
+                && request.threshold_approval_proposal.is_none()
+            {
+                if let (Some(observer), Some(admission), Some(validated)) = (
+                    self.test_cumulative_observer(),
+                    durable_admission.as_ref(),
+                    validated_governed_admission.as_ref(),
+                ) {
+                    observer.observe_cumulative_initial(
+                        admission.operation().binding(),
+                        request,
+                        validated,
+                    )?;
+                }
+            }
             match self.check_and_increment_budget(
                 BudgetDecisionContext {
                     snapshot,

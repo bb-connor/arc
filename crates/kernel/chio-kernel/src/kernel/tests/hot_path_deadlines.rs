@@ -249,8 +249,10 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     let second_id = second_receipt.id.clone();
 
     let first_kernel = Arc::clone(&kernel);
+    let first_snapshot = Arc::clone(&receipt_snapshot);
     let started = std::time::Instant::now();
-    let first = thread::spawn(move || first_kernel.record_chio_receipt(&first_receipt));
+    let first =
+        thread::spawn(move || first_kernel.record_chio_receipt(&first_snapshot, &first_receipt));
     entered_rx
         .recv_timeout(Duration::from_secs(1))
         .expect("bounded receipt append did not start");
@@ -258,7 +260,8 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     let (second_tx, second_rx) = mpsc::channel();
     let second_kernel = Arc::clone(&kernel);
     let second = thread::spawn(move || {
-        let _ = second_tx.send(second_kernel.record_chio_receipt(&second_receipt));
+        let _ =
+            second_tx.send(second_kernel.record_chio_receipt(&receipt_snapshot, &second_receipt));
     });
 
     let first_result = first.join().expect("first receipt thread panicked");

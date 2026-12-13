@@ -137,8 +137,16 @@ fn check_partial_refund(legacy: bool) -> TestResult {
     } else {
         "review-status-known-partial-refund"
     };
-    let (mut kernel, request, store, invocations, calls) = payment_fixture(name, true);
-    authorize_without_dispatch(&kernel, &request)?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail(name, true)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
+    authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))?;
     let operation = store.operation();
     let rail = RecoveryRail {
         prepaid: true,
@@ -241,9 +249,16 @@ fn check_partial_refund(legacy: bool) -> TestResult {
 
 #[test]
 fn review_status_only_original_prepaid_settled_query_refunds_exact_known_debit() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("review-status-settled-prepaid", true);
-    authorize_without_dispatch(&kernel, &request)?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("review-status-settled-prepaid", true)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
+    authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))?;
     let operation = store.operation();
     interrupted_authorization(&store, false)?;
     let rail = QueryRail {

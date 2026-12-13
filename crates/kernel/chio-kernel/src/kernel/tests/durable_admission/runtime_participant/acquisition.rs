@@ -144,27 +144,134 @@ impl RuntimeAdmissionHook for ClaimingVerifier {
     }
 }
 
-fn exercise(mode: ClaimMode, allowed: bool) {
-    exercise_at(mode, allowed, current_unix_timestamp_ms());
+struct ClaimFixture {
+    kernel: ChioKernel,
+    request: ToolCallRequest,
+    store: Arc<TestAdmissionOperationStore>,
+    invocations: Arc<AtomicU64>,
+    verifier: Arc<ClaimingVerifier>,
+    snapshot: Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    verified: chio_kernel_core::VerifiedCapability,
 }
 
-fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
-    let (mut kernel, request, store, invocations) = durable_admission_fixture_with_clock(
-        "runtime-claim-boundary",
-        vec![make_grant("durable-server", "mutate")],
-        Arc::new(chio_security_types::clock::FixedClock::from_millis(now)),
-    );
+fn claim_fixture(
+    request_id: &str,
+    mode: ClaimMode,
+    clock: Arc<dyn chio_security_types::clock::Clock>,
+) -> Result<ClaimFixture, Box<dyn std::error::Error>> {
+    use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+    use chio_core_types::crypto::AuthorityRole;
+
+    let policy = make_scope(vec![make_grant("durable-server", "mutate")]);
+    let mut config = make_config();
+    config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("Capability slot")?;
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&policy)?)
+        .is_none());
+    let mut kernel = ChioKernel::new_with_clock(config, clock)?;
+    kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
+    let snapshot = kernel.authority_snapshot();
+    let fence = admission_test_fence();
+    let store = Arc::new(TestAdmissionOperationStore::new(fence.clone()));
+    let enrollment = TestAdmissionEnrollment::empty();
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        fence,
+        enrollment.clone(),
+        enrollment.clone(),
+    )?;
+    kernel.set_budget_store_handle(store.budget_store());
+    let invocations = Arc::new(AtomicU64::new(0));
+    super::super::recovery::checking_server(&mut kernel, &store, &invocations);
     let verifier = Arc::new(ClaimingVerifier(RuntimeParticipantAuthorityBindingV1::new(
         AdmissionIdentifier::try_new("runtime", "test-runtime").expect("runtime"),
         AdmissionIdentifier::try_new("source", "test-source").expect("source"),
     )));
     kernel.set_runtime_admission_hook(verifier.clone());
+
+    let subject = make_keypair().public_key();
+    let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
+    let request = make_request_with_arguments(
+        request_id,
+        &capability,
+        "mutate",
+        "durable-server",
+        serde_json::json!({"record":"ledger-7","value":"settled"}),
+    );
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
+    // Neither an ordinary enrollment nor an unqualified runtime can claim this operation.
+    assert!(enrollment
+        .enroll_local(
+            &kernel,
+            snapshot.clone(),
+            &policy,
+            &request,
+            &verified,
+            &subject
+        )
+        .is_err());
+    let enroll = |hook: Arc<ClaimingVerifier>| {
+        enrollment.enroll_claiming_local(
+            &kernel,
+            snapshot.clone(),
+            &policy,
+            &request,
+            &verified,
+            &subject,
+            hook,
+        )
+    };
+    assert!(enroll(verifier.clone()).is_err());
     *store.runtime_recovery.0.lock().expect("fixture") = RecoveryState {
         enabled: true,
         history: Some(vec![]),
         claim_mode: mode,
         ..RecoveryState::default()
     };
+
+    assert!(enroll(Arc::new(ClaimingVerifier(verifier.0.clone()))).is_err());
+    enroll(verifier.clone())?;
+    Ok(ClaimFixture {
+        kernel,
+        request,
+        store,
+        invocations,
+        verifier,
+        snapshot,
+        verified,
+    })
+}
+
+fn exercise(mode: ClaimMode, allowed: bool) {
+    exercise_at(mode, allowed, current_unix_timestamp_ms());
+}
+
+fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
+    let ClaimFixture {
+        kernel,
+        request,
+        store,
+        invocations,
+        verifier,
+        snapshot,
+        verified,
+    } = claim_fixture(
+        "runtime-claim-boundary",
+        mode,
+        Arc::new(chio_security_types::clock::FixedClock::from_millis(now)),
+    )
+    .expect("enroll runtime claim boundary");
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -173,10 +280,10 @@ fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
         request.model_metadata.as_ref(),
     )
     .expect("matching");
-    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -238,7 +345,8 @@ fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
         .map(|entry| entry.intent.episode_id().as_str().to_owned());
     // A callback panic must not poison the mutation sequencer or hide custody
     // behind the old operation version. Normal recovery remains usable.
-    compensate(&kernel, &store).expect("recover after hook completion");
+    compensate(&kernel, &store, (&snapshot, &verified), &request)
+        .expect("recover after hook completion");
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch
@@ -249,24 +357,25 @@ fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
 
 #[test]
 fn runtime_lease_panic_denies_swallowed_failure_and_preserves_recovery() {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("runtime-lease-panic");
-    let verifier = Arc::new(ClaimingVerifier(RuntimeParticipantAuthorityBindingV1::new(
-        AdmissionIdentifier::try_new("runtime", "test-runtime").expect("runtime"),
-        AdmissionIdentifier::try_new("source", "test-source").expect("source"),
-    )));
-    kernel.set_runtime_admission_hook(verifier.clone());
-    *store.runtime_recovery.0.lock().expect("fixture") = RecoveryState {
-        enabled: true,
-        history: Some(vec![]),
-        claim_mode: ClaimMode::Normal,
-        ..RecoveryState::default()
-    };
+    let ClaimFixture {
+        kernel,
+        request,
+        store,
+        invocations,
+        verifier,
+        snapshot,
+        verified,
+    } = claim_fixture(
+        "runtime-lease-panic",
+        ClaimMode::Normal,
+        chio_test_support::clock::clock(),
+    )
+    .expect("enroll runtime lease boundary");
     let now = current_unix_timestamp_ms();
-    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request).expect("matching"),
@@ -306,7 +415,8 @@ fn runtime_lease_panic_denies_swallowed_failure_and_preserves_recovery() {
     }
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     // This traverses the real kernel mutation sequencer, not a fixture lock.
-    compensate(&kernel, &store).expect("qualification panic must not poison later recovery");
+    compensate(&kernel, &store, (&snapshot, &verified), &request)
+        .expect("qualification panic must not poison later recovery");
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch

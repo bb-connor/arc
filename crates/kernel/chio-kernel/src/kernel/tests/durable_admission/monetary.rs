@@ -1,15 +1,132 @@
 use super::*;
 
+use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::AuthorityRole;
+use chio_kernel_core::VerifiedCapability;
+
+struct BudgetedFixture {
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    enrollment: Arc<TestAdmissionEnrollment>,
+    policy: ChioScope,
+    expected_payment: bool,
+}
+
+impl BudgetedFixture {
+    fn install(
+        policy_label: &[u8],
+        policy: ChioScope,
+        expected_payment: bool,
+    ) -> (ChioKernel, Arc<TestAdmissionOperationStore>, Self) {
+        let mut config = make_config();
+        config.policy_hash = sha256_hex(policy_label);
+        let issuer = config
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .expect("Capability slot");
+        assert!(config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(&policy).expect("fixture scope hash"))
+            .is_none());
+        let mut kernel = make_kernel(config);
+        let snapshot = kernel.authority_snapshot();
+        let fence = admission_test_fence();
+        let enrollment = TestAdmissionEnrollment::empty();
+        let store = Arc::new(TestAdmissionOperationStore::new(
+            fence.clone(),
+            enrollment.clone(),
+        ));
+        kernel
+            .set_durable_admission_store(
+                store.clone(),
+                store.clone(),
+                fence,
+                enrollment.clone(),
+                enrollment.clone(),
+            )
+            .expect("qualified admission store");
+        (
+            kernel,
+            store,
+            Self {
+                snapshot,
+                enrollment,
+                policy,
+                expected_payment,
+            },
+        )
+    }
+
+    fn enroll(
+        &self,
+        kernel: &ChioKernel,
+        request: &ToolCallRequest,
+        subject: &PublicKey,
+    ) -> VerifiedCapability {
+        let verified = kernel
+            .verify_capability_full_pre_admit(
+                &self.snapshot,
+                &request.capability,
+                None,
+                kernel
+                    .read_authority_time()
+                    .expect("fixture clock")
+                    .as_secs(),
+            )
+            .expect("verify original budgeted capability");
+        assert_eq!(verified.subject(), subject.id());
+        assert!(verified.matches_verified_token_body(&request.capability));
+        self.enrollment
+            .enroll_budgeted_local(
+                kernel,
+                self.snapshot.clone(),
+                &self.policy,
+                request,
+                &verified,
+                subject,
+                self.expected_payment,
+            )
+            .expect("enroll exact budgeted admission");
+        verified
+    }
+
+    fn original<'a>(
+        &'a self,
+        kernel: &'a ChioKernel,
+        request: &'a ToolCallRequest,
+    ) -> crate::OriginalEvaluationAuthority<'a> {
+        crate::OriginalEvaluationAuthority::for_test_budgeted_evaluation(
+            kernel,
+            &self.snapshot,
+            request,
+            &self.policy,
+            &self.enrollment,
+        )
+        .expect("bind original local evaluation")
+    }
+}
+
 #[test]
 fn budget_backend_error_compensates_durable_admission_before_dispatch() {
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_invocations = Some(1);
-    let (kernel, request, store, invocations) =
-        durable_admission_fixture_with_grants("durable-budget-authorization-error", vec![grant]);
+    let recovery::RecoveryFixture {
+        kernel,
+        request,
+        store,
+        calls: invocations,
+        original,
+    } = recovery::enrolled(
+        "durable-budget-authorization-error",
+        make_config(),
+        Some(1),
+        recovery::checking_server,
+    )
+    .expect("enroll the one-invocation budget");
+    let authority = recovery::evaluation(&kernel, &original.snapshot, &request)
+        .expect("original budget evaluation");
     store.fail_next_budget_authorization();
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(authority, &request)
         .expect("budget backend failure should produce a deny receipt");
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -42,14 +159,20 @@ fn durable_monetary_guard_denial_closes_unstarted_payment() {
         }
     }
 
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-monetary-guard-denial-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
+    let mut grant = make_grant("durable-server", "mutate");
+    grant.max_cost_per_invocation = Some(MonetaryAmount {
+        units: 10,
+        currency: "USD".to_owned(),
+    });
+    grant.max_total_cost = Some(MonetaryAmount {
+        units: 100,
+        currency: "USD".to_owned(),
+    });
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-monetary-guard-denial-policy",
+        make_scope(vec![grant]),
+        true,
+    );
     kernel.set_budget_store_handle(store.budget_store());
     let authorization_references = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
@@ -65,26 +188,19 @@ fn durable_monetary_guard_denial_closes_unstarted_payment() {
         store: store.clone(),
     }));
     kernel.add_guard(Box::new(DenyAll));
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_cost_per_invocation = Some(MonetaryAmount {
-        units: 10,
-        currency: "USD".to_owned(),
-    });
-    grant.max_total_cost = Some(MonetaryAmount {
-        units: 100,
-        currency: "USD".to_owned(),
-    });
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-monetary-guard-denial",
         &capability,
         "mutate",
         "durable-server",
     );
+    let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect("terminal durable monetary guard denial");
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -111,14 +227,32 @@ fn predispatch_payment_release_uses_the_durable_operation_reference() {
         units: 100,
         currency: "USD".to_owned(),
     });
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture_with_grants("durable-predispatch-release-reference", vec![grant]);
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-admission-test-policy",
+        make_scope(vec![grant]),
+        true,
+    );
+    kernel.set_budget_store_handle(store.budget_store());
+    let invocations = Arc::new(AtomicU64::new(0));
+    recovery::checking_server(&mut kernel, &store, &invocations);
     let settlement_references = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
         authorization_references: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         settlement_actions: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         settlement_references: settlement_references.clone(),
     }));
+    let subject = make_keypair().public_key();
+    let capability = kernel
+        .issue_capability(&subject, fixture.policy.clone(), 300)
+        .expect("signed original payment capability");
+    let request = make_request_with_arguments(
+        "durable-predispatch-release-reference",
+        &capability,
+        "mutate",
+        "durable-server",
+        serde_json::json!({"record": "ledger-7", "value": "settled"}),
+    );
+    let verified = fixture.enroll(&kernel, &request, &subject);
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -128,10 +262,11 @@ fn predispatch_payment_release_uses_the_durable_operation_reference() {
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
-    let snapshot = kernel.authority_snapshot();
+    let snapshot = fixture.snapshot.clone();
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -174,7 +309,7 @@ fn predispatch_payment_release_uses_the_durable_operation_reference() {
             serde_json::json!({"authority": "predispatch-reference-regression"}),
             now + 2,
             None,
-            compensation_response(),
+            compensation_response((&snapshot, &verified), &request, None),
         )
         .expect("durable pre-dispatch compensation");
 
@@ -198,12 +333,20 @@ fn predispatch_payment_release_uses_the_durable_operation_reference() {
 
 #[test]
 fn unsupported_durable_participants_fail_before_dispatch() {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("durable-versionless-post-hook");
+    let recovery::RecoveryFixture {
+        mut kernel,
+        request,
+        store,
+        calls: invocations,
+        original,
+    } = recovery::plain("durable-versionless-post-hook")
+        .expect("enroll the original plain request");
     kernel.add_post_invocation_hook(Box::new(VersionlessPostInvocationHook));
+    let authority = recovery::evaluation(&kernel, &original.snapshot, &request)
+        .expect("original hook evaluation");
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(authority, &request)
         .expect("versionless post hook denial");
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response
@@ -279,27 +422,6 @@ fn free_matching_grant_does_not_inherit_paid_grant_requirements() {
 // whole dispatch on a zero-amount payment journal.
 #[test]
 fn durable_monetary_selection_skips_a_cumulative_only_grant() {
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-cumulative-only-selection-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
-    kernel.set_budget_store_handle(store.budget_store());
-    kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
-        authorization_references: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-        settlement_actions: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-        settlement_references: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-    }));
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
-        id: "durable-server".to_owned(),
-        tools: vec!["mutate".to_owned()],
-        invocations: invocations.clone(),
-        store: store.clone(),
-    }));
     let mut total_only = make_grant("durable-server", "mutate");
     total_only.max_total_cost = Some(MonetaryAmount {
         units: 100,
@@ -314,17 +436,37 @@ fn durable_monetary_selection_skips_a_cumulative_only_grant() {
         units: 100,
         currency: "USD".to_owned(),
     });
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-cumulative-only-selection-policy",
+        make_scope(vec![total_only, per_call]),
+        true,
+    );
+    kernel.set_budget_store_handle(store.budget_store());
+    kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
+        authorization_references: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        settlement_actions: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        settlement_references: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+    }));
+    let invocations = std::sync::Arc::new(AtomicU64::new(0));
+    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+        id: "durable-server".to_owned(),
+        tools: vec!["mutate".to_owned()],
+        invocations: invocations.clone(),
+        store: store.clone(),
+    }));
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![total_only, per_call]), 300);
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-cumulative-only-selection",
         &capability,
         "mutate",
         "durable-server",
     );
+    let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect("per-invocation fallback durable dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
@@ -339,14 +481,20 @@ fn durable_monetary_selection_skips_a_cumulative_only_grant() {
 
 #[test]
 fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-monetary-authorization-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
+    let mut grant = make_grant("durable-server", "mutate");
+    grant.max_cost_per_invocation = Some(MonetaryAmount {
+        units: 10,
+        currency: "USD".to_owned(),
+    });
+    grant.max_total_cost = Some(MonetaryAmount {
+        units: 100,
+        currency: "USD".to_owned(),
+    });
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-monetary-authorization-policy",
+        make_scope(vec![grant]),
+        true,
+    );
     // Durable monetary state is owned by the qualified projection store. A
     // detached legacy store must never be consulted by this lifecycle.
     kernel.set_budget_store_handle(std::sync::Arc::new(
@@ -366,23 +514,16 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
         invocations: invocations.clone(),
         store: store.clone(),
     }));
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_cost_per_invocation = Some(MonetaryAmount {
-        units: 10,
-        currency: "USD".to_owned(),
-    });
-    grant.max_total_cost = Some(MonetaryAmount {
-        units: 100,
-        currency: "USD".to_owned(),
-    });
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-monetary-authorization",
         &capability,
         "mutate",
         "durable-server",
     );
+    let verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
     let matching = resolve_required_matching_grants(
         &capability,
         &request.tool_name,
@@ -392,10 +533,11 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
-    let snapshot = kernel.authority_snapshot();
+    let snapshot = fixture.snapshot.clone();
     let mut admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -486,6 +628,7 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     let mut resumed = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -515,7 +658,7 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     drop(resumed);
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect("complete durable monetary dispatch");
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -541,14 +684,20 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
 
 #[test]
 fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorized() {
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-payment-crash-window-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
+    let mut grant = make_grant("durable-server", "mutate");
+    grant.max_cost_per_invocation = Some(MonetaryAmount {
+        units: 10,
+        currency: "USD".to_owned(),
+    });
+    grant.max_total_cost = Some(MonetaryAmount {
+        units: 100,
+        currency: "USD".to_owned(),
+    });
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-payment-crash-window-policy",
+        make_scope(vec![grant]),
+        true,
+    );
     kernel.set_budget_store_handle(store.budget_store());
     let settlement_actions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
@@ -563,27 +712,21 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
         invocations: invocations.clone(),
         store: store.clone(),
     }));
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_cost_per_invocation = Some(MonetaryAmount {
-        units: 10,
-        currency: "USD".to_owned(),
-    });
-    grant.max_total_cost = Some(MonetaryAmount {
-        units: 100,
-        currency: "USD".to_owned(),
-    });
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-payment-crash-window",
         &capability,
         "mutate",
         "durable-server",
     );
+    let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
+    let retry = fixture.original(&kernel, &request);
     store.fail_next_payment_settlement_intent();
 
     let error = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect_err("settlement intent crash must fail closed");
     assert_eq!(error.report().code, "CHIO-KERNEL-DURABLE-ADMISSION");
     let KernelError::AdmissionRecovery(retained) = &error else {
@@ -616,7 +759,7 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
         .is_empty());
 
     let replay = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(retry, &request)
         .expect("recover captured payment from durable outcome");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -634,14 +777,17 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
 
 #[test]
 fn durable_zero_charge_commits_release_evidence_before_releasing_payment() {
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-zero-charge-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
+    let mut grant = make_grant("durable-zero-server", "compute");
+    grant.max_cost_per_invocation = Some(MonetaryAmount {
+        units: 10,
+        currency: "USD".to_owned(),
+    });
+    grant.max_total_cost = Some(MonetaryAmount {
+        units: 100,
+        currency: "USD".to_owned(),
+    });
+    let (mut kernel, store, fixture) =
+        BudgetedFixture::install(b"durable-zero-charge-policy", make_scope(vec![grant]), true);
     kernel.set_budget_store_handle(store.budget_store());
     let authorization_references = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     kernel.set_payment_adapter(Box::new(QualifiedDurablePaymentAdapter {
@@ -654,26 +800,19 @@ fn durable_zero_charge_commits_release_evidence_before_releasing_payment() {
         0,
         "USD",
     )));
-    let mut grant = make_grant("durable-zero-server", "compute");
-    grant.max_cost_per_invocation = Some(MonetaryAmount {
-        units: 10,
-        currency: "USD".to_owned(),
-    });
-    grant.max_total_cost = Some(MonetaryAmount {
-        units: 100,
-        currency: "USD".to_owned(),
-    });
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-zero-charge",
         &capability,
         "compute",
         "durable-zero-server",
     );
+    let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect("complete zero-charge durable dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -714,14 +853,14 @@ fn durable_zero_charge_commits_release_evidence_before_releasing_payment() {
 
 #[test]
 fn durable_admission_binds_the_first_budget_eligible_matching_grant() {
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"durable-admission-grant-test-policy");
-    let mut kernel = make_kernel(config);
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("qualified admission store");
+    let mut exhausted = make_grant("durable-server", "mutate");
+    exhausted.max_invocations = Some(1);
+    let fallback = make_grant("durable-server", "mutate");
+    let (mut kernel, store, fixture) = BudgetedFixture::install(
+        b"durable-admission-grant-test-policy",
+        make_scope(vec![exhausted, fallback]),
+        false,
+    );
     kernel.set_budget_store_handle(store.budget_store());
     let invocations = std::sync::Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
@@ -730,23 +869,22 @@ fn durable_admission_binds_the_first_budget_eligible_matching_grant() {
         invocations: invocations.clone(),
         store: store.clone(),
     }));
-    let mut exhausted = make_grant("durable-server", "mutate");
-    exhausted.max_invocations = Some(1);
-    let fallback = make_grant("durable-server", "mutate");
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![exhausted, fallback]), 300);
-    assert!(kernel
-        .with_budget_store(|budget| Ok(budget.try_increment(&capability.id, 0, Some(1))?))
-        .expect("exhaust first matching grant"));
+    let capability = make_capability(&kernel, &agent, fixture.policy.clone(), 300);
     let request = make_request(
         "durable-grant-fallback",
         &capability,
         "mutate",
         "durable-server",
     );
+    let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
+    let original = fixture.original(&kernel, &request);
+    assert!(kernel
+        .with_budget_store(|budget| Ok(budget.try_increment(&capability.id, 0, Some(1))?))
+        .expect("exhaust first matching grant"));
 
     let response = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect("fallback grant dispatch");
 
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);

@@ -1,22 +1,27 @@
 use super::*;
+use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
 use crate::recovery::{AuthenticatedRecoveryActor, RecoveryPermission};
 use chio_core::capability::aggregate_invocation::{
     AggregateInvocationBudget, AggregateInvocationScope,
 };
 use chio_core::capability::attenuation::{
-    compute_attenuation_witness, scope_hash, Attenuation, AttenuationProof,
+    compute_attenuation_witness, scope_hash, Attenuation, AttenuationProof, DelegationParent,
 };
 use chio_core::capability::caveat::{Caveat, CaveatKind};
 use chio_core::capability::scope::{ChioScope, Operation};
 use chio_core::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_security_types::clock::FixedClock;
 use chio_security_types::recovery::{
     AuthorityDomainId, ProcessId, RecoveryScopeV1, RecoveryTenantId,
 };
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use std::sync::Arc;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// The single authority time for every token, delegation and verification
 /// built by `recovery_kernel` fixtures.
@@ -30,21 +35,48 @@ fn recovery_scope(fence: &StoreMutationFence) -> RecoveryScopeV1 {
     }
 }
 
-/// A kernel trusting `issuer` whose durable store holds no recovery
-/// deployments, so a capability that passes every actor gate reaches the
-/// unsupported deployment refusal. Its authority clock reads `FIXTURE_NOW`.
-fn recovery_kernel(issuer: &Keypair) -> ChioKernel {
+// Pin the policy independently of every token, including deliberately
+// unsupported grants whose refusal must occur after signature verification.
+fn recovery_config(issuer: &Keypair, policy: &ChioScope) -> TestResult<KernelConfig> {
     let mut config = make_config();
-    config.keypair = issuer.clone();
-    let mut kernel =
-        ChioKernel::new_with_clock(config, std::sync::Arc::new(FixedClock::new(FIXTURE_NOW)));
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    config.authorities = Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: fresh(AuthorityRole::Receipt),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?);
+    config.capability_trust_roots = [(issuer.public_key().id(), scope_hash(policy)?)].into();
+    Ok(config)
+}
+
+/// The store has no recovery deployments. Authentication reaches the
+/// deployment refusal without looking up or recovering any tool operation.
+fn recovery_kernel(issuer: &Keypair, policy: &ChioScope) -> TestResult<ChioKernel> {
+    let mut kernel = ChioKernel::new_with_clock(
+        recovery_config(issuer, policy)?,
+        Arc::new(FixedClock::new(FIXTURE_NOW)),
+    )?;
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store, fence)
-        .expect("qualified admission store");
-    kernel
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = Arc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        enrollment.clone(),
+    ));
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store,
+        fence,
+        enrollment.clone(),
+        enrollment,
+    )?;
+    Ok(kernel)
 }
 
 fn inspect_scope() -> ChioScope {
@@ -60,8 +92,8 @@ fn token_body(
     let now = FIXTURE_NOW;
     CapabilityTokenBody {
         id: id.into(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: now.saturating_sub(1),
         expires_at: now + 300,
@@ -84,7 +116,12 @@ fn authenticate(
 /// The full capability verifier accepts `token`.
 fn verified(kernel: &ChioKernel, token: &CapabilityToken) -> TestResult {
     kernel
-        .verify_capability_full_pre_admit_typed(token, None, FIXTURE_NOW)
+        .verify_capability_full_pre_admit_typed(
+            &kernel.authority_snapshot(),
+            token,
+            None,
+            FIXTURE_NOW,
+        )
         .map_err(|error| format!("verifier refused the fixture: {}", error.deny_reason()))?;
     Ok(())
 }
@@ -113,13 +150,21 @@ fn reaches_the_deployment_stage(kernel: &ChioKernel, token: &CapabilityToken) ->
 }
 
 #[test]
-fn backend_without_recovery_deployments_refuses_actor_authentication() {
-    let mut kernel = make_kernel(make_config());
+fn backend_without_recovery_deployments_refuses_actor_authentication() -> TestResult {
+    let mut kernel = make_kernel(recovery_config(&make_keypair(), &inspect_scope())?);
     let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store, fence.clone())
-        .expect("qualified admission store");
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = Arc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        enrollment.clone(),
+    ));
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store,
+        fence.clone(),
+        enrollment.clone(),
+        enrollment,
+    )?;
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -140,11 +185,12 @@ fn backend_without_recovery_deployments_refuses_actor_authentication() {
         ),
         "{result:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn kernel_without_a_durable_store_refuses_actor_authentication() {
-    let kernel = make_kernel(make_config());
+fn kernel_without_a_durable_store_refuses_actor_authentication() -> TestResult {
+    let kernel = make_kernel(recovery_config(&make_keypair(), &inspect_scope())?);
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -165,6 +211,7 @@ fn kernel_without_a_durable_store_refuses_actor_authentication() {
         ),
         "{result:?}"
     );
+    Ok(())
 }
 
 /// Positive control for every field isolation below: the same issuer, subject
@@ -173,10 +220,11 @@ fn kernel_without_a_durable_store_refuses_actor_authentication() {
 fn plain_signed_capability_reaches_the_deployment_stage() -> TestResult {
     let issuer = make_keypair();
     let agent = make_keypair();
-    let kernel = recovery_kernel(&issuer);
+    let kernel = recovery_kernel(&issuer, &inspect_scope())?;
+    let snapshot = kernel.authority_snapshot();
     let token = CapabilityToken::sign(
         token_body(&issuer, &agent, "cap-recovery-plain", inspect_scope()),
-        &issuer,
+        snapshot.authorities().capability(),
     )?;
     reaches_the_deployment_stage(&kernel, &token)
 }
@@ -185,64 +233,94 @@ fn plain_signed_capability_reaches_the_deployment_stage() -> TestResult {
 fn aggregate_invocation_budgets_pass_verification_and_are_denied() -> TestResult {
     let issuer = make_keypair();
     let agent = make_keypair();
-    let kernel = recovery_kernel(&issuer);
+    let kernel = recovery_kernel(&issuer, &inspect_scope())?;
+    let snapshot = kernel.authority_snapshot();
+    let signer = snapshot.authorities().capability();
     let mut capability_budget = token_body(&issuer, &agent, "cap-recovery-budget", inspect_scope());
     capability_budget.aggregate_invocation_budget = Some(AggregateInvocationBudget {
         scope: AggregateInvocationScope::Capability,
         max_invocations: 4,
         root_binding: None,
     });
-    let capability_budget = CapabilityToken::sign(capability_budget, &issuer)?;
+    let capability_budget = CapabilityToken::sign(capability_budget, signer)?;
     verified_then_denied(&kernel, &capability_budget)?;
     let family_root = CapabilityToken::sign_aggregate_family_root(
         token_body(&issuer, &agent, "cap-recovery-family", inspect_scope()),
         4,
-        &issuer,
+        signer,
     )?;
     assert!(family_root.aggregate_invocation_budget.is_some());
     verified_then_denied(&kernel, &family_root)
 }
 
-/// A plain one-hop delegation carries only a delegation chain. The verifier
-/// resolves its signed root from the receipt store's capability snapshot.
-#[test]
-fn delegated_capability_passes_verification_and_is_denied() -> TestResult {
+fn delegable_scope() -> ChioScope {
+    let mut grant = make_grant("chio.recovery", "inspect");
+    grant.operations.push(Operation::Delegate);
+    make_scope(vec![grant])
+}
+
+fn delegated_fixture(
+    child_scope: ChioScope,
+) -> TestResult<(ChioKernel, CapabilityTokenBody, KeySet)> {
     let issuer = make_keypair();
     let root_subject = make_keypair();
     let agent = make_keypair();
-    let mut kernel = recovery_kernel(&issuer);
-    let mut delegable = make_grant("chio.recovery", "inspect");
-    delegable.operations.push(Operation::Delegate);
+    let policy = delegable_scope();
+    let trusted_scope_hash = scope_hash(&policy)?;
+    let mut kernel = recovery_kernel(&issuer, &policy)?;
+    let snapshot = kernel.authority_snapshot();
     let root = CapabilityToken::sign(
-        token_body(
-            &issuer,
-            &root_subject,
-            "cap-recovery-root",
-            make_scope(vec![delegable]),
-        ),
-        &issuer,
+        token_body(&issuer, &root_subject, "cap-recovery-root", policy),
+        snapshot.authorities().capability(),
     )?;
     let path = unique_receipt_db_path("chio-recovery-delegated-root");
     let snapshots = SqliteReceiptStore::open(&path)?;
     snapshots.record_capability_snapshot(&root, None)?;
     drop(snapshots);
     kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&path)?))?;
-    let now = FIXTURE_NOW;
+    let keys = KeySet::from_untrusted_keys([root_subject.public_key()])?;
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(root_subject));
     let receipt = chio_core::capability::attenuation::delegate(
-        &root,
-        &inspect_scope(),
-        &root_subject,
+        DelegationParent {
+            token: &root,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
+        &child_scope,
+        &delegator,
         &agent.public_key(),
         chio_core_types::ScopeAttenuation::empty(),
-        now,
+        FIXTURE_NOW,
         [7_u8; 16],
     )?;
-    let mut child = token_body(&issuer, &agent, "cap-recovery-delegated", inspect_scope());
-    child.issued_at = now;
+    let mut child = token_body(&issuer, &agent, "cap-recovery-delegated", child_scope);
+    child.issued_at = FIXTURE_NOW;
     child.delegation_chain = receipt.complete_chain();
-    let child = CapabilityToken::sign(child, &issuer)?;
+    Ok((kernel, child, keys))
+}
+
+/// A plain hop preserves the exact scope. The full verifier also resolves
+/// the signed root from the receipt store's capability snapshot.
+#[test]
+fn delegated_capability_passes_verification_and_is_denied() -> TestResult {
+    let (kernel, child, keys) = delegated_fixture(delegable_scope())?;
+    let snapshot = kernel.authority_snapshot();
+    let child = CapabilityToken::sign_with_keys(child, keys, snapshot.authorities().capability())?;
+    assert_eq!(child.delegation_chain.len(), 1);
     assert!(child.attenuation_proof.is_none() && child.budget_share_bps.is_none());
     verified_then_denied(&kernel, &child)
+}
+
+#[test]
+fn recovery_delegation_cannot_drop_delegate_without_a_witness() -> TestResult {
+    let (kernel, narrowed, keys) = delegated_fixture(inspect_scope())?;
+    let snapshot = kernel.authority_snapshot();
+    assert!(matches!(
+        CapabilityToken::sign_with_keys(narrowed, keys, snapshot.authorities().capability()),
+        Err(chio_core::error::Error::DelegationChainBroken { reason })
+            if reason == "plain delegation link 0 does not match token scope hash"
+    ));
+    Ok(())
 }
 
 /// `sign_attenuated` always sets both `scope_attenuations` and
@@ -253,12 +331,10 @@ fn delegated_capability_passes_verification_and_is_denied() -> TestResult {
 fn attenuated_capability_fields_pass_verification_and_are_denied() -> TestResult {
     let issuer = make_keypair();
     let agent = make_keypair();
-    let kernel = recovery_kernel(&issuer);
-    let mut delegable = make_grant("chio.recovery", "inspect");
-    delegable.operations.push(Operation::Delegate);
-    let parent = make_scope(vec![delegable]);
+    let parent = delegable_scope();
     let child = inspect_scope();
-    kernel.set_capability_trust_root(issuer.public_key(), scope_hash(&parent)?);
+    let kernel = recovery_kernel(&issuer, &parent)?;
+    let snapshot = kernel.authority_snapshot();
     let narrowed = vec![Attenuation::RemoveOperation {
         server_id: "chio.recovery".into(),
         tool_name: "inspect".into(),
@@ -282,7 +358,7 @@ fn attenuated_capability_fields_pass_verification_and_are_denied() -> TestResult
                 },
                 budget_share_bps,
             },
-            &issuer,
+            snapshot.authorities().capability(),
         )?;
         assert!(token.attenuation_proof.is_some() && token.scope_attenuations.is_some());
         assert_eq!(token.budget_share_bps, budget_share_bps);
@@ -315,7 +391,7 @@ fn caveats_cannot_be_signed_under_the_current_contract() -> TestResult {
             },
             budget_share_bps: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
     );
     assert!(
         matches!(
@@ -334,10 +410,11 @@ fn unsupported_scope_constraints_are_policy_refusals() -> TestResult {
     use chio_core::capability::scope::Constraint;
     let issuer = make_keypair();
     let agent = make_keypair();
-    let kernel = recovery_kernel(&issuer);
     let mut grant = make_grant("other-server", "query");
     grant.constraints = vec![Constraint::TableAllowlist(vec!["public".into()])];
     let scope = make_scope(vec![make_grant("chio.recovery", "inspect"), grant]);
+    let kernel = recovery_kernel(&issuer, &scope)?;
+    let snapshot = kernel.authority_snapshot();
     let token = CapabilityToken::sign(
         token_body(
             &issuer,
@@ -345,14 +422,12 @@ fn unsupported_scope_constraints_are_policy_refusals() -> TestResult {
             "cap-recovery-unsupported-constraint",
             scope,
         ),
-        &issuer,
+        snapshot.authorities().capability(),
     )?;
     assert_eq!(
-        kernel.verify_capability_full_pre_admit(&token, None, FIXTURE_NOW),
-        Err(
-            "invalid capability constraint: unsupported capability constraint: TableAllowlist; grant-specific enforcement is unavailable"
-                .into()
-        )
+        kernel.verify_capability_full_pre_admit(&snapshot, &token, None, FIXTURE_NOW)
+            .expect_err("unsupported table constraint"),
+        "invalid capability constraint: unsupported capability constraint: TableAllowlist; grant-specific enforcement is unavailable"
     );
     assert!(matches!(
         authenticate(&kernel, &token),

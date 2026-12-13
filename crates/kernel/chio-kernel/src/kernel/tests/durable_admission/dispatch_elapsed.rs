@@ -1,5 +1,10 @@
 //! Tool dispatch time is measured on the kernel's authority clock.
 use super::*;
+use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::{EvaluationAuthority, OriginalEvaluationAuthority};
+use crate::kernel::receipt_identity::ReceiptTenant;
+use chio_core_types::crypto::AuthorityRole;
 use chio_security_types::clock::{
     Clock, ClockError, ClockReading, FixedClock, MonotonicInstant, UnixMillis,
 };
@@ -96,11 +101,40 @@ impl ToolServerConnection for TimedServer {
     }
 }
 
+enum Entry<'a> {
+    Ordinary(OriginalEvaluationAuthority<'a>),
+    Nested(EvaluationAuthority<'a>),
+}
+
 struct Fixture {
+    incident: super::unknown_incident_assertions::IncidentOrigin,
+    snapshot: Arc<KernelAuthoritySnapshot>,
     kernel: ChioKernel,
     request: ToolCallRequest,
     store: Arc<TestAdmissionOperationStore>,
     invocations: Arc<AtomicU64>,
+}
+
+impl Fixture {
+    fn original(&self) -> Result<OriginalEvaluationAuthority<'_>, KernelError> {
+        OriginalEvaluationAuthority::for_test_evaluation(
+            &self.kernel,
+            &self.snapshot,
+            &self.request,
+            ReceiptTenant::LocalSystem,
+        )
+    }
+
+    fn entry(&self, nested: bool) -> Result<Entry<'_>, KernelError> {
+        if nested {
+            Ok(Entry::Nested(EvaluationAuthority {
+                snapshot: &self.snapshot,
+                tenant: ReceiptTenant::LocalSystem,
+            }))
+        } else {
+            self.original().map(Entry::Ordinary)
+        }
+    }
 }
 
 fn fixture(
@@ -110,22 +144,41 @@ fn fixture(
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
     let mut config = make_config();
     config.policy_hash = sha256_hex(b"durable-admission-test-policy");
-    let mut kernel = ChioKernel::new_with_clock(config, clock);
+    let mut grant = make_grant("durable-server", "mutate");
+    grant.max_invocations = Some(1);
+    let policy = make_scope(vec![grant]);
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("missing Capability slot")?;
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&policy)?)
+        .is_none());
+    let mut kernel = ChioKernel::new_with_clock(config, clock)?;
+    let snapshot = kernel.authority_snapshot();
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     let fence = admission_test_fence();
-    let store = Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel.set_durable_admission_store(store.clone(), store.clone(), fence)?;
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = Arc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        enrollment.clone(),
+    ));
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        fence,
+        enrollment.clone(),
+        enrollment.clone(),
+    )?;
     kernel.set_budget_store_handle(store.budget_store());
     let invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(TimedServer {
         invocations: invocations.clone(),
         on_invoke: Box::new(on_invoke),
     }));
-    let agent = make_keypair();
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_invocations = Some(1);
-    let grants = vec![grant];
-    let capability = make_capability(&kernel, &agent, make_scope(grants), 300);
+    let subject = make_keypair().public_key();
+    let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
     let request = make_request_with_arguments(
         request_id,
         &capability,
@@ -133,7 +186,25 @@ fn fixture(
         "durable-server",
         serde_json::json!({"record": "ledger-7"}),
     );
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
+    enrollment.enroll_local(
+        &kernel,
+        snapshot.clone(),
+        &policy,
+        &request,
+        &verified,
+        &subject,
+    )?;
     Ok(Fixture {
+        incident: super::unknown_incident_assertions::IncidentOrigin::from_verified(
+            &snapshot, &verified, &request,
+        ),
+        snapshot,
         kernel,
         request,
         store,
@@ -141,10 +212,15 @@ fn fixture(
     })
 }
 
-fn evaluate(fixture: &Fixture, nested: bool) -> Result<ToolCallResponse, KernelError> {
-    if !nested {
-        return fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
-    }
+fn evaluate(fixture: &Fixture, entry: Entry<'_>) -> Result<ToolCallResponse, KernelError> {
+    let authority = match entry {
+        Entry::Ordinary(original) => {
+            return fixture
+                .kernel
+                .evaluate_tool_call_blocking(original, &fixture.request)
+        }
+        Entry::Nested(authority) => authority,
+    };
     let session = fixture
         .kernel
         .open_session("elapsed-parent".into(), Vec::new())?;
@@ -154,6 +230,7 @@ fn evaluate(fixture: &Fixture, nested: bool) -> Result<ToolCallResponse, KernelE
         .kernel
         .begin_session_request(&parent, OperationKind::ToolCall, true)?;
     fixture.kernel.evaluate_tool_call_with_nested_flow_client(
+        authority,
         &parent,
         &fixture.request,
         &mut NoopNestedFlowClient,
@@ -185,6 +262,7 @@ fn assert_completed(fixture: &Fixture, elapsed_millis: u64) -> TestResult {
 /// A clock fault around a committed dispatch never yields a recorded return
 /// and never releases the operation as not executed.
 fn assert_outcome_unknown(
+    replay_owner: OriginalEvaluationAuthority<'_>,
     fixture: &Fixture,
     response: Result<ToolCallResponse, KernelError>,
     effects: u64,
@@ -200,6 +278,7 @@ fn assert_outcome_unknown(
     assert_eq!(response.output, None);
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), effects);
     let operation = assert_original_unknown_incident(
+        &fixture.incident,
         &fixture.store,
         &fixture.request,
         &chio_core::receipt::decision::Decision::Deny {
@@ -207,7 +286,7 @@ fn assert_outcome_unknown(
             guard: "kernel".into(),
         },
     );
-    assert_unknown_replay(Ok(response), &operation, &fixture.store);
+    assert_unknown_replay(&fixture.incident, Ok(response), &operation, &fixture.store);
     assert_eq!(fixture.kernel.receipt_log().len(), 1);
     assert_eq!(recorded_elapsed_millis(fixture)?, None);
     let budget = fixture.store.budget_store();
@@ -236,7 +315,10 @@ fn assert_outcome_unknown(
     );
     // An unknown outcome must not admit another effect or refund captured quota.
     assert_unknown_replay(
-        fixture.kernel.evaluate_tool_call_blocking(&fixture.request),
+        &fixture.incident,
+        fixture
+            .kernel
+            .evaluate_tool_call_blocking(replay_owner, &fixture.request),
         &operation,
         &fixture.store,
     );
@@ -252,7 +334,10 @@ fn elapsed_follows_the_authority_clock(nested: bool) -> TestResult {
     let clock = Arc::new(ScriptedClock::default());
     let during = clock.clone();
     let fixture = fixture("elapsed-authority", clock, move || during.advance(7))?;
-    assert_eq!(evaluate(&fixture, nested)?.verdict, Verdict::Allow);
+    assert_eq!(
+        evaluate(&fixture, fixture.entry(nested)?)?.verdict,
+        Verdict::Allow
+    );
     assert_completed(&fixture, 7)
 }
 
@@ -262,7 +347,10 @@ fn fixed_authority_clock_records_zero_elapsed(nested: bool) -> TestResult {
         Arc::new(FixedClock::from_millis(NOW_MS)),
         || {},
     )?;
-    assert_eq!(evaluate(&fixture, nested)?.verdict, Verdict::Allow);
+    assert_eq!(
+        evaluate(&fixture, fixture.entry(nested)?)?.verdict,
+        Verdict::Allow
+    );
     assert_completed(&fixture, 0)
 }
 
@@ -276,17 +364,21 @@ fn start_read_failure_retains_the_committed_operation(nested: bool) -> TestResul
     let probe = fixture("elapsed-start-fault", probe_clock.clone(), move || {
         observer.store(observed.reads(), Ordering::SeqCst);
     })?;
+    // Prepare the authority before measuring or arming the dispatch reads.
+    let probe_entry = probe.entry(nested)?;
     let before = probe_clock.reads();
-    assert_eq!(evaluate(&probe, nested)?.verdict, Verdict::Allow);
+    assert_eq!(evaluate(&probe, probe_entry)?.verdict, Verdict::Allow);
     assert_completed(&probe, 1_000)?;
     // The checked calibration must fail if dispatch grows another clock read.
     let start_read_offset = at_invoke.load(Ordering::SeqCst) - before;
 
     let clock = Arc::new(ScriptedClock::default());
     let fixture = fixture("elapsed-start-fault", clock.clone(), || {})?;
+    let entry = fixture.entry(nested)?;
+    let replay_owner = fixture.original()?;
     clock.fail_read(clock.reads() + start_read_offset);
-    let response = evaluate(&fixture, nested);
-    assert_outcome_unknown(&fixture, response, 0, ClockError::Unavailable)
+    let response = evaluate(&fixture, entry);
+    assert_outcome_unknown(replay_owner, &fixture, response, 0, ClockError::Unavailable)
 }
 
 fn end_read_failure_retains_the_executed_operation(nested: bool) -> TestResult {
@@ -295,8 +387,10 @@ fn end_read_failure_retains_the_executed_operation(nested: bool) -> TestResult {
     let fixture = fixture("elapsed-end-fault", clock, move || {
         during.fail_read(during.reads() + 1);
     })?;
-    let response = evaluate(&fixture, nested);
-    assert_outcome_unknown(&fixture, response, 1, ClockError::Unavailable)
+    let entry = fixture.entry(nested)?;
+    let replay_owner = fixture.original()?;
+    let response = evaluate(&fixture, entry);
+    assert_outcome_unknown(replay_owner, &fixture, response, 1, ClockError::Unavailable)
 }
 
 fn monotonic_regression_retains_the_executed_operation(nested: bool) -> TestResult {
@@ -306,8 +400,16 @@ fn monotonic_regression_retains_the_executed_operation(nested: bool) -> TestResu
     let fixture = fixture("elapsed-regression", clock, move || {
         during.regress_read(during.reads() + 1);
     })?;
-    let response = evaluate(&fixture, nested);
-    assert_outcome_unknown(&fixture, response, 1, ClockError::MonotonicRegression)
+    let entry = fixture.entry(nested)?;
+    let replay_owner = fixture.original()?;
+    let response = evaluate(&fixture, entry);
+    assert_outcome_unknown(
+        replay_owner,
+        &fixture,
+        response,
+        1,
+        ClockError::MonotonicRegression,
+    )
 }
 
 fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> TestResult {
@@ -316,7 +418,8 @@ fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> T
     let fixture = fixture("elapsed-persistent-end-fault", clock, move || {
         during.script().unavailable = true;
     })?;
-    let result = evaluate(&fixture, nested);
+    let replay_owner = fixture.original()?;
+    let result = evaluate(&fixture, fixture.entry(nested)?);
     assert!(
         matches!(result, Err(KernelError::Clock(ClockError::Unavailable))),
         "{result:?}"
@@ -344,7 +447,9 @@ fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> T
         (quota.reserved_invocations, quota.captured_invocations),
         (0, 1)
     );
-    let replay = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
+    let replay = fixture
+        .kernel
+        .evaluate_tool_call_blocking(replay_owner, &fixture.request);
     assert!(
         matches!(replay, Err(KernelError::Clock(ClockError::Unavailable))),
         "{replay:?}"

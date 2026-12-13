@@ -133,22 +133,14 @@ impl SecurityPreDispatchHook for DirectHook {
     }
 }
 
-struct Direct {
-    kernel: ChioKernel,
-    request: ToolCallRequest,
-    context: SecurityInvocationContext,
-    store: Arc<TestAdmissionOperationStore>,
-    invocations: Arc<AtomicU64>,
-    hook: Arc<DirectHook>,
-}
+type Direct = CaptureCase<DirectHook>;
 
 fn arrange(retention: Retention) -> CaptureResult<Direct> {
-    let mut grant = make_grant("durable-server", "mutate");
-    grant.max_invocations = Some(1);
-    let (mut kernel, request, store, invocations) = durable_admission_fixture_with_grants(
-        &format!("native-direct-retention-{retention:?}"),
-        vec![grant],
-    );
+    let enrollment = TestAdmissionEnrollment::empty();
+    let store = Arc::new(TestAdmissionOperationStore::new(
+        admission_test_fence(),
+        enrollment.clone(),
+    ));
     let hook = Arc::new(DirectHook {
         binding: NativeSecurityAuthorityBindingV1::new(
             AdmissionIdentifier::try_new("store", "native-store")?,
@@ -165,23 +157,14 @@ fn arrange(retention: Retention) -> CaptureResult<Direct> {
         callbacks: AtomicU64::new(0),
         attempts: Mutex::new(Vec::new()),
     });
-    kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
-    kernel.set_security_pre_dispatch_hook(hook.clone());
-    kernel.set_durable_admission_store(
-        store.clone(),
-        Arc::new(ReleaseReadyOutcomes(store.clone())),
-        admission_test_fence(),
-    )?;
-    store.native_egress.enable(7)?;
-    let context = security_binding::context(&request, 1)?;
-    Ok(Direct {
-        kernel,
-        request,
-        context,
+    capture_case(
+        &format!("native-direct-retention-{retention:?}"),
+        Entry::Ordinary,
         store,
-        invocations,
+        &enrollment,
         hook,
-    })
+        |_| {},
+    )
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,9 +235,8 @@ fn custody(case: &Direct) -> CaptureResult<Custody> {
 fn direct_retention(retention: Retention) -> CaptureResult {
     let label = format!("{retention:?}");
     let case = arrange(retention)?;
-    let denied = case
-        .kernel
-        .evaluate_tool_call_blocking_with_security_context(&case.request, &case.context)?;
+    let [first_call, replay] = case.evaluations()?;
+    let denied = case.evaluate(first_call)?;
     case.store.native_egress.arm(Fault::None)?;
     let attempts = match retention {
         Retention::CommittedThenCaptureRefused | Retention::LedgerWithUnreadableHistory => vec![
@@ -291,7 +273,11 @@ fn direct_retention(retention: Retention) -> CaptureResult {
         "{label}"
     );
     assert!(denied.output.is_none(), "{label}");
-    assert!(denied.receipt.verify_integrity_embedded_key()?, "{label}");
+    assert!(
+        denied.receipt.signer == case.receipt_pin.id()
+            && denied.receipt.verify_signature(&case.receipt_pin)?,
+        "{label}"
+    );
     let (egress_committed, ledger) = match retention {
         Retention::CommittedThenCaptureRefused => (Some(true), true),
         Retention::CommitAcknowledgementLost => (Some(true), false),
@@ -326,8 +312,8 @@ fn direct_retention(retention: Retention) -> CaptureResult {
     let receipts = case.kernel.receipt_log().len();
     let already_compensated = after.state == AdmissionOperationState::CompensatedBeforeDispatch;
     assert_capture_replay(
-        case.kernel
-            .evaluate_tool_call_blocking_with_security_context(&case.request, &case.context),
+        &case.receipt_pin,
+        case.evaluate(replay),
         already_compensated.then_some(&denied),
         replay_reason,
     )?;

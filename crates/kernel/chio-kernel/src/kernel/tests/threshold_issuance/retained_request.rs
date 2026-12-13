@@ -7,7 +7,7 @@ fn cumulative_admission_retains_the_original_request_and_capability() -> TestRes
     assert!(
         std::mem::size_of::<crate::admission_operation::RetainedToolAdmissionRequestV1>() <= 64
     );
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
     let original = {
         let state = fixture
@@ -41,7 +41,7 @@ fn cumulative_admission_retains_the_original_request_and_capability() -> TestRes
     fixture.approve(proposal)?;
     let response = fixture
         .kernel
-        .evaluate_tool_call_blocking(&fixture.request)?;
+        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let state = fixture
         .store
@@ -80,7 +80,7 @@ fn rejected_capability_does_not_retain_original_request_material() -> TestResult
 
 #[test]
 fn cumulative_retry_cannot_backfill_missing_original_authority() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut fixture = Fixture::direct()?;
     let proposal = fixture.pending()?;
     fixture
         .store
@@ -91,7 +91,7 @@ fn cumulative_retry_cannot_backfill_missing_original_authority() -> TestResult {
     let receipts = fixture.kernel.receipt_log().len();
     let error = fixture
         .kernel
-        .evaluate_tool_call_blocking(&fixture.request)
+        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)
         .expect_err("missing authority cannot create a terminal receipt");
     assert!(
         matches!(&error, KernelError::AdmissionRecovery(failure)

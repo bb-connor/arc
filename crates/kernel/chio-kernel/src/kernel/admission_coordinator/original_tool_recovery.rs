@@ -96,6 +96,40 @@ impl OriginalToolRecovery {
         Ok(recovery)
     }
 
+    /// Retain only a complete, independently pre-enrolled test attempt.
+    /// Recovery must still verify authority and route before using this proof.
+    #[cfg(test)]
+    pub(super) fn with_test_attempt(
+        mut self,
+        request: &ToolCallRequest,
+        validated: Option<&ValidatedGovernedAdmission>,
+    ) -> Result<Self, AdmissionOperationStoreError> {
+        self.require_enrollment(&self.binding, self.usage)?;
+        self.retained.validate_request_material(request)?;
+        if self.attempt.is_some()
+            || request.dpop_proof.is_some()
+            || request.execution_nonce.is_some()
+            || request.supplemental_authorization.is_some()
+            || request.declassification_grant.is_some()
+            || !self
+                .admission
+                .matches_verified_token_body(&request.capability)
+        {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        let evidence = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
+            .map_err(|_| AdmissionOperationStoreError::Fenced)?;
+        if evidence.is_some() && !self.binding.participant_requirements().approval {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        self.attempt = Some(Box::new(OriginalToolAttempt {
+            binding: self.binding.clone(),
+            request: request.clone(),
+            governed: validated.cloned(),
+        }));
+        Ok(self)
+    }
+
     fn require_enrollment(
         &self,
         binding: &AdmissionOperationBindingV1,

@@ -13,7 +13,12 @@ impl RuntimeTraceObserver for PublicationTrace {
     }
 }
 
-fn allowed_publication(kernel: &ChioKernel) -> (ToolCallRequest, ChioReceipt, String) {
+// The request supplies a revocation lookup target. No invocation or verified
+// admission precedes this standalone publication fixture.
+fn allowed_publication(
+    kernel: &ChioKernel,
+    original: &KernelAuthoritySnapshot,
+) -> (ToolCallRequest, ChioReceipt, String) {
     let capability = make_capability(
         kernel,
         &make_keypair(),
@@ -23,10 +28,13 @@ fn allowed_publication(kernel: &ChioKernel) -> (ToolCallRequest, ChioReceipt, St
     let request = make_request("durable-revoke", &capability, "write", "durable-revoke");
     let output = ToolCallOutput::Value(serde_json::json!({"status": "completed"}));
     let content = receipt_content_for_output(Some(&output), None).unwrap();
-    let receipt = kernel
-        .build_and_sign_receipt(ReceiptParams {
+    let receipt = sign_storage_receipt(
+        kernel,
+        original,
+        ReceiptParams {
             request_id: Some(&request.request_id),
             capability_id: &capability.id,
+            subject: None,
             tool_name: &request.tool_name,
             server_id: &request.server_id,
             decision: Decision::Allow,
@@ -37,15 +45,18 @@ fn allowed_publication(kernel: &ChioKernel) -> (ToolCallRequest, ChioReceipt, St
             timestamp: current_unix_timestamp(),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-        })
-        .unwrap();
+        },
+    );
+    assert!(receipt.is_allowed());
+    assert_eq!(receipt.capability_id, capability.id);
     (request, receipt, capability.id)
 }
 
 #[test]
 fn durable_recheck_and_acknowledgement_precede_concurrent_revocation() {
     let mut kernel = make_kernel(make_config());
-    let (request, receipt, capability_id) = allowed_publication(&kernel);
+    let original = kernel.authority_snapshot();
+    let (request, receipt, capability_id) = allowed_publication(&kernel, &original);
     let trace = Arc::new(PublicationTrace::default());
     kernel.set_runtime_trace_observer(trace.clone());
     let (read_tx, read_rx) = mpsc::sync_channel(1);
@@ -73,8 +84,9 @@ fn durable_recheck_and_acknowledgement_precede_concurrent_revocation() {
     let (done_tx, done_rx) = mpsc::channel();
     let (read, started, before_recheck, released, entered, before_ack, record, revoke) =
         std::thread::scope(|scope| {
-            let record =
-                scope.spawn(|| kernel.record_chio_receipt_with_federation(&request, &receipt));
+            let record = scope.spawn(|| {
+                kernel.record_chio_receipt_with_federation(&original, &request, &receipt)
+            });
             let read = read_rx.recv_timeout(Duration::from_secs(2));
             let revoke = scope.spawn(|| {
                 started_tx.send(()).unwrap();
@@ -131,7 +143,8 @@ fn durable_recheck_and_acknowledgement_precede_concurrent_revocation() {
 #[test]
 fn durable_revocation_before_recheck_refuses_without_appending() {
     let mut kernel = make_kernel(make_config());
-    let (request, receipt, capability_id) = allowed_publication(&kernel);
+    let original = kernel.authority_snapshot();
+    let (request, receipt, capability_id) = allowed_publication(&kernel, &original);
     let journal = Arc::new(Mutex::new(Journal::default()));
     kernel
         .set_receipt_store(Box::new(PublicationStore {
@@ -141,7 +154,7 @@ fn durable_revocation_before_recheck_refuses_without_appending() {
         .unwrap();
     kernel.revoke_capability(&capability_id).unwrap();
     assert!(matches!(
-        kernel.record_chio_receipt_with_federation(&request, &receipt),
+        kernel.record_chio_receipt_with_federation(&original, &request, &receipt),
         Err(KernelError::CapabilityRevoked(id)) if id == capability_id
     ));
     assert!(journal.lock().unwrap().committed.is_empty());

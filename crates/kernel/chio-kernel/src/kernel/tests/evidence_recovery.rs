@@ -1,14 +1,23 @@
 use super::*;
+use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
 use crate::kernel::effect_obligation::recovery::{
-    PendingPostEffectEvidence, PendingPostEffectRecord,
+    PendingPostEffectEvidence, PendingPostEffectRecord, PreparedFaultReceipt, RecoveryBinding,
 };
+use crate::kernel::effect_obligation::DischargeBinding;
+use crate::kernel::receipt_identity::{with_identity_disposition, ReceiptTenant};
 use crate::receipt_store::RetainedReceiptCommitment;
+use chio_core::crypto::{AuthorityRole, KeyId, RoleSigner, Signer};
+use chio_core::receipt::kinds::{
+    BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
+};
+use chio_core::receipt::signing::ReceiptSigningHandle;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct StoreState {
     receipts: Mutex<Vec<ChioReceipt>>,
+    commitments: Mutex<Vec<RetainedReceiptCommitment>>,
     children: Mutex<Vec<ChildRequestReceipt>>,
     child_append_calls: AtomicU64,
     append_calls: AtomicU64,
@@ -16,7 +25,7 @@ struct StoreState {
     panic_after_append: AtomicBool,
 }
 
-struct RecoverableStore(Arc<StoreState>);
+struct RecoverableStore(Arc<StoreState>, PublicKey);
 
 impl ReceiptStore for RecoverableStore {
     fn opening_status(
@@ -42,8 +51,21 @@ impl ReceiptStore for RecoverableStore {
         ))
     }
     fn append_chio_receipt(&self, receipt: &ChioReceipt) -> Result<(), ReceiptStoreError> {
-        self.0.append_calls.fetch_add(1, Ordering::SeqCst);
+        // Commit to the exact original envelope before reporting the lost
+        // acknowledgement. Readback never re-derives this from the lookup row.
+        let canonical = chio_core::canonical::canonical_json_bytes(receipt)
+            .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
+        let mut commitments = self.0.commitments.lock().unwrap();
+        let entry_seq = u64::try_from(commitments.len()).unwrap() + 1;
+        commitments.push(RetainedReceiptCommitment {
+            entry_seq,
+            receipt_id: receipt.id.clone(),
+            receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
+            kernel_key: self.1.clone(),
+        });
+        drop(commitments);
         self.0.receipts.lock().unwrap().push(receipt.clone());
+        self.0.append_calls.fetch_add(1, Ordering::SeqCst);
         assert!(
             !self.0.panic_after_append.swap(false, Ordering::SeqCst),
             "append callback panic"
@@ -55,8 +77,8 @@ impl ReceiptStore for RecoverableStore {
     }
 
     fn append_child_receipt(&self, receipt: &ChildRequestReceipt) -> Result<(), ReceiptStoreError> {
-        self.0.child_append_calls.fetch_add(1, Ordering::SeqCst);
         self.0.children.lock().unwrap().push(receipt.clone());
+        self.0.child_append_calls.fetch_add(1, Ordering::SeqCst);
         Err(ReceiptStoreError::Timeout {
             operation: "lost child acknowledgement".into(),
             timeout_ms: 1,
@@ -103,50 +125,213 @@ impl ReceiptStore for RecoverableStore {
         &self,
         id: &str,
     ) -> Result<Option<RetainedReceiptCommitment>, ReceiptStoreError> {
-        self.load_chio_receipt(id)?
-            .map(|receipt| {
-                Ok(RetainedReceiptCommitment {
-                    entry_seq: 1,
-                    receipt_id: receipt.id.clone(),
-                    receipt_sha256: chio_core::crypto::sha256_hex(
-                        &chio_core::canonical::canonical_json_bytes(&receipt)
-                            .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?,
-                    ),
-                    kernel_key: receipt.kernel_key,
-                })
-            })
-            .transpose()
+        Ok(self
+            .0
+            .commitments
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.receipt_id == id)
+            .cloned())
     }
 }
 
-fn fixture() -> (ChioKernel, ChioReceipt, Arc<StoreState>) {
-    let mut kernel = make_kernel(make_config());
-    let state = Arc::new(StoreState::default());
-    kernel
-        .set_receipt_store(Box::new(RecoverableStore(Arc::clone(&state))))
-        .unwrap();
-    let capability = make_capability(
-        &kernel,
-        &make_keypair(),
-        make_scope(vec![make_grant("srv-a", "read_file")]),
-        300,
-    );
-    let request = make_request("retained-evidence", &capability, "read_file", "srv-a");
-    let receipt = kernel
-        .prepare_deny_response_with_metadata(
-            &request,
-            &Denial::new(crate::ClientDenialCode::Denied, "post-effect fixture"),
-            current_unix_timestamp(),
-            None,
-            RefusalReceiptMetadata::new(None, IdentityDisposition::Terminal),
-        )
-        .unwrap()
-        .receipt()
-        .clone();
-    (kernel, receipt, state)
+const PARENT_ID: &str = "retained-evidence";
+const SESSION: &str = "retained-session";
+const TENANT: &str = "retained-tenant";
+
+struct Evidence {
+    original: RecoveryBinding,
+    receipt: ChioReceipt,
+    subject: KeyId,
+    fault: PreparedFaultReceipt,
 }
 
-fn retain(kernel: &ChioKernel, receipt: ChioReceipt) {
+fn fixture() -> (ChioKernel, Evidence, Arc<StoreState>) {
+    fixture_with_backend(Arc::new(make_keypair()))
+}
+
+// Install the test Receipt backend once, before authorizing a request. The
+// worker receives only the frozen verification binding and the stored bytes.
+fn fixture_with_backend(backend: Arc<dyn Signer>) -> (ChioKernel, Evidence, Arc<StoreState>) {
+    let pin = backend.public_key().unwrap();
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    let mut config = make_config();
+    config.authorities = Arc::new(
+        KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::clone(&backend)),
+                capability: fresh(AuthorityRole::Capability),
+                dispatch: fresh(AuthorityRole::Dispatch),
+                checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )
+        .unwrap(),
+    );
+    let scope = make_scope(vec![
+        make_grant("srv-0", "other"),
+        make_grant("srv-a", "read_file"),
+    ]);
+    let issuer = config
+        .authorities
+        .key_id(AuthorityRole::Capability)
+        .unwrap();
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&scope).unwrap())
+        .is_none());
+    let mut kernel = make_kernel(config);
+    let agent = make_keypair();
+    let subject = agent.public_key().id();
+    let parent = make_operation_context(&SessionId::new(SESSION), PARENT_ID, &subject.to_hex());
+    let capability = make_capability(&kernel, &agent, scope, 300);
+    let request = make_request(PARENT_ID, &capability, "read_file", "srv-a");
+    let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            kernel.read_authority_time().unwrap().as_secs(),
+        )
+        .unwrap();
+    assert_eq!(verified.issuer(), issuer);
+    assert_eq!(verified.subject(), subject);
+    assert!(request.capability.delegation_chain.is_empty());
+    assert_eq!(request.agent_id, subject.to_hex());
+    assert!(request.approval_token.is_none());
+    assert!(request.approval_tokens.is_empty());
+    assert!(request.threshold_approval_proposal.is_none());
+    let matches = chio_kernel_core::scope::resolve_matching_grants(
+        verified.scope(),
+        &request.tool_name,
+        &request.server_id,
+        &request.arguments,
+    )
+    .unwrap();
+    let [matched] = matches.as_slice() else {
+        panic!("expected one authorized grant");
+    };
+    assert_eq!(matched.index, 1);
+    let namespace = kernel
+        .receipt_namespace_for_tenant(&snapshot, ReceiptTenant::Authenticated(TENANT))
+        .unwrap();
+    let action = ToolCallAction::from_parameters(request.arguments.clone()).unwrap();
+    let admission = DischargeBinding {
+        evaluation_id: uuid::Uuid::now_v7().to_string(),
+        namespace: namespace.digest().as_str().to_owned(),
+        request_id: request.request_id.clone(),
+        operation_id: None,
+        capability_id: verified.id().to_owned(),
+        server_id: request.server_id.clone(),
+        tool_name: request.tool_name.clone(),
+        policy_hash: kernel.policy_hash().to_owned(),
+        parameter_hash: action.parameter_hash.clone(),
+        grant_index: matched.index,
+    };
+    let original = RecoveryBinding::new(
+        &snapshot,
+        &verified,
+        &request,
+        Some(&parent),
+        &admission,
+        Some(TENANT.to_owned()),
+    )
+    .unwrap();
+    assert_eq!(original.key().id(), pin.id());
+    assert_eq!(original.key().as_bytes(), pin.as_bytes());
+
+    let signer = RoleSigner::new(AuthorityRole::Receipt, backend);
+    let evidence = signed_evidence(
+        original,
+        subject,
+        issuer,
+        verified.evaluated_at(),
+        &admission,
+        action,
+        &signer,
+    );
+    let state = Arc::new(StoreState::default());
+    kernel
+        .set_receipt_store(Box::new(RecoverableStore(Arc::clone(&state), pin)))
+        .unwrap();
+    (kernel, evidence, state)
+}
+
+fn signed_evidence(
+    original: RecoveryBinding,
+    subject: KeyId,
+    issuer: KeyId,
+    timestamp: u64,
+    admission: &DischargeBinding,
+    action: ToolCallAction,
+    signer: &RoleSigner,
+) -> Evidence {
+    // Preserve the original denied decision as pre-signed storage evidence.
+    // This fixture exercises verification, never a native denial issuer.
+    let content = ReceiptSigningHandle::from_content(&serde_json::Value::Null).unwrap();
+    let body = ChioReceiptBody {
+        id: "post-effect-fixture".into(),
+        timestamp,
+        capability_id: admission.capability_id.clone(),
+        tool_server: admission.server_id.clone(),
+        tool_name: admission.tool_name.clone(),
+        action,
+        decision: Some(Decision::Deny {
+            guard: "kernel".into(),
+            reason: "post-effect fixture".into(),
+        }),
+        receipt_kind: ReceiptKind::MediatedDecision,
+        boundary_class: BoundaryClass::Prevent,
+        observation_outcome: None,
+        tool_origin: ToolOrigin::CallerExecuted,
+        redaction_mode: RedactionMode::None,
+        actor_chain: Vec::new(),
+        content_hash: content.content_hash().to_owned(),
+        policy_hash: admission.policy_hash.clone(),
+        evidence: Vec::new(),
+        metadata: with_identity_disposition(
+            Some(serde_json::json!({
+                "receipt_context": {
+                    "request_id": admission.request_id,
+                    "request_namespace_digest": admission.namespace,
+                    "evaluation_id": admission.evaluation_id,
+                },
+                "attribution": {
+                    "issuer_key": issuer.to_hex(),
+                    "subject_key": subject.to_hex(),
+                    "delegation_depth": 0,
+                    "grant_index": admission.grant_index,
+                },
+            })),
+            IdentityDisposition::Terminal,
+        ),
+        trust_level: TrustLevel::Mediated,
+        tenant_id: Some(TENANT.to_owned()),
+        signer: original.key().id(),
+        subject: Some(subject),
+    };
+    let fault = PreparedFaultReceipt {
+        body: body.clone(),
+        canonical_content: content.canonical_content().to_vec(),
+    };
+    let receipt = ChioReceipt::sign_with_handle(body, signer, content).unwrap();
+    original.verify_receipt(&receipt).unwrap();
+    Evidence {
+        original,
+        receipt,
+        subject,
+        fault,
+    }
+}
+
+fn retain(kernel: &ChioKernel, evidence: Evidence) {
+    let Evidence {
+        original, receipt, ..
+    } = evidence;
     let mut slot = kernel
         .acquire_post_effect_evidence_slot(NonZeroUsize::new(1).unwrap())
         .unwrap();
@@ -159,6 +344,7 @@ fn retain(kernel: &ChioKernel, receipt: ChioReceipt) {
     kernel.buffer_post_effect_evidence(
         slot,
         PendingPostEffectRecord {
+            original,
             evidence: PendingPostEffectEvidence::Signed { receipt },
             child_receipts: Vec::new(),
             unknown_child: None,
@@ -182,10 +368,55 @@ pub(super) fn wait_for_post_effect_evidence(kernel: &ChioKernel) {
 }
 
 #[test]
+fn valid_signatures_cannot_rebind_recovery_to_another_evaluation_tenant_subject_or_grant() {
+    let backend = Arc::new(make_keypair());
+    let (_kernel, evidence, state) = fixture_with_backend(backend.clone());
+    let signer = RoleSigner::new(AuthorityRole::Receipt, backend);
+    let body = &evidence.fault.body;
+    let mut evaluation = body.clone();
+    evaluation.metadata.as_mut().unwrap()["receipt_context"]["evaluation_id"] =
+        serde_json::json!("different-evaluation");
+    let mut tenant = body.clone();
+    tenant.tenant_id = Some("different-tenant".into());
+    let mut subject = body.clone();
+    subject.subject = Some(make_keypair().public_key().id());
+    let mut grant = body.clone();
+    grant.metadata.as_mut().unwrap()["attribution"]["grant_index"] = serde_json::json!(0);
+    for changed in [evaluation, tenant, subject, grant] {
+        let other = ChioReceipt::sign_with_handle(
+            changed,
+            &signer,
+            ReceiptSigningHandle::from_content(&serde_json::Value::Null).unwrap(),
+        )
+        .unwrap();
+        assert!(other.verify_signature(evidence.original.key()).unwrap());
+        assert!(evidence.original.verify_receipt(&other).is_err());
+    }
+    evidence.original.verify_receipt(&evidence.receipt).unwrap();
+    assert_eq!(state.append_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn unknown_append_recovers_while_idle_without_a_competing_receipt() {
-    let (kernel, receipt, state) = fixture();
-    let id = receipt.id.clone();
-    retain(&kernel, receipt);
+    let (kernel, evidence, state) = fixture();
+    let id = evidence.receipt.id.clone();
+    let signed_bytes = chio_core::canonical::canonical_json_bytes(&evidence.receipt).unwrap();
+    let original = kernel.authority_snapshot();
+    let replacement = make_config();
+    let next = kernel
+        .reload_authorities(
+            &original,
+            Arc::clone(&replacement.authorities),
+            &replacement.verify_only_keys,
+            &replacement.capability_issuers,
+            &replacement.capability_trust_roots,
+        )
+        .unwrap();
+    assert_ne!(
+        next.authorities().key_id(AuthorityRole::Receipt),
+        Some(evidence.original.key().id())
+    );
+    retain(&kernel, evidence);
     wait_until(|| state.append_calls.load(Ordering::SeqCst) == 1);
     assert!(matches!(
         kernel.ensure_post_effect_evidence_latch_clear(),
@@ -200,18 +431,22 @@ fn unknown_append_recovers_while_idle_without_a_competing_receipt() {
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 1);
     assert_eq!(state.receipts.lock().unwrap().len(), 1);
     assert_eq!(kernel.receipt_log().get(0).unwrap().id, id);
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(kernel.receipt_log().get(0).unwrap()).unwrap(),
+        signed_bytes
+    );
 }
 
 #[test]
 fn retained_evidence_outlives_kernel_teardown_and_releases_host_capacity() {
     let host = Arc::new(PostEffectEvidenceBudget::new(NonZeroUsize::new(1).unwrap()).unwrap());
-    let (mut kernel, receipt, state) = fixture();
+    let (mut kernel, evidence, state) = fixture();
     kernel
         .set_post_effect_evidence_budget(Arc::clone(&host))
         .unwrap();
     let mut other = make_kernel(make_config());
     other.set_post_effect_evidence_budget(host).unwrap();
-    retain(&kernel, receipt);
+    retain(&kernel, evidence);
     wait_until(|| state.append_calls.load(Ordering::SeqCst) == 1);
     assert!(matches!(
         other.acquire_post_effect_evidence_slot(NonZeroUsize::new(1).unwrap()),
@@ -233,11 +468,11 @@ fn retained_evidence_outlives_kernel_teardown_and_releases_host_capacity() {
 
 #[test]
 fn receipt_store_replacement_cannot_abandon_retained_evidence() {
-    let (mut kernel, receipt, state) = fixture();
-    retain(&kernel, receipt);
+    let (mut kernel, evidence, state) = fixture();
+    retain(&kernel, evidence);
     let replacement = Arc::new(StoreState::default());
     assert!(matches!(
-        kernel.set_receipt_store(Box::new(RecoverableStore(Arc::clone(&replacement)))),
+        kernel.set_receipt_store(Box::new(RecoverableStore(Arc::clone(&replacement), make_keypair().public_key()))),
         Err(KernelError::Internal(reason))
             if reason == "cannot replace resources while post-effect evidence is retained"
     ));
@@ -248,14 +483,21 @@ fn receipt_store_replacement_cannot_abandon_retained_evidence() {
 
 #[test]
 fn an_outstanding_slot_can_handoff_after_kernel_teardown() {
-    let (kernel, receipt, state) = fixture();
+    let (kernel, evidence, state) = fixture();
+    let Evidence {
+        original, receipt, ..
+    } = evidence;
+    let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
+        .unwrap()
+        .len();
     let slot = kernel
-        .acquire_post_effect_evidence_slot(NonZeroUsize::new(1).unwrap())
+        .acquire_post_effect_evidence_slot(NonZeroUsize::new(bytes).unwrap())
         .unwrap();
     drop(kernel);
     // The slot is an outstanding producer even while the recovery queue is empty.
     state.barrier_open.store(true, Ordering::SeqCst);
     slot.buffer(PendingPostEffectRecord {
+        original,
         evidence: PendingPostEffectEvidence::Signed { receipt },
         child_receipts: Vec::new(),
         unknown_child: None,
@@ -279,12 +521,12 @@ impl RuntimeTraceObserver for RecordingTrace {
 
 #[test]
 fn changing_observers_preserves_the_retained_evidence_sequence_epoch() {
-    let (mut kernel, receipt, state) = fixture();
+    let (mut kernel, evidence, state) = fixture();
     let old = Arc::new(Mutex::new(Vec::new()));
     let new = Arc::new(Mutex::new(Vec::new()));
     kernel.set_runtime_trace_observer(Arc::new(RecordingTrace(Arc::clone(&old))));
     kernel.runtime_trace_sequence.store(7, Ordering::SeqCst);
-    retain(&kernel, receipt);
+    retain(&kernel, evidence);
     wait_until(|| state.append_calls.load(Ordering::SeqCst) == 1);
     kernel.set_runtime_trace_observer(Arc::new(RecordingTrace(Arc::clone(&new))));
     state.barrier_open.store(true, Ordering::SeqCst);
@@ -296,10 +538,10 @@ fn changing_observers_preserves_the_retained_evidence_sequence_epoch() {
 
 #[test]
 fn append_callback_panic_retains_identity_without_poisoning_kernel_locks() {
-    let (kernel, receipt, state) = fixture();
+    let (kernel, evidence, state) = fixture();
     state.panic_after_append.store(true, Ordering::SeqCst);
     state.barrier_open.store(true, Ordering::SeqCst);
-    retain(&kernel, receipt);
+    retain(&kernel, evidence);
     wait_until(|| kernel.ensure_post_effect_evidence_latch_clear().is_ok());
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 1);
     assert_eq!(kernel.receipt_log().len(), 1);
@@ -309,24 +551,28 @@ fn append_callback_panic_retains_identity_without_poisoning_kernel_locks() {
 
 #[test]
 fn unknown_child_acknowledgement_recovers_its_mirror_without_a_parent_terminal() {
-    let (kernel, _, state) = fixture();
+    let backend = Arc::new(make_keypair());
+    let (kernel, evidence, state) = fixture_with_backend(backend.clone());
+    let original = evidence.original;
+    let signer = RoleSigner::new(AuthorityRole::Receipt, backend);
     let child = ChildRequestReceipt::sign(
         crate::ChildRequestReceiptBody {
             id: "retained-child".into(),
-            timestamp: current_unix_timestamp(),
-            session_id: SessionId::new("retained-session"),
-            parent_request_id: RequestId::new("retained-parent"),
+            timestamp: kernel.read_authority_time().unwrap().as_secs(),
+            session_id: SessionId::new(SESSION),
+            parent_request_id: RequestId::new(PARENT_ID),
             request_id: RequestId::new("retained-child-request"),
             operation_kind: OperationKind::CreateMessage,
             terminal_state: OperationTerminalState::Completed,
             outcome_hash: chio_core::crypto::sha256_hex(b"child outcome"),
             policy_hash: kernel.policy_hash().to_string(),
             metadata: None,
-            kernel_key: kernel.config.keypair.public_key(),
+            kernel_key: original.key().clone(),
         },
-        &kernel.config.keypair,
+        &signer,
     )
     .unwrap();
+    original.verify_child(&child).unwrap();
     let bytes = chio_core::canonical::canonical_json_bytes(&child)
         .unwrap()
         .len();
@@ -334,6 +580,7 @@ fn unknown_child_acknowledgement_recovers_its_mirror_without_a_parent_terminal()
         .acquire_post_effect_evidence_slot(NonZeroUsize::new(bytes).unwrap())
         .unwrap();
     slot.buffer(PendingPostEffectRecord {
+        original,
         evidence: PendingPostEffectEvidence::ChildrenOnly,
         child_receipts: vec![
             crate::kernel::effect_obligation::recovery::PendingChildReceipt::Signed(child.clone()),
@@ -346,32 +593,36 @@ fn unknown_child_acknowledgement_recovers_its_mirror_without_a_parent_terminal()
     wait_until(|| kernel.ensure_post_effect_evidence_latch_clear().is_ok());
     assert_eq!(state.child_append_calls.load(Ordering::SeqCst), 1);
     assert_eq!(kernel.child_receipt_log().get(0).unwrap().id, child.id);
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(kernel.child_receipt_log().get(0).unwrap())
+            .unwrap(),
+        chio_core::canonical::canonical_json_bytes(&child).unwrap()
+    );
     assert_eq!(kernel.child_receipt_log().len(), 1);
     assert!(kernel.receipt_log().is_empty());
 }
 
-fn retain_unsigned(kernel: &ChioKernel, receipt: ChioReceipt) {
-    use crate::kernel::effect_obligation::recovery::PreparedFaultReceipt;
-    let content = b"null".to_vec();
+// These recovery expectations remain held until an original fault-signing
+// authority exists. A verification binding alone cannot complete them.
+fn retain_unsigned(kernel: &ChioKernel, evidence: Evidence) {
+    let Evidence {
+        original, fault, ..
+    } = evidence;
+    assert_eq!(fault.canonical_content.as_slice(), b"null");
     assert_eq!(
-        receipt.content_hash,
-        chio_core::crypto::sha256_hex(&content)
+        fault.body.content_hash,
+        chio_core::crypto::sha256_hex(&fault.canonical_content)
     );
-    let body = receipt.body();
-    let bytes = chio_core::canonical::canonical_json_bytes(&body)
+    let bytes = chio_core::canonical::canonical_json_bytes(&fault.body)
         .unwrap()
         .len()
-        + content.len();
+        + fault.canonical_content.len();
     let slot = kernel
         .acquire_post_effect_evidence_slot(NonZeroUsize::new(bytes).unwrap())
         .unwrap();
     slot.buffer(PendingPostEffectRecord {
-        evidence: PendingPostEffectEvidence::Unsigned {
-            fault: PreparedFaultReceipt {
-                body,
-                canonical_content: content,
-            },
-        },
+        original,
+        evidence: PendingPostEffectEvidence::Unsigned { fault },
         child_receipts: Vec::new(),
         unknown_child: None,
     });
@@ -399,7 +650,7 @@ impl chio_security_types::clock::Clock for RecoveringClock {
 
 #[test]
 fn unavailable_clock_retains_unsigned_fault_until_idle_recovery() {
-    let (mut kernel, receipt, state) = fixture();
+    let (mut kernel, evidence, state) = fixture();
     let clock = Arc::new(RecoveringClock {
         reading: kernel.authority_clock_reading().unwrap(),
         ready: AtomicBool::new(false),
@@ -407,7 +658,9 @@ fn unavailable_clock_retains_unsigned_fault_until_idle_recovery() {
     });
     kernel.clock = clock.clone();
     state.barrier_open.store(true, Ordering::SeqCst);
-    retain_unsigned(&kernel, receipt);
+    let pin = evidence.original.key().clone();
+    let subject = evidence.subject;
+    retain_unsigned(&kernel, evidence);
     wait_until(|| clock.reads.load(Ordering::SeqCst) > 0);
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 0);
     assert!(matches!(
@@ -421,7 +674,7 @@ fn unavailable_clock_retains_unsigned_fault_until_idle_recovery() {
         .receipt_log()
         .get(0)
         .unwrap()
-        .verify_integrity_embedded_key()
+        .verify_signature_for_subject(&pin, &subject)
         .unwrap());
 }
 
@@ -452,16 +705,20 @@ impl chio_core::crypto::Signer for RecoveringSigner {
 
 #[test]
 fn unavailable_signer_retains_unsigned_fault_until_idle_recovery() {
-    let (mut kernel, receipt, state) = fixture();
     let signer = Arc::new(RecoveringSigner {
-        backend: Arc::clone(&kernel.signing_authority.backend),
-        ready: AtomicBool::new(false),
+        backend: Arc::new(make_keypair()),
+        ready: AtomicBool::new(true),
         calls: AtomicU64::new(0),
     });
-    kernel.signing_authority.backend = signer.clone();
+    let (kernel, evidence, state) = fixture_with_backend(signer.clone());
+    let pin = evidence.original.key().clone();
+    let subject = evidence.subject;
+    let calls_before_outage = signer.calls.load(Ordering::SeqCst);
+    assert!(calls_before_outage > 0);
+    signer.ready.store(false, Ordering::SeqCst);
     state.barrier_open.store(true, Ordering::SeqCst);
-    retain_unsigned(&kernel, receipt);
-    wait_until(|| signer.calls.load(Ordering::SeqCst) > 0);
+    retain_unsigned(&kernel, evidence);
+    wait_until(|| signer.calls.load(Ordering::SeqCst) > calls_before_outage);
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 0);
     assert!(matches!(
         kernel.ensure_post_effect_evidence_latch_clear(),
@@ -474,14 +731,16 @@ fn unavailable_signer_retains_unsigned_fault_until_idle_recovery() {
         .receipt_log()
         .get(0)
         .unwrap()
-        .verify_integrity_embedded_key()
+        .verify_signature_for_subject(&pin, &subject)
         .unwrap());
 }
 
 #[test]
 fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
     use crate::kernel::effect_obligation::recovery::PendingChildReceipt;
-    let (mut kernel, _, state) = fixture();
+    let (mut kernel, evidence, state) = fixture();
+    let original = evidence.original;
+    let pin = original.key().clone();
     let clock = Arc::new(RecoveringClock {
         reading: kernel.authority_clock_reading().unwrap(),
         ready: AtomicBool::new(false),
@@ -491,15 +750,15 @@ fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
     let body = crate::ChildRequestReceiptBody {
         id: "unsigned-retained-child".into(),
         timestamp: 0,
-        session_id: SessionId::new("retained-session"),
-        parent_request_id: RequestId::new("retained-parent"),
+        session_id: SessionId::new(SESSION),
+        parent_request_id: RequestId::new(PARENT_ID),
         request_id: RequestId::new("retained-child-request"),
         operation_kind: OperationKind::CreateMessage,
         terminal_state: OperationTerminalState::Completed,
         outcome_hash: chio_core::crypto::sha256_hex(b"completed child outcome"),
         policy_hash: kernel.policy_hash().to_string(),
         metadata: None,
-        kernel_key: kernel.config.keypair.public_key(),
+        kernel_key: pin.clone(),
     };
     let encoded = chio_core::canonical::canonical_json_bytes(&body)
         .unwrap()
@@ -508,6 +767,7 @@ fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
         .acquire_post_effect_evidence_slot(NonZeroUsize::new(encoded + 256).unwrap())
         .unwrap();
     slot.buffer(PendingPostEffectRecord {
+        original,
         evidence: PendingPostEffectEvidence::ChildrenOnly,
         child_receipts: vec![PendingChildReceipt::Unsigned(body.clone())],
         unknown_child: None,
@@ -528,7 +788,7 @@ fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
     assert_eq!(child.outcome_hash, body.outcome_hash);
     assert_eq!(child.terminal_state, OperationTerminalState::Completed);
     assert!(child.timestamp > 0);
-    assert!(child.verify_integrity_embedded_key().unwrap());
+    assert!(child.verify_signature(&pin).unwrap());
     assert_eq!(state.child_append_calls.load(Ordering::SeqCst), 1);
     assert!(state.receipts.lock().unwrap().is_empty());
 }
@@ -537,10 +797,12 @@ struct LockInspectingSigner {
     backend: Arc<dyn chio_core::crypto::Signer>,
     kernel: Mutex<std::sync::Weak<ChioKernel>>,
     lock_held: AtomicBool,
+    reads: AtomicU64,
 }
 
 impl chio_core::crypto::Signer for LockInspectingSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         if let Some(kernel) = self.kernel.lock().unwrap().upgrade() {
             self.lock_held.store(
                 kernel.post_effect_evidence.try_lock().is_err(),
@@ -559,19 +821,22 @@ impl chio_core::crypto::Signer for LockInspectingSigner {
 
 #[test]
 fn evidence_resource_selection_does_not_hold_control_lock_during_signer_callback() {
-    let (mut kernel, _, _) = fixture();
     let signer = Arc::new(LockInspectingSigner {
-        backend: Arc::clone(&kernel.signing_authority.backend),
+        backend: Arc::new(make_keypair()),
         kernel: Mutex::new(std::sync::Weak::new()),
         lock_held: AtomicBool::new(false),
+        reads: AtomicU64::new(0),
     });
-    kernel.signing_authority.backend = signer.clone();
+    let (kernel, _, _) = fixture_with_backend(signer.clone());
+    let reads = signer.reads.load(Ordering::SeqCst);
+    assert!(reads > 0);
     let kernel = Arc::new(kernel);
     *signer.kernel.lock().unwrap() = Arc::downgrade(&kernel);
     let slot = kernel
         .acquire_post_effect_evidence_slot(NonZeroUsize::new(1).unwrap())
         .unwrap();
     assert!(!signer.lock_held.load(Ordering::SeqCst));
+    assert_eq!(signer.reads.load(Ordering::SeqCst), reads);
     drop(slot);
 }
 
@@ -594,13 +859,13 @@ impl chio_security_types::clock::Clock for OncePanickingClock {
 
 #[test]
 fn clock_callback_panic_does_not_poison_recovery_authority_fence() {
-    let (mut kernel, receipt, state) = fixture();
+    let (mut kernel, evidence, state) = fixture();
     kernel.clock = Arc::new(OncePanickingClock {
         panics: AtomicBool::new(true),
         reading: kernel.authority_clock_reading().unwrap(),
     });
     state.barrier_open.store(true, Ordering::SeqCst);
-    retain_unsigned(&kernel, receipt);
+    retain_unsigned(&kernel, evidence);
     wait_until(|| kernel.ensure_post_effect_evidence_latch_clear().is_ok());
     assert!(kernel.read_authority_time().is_ok());
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 1);
@@ -608,9 +873,9 @@ fn clock_callback_panic_does_not_poison_recovery_authority_fence() {
 
 #[test]
 fn awaiting_retained_evidence_reports_a_failed_flush_then_returns_after_persistence() {
-    let (kernel, receipt, state) = fixture();
-    let id = receipt.id.clone();
-    retain(&kernel, receipt);
+    let (kernel, evidence, state) = fixture();
+    let id = evidence.receipt.id.clone();
+    retain(&kernel, evidence);
     assert!(matches!(
         kernel.await_post_effect_evidence(),
         Err(KernelError::PostEffectEvidencePending { buffered: 1 })

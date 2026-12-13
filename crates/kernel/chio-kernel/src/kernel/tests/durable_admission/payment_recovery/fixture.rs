@@ -219,6 +219,7 @@ pub(super) fn payment_fixture_with_adapter(
 pub(super) fn authorize_without_dispatch(
     kernel: &ChioKernel,
     request: &ToolCallRequest,
+    original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
 ) -> TestResult {
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -228,10 +229,11 @@ pub(super) fn authorize_without_dispatch(
         request.model_metadata.as_ref(),
     )?;
     let now = current_unix_timestamp_ms();
-    let snapshot = kernel.authority_snapshot();
+    let (snapshot, verified) = original_signing;
     let mut admission = kernel
         .begin_durable_tool_admission(
-            &snapshot,
+            snapshot,
+            verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             request,
             &matching,
@@ -241,7 +243,7 @@ pub(super) fn authorize_without_dispatch(
     let (_, mutation) = kernel
         .check_and_increment_budget(
             crate::kernel::validation::BudgetDecisionContext {
-                snapshot: &snapshot,
+                snapshot,
                 trusted_now_unix_ms: now,
             },
             request,

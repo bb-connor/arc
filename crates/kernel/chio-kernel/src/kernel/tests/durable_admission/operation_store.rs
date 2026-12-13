@@ -790,18 +790,12 @@ impl AdmissionOperationStore for TestAdmissionOperationStore {
             .filter(|operation| operation.binding().operation_id() == command.operation_id())
             .cloned()
             .ok_or(AdmissionOperationStoreError::NotFound)?;
-        let claim = state
-            .claim
-            .as_ref()
-            .filter(|claim| claim.operation_id() == command.operation_id())
-            .ok_or(AdmissionOperationStoreError::Fenced)?;
         let lease = command.recovery_lease();
-        if claim.claimant_id() != lease.claimant_id()
-            || claim.coordinator_lease_id() != lease.coordinator_lease_id()
-            || claim.claimed_version() != lease.claimed_version()
-            || claim.expires_at_unix_ms() != lease.expires_at_unix_ms()
-            || claim.store_fence() != lease.store_fence()
-        {
+        let fence = self
+            .fence
+            .lock()
+            .map_err(|_| AdmissionOperationStoreError::Fenced)?;
+        if lease.store_fence() != &*fence || state.claim.as_ref() != Some(lease.untrusted_claim()) {
             return Err(AdmissionOperationStoreError::Fenced);
         }
         let capture_failure =
@@ -816,14 +810,23 @@ impl AdmissionOperationStore for TestAdmissionOperationStore {
             ));
         }
         let result = operation.apply_command(command, trusted_now_unix_ms)?;
+        // Keep both the store fence and the original provider alive through publication.
+        let threshold =
+            self.check_generic_approval(&state, command, &result, trusted_now_unix_ms)?;
+        if threshold.is_some() && matches!(&result, AdmissionCommandResult::Idempotent(_)) {
+            return Ok(result);
+        }
         state.operation = Some(result.clone().into_operation());
         state.claim = None;
+        let lost_ack =
+            capture_failure != 2 && self.lose_next_command_ack.swap(false, Ordering::SeqCst);
+        drop(state);
         if capture_failure == 2 {
             return Err(AdmissionOperationStoreError::OutcomeUnknown(
                 "injected capture acknowledgement loss".into(),
             ));
         }
-        if self.lose_next_command_ack.swap(false, Ordering::SeqCst) {
+        if lost_ack {
             return Err(AdmissionOperationStoreError::OutcomeUnknown(
                 "injected command acknowledgement loss".into(),
             ));

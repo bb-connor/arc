@@ -71,8 +71,8 @@ impl ReceiptStore for GatedStore {
 
 #[test]
 fn concurrent_terminal_receipts_reach_store_before_acknowledgement() {
-    let first = signed_receipt();
-    let second = signed_receipt();
+    let (first_original, first) = signed_receipt();
+    let (second_original, second) = signed_receipt();
     assert_ne!(first.id, second.id);
     let (entered_tx, entered_rx) = mpsc::channel();
     let acknowledgements = Arc::new(Acknowledgements {
@@ -89,9 +89,9 @@ fn concurrent_terminal_receipts_reach_store_before_acknowledgement() {
         }))
         .unwrap();
     let (first_entry, second_entry, first_result, second_result) = std::thread::scope(|scope| {
-        let first_worker = scope.spawn(|| kernel.record_chio_receipt(&first));
+        let first_worker = scope.spawn(|| kernel.record_chio_receipt(&first_original, &first));
         let first_entry = entered_rx.recv_timeout(Duration::from_secs(2));
-        let second_worker = scope.spawn(|| kernel.record_chio_receipt(&second));
+        let second_worker = scope.spawn(|| kernel.record_chio_receipt(&second_original, &second));
         let second_entry = entered_rx.recv_timeout(Duration::from_secs(2));
         acknowledgements.release();
         (
@@ -114,7 +114,7 @@ fn concurrent_terminal_receipts_reach_store_before_acknowledgement() {
 
 #[test]
 fn revocation_admission_progresses_while_receipt_acknowledgement_waits() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (entered_tx, entered_rx) = mpsc::channel();
     let acknowledgements = Arc::new(Acknowledgements {
         released: Mutex::new(false),
@@ -137,7 +137,7 @@ fn revocation_admission_progresses_while_receipt_acknowledgement_waits() {
         .unwrap();
     let (completed_tx, completed_rx) = mpsc::channel();
     let (entry, admission_before_ack, publication, admission) = std::thread::scope(|scope| {
-        let publication = scope.spawn(|| kernel.record_chio_receipt(&receipt));
+        let publication = scope.spawn(|| kernel.record_chio_receipt(&original, &receipt));
         let entry = entered_rx.recv_timeout(Duration::from_secs(2));
         let admission = scope.spawn(|| {
             let result = kernel.check_tool_call_revocation_admission(&request);
@@ -162,7 +162,7 @@ fn revocation_admission_progresses_while_receipt_acknowledgement_waits() {
 
 #[test]
 fn revocation_waits_for_receipt_acknowledgement() {
-    let receipt = signed_receipt();
+    let (original, receipt) = signed_receipt();
     let (entered_tx, entered_rx) = mpsc::channel();
     let acknowledgements = Arc::new(Acknowledgements {
         released: Mutex::new(false),
@@ -185,7 +185,7 @@ fn revocation_waits_for_receipt_acknowledgement() {
     let (started_tx, started_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
     let (entry, started, early, publication, revocation) = std::thread::scope(|scope| {
-        let publication = scope.spawn(|| kernel.record_chio_receipt(&receipt));
+        let publication = scope.spawn(|| kernel.record_chio_receipt(&original, &receipt));
         let entry = entered_rx.recv_timeout(Duration::from_secs(2));
         let revocation = scope.spawn(|| {
             started_tx.send(()).unwrap();

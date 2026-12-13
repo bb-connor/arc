@@ -190,6 +190,9 @@ fn rejected_output_terminalizes_unknown(entry: Entry) -> TestResult {
         invocations,
         observed: seen,
     } = fixture(&format!("returned-output-rejected-{entry:?}"), true);
+    let incident = super::super::unknown_incident_assertions::IncidentOrigin::before_dispatch(
+        &kernel, &request,
+    );
 
     let parent = parent(&kernel, &request, entry)?;
     let response = evaluate(&kernel, &request, parent.as_ref())
@@ -207,6 +210,7 @@ fn rejected_output_terminalizes_unknown(entry: Entry) -> TestResult {
     );
 
     let retained = assert_original_unknown_incident(
+        &incident,
         &store,
         &request,
         &unknown_after("durable_return", "CHIO-KERNEL-GUARD-DENIED"),
@@ -223,10 +227,11 @@ fn rejected_output_terminalizes_unknown(entry: Entry) -> TestResult {
         .get_usage(&request.capability.id, 0)?
         .ok_or("committed quota must remain retained")?;
     assert_eq!(usage.invocation_count, 1);
-    assert_unknown_replay(Ok(response), &retained, &store);
+    assert_unknown_replay(&incident, Ok(response), &retained, &store);
     assert_eq!(kernel.receipt_log().len(), 1, "{entry:?}");
 
     assert_unknown_replay(
+        &incident,
         evaluate(&kernel, &request, parent.as_ref()),
         &retained,
         &store,

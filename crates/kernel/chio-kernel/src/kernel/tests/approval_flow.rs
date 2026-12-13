@@ -1025,49 +1025,221 @@ fn governed_approval_token_binds_every_authorization_field_and_time_window(
     Ok(())
 }
 
+// Only these two controls can create the input to the public evaluation wrapper.
+// Neither the caller nor a presented vote can choose the owner or the authority.
+mod singular_refusal {
+    use super::*;
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use crate::kernel::evaluation::OriginalEvaluationAuthority;
+    use chio_kernel_core::VerifiedCapability;
+
+    pub(in crate::kernel) struct SingularRefusal<'a> {
+        owner: &'a ChioKernel,
+        snapshot: &'a StdArc<KernelAuthoritySnapshot>,
+        request: &'a ToolCallRequest,
+        admitted: VerifiedCapability,
+    }
+
+    impl<'a> SingularRefusal<'a> {
+        pub(in crate::kernel) fn into_parts(
+            self,
+        ) -> (
+            &'a ChioKernel,
+            &'a StdArc<KernelAuthoritySnapshot>,
+            &'a ToolCallRequest,
+        ) {
+            assert!(self
+                .admitted
+                .matches_verified_token_body(&self.request.capability));
+            (self.owner, self.snapshot, self.request)
+        }
+    }
+
+    pub(super) enum Case {
+        Unbound,
+        ReceiptSigner,
+    }
+
+    fn verify_original(
+        fixture: &BoundInvocation,
+    ) -> Result<VerifiedCapability, Box<dyn std::error::Error>> {
+        let BoundInvocation {
+            kernel,
+            grant,
+            request,
+            now,
+            snapshot,
+            subject,
+            approver,
+        } = fixture;
+        // The scope and full keys were chosen before capability issuance.
+        // Check ownership once. Only the retained snapshot crosses evaluation.
+        assert!(StdArc::ptr_eq(snapshot, &kernel.authority_snapshot()));
+        let issuer = snapshot
+            .authorities()
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing Capability slot")?;
+        let policy = make_scope(vec![grant.clone()]);
+        assert_eq!(
+            snapshot.trusted_scope_hash(&issuer),
+            Some(scope_hash(&policy)?)
+        );
+        let keys = DisjointRoleKeys::from_pins(
+            snapshot
+                .authorities()
+                .slot_keys()
+                .map(|(role, key)| (role, key.clone()))
+                .chain([
+                    (AuthorityRole::Subject, subject.clone()),
+                    (AuthorityRole::Subject, approver.public_key()),
+                ]),
+        )?;
+        let admitted = kernel.verify_capability_full_pre_admit(
+            snapshot,
+            &request.capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )?;
+        assert_eq!(admitted.issuer(), issuer);
+        assert_eq!(admitted.subject(), subject.id());
+        crate::request_matching::check_subject_binding(&request.capability, &request.agent_id)?;
+        crate::request_matching::check_time_bounds(&request.capability, admitted.evaluated_at())?;
+        let matching = crate::request_matching::resolve_required_matching_grants(
+            &request.capability,
+            &request.tool_name,
+            &request.server_id,
+            &request.arguments,
+            request.model_metadata.as_ref(),
+        )?;
+        assert!(matches!(matching.as_slice(), [only] if only.index == 0));
+        assert!(admitted.matches_verified_token_body(&request.capability));
+        assert_eq!(scope_hash(admitted.scope())?, scope_hash(&policy)?);
+        assert!(request
+            .approval_token
+            .as_ref()
+            .ok_or("missing original vote")?
+            .verify_signature_at(&approver.public_key().id(), *now, &keys)?);
+        assert!(kernel
+            .validate_governed_approval_for_dispatch_non_consuming(
+                snapshot,
+                request,
+                &request.capability,
+                *now,
+            )?
+            .is_some());
+        Ok(admitted)
+    }
+
+    fn configure(
+        case: Case,
+    ) -> Result<(KernelConfig, Option<CoreKeypair>), Box<dyn std::error::Error>> {
+        let mut config = make_config();
+        let receipt = match case {
+            Case::Unbound => None,
+            Case::ReceiptSigner => {
+                let receipt = CoreKeypair::generate();
+                let fresh = |role| RoleSigner::new(role, StdArc::new(CoreKeypair::generate()));
+                config.authorities = StdArc::new(KernelAuthorities::new(
+                    KernelAuthoritiesSpec {
+                        receipt: RoleSigner::new(
+                            AuthorityRole::Receipt,
+                            StdArc::new(receipt.clone()),
+                        ),
+                        dispatch: fresh(AuthorityRole::Dispatch),
+                        capability: fresh(AuthorityRole::Capability),
+                        checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+                        finding_pool: None,
+                        exempt_dsse: None,
+                    },
+                    AuthorityProfile::Checkpointing,
+                )?);
+                Some(receipt)
+            }
+        };
+        Ok((config, receipt))
+    }
+
+    pub(super) fn evaluate(case: Case) -> Result<ToolCallResponse, Box<dyn std::error::Error>> {
+        let (config, receipt) = configure(case)?;
+        let mut fixture = bound_invocation_with_config(config);
+        let invocations = StdArc::new(AtomicU64::new(0));
+        fixture.kernel.register_tool_server(Box::new(
+            super::super::dispatch_credentials::CountingDispatchServer {
+                id: fixture.grant.server_id.clone(),
+                tool: fixture.grant.tool_name.clone(),
+                invocations: invocations.clone(),
+            },
+        ));
+        let admitted = verify_original(&fixture)?;
+
+        // Keep the original request intact and change only the approval under test.
+        let mut request = fixture.request.clone();
+        let intent = request
+            .governed_intent
+            .as_mut()
+            .ok_or("missing fixture intent")?;
+        let (signer, expected) = if let Some(ref receipt) = receipt {
+            assert_eq!(
+                fixture
+                    .snapshot
+                    .authorities()
+                    .key_id(AuthorityRole::Receipt),
+                Some(receipt.public_key().id())
+            );
+            fixture
+                .kernel
+                .set_governed_approval_policy("test-tenant".into(), Vec::new())?;
+            (receipt, "approval signer is not in configured roster")
+        } else {
+            intent.body = GovernedTransactionIntentBody::ToolInvocation;
+            (&fixture.approver, "bound tool invocation is required")
+        };
+        let vote = bound_vote(
+            signer,
+            &fixture.subject,
+            intent,
+            &request.request_id,
+            fixture.now,
+        );
+        // This isolated signature check never registers Receipt as an approver.
+        let verification =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, signer.public_key())])?;
+        assert!(vote.verify_signature_at(&signer.public_key().id(), fixture.now, &verification)?);
+        request.approval_token = Some(vote);
+        assert_eq!(
+            canonical_json_bytes(&request.capability)?,
+            canonical_json_bytes(&fixture.request.capability)?,
+        );
+        let error = fixture
+            .kernel
+            .validate_governed_approval_for_dispatch_non_consuming(
+                &fixture.snapshot,
+                &request,
+                &request.capability,
+                fixture.now,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+        let original =
+            OriginalEvaluationAuthority::for_test_local_singular_refusal(SingularRefusal {
+                owner: &fixture.kernel,
+                snapshot: &fixture.snapshot,
+                request: &request,
+                admitted,
+            });
+        let result = fixture
+            .kernel
+            .evaluate_tool_call_blocking(original, &request)?;
+        assert_eq!(invocations.load(Ordering::SeqCst), 0);
+        Ok(result)
+    }
+}
+
+pub(in crate::kernel) use singular_refusal::SingularRefusal;
+
 #[test]
 fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
-    let BoundInvocation {
-        mut kernel,
-        mut request,
-        approver,
-        subject,
-        now,
-        snapshot,
-        ..
-    } = bound_tool_invocation_fixture();
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(
-        super::dispatch_credentials::CountingDispatchServer {
-            id: request.server_id.clone(),
-            tool: request.tool_name.clone(),
-            invocations: invocations.clone(),
-        },
-    ));
-    let intent = request
-        .governed_intent
-        .as_mut()
-        .ok_or("missing fixture intent")?;
-    intent.body = GovernedTransactionIntentBody::ToolInvocation;
-    request.approval_token = Some(bound_vote(
-        &approver,
-        &subject,
-        intent,
-        &request.request_id,
-        now,
-    ));
-    let error = kernel
-        .validate_governed_approval_for_dispatch_non_consuming(
-            &snapshot,
-            &request,
-            &request.capability,
-            now,
-        )
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("bound tool invocation is required"));
-    let result = kernel.evaluate_tool_call_blocking(&request)?;
+    let result = singular_refusal::evaluate(singular_refusal::Case::Unbound)?;
     assert_eq!(result.verdict, Verdict::Deny);
     assert!(
         result
@@ -1077,77 +1249,13 @@ fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std
         "{:?}",
         result.reason
     );
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[test]
 fn ap23_receipt_signer_has_no_implicit_approval_authority() -> Result<(), Box<dyn std::error::Error>>
 {
-    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
-    let receipt = CoreKeypair::generate();
-    let fresh = |role| RoleSigner::new(role, StdArc::new(CoreKeypair::generate()));
-    let mut config = make_config();
-    config.authorities = StdArc::new(KernelAuthorities::new(
-        KernelAuthoritiesSpec {
-            receipt: RoleSigner::new(AuthorityRole::Receipt, StdArc::new(receipt.clone())),
-            dispatch: fresh(AuthorityRole::Dispatch),
-            capability: fresh(AuthorityRole::Capability),
-            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
-            finding_pool: None,
-            exempt_dsse: None,
-        },
-        AuthorityProfile::Checkpointing,
-    )?);
-    let BoundInvocation {
-        mut kernel,
-        mut request,
-        subject,
-        snapshot,
-        now,
-        ..
-    } = bound_invocation_with_config(config);
-    assert_eq!(
-        snapshot.authorities().key_id(AuthorityRole::Receipt),
-        Some(receipt.public_key().id())
-    );
-    // A real signature by the receipt key cannot supply roster membership.
-    request.approval_token = Some(bound_vote(
-        &receipt,
-        &subject,
-        request.governed_intent.as_ref().ok_or("missing intent")?,
-        &request.request_id,
-        now,
-    ));
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(
-        super::dispatch_credentials::CountingDispatchServer {
-            id: request.server_id.clone(),
-            tool: request.tool_name.clone(),
-            invocations: invocations.clone(),
-        },
-    ));
-    let receipt_pin = receipt.public_key().id();
-    let verification =
-        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, receipt.public_key())])?;
-    assert!(request
-        .approval_token
-        .as_ref()
-        .ok_or("missing vote")?
-        .verify_signature_at(&receipt_pin, now, &verification)?);
-    kernel.set_governed_approval_policy("test-tenant".into(), Vec::new())?;
-    let error = kernel
-        .validate_governed_approval_for_dispatch_non_consuming(
-            &snapshot,
-            &request,
-            &request.capability,
-            now,
-        )
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("approval signer is not in configured roster"));
-    let result = kernel.evaluate_tool_call_blocking(&request)?;
+    let result = singular_refusal::evaluate(singular_refusal::Case::ReceiptSigner)?;
     assert_eq!(result.verdict, Verdict::Deny);
     assert!(
         result
@@ -1157,7 +1265,6 @@ fn ap23_receipt_signer_has_no_implicit_approval_authority() -> Result<(), Box<dy
         "{:?}",
         result.reason
     );
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

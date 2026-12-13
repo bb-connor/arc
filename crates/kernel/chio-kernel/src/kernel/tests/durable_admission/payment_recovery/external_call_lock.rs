@@ -295,6 +295,7 @@ fn isolated_fence(
     kernel: &mut ChioKernel,
     store: &Arc<TestAdmissionOperationStore>,
     name: &str,
+    origin: &PaymentOrigin,
 ) -> Result<StoreMutationFence, Box<dyn std::error::Error>> {
     let fence = StoreMutationFence {
         store_uuid: format!("external-call-lock-{name}"),
@@ -302,15 +303,27 @@ fn isolated_fence(
         owner_epoch: 1,
     };
     store.rotate_fence(fence.clone());
-    kernel.set_durable_admission_store(store.clone(), store.clone(), fence.clone())?;
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        fence.clone(),
+        origin.enrollment.clone(),
+        origin.enrollment.clone(),
+    )?;
     Ok(fence)
 }
 
 #[test]
 fn rail_capture_leaves_the_fence_mutation_lock_free() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-capture", false);
-    let fence = isolated_fence(&mut kernel, &store, "capture")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-capture", false)?;
+    let fence = isolated_fence(&mut kernel, &store, "capture", &origin)?;
     let gate = Arc::new(Gate::default());
     let _open = OpenOnDrop(gate.clone());
     kernel.set_payment_adapter(Box::new(GatedRail {
@@ -321,9 +334,13 @@ fn rail_capture_leaves_the_fence_mutation_lock_free() -> TestResult {
         gate: gate.clone(),
         gated: GatedCall::Capture,
     }));
+    let _verified = origin.enroll_paid(&kernel, &request)?;
     let finished = run_operation_a(move || {
+        let original = origin
+            .paid_evaluation(&kernel, &request)
+            .map_err(|error| error.to_string())?;
         kernel
-            .evaluate_tool_call_blocking(&request)
+            .evaluate_tool_call_blocking(original, &request)
             .map(|response| response.verdict)
             .map_err(|error| error.to_string())
     });
@@ -375,9 +392,15 @@ fn rail_capture_leaves_the_fence_mutation_lock_free() -> TestResult {
 
 #[test]
 fn price_oracle_rate_leaves_the_fence_mutation_lock_free() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-oracle", false);
-    let fence = isolated_fence(&mut kernel, &store, "oracle")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-oracle", false)?;
+    let fence = isolated_fence(&mut kernel, &store, "oracle", &origin)?;
     let gate = Arc::new(Gate::default());
     let _open = OpenOnDrop(gate.clone());
     let oracle_calls = Arc::new(AtomicU64::new(0));
@@ -393,9 +416,13 @@ fn price_oracle_rate_leaves_the_fence_mutation_lock_free() -> TestResult {
         currency: "ETH",
         invocations: invocations.clone(),
     }));
+    let _verified = origin.enroll_paid(&kernel, &request)?;
     let finished = run_operation_a(move || {
+        let original = origin
+            .paid_evaluation(&kernel, &request)
+            .map_err(|error| error.to_string())?;
         kernel
-            .evaluate_tool_call_blocking(&request)
+            .evaluate_tool_call_blocking(original, &request)
             .map(|response| response.verdict)
             .map_err(|error| error.to_string())
     });
@@ -441,9 +468,15 @@ fn price_oracle_rate_leaves_the_fence_mutation_lock_free() -> TestResult {
 
 #[test]
 fn pre_dispatch_rail_release_leaves_the_fence_mutation_lock_free() -> TestResult {
-    let (mut kernel, request, store, invocations, calls) =
-        payment_fixture("external-call-lock-release", false);
-    let fence = isolated_fence(&mut kernel, &store, "release")?;
+    let RetainedRail {
+        mut kernel,
+        request,
+        store,
+        invocations,
+        calls,
+        origin,
+    } = retained_rail("external-call-lock-release", false)?;
+    let fence = isolated_fence(&mut kernel, &store, "release", &origin)?;
     let gate = Arc::new(Gate::default());
     let _open = OpenOnDrop(gate.clone());
     kernel.set_payment_adapter(Box::new(GatedRail {
@@ -454,7 +487,8 @@ fn pre_dispatch_rail_release_leaves_the_fence_mutation_lock_free() -> TestResult
         gate: gate.clone(),
         gated: GatedCall::Release,
     }));
-    authorize_without_dispatch(&kernel, &request)?;
+    let verified = origin.enroll_paid(&kernel, &request)?;
+    authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))?;
     let operation = store.operation();
     let operation_id = operation.binding().operation_id().as_str().to_owned();
     assert_eq!(operation.state(), AdmissionOperationState::BudgetAuthorized);
@@ -465,7 +499,7 @@ fn pre_dispatch_rail_release_leaves_the_fence_mutation_lock_free() -> TestResult
                 serde_json::json!({"authority": "external-call-lock"}),
                 current_unix_timestamp_ms(),
                 None,
-                compensation_response(),
+                compensation_response((&origin.snapshot, &verified), &request, None),
             )
             .map(|_| ())
             .map_err(|error| error.to_string())

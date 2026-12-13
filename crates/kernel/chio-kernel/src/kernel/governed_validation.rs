@@ -1572,7 +1572,14 @@ impl ChioKernel {
                 "threshold approval requires a durable admission operation".to_string(),
             )
         })?;
-        self.reserve_durable_approval_set(admission, reservation, request, trusted_now_unix_ms)?;
+        self.reserve_durable_approval_set(
+            admission,
+            reservation,
+            #[cfg(test)]
+            validated,
+            request,
+            trusted_now_unix_ms,
+        )?;
         Ok(())
     }
 

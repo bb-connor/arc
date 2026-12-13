@@ -1231,6 +1231,7 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let server = "revocation-append-boundary";
     let tool = "write";
     let kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -1242,7 +1243,9 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let output = ToolCallOutput::Value(serde_json::json!({"status": "completed"}));
     let receipt_content = receipt_content_for_output(Some(&output), None)?;
     let action = ToolCallAction::from_parameters(request.arguments.clone())?;
-    let receipt = kernel.build_and_sign_receipt(ReceiptParams {
+    // This storage test has no authenticated admission.
+    let params = ReceiptParams {
+        subject: None,
         request_id: Some(&request.request_id),
         capability_id: &capability.id,
         tool_name: &request.tool_name,
@@ -1255,10 +1258,13 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
         timestamp: current_unix_timestamp(),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-    })?;
+    };
+    let receipt = kernel.build_and_sign_receipt(&receipt_snapshot, None, params)?;
+    assert!(receipt.subject.is_none());
+    assert_receipt_authority(&receipt, &receipt_snapshot)?;
 
     kernel.revoke_capability(&capability.id)?;
-    let result = kernel.record_chio_receipt_with_federation(&request, &receipt);
+    let result = kernel.record_chio_receipt_with_federation(&receipt_snapshot, &request, &receipt);
 
     assert!(matches!(
         result,
@@ -1273,6 +1279,7 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
 fn allow_receipt_append_linearizes_with_concurrent_revocation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
     let capability = make_capability(
         &kernel,
@@ -1288,7 +1295,9 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     );
     let output = ToolCallOutput::Value(serde_json::json!({"status": "completed"}));
     let receipt_content = receipt_content_for_output(Some(&output), None)?;
-    let receipt = kernel.build_and_sign_receipt(ReceiptParams {
+    // This storage test has no authenticated admission.
+    let params = ReceiptParams {
+        subject: None,
         request_id: Some(&request.request_id),
         capability_id: &capability.id,
         tool_name: &request.tool_name,
@@ -1301,7 +1310,10 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
         timestamp: current_unix_timestamp(),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-    })?;
+    };
+    let receipt = kernel.build_and_sign_receipt(&receipt_snapshot, None, params)?;
+    assert!(receipt.subject.is_none());
+    assert_receipt_authority(&receipt, &receipt_snapshot)?;
 
     let (read_observed_sender, read_observed_receiver) = mpsc::sync_channel(1);
     let (release_read_sender, release_read_receiver) = mpsc::sync_channel(1);
@@ -1318,7 +1330,11 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     let record_request = request.clone();
     let record_receipt = receipt.clone();
     let record = thread::spawn(move || {
-        record_kernel.record_chio_receipt_with_federation(&record_request, &record_receipt)
+        record_kernel.record_chio_receipt_with_federation(
+            &receipt_snapshot,
+            &record_request,
+            &record_receipt,
+        )
     });
     read_observed_receiver.recv_timeout(Duration::from_secs(1))?;
 
@@ -1375,10 +1391,8 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
     );
 
     kernel.check_tool_call_revocation_admission(&request)?;
-    kernel.record_chio_receipt(&make_signed_receipt(
-        &receipt_snapshot,
-        "late-observer-receipt",
-    ))?;
+    let receipt = make_signed_receipt(&receipt_snapshot, "late-observer-receipt");
+    kernel.record_chio_receipt(&receipt_snapshot, &receipt)?;
     kernel.revoke_capability(&capability.id)?;
 
     assert_eq!(kernel.runtime_trace_sequence.load(Ordering::SeqCst), 0);

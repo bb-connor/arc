@@ -450,9 +450,22 @@ fn exhausted_grant_receipt_retains_failed_runtime_release_evidence(
     Ok(())
 }
 
+fn cleanup_kernel_with_receipt_pin() -> Result<(ChioKernel, PublicKey), Box<dyn std::error::Error>>
+{
+    let config = make_config();
+    let receipt_pin = config
+        .authorities
+        .slot_keys()
+        .find_map(|(role, key)| {
+            (role == chio_core_types::crypto::AuthorityRole::Receipt).then(|| key.clone())
+        })
+        .ok_or("missing cleanup fixture Receipt key")?;
+    Ok((make_kernel(config), receipt_pin))
+}
+
 #[test]
-fn drop_guard_reverse_failure_records_cleanup_fault() {
-    let mut kernel = make_kernel(make_config());
+fn drop_guard_reverse_failure_records_cleanup_fault() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
     kernel.set_budget_store(Box::new(ReverseFailingBudgetStore::new()));
     let agent_kp = make_keypair();
     let cap = make_capability(
@@ -481,7 +494,7 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
         PostAdmissionReceiptContext {
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         false,
     ));
@@ -498,9 +511,7 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
         chio_core::receipt::kinds::ReceiptKind::TraceObservation
     );
     assert!(receipt.decision.is_none());
-    assert!(receipt
-        .verify_integrity_embedded_key()
-        .expect("observation signature"));
+    assert!(receipt.verify_signature(&receipt_pin)?);
     let metadata = receipt
         .metadata
         .as_ref()
@@ -523,6 +534,7 @@ fn drop_guard_reverse_failure_records_cleanup_fault() {
             })),
         "cleanup fault receipt must identify the failed monetary hold"
     );
+    Ok(())
 }
 
 #[test]
@@ -576,7 +588,7 @@ fn drop_pre_dispatch_releases_reservations_no_receipt() -> Result<(), Box<dyn st
         PostAdmissionReceiptContext {
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -655,7 +667,7 @@ fn drop_pre_dispatch_monetary_unwinds_without_receipt() -> Result<(), Box<dyn st
         PostAdmissionReceiptContext {
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -718,7 +730,7 @@ fn drop_pre_dispatch_reverses_invocation_budget() -> Result<(), Box<dyn std::err
         PostAdmissionReceiptContext {
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -775,7 +787,7 @@ fn drop_pre_dispatch_releases_admitted_child_budget() -> Result<(), Box<dyn std:
         PostAdmissionReceiptContext {
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         // Genuinely-new admission (child_a inserted above): the drop MUST
         // release it, so child_b can admit. Verifies no under-release leak.
@@ -852,7 +864,7 @@ fn drop_pre_dispatch_overlapping_readmit_keeps_sibling_denied(
         PostAdmissionReceiptContext {
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -878,7 +890,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
     // When a pre-dispatch cleanup step FAILS, the drop must record a signed receipt
     // documenting the fault so a stuck hold/reservation lands on the append-only
     // log rather than being silently burned.
-    let mut kernel = make_kernel(make_config());
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
     let admission_calls = std::sync::Arc::new(AtomicU64::new(0));
     let releases = std::sync::Arc::new(AtomicU64::new(0));
     kernel.set_runtime_admission_hook(std::sync::Arc::new(FailingReleaseRuntimeAdmissionHook {
@@ -923,7 +935,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
         PostAdmissionReceiptContext {
             extra_metadata: Some(metadata),
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));
@@ -947,7 +959,7 @@ fn drop_pre_dispatch_records_receipt_on_cleanup_fault() -> Result<(), Box<dyn st
         chio_core::receipt::kinds::ReceiptKind::TraceObservation
     );
     assert!(receipt.decision.is_none());
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&receipt_pin)?);
     let receipt_metadata = receipt
         .metadata
         .as_ref()
@@ -1016,7 +1028,7 @@ fn drop_pre_dispatch_cleanup_fault_receipt_includes_monetary_hold_id(
         PostAdmissionReceiptContext {
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            validated_governed_admission: None,
         },
         true,
     ));

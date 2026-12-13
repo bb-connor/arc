@@ -1,4 +1,6 @@
+use super::review_boundaries::ReviewFixture;
 use super::*;
+use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 
 struct ToggleExactOutputGuard {
     live: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -116,6 +118,8 @@ fn durable_tool_error_after_dispatch_signs_a_kernel_reason() {
         store: store.clone(),
     }));
 
+    let incident =
+        super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     let response = kernel
         .evaluate_tool_call_blocking(&request)
         .expect("signed terminal refusal");
@@ -125,6 +129,7 @@ fn durable_tool_error_after_dispatch_signs_a_kernel_reason() {
         Some("dispatch outcome is unknown after transport_return: CHIO-KERNEL-TOOL-SERVER")
     );
     let retained = assert_original_unknown_incident(
+        &incident,
         &store,
         &request,
         &unknown_after("transport_return", "CHIO-KERNEL-TOOL-SERVER"),
@@ -186,6 +191,8 @@ fn durable_tool_reported_cancellation_signs_a_kernel_reason() {
         request_id: request.request_id.clone(),
     }));
 
+    let incident =
+        super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     let first = kernel
         .evaluate_tool_call_blocking(&request)
         .expect("a reported cancellation signs a terminal refusal");
@@ -194,6 +201,7 @@ fn durable_tool_reported_cancellation_signs_a_kernel_reason() {
         Some(crate::ClientDenialCode::RequestCancelled)
     );
     let retained = assert_original_unknown_incident(
+        &incident,
         &store,
         &request,
         &chio_core::receipt::decision::Decision::Cancelled {
@@ -213,7 +221,7 @@ fn durable_tool_reported_cancellation_signs_a_kernel_reason() {
         replay.as_ref().map(|response| response.denial_code).ok(),
         Some(Some(crate::ClientDenialCode::RequestCancelled))
     );
-    assert_unknown_replay(replay, &retained, &store);
+    assert_unknown_replay(&incident, replay, &retained, &store);
     let receipt = store
         .state
         .lock()
@@ -234,17 +242,25 @@ fn durable_server_url_elicitation_terminalizes_as_outcome_unknown() {
         store: store.clone(),
     }));
 
+    let incident =
+        super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     assert_durable_url_elicitation(kernel.evaluate_tool_call_blocking(&request));
-    let retained =
-        assert_original_unknown_incident(&store, &request, &url_elicitation_after_dispatch());
+    let retained = assert_original_unknown_incident(
+        &incident,
+        &store,
+        &request,
+        &url_elicitation_after_dispatch(),
+    );
     assert_eq!(kernel.receipt_log().len(), 1);
     assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_blocking(&request),
         &retained,
         &store,
     );
     assert_eq!(kernel.receipt_log().len(), 1);
     let projection = assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_blocking(&request),
         &retained,
         &store,
@@ -363,11 +379,18 @@ fn dpop_profile_removal_distinguishes_selected_authority_from_configuration() {
             );
         }
         assert!(!kernel.can_redispatch_unknown_read(&request));
+        let incident =
+            super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
         assert_durable_url_elicitation(kernel.evaluate_tool_call_blocking(&request));
-        let retained =
-            assert_original_unknown_incident(&store, &request, &url_elicitation_after_dispatch());
+        let retained = assert_original_unknown_incident(
+            &incident,
+            &store,
+            &request,
+            &url_elicitation_after_dispatch(),
+        );
         assert_eq!(kernel.receipt_log().len(), 1);
         assert_unknown_replay(
+            &incident,
             kernel.evaluate_tool_call_blocking(&request),
             &retained,
             &store,
@@ -388,7 +411,7 @@ fn dpop_profile_removal_distinguishes_selected_authority_from_configuration() {
             result.expect_err("removed authority cannot advertise a retained identity as reusable");
             assert_eq!(kernel.receipt_log().len(), 1);
         } else {
-            assert_unknown_replay(result, &retained, &store);
+            assert_unknown_replay(&incident, result, &retained, &store);
             assert_eq!(kernel.receipt_log().len(), 1);
         }
         assert_eq!(store.operation(), retained);
@@ -418,10 +441,17 @@ fn durable_server_url_elicitation_finalizes_the_pool_claim() {
         .set_finding_pool_ledger(ledger.clone())
         .expect("qualified finding pool ledger");
 
+    let incident =
+        super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     assert_durable_url_elicitation(kernel.evaluate_tool_call_blocking(&request));
-    let terminal =
-        assert_original_unknown_incident(&store, &request, &url_elicitation_after_dispatch());
+    let terminal = assert_original_unknown_incident(
+        &incident,
+        &store,
+        &request,
+        &url_elicitation_after_dispatch(),
+    );
     assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_blocking(&request),
         &terminal,
         &store,
@@ -436,6 +466,7 @@ fn durable_server_url_elicitation_finalizes_the_pool_claim() {
     );
     let receipts = kernel.receipt_log().len();
     assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_blocking(&request),
         &terminal,
         &store,
@@ -534,8 +565,19 @@ fn configured_pool_ledger_freezes_the_durable_admission_runtime() {
     use crate::admission_operation::AdmissionOperationError;
     use crate::finding_pool::tests::RecordingLedger;
 
-    let (mut kernel, _request, store, _invocations) =
-        durable_admission_fixture("pool-freezes-durable-admission-runtime");
+    let ReviewFixture {
+        mut kernel,
+        store,
+        enrollment,
+        ..
+    } = ReviewFixture::new(
+        "pool-freezes-durable-admission-runtime",
+        b"durable-admission-test-policy",
+        chio_test_support::clock::clock(),
+        TestAdmissionEnrollment::empty(),
+        |_| {},
+    )
+    .expect("enrolled durable runtime");
     kernel
         .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
         .expect("pool mutation receipt store");
@@ -547,7 +589,13 @@ fn configured_pool_ledger_freezes_the_durable_admission_runtime() {
         .expect("qualified finding pool ledger");
 
     assert_eq!(
-        kernel.set_durable_admission_store(store.clone(), store, admission_test_fence(),),
+        kernel.set_durable_admission_store(
+            store.clone(),
+            store,
+            admission_test_fence(),
+            enrollment.clone(),
+            enrollment
+        ),
         Err(AdmissionOperationError::FindingPoolLedgerAlreadyConfigured)
     );
 }
@@ -557,25 +605,37 @@ fn pool_ledger_allows_the_initial_durable_admission_runtime() {
     use crate::admission_operation::AdmissionOperationError;
     use crate::finding_pool::tests::RecordingLedger;
 
-    let mut config = make_config();
-    config.policy_hash = sha256_hex(b"pool-before-durable-runtime");
-    let mut kernel = make_kernel(config);
-    kernel
-        .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
-        .expect("pool mutation receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[97; 32]))
-        .expect("pool mutation receipt authority");
-    kernel
-        .set_finding_pool_ledger(std::sync::Arc::new(RecordingLedger::default()))
-        .expect("qualified finding pool ledger");
-    let fence = admission_test_fence();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(fence.clone()));
-    kernel
-        .set_durable_admission_store(store.clone(), store.clone(), fence)
-        .expect("initial durable runtime after the pool ledger");
+    let ReviewFixture {
+        mut kernel,
+        store,
+        enrollment,
+        ..
+    } = ReviewFixture::new(
+        "pool-before-durable-runtime",
+        b"pool-before-durable-runtime",
+        chio_test_support::clock::clock(),
+        TestAdmissionEnrollment::empty(),
+        |kernel| {
+            kernel
+                .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
+                .expect("pool mutation receipt store");
+            kernel
+                .set_finding_pool_receipt_authority(Keypair::from_seed(&[97; 32]))
+                .expect("pool mutation receipt authority");
+            kernel
+                .set_finding_pool_ledger(std::sync::Arc::new(RecordingLedger::default()))
+                .expect("qualified finding pool ledger");
+        },
+    )
+    .expect("initial durable runtime after the pool ledger");
     assert_eq!(
-        kernel.set_durable_admission_store(store.clone(), store, admission_test_fence(),),
+        kernel.set_durable_admission_store(
+            store.clone(),
+            store,
+            admission_test_fence(),
+            enrollment.clone(),
+            enrollment
+        ),
         Err(AdmissionOperationError::FindingPoolLedgerAlreadyConfigured)
     );
 }
@@ -603,16 +663,23 @@ fn nested_durable_url_elicitation_terminalizes_as_outcome_unknown() {
         .expect("begin parent request");
     let mut client = NoopNestedFlowClient;
 
+    let incident =
+        super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     assert_durable_url_elicitation(kernel.evaluate_tool_call_with_nested_flow_client(
         &parent_context,
         &request,
         &mut client,
         None,
     ));
-    let retained =
-        assert_original_unknown_incident(&store, &request, &url_elicitation_after_dispatch());
+    let retained = assert_original_unknown_incident(
+        &incident,
+        &store,
+        &request,
+        &url_elicitation_after_dispatch(),
+    );
     assert_eq!(kernel.receipt_log().len(), 1);
     assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_with_nested_flow_client(
             &parent_context,
             &request,
@@ -624,6 +691,7 @@ fn nested_durable_url_elicitation_terminalizes_as_outcome_unknown() {
     );
     assert_eq!(kernel.receipt_log().len(), 1);
     assert_unknown_replay(
+        &incident,
         kernel.evaluate_tool_call_with_nested_flow_client(
             &parent_context,
             &request,
@@ -710,14 +778,48 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
 
 #[test]
 fn startup_recovery_rejects_a_changed_post_return_plan() {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("durable-startup-post-hook-change");
-    kernel.add_post_invocation_hook(Box::new(StableRedactingPostInvocationHook {
-        replacement: "first",
-    }));
+    let expected = crate::post_invocation::PostInvocationHookIdentity::from_canonical_config(
+        "stable-redacting-post-hook",
+        "1",
+        "chio-kernel.tests.stable-redacting-post-hook.v1",
+        &"first",
+    )
+    .expect("original hook identity");
+    let ReviewFixture {
+        kernel,
+        store,
+        enrollment,
+        snapshot,
+        request,
+        invocations,
+        authorities,
+        ..
+    } = ReviewFixture::new(
+        "durable-startup-post-hook-change",
+        b"durable-admission-test-policy",
+        chio_test_support::clock::clock(),
+        TestAdmissionEnrollment::empty_with_hook(expected),
+        |kernel| {
+            kernel.add_post_invocation_hook(Box::new(StableRedactingPostInvocationHook {
+                replacement: "first",
+            }))
+        },
+    )
+    .expect("enroll original plan");
+    let mut recovered_config = make_config();
+    recovered_config.authorities = authorities;
+    recovered_config.capability_trust_roots = snapshot.capability_trust_roots().clone();
+    recovered_config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+    let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("original evaluation");
     store.fail_next_evaluation_begin();
     kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(original, &request)
         .expect_err("injected finalization crash");
     assert_eq!(
         store.operation().state(),
@@ -733,12 +835,17 @@ fn startup_recovery_rejects_a_changed_post_return_plan() {
         owner_epoch: 2,
     };
     store.rotate_fence(rotated_fence.clone());
-    let mut recovered_config = make_config();
-    recovered_config.keypair = kernel.config.keypair.clone();
-    recovered_config.policy_hash = sha256_hex(b"durable-admission-test-policy");
-    let mut recovered_kernel = make_kernel(recovered_config);
+    let mut recovered_kernel =
+        ChioKernel::new_with_clock(recovered_config, chio_test_support::clock::clock())
+            .expect("rebuild from original authorities and policy");
     recovered_kernel
-        .set_durable_admission_store(store.clone(), store.clone(), rotated_fence.clone())
+        .set_durable_admission_store(
+            store.clone(),
+            store.clone(),
+            rotated_fence.clone(),
+            enrollment.clone(),
+            enrollment,
+        )
         .expect("qualified admission store");
     recovered_kernel.add_post_invocation_hook(Box::new(StableRedactingPostInvocationHook {
         replacement: "second",

@@ -71,7 +71,7 @@ fn poisoned_runtime_trace_lock_does_not_disable_revocation_or_admission() {
     poison_transition_lock();
     let receipt = make_signed_receipt(&receipt_snapshot, "runtime-trace-poison-receipt");
     kernel
-        .record_chio_receipt(&receipt)
+        .record_chio_receipt(&receipt_snapshot, &receipt)
         .expect("receipt persistence should recover a poisoned ordering lock");
     assert!(!kernel.publication_sync.fence.is_poisoned());
     assert!(kernel

@@ -9,6 +9,13 @@ use tracing::warn;
 
 #[path = "admission_coordinator/authority_profile.rs"]
 mod authority_profile;
+#[cfg(test)]
+#[path = "admission_coordinator/test_enrollment.rs"]
+mod test_enrollment;
+#[cfg(test)]
+pub(in crate::kernel) use test_enrollment::{
+    CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
+};
 #[path = "admission_coordinator/dpop_acquisition.rs"]
 mod dpop_acquisition;
 #[path = "admission_coordinator/dpop_custody.rs"]
@@ -159,10 +166,45 @@ pub(crate) struct DurableAdmissionRuntime {
     installed_dispatch: chio_core_types::crypto::PublicKey,
     original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
     original_tool_recoveries: Arc<dyn OriginalToolRecoveries>,
+    #[cfg(test)]
+    cumulative_observer: Option<Arc<TestAdmissionEnrollment>>,
     mutation_sequencer: AdmissionMutationSequencer,
     startup_reconciled: Arc<Mutex<bool>>,
     startup_reconciliation_running: Arc<std::sync::atomic::AtomicBool>,
     recovery_batch: Arc<Mutex<recovery::AdmissionRecoveryBatchState>>,
+}
+
+#[cfg(test)]
+impl ChioKernel {
+    /// A fixture may observe the first authenticated attempt at the boundary
+    /// where the production host would retain it. Both independent provider
+    /// slots must already name this very enrollment.
+    pub(in crate::kernel) fn install_test_cumulative_observer(
+        &mut self,
+        enrollment: Arc<TestAdmissionEnrollment>,
+    ) -> Result<(), KernelError> {
+        let runtime = self
+            .durable_admission_runtime
+            .as_mut()
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let authorities: Arc<dyn OriginalAdmissionAuthorities> = enrollment.clone();
+        let recoveries: Arc<dyn OriginalToolRecoveries> = enrollment.clone();
+        if runtime.cumulative_observer.is_some()
+            || !Arc::ptr_eq(&runtime.original_authorities, &authorities)
+            || !Arc::ptr_eq(&runtime.original_tool_recoveries, &recoveries)
+        {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        runtime.cumulative_observer = Some(enrollment);
+        Ok(())
+    }
+
+    pub(in crate::kernel) fn test_cumulative_observer(&self) -> Option<&TestAdmissionEnrollment> {
+        self.durable_admission_runtime
+            .as_ref()?
+            .cumulative_observer
+            .as_deref()
+    }
 }
 
 impl fmt::Debug for DurableAdmissionRuntime {
@@ -211,6 +253,8 @@ impl DurableAdmissionRuntime {
             claimant_id: super::construction::durable_admission_claimant(original)?,
             installed_dispatch: original.dispatch_key().clone(),
             original_authorities,
+            #[cfg(test)]
+            cumulative_observer: None,
             original_tool_recoveries,
         })
     }
@@ -1658,6 +1702,7 @@ impl ChioKernel {
         &self,
         admission: &mut DurableToolAdmission,
         verified: &VerifiedApprovalReservation,
+        #[cfg(test)] validated: &ValidatedGovernedAdmission,
         request: &ToolCallRequest,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
@@ -1774,6 +1819,23 @@ impl ChioKernel {
             )?;
             let _original = runtime
                 .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+            #[cfg(test)]
+            let tentative = if let Some(observer) = self.test_cumulative_observer() {
+                if !validated
+                    .approval_reservation
+                    .as_ref()
+                    .is_some_and(|v| std::ptr::eq(v, verified))
+                {
+                    return Err(DurableAdmissionRuntime::authority_mismatch());
+                }
+                Some(observer.prepare_cumulative_reservation(
+                    admission.operation.binding(),
+                    request,
+                    validated,
+                )?)
+            } else {
+                None
+            };
             let lease = self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)?;
             let command = AdmissionOperationCommand::new(
                 admission.operation.binding().operation_id().clone(),
@@ -1784,15 +1846,28 @@ impl ChioKernel {
                 None,
                 None,
             )?;
-            runtime
+            #[cfg(test)]
+            let pending = if let Some(attempt) = tentative {
+                let expected = admission
+                    .operation
+                    .apply_command(&command, trusted_now_unix_ms)?;
+                Some((attempt, expected))
+            } else {
+                None
+            };
+            let result = runtime
                 .store
                 .reserve_threshold_approval_and_commit_admission(
                     &command,
                     &physical,
                     trusted_now_unix_ms,
                 )
-                .map(|result| result.into_operation())
-                .map_err(durable_store_error)?
+                .map_err(durable_store_error)?;
+            #[cfg(test)]
+            if let Some((attempt, expected)) = pending {
+                attempt.acknowledge(&expected, &result)?;
+            }
+            result.into_operation()
         } else {
             self.apply_admission_command(
                 admission.operation.clone(),

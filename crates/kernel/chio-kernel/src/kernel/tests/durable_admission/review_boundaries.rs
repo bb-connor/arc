@@ -344,16 +344,133 @@ impl chio_security_types::clock::Clock for SharedOutageClock {
     }
 }
 
+// The grant, policy and subject are fixture inputs independent of the row.
+// Enroll the original request and prepared plan before any admission.
+pub(super) struct ReviewFixture {
+    pub(super) authorities: Arc<crate::kernel::authorities::KernelAuthorities>,
+    pub(super) kernel: ChioKernel,
+    pub(super) snapshot: Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    pub(super) request: ToolCallRequest,
+    verified: chio_kernel_core::VerifiedCapability,
+    pub(super) enrollment: Arc<crate::kernel::admission_coordinator::TestAdmissionEnrollment>,
+    pub(super) store: Arc<TestAdmissionOperationStore>,
+    pub(super) invocations: Arc<AtomicU64>,
+}
+
+impl ReviewFixture {
+    pub(super) fn new(
+        request_id: &str,
+        policy_label: &[u8],
+        clock: Arc<dyn chio_security_types::clock::Clock>,
+        enrollment: Arc<crate::kernel::admission_coordinator::TestAdmissionEnrollment>,
+        before_install: impl FnOnce(&mut ChioKernel),
+    ) -> TestResult<Self> {
+        use chio_core_types::crypto::AuthorityRole;
+        let policy = make_scope(vec![make_grant("durable-server", "mutate")]);
+        let mut config = make_config();
+        config.policy_hash = sha256_hex(policy_label);
+        let issuer = config
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or("Capability slot")?;
+        assert!(config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(&policy)?)
+            .is_none());
+        let authorities = config.authorities.clone();
+        let mut kernel = ChioKernel::new_with_clock(config, clock)?;
+        let snapshot = kernel.authority_snapshot();
+        let fence = admission_test_fence();
+        let store = Arc::new(TestAdmissionOperationStore::new(
+            fence.clone(),
+            enrollment.clone(),
+        ));
+        before_install(&mut kernel);
+        kernel.set_durable_admission_store(
+            store.clone(),
+            store.clone(),
+            fence,
+            enrollment.clone(),
+            enrollment.clone(),
+        )?;
+        kernel.set_budget_store_handle(store.budget_store());
+        let invocations = Arc::new(AtomicU64::new(0));
+        kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+            id: "durable-server".into(),
+            tools: vec!["mutate".into()],
+            invocations: invocations.clone(),
+            store: store.clone(),
+        }));
+        let subject = make_keypair().public_key();
+        let capability = kernel.issue_capability(&subject, policy.clone(), 300)?;
+        let request = make_request_with_arguments(
+            request_id,
+            &capability,
+            "mutate",
+            "durable-server",
+            serde_json::json!({"record": "ledger-7", "value": "settled"}),
+        );
+        let verified = kernel.verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )?;
+        assert_eq!(verified.issuer(), issuer);
+        assert_eq!(verified.subject(), subject.id());
+        assert!(verified.matches_verified_token_body(&request.capability));
+        enrollment.enroll_local(
+            &kernel,
+            snapshot.clone(),
+            &policy,
+            &request,
+            &verified,
+            &subject,
+        )?;
+        Ok(Self {
+            authorities,
+            kernel,
+            snapshot,
+            request,
+            verified,
+            enrollment,
+            store,
+            invocations,
+        })
+    }
+}
+
 #[test]
 fn pre_dispatch_compensation_refuses_when_kernel_and_runtime_clocks_both_fail() -> TestResult {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("review-compensation-no-clock");
     let clock = Arc::new(SharedOutageClock {
         inner: chio_test_support::clock::clock(),
         down: std::sync::atomic::AtomicBool::new(false),
     });
-    kernel.clock = clock.clone();
-    kernel.set_durable_admission_store(store.clone(), store.clone(), admission_test_fence())?;
+    let ReviewFixture {
+        kernel,
+        request,
+        store,
+        invocations,
+        snapshot,
+        verified,
+        ..
+    } = ReviewFixture::new(
+        "review-compensation-no-clock",
+        b"durable-admission-test-policy",
+        clock.clone(),
+        crate::kernel::admission_coordinator::TestAdmissionEnrollment::empty(),
+        |_| {},
+    )?;
+    let denial = crate::kernel::Denial::new(crate::ClientDenialCode::Denied, "request is refused");
+    let refusal = || crate::kernel::admission_coordinator::DurableRefusalResponse {
+        original_signing: (&snapshot, &verified),
+        denial: &denial,
+        cancelled: false,
+        matched_grant_index: None,
+        metadata: None,
+        original_request: &request,
+        governed_admission: None,
+    };
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -361,15 +478,16 @@ fn pre_dispatch_compensation_refuses_when_kernel_and_runtime_clocks_both_fail() 
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
-    let snapshot = kernel.authority_snapshot();
     let _admission = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
-            current_unix_timestamp_ms(),
-        )?
+            kernel.read_authority_time()?.get(),
+        )
+        .map_err(|failure| *failure.error)?
         .ok_or("durable admission")?;
     let original = store.operation();
     assert!(!original.state().is_terminal());
@@ -380,7 +498,7 @@ fn pre_dispatch_compensation_refuses_when_kernel_and_runtime_clocks_both_fail() 
         None,
         None,
         None,
-        compensation_response(),
+        refusal(),
     );
     assert!(
         matches!(
@@ -401,7 +519,7 @@ fn pre_dispatch_compensation_refuses_when_kernel_and_runtime_clocks_both_fail() 
         None,
         None,
         None,
-        compensation_response(),
+        refusal(),
     )?;
     assert_eq!(
         store.operation().state(),
