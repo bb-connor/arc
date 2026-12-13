@@ -5,7 +5,14 @@ fn quoted_payment(
     units: u64,
     currency: &str,
 ) -> Result<(RetainedRail, VerifiedCapability), Box<dyn std::error::Error>> {
-    let expected = make_mustprepay_intent(name, "durable-server", "mutate", units, currency);
+    let mut expected = make_mustprepay_intent(name, "durable-server", "mutate", units, currency);
+    if (name, units, currency) == ("review-payment-quote-five", 5, "USD") {
+        // Approve the full provisional exposure before enrolling the smaller prepaid debit.
+        expected.max_amount = Some(MonetaryAmount {
+            units: 10,
+            currency: "USD".into(),
+        });
+    }
     let mut fixture = retained_rail(name, true)?;
     fixture.request.governed_intent = Some(expected.clone());
     let origin = &fixture.origin;
@@ -77,6 +84,57 @@ fn quoted_payment(
 }
 
 #[test]
+fn review_payment_quote_five_ceiling_cannot_cover_ten_exposure() -> TestResult {
+    let name = "review-payment-quote-five";
+    let mut fixture = retained_rail(name, true)?;
+    let expected = make_mustprepay_intent(name, "durable-server", "mutate", 5, "USD");
+    fixture.request.governed_intent = Some(expected.clone());
+    let origin = &fixture.origin;
+    let verified = origin.verify(&fixture.kernel, &fixture.request)?;
+    assert!(origin
+        .enrollment
+        .enroll_quoted_local(
+            &fixture.kernel,
+            origin.snapshot.clone(),
+            &origin.policy,
+            &fixture.request,
+            &verified,
+            &origin.subject,
+            &expected
+        )
+        .is_err());
+    let error =
+        authorize_quote_five_without_dispatch(&fixture.kernel, &fixture.request, origin, &verified)
+            .err()
+            .ok_or("five-unit ceiling covered ten-unit exposure")?;
+    assert!(matches!(error.downcast_ref::<KernelError>(),
+        Some(KernelError::GovernedTransactionDenied(reason))
+        if reason == "governed intent amount is lower than the provisional invocation charge"));
+    assert!(!fixture.store.has_operation());
+    assert!(fixture.store.payment_journal().is_none());
+    let calls = &fixture.calls;
+    assert!(calls
+        .authorizations
+        .lock()
+        .map_err(|_| "authorization lock")?
+        .is_empty());
+    assert!(calls
+        .captures
+        .lock()
+        .map_err(|_| "capture lock")?
+        .is_empty());
+    assert!(calls.queries.lock().map_err(|_| "query lock")?.is_empty());
+    assert!(calls
+        .releases
+        .lock()
+        .map_err(|_| "release lock")?
+        .is_empty());
+    assert!(calls.refunds.lock().map_err(|_| "refund lock")?.is_empty());
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
 fn review_payment_amount_refund_uses_quote_five_and_preserves_exposure_ten() -> TestResult {
     let (
         RetainedRail {
@@ -89,7 +147,7 @@ fn review_payment_amount_refund_uses_quote_five_and_preserves_exposure_ten() -> 
         },
         verified,
     ) = quoted_payment("review-payment-quote-five", 5, "USD")?;
-    authorize_without_dispatch(&kernel, &request, (&origin.snapshot, &verified))?;
+    let governed = authorize_quote_five_without_dispatch(&kernel, &request, &origin, &verified)?;
     let operation = store.operation();
     let journal = store.payment_journal().ok_or("original journal")?;
     assert_eq!(journal.amount_units, 10);
@@ -108,7 +166,7 @@ fn review_payment_amount_refund_uses_quote_five_and_preserves_exposure_ten() -> 
         serde_json::json!({"authority": "actual-debit-regression"}),
         current_unix_timestamp_ms(),
         None,
-        compensation_response((&origin.snapshot, &verified), &request, None),
+        compensation_response((&origin.snapshot, &verified), &request, Some(&governed)),
     )?;
     let refunds = calls.refunds.lock().map_err(|_| "refund lock")?;
     assert_eq!(refunds.len(), 1);

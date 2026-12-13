@@ -50,6 +50,13 @@ impl CheckedQuote {
         let quote = &metered.quote;
         let expires = quote.issued_at.checked_add(305).ok_or_else(mismatch)?;
         let selection = Self(case);
+        let ceiling_matches = match case {
+            Case::Five => expected
+                .max_amount
+                .as_ref()
+                .is_some_and(|limit| limit.units == 10 && limit.currency == "USD"),
+            Case::Unsupported => expected.max_amount.as_ref() == Some(&quote.quoted_cost),
+        };
         if std::ptr::eq(actual, expected)
             || actual != expected
             || actual.binding_hash().map_err(|_| mismatch())?
@@ -60,7 +67,7 @@ impl CheckedQuote {
             || expected.tool_name != request.tool_name
             || expected.purpose != "prepaid invocation"
             || expected.body != GovernedTransactionIntentBody::ToolInvocation
-            || expected.max_amount.as_ref() != Some(&quote.quoted_cost)
+            || !ceiling_matches
             || expected.commerce.is_some()
             || expected.runtime_attestation.is_some()
             || expected.call_chain.is_some()

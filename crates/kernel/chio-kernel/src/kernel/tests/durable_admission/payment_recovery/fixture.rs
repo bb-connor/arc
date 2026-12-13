@@ -228,6 +228,64 @@ pub(super) fn authorize_without_dispatch(
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    authorize_matched_without_dispatch(kernel, request, original_signing, &matching, None)
+}
+
+pub(super) fn authorize_quote_five_without_dispatch(
+    kernel: &ChioKernel,
+    request: &ToolCallRequest,
+    origin: &PaymentOrigin,
+    verified: &VerifiedCapability,
+) -> Result<crate::kernel::ValidatedGovernedAdmission, Box<dyn std::error::Error>> {
+    assert_eq!(request.request_id, "review-payment-quote-five");
+    assert!(verified.matches_verified_token_body(&request.capability));
+    assert_eq!(verified.subject(), origin.subject.id());
+    assert_eq!(scope_hash(verified.scope())?, scope_hash(&origin.policy)?);
+    crate::request_matching::check_subject_binding(&request.capability, &request.agent_id)?;
+    let matching = resolve_required_matching_grants(
+        &request.capability,
+        &request.tool_name,
+        &request.server_id,
+        &request.arguments,
+        request.model_metadata.as_ref(),
+    )?;
+    let [selected] = matching.as_slice() else {
+        return Err("expected one quoted payment grant".into());
+    };
+    assert_eq!(selected.index, 0);
+    assert!(std::ptr::eq(
+        selected.grant,
+        &request.capability.scope.grants[selected.index]
+    ));
+    let governed = kernel
+        .validate_governed_transaction_pure(
+            request,
+            &request.capability,
+            &verified.scope().grants[selected.index],
+            crate::kernel::GovernedValidationContext {
+                snapshot: &origin.snapshot,
+                parent_context: None,
+                now: kernel.read_authority_time()?.as_secs(),
+            },
+        )?
+        .ok_or("missing quote admission")?;
+    authorize_matched_without_dispatch(
+        kernel,
+        request,
+        (&origin.snapshot, verified),
+        &matching,
+        Some(&governed),
+    )?;
+    Ok(governed)
+}
+
+fn authorize_matched_without_dispatch(
+    kernel: &ChioKernel,
+    request: &ToolCallRequest,
+    original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+    matching: &[crate::kernel::MatchingGrant<'_>],
+    governed: Option<&crate::kernel::ValidatedGovernedAdmission>,
+) -> TestResult {
     let now = current_unix_timestamp_ms();
     let (snapshot, verified) = original_signing;
     let mut admission = kernel
@@ -236,11 +294,11 @@ pub(super) fn authorize_without_dispatch(
             verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             request,
-            &matching,
+            matching,
             now,
         )?
         .ok_or("durable admission")?;
-    let (_, mutation) = kernel
+    let (grant_index, mutation) = kernel
         .check_and_increment_budget(
             crate::kernel::validation::BudgetDecisionContext {
                 snapshot,
@@ -248,18 +306,21 @@ pub(super) fn authorize_without_dispatch(
             },
             request,
             &request.capability,
-            &matching,
+            matching,
             false,
             Some(&mut admission),
         )?
         .into_authorized()?;
+    if governed.is_some() {
+        assert_eq!(grant_index, matching[0].index);
+    }
     kernel
         .authorize_payment_if_needed(
             request,
             mutation.charge_result(),
             Some(&admission),
             now,
-            None,
+            governed,
         )?
         .ok_or("payment authorization")?;
     Ok(())
