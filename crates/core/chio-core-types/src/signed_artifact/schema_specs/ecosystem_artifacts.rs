@@ -283,10 +283,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "federated_delegation_policy",
     ),
     signing_wrapper(
-        "chio.federation-activation-exchange.v1",
-        "federation_activation_exchange",
-    ),
-    signing_wrapper(
         "chio.federation-kernel-handshake.v1",
         "federation_kernel_handshake",
     ),
@@ -295,18 +291,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "federation_open_admission_policy",
     ),
     signing_wrapper("chio.federation-policy.v1", "federation_policy"),
-    signing_wrapper(
-        "chio.federation-qualification-matrix.v1",
-        "federation_qualification_matrix",
-    ),
-    signing_wrapper(
-        "chio.federation-quorum-report.v1",
-        "federation_quorum_report",
-    ),
-    signing_wrapper(
-        "chio.federation-reputation-clearing.v1",
-        "federation_reputation_clearing",
-    ),
     (
         "chio.federation.revocation-checkpoint.v1",
         Some((
@@ -390,7 +374,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.finding.voluntary-retraction-receipt.v1",
         "finding_voluntary_retraction_receipt",
     ),
-    signing_wrapper("chio.frost.dkg-package.v1", "frost_dkg_package"),
     (
         "chio.governance-receipt.v1",
         Some((
