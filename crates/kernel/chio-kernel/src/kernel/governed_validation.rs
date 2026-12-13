@@ -1246,6 +1246,14 @@ impl ChioKernel {
             )
         })?;
 
+        // An unwind observation must name the original intent. Reject an
+        // unreportable request before taking any budget or approval hold.
+        if intent.id.is_empty() {
+            return Err(KernelError::GovernedTransactionDenied(
+                "governed transaction intent ID must not be empty".to_owned(),
+            ));
+        }
+
         if intent.server_id != request.server_id || intent.tool_name != request.tool_name {
             return Err(KernelError::GovernedTransactionDenied(
                 "governed transaction intent target does not match the tool call".to_string(),

@@ -364,6 +364,7 @@ fn native_cleanup_limits_governed_metadata_to_the_original_intent_provenance() -
         ("autonomy", json!({"delegation_bond_id":"b"})),
         ("server_id", json!("another-server")),
         ("tool_name", json!("another-tool")),
+        ("intent_id", json!("")),
         ("intent_hash", json!("")),
         ("unrecognized", json!(true)),
     ] {

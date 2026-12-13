@@ -545,6 +545,7 @@ fn drop_after_regex_grant_reverse_failure(
     kernel: &mut ChioKernel,
     subject: &Keypair,
     selected_index: usize,
+    intent: Option<GovernedTransactionIntent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     kernel.set_budget_store(Box::new(ReverseFailingBudgetStore::new()));
     let grant = |pattern: &str| {
@@ -562,7 +563,7 @@ fn drop_after_regex_grant_reverse_failure(
     set_capability_trust_root_for_scope(kernel, &scope);
     let snapshot = kernel.authority_snapshot();
     let cap = kernel.issue_capability(&subject.public_key(), scope, 300)?;
-    let request = make_request_with_arguments(
+    let mut request = make_request_with_arguments(
         "req-regex-drop-reverse-failure",
         &cap,
         "destructive_update",
@@ -570,6 +571,7 @@ fn drop_after_regex_grant_reverse_failure(
         serde_json::json!({"record": "vendor-ledger-7"}),
     );
 
+    request.governed_intent = intent;
     // Full verification and native matching select only grant zero. The
     // control supplies a different in-range index without changing the token.
     let (authority, verified) = verify_drop_request(kernel, &snapshot, &request, subject)?;
@@ -582,6 +584,32 @@ fn drop_after_regex_grant_reverse_failure(
         selected.constraints.as_slice(),
         [Constraint::RegexMatch(_)]
     ));
+    let validated_governed_admission = match kernel.validate_governed_transaction_pure(
+        &request,
+        &request.capability,
+        verified
+            .scope()
+            .grants
+            .first()
+            .ok_or("missing original grant")?,
+        crate::kernel::GovernedValidationContext {
+            snapshot: &snapshot,
+            parent_context: None,
+            now: kernel.read_authority_time()?.as_secs(),
+        },
+    ) {
+        Ok(admission) => admission,
+        Err(error) => {
+            assert!(kernel
+                .with_budget_store(|store| Ok(store.get_usage(&cap.id, 0)?))?
+                .is_none());
+            return Err(error.into());
+        }
+    };
+    assert_eq!(
+        validated_governed_admission.is_some(),
+        request.governed_intent.is_some()
+    );
     authorize_fabricated_drop_hold(kernel, &cap.id)?;
     let mutation = PreExecutionBudgetMutation::Charge(make_fabricated_drop_charge());
     drop(PostAdmissionDropGuard::new(
@@ -597,7 +625,7 @@ fn drop_after_regex_grant_reverse_failure(
             operation: None,
             extra_metadata: None,
             pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-            validated_governed_admission: None,
+            validated_governed_admission,
         },
         false,
     ));
@@ -611,6 +639,76 @@ fn drop_after_regex_grant_reverse_failure(
     Ok(())
 }
 
+fn cleanup_governed_intent(id: &str) -> GovernedTransactionIntent {
+    make_governed_intent(
+        id,
+        "srv-chio-runtime",
+        "destructive_update",
+        "update the vendor ledger",
+        100,
+        "USD",
+    )
+}
+
+#[test]
+fn empty_governed_intent_is_denied_before_cleanup_can_be_armed(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, _) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    let error = drop_after_regex_grant_reverse_failure(
+        &mut kernel,
+        &subject,
+        0,
+        Some(cleanup_governed_intent("")),
+    )
+    .expect_err("an empty intent ID must fail at governed admission");
+    assert!(matches!(
+        error.downcast_ref::<KernelError>(),
+        Some(KernelError::GovernedTransactionDenied(reason))
+            if reason == "governed transaction intent ID must not be empty"
+    ));
+    assert_eq!(kernel.receipt_log().len(), 0);
+    Ok(())
+}
+
+#[test]
+fn failed_unwind_keeps_the_verified_intent_hash_without_economic_authority(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    let intent = cleanup_governed_intent("vendor-update-17");
+    let expected_hash = intent.binding_hash()?;
+    assert!(intent.max_amount.is_some());
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0, Some(intent))?;
+
+    let log = kernel.receipt_log();
+    assert_eq!(log.len(), 1);
+    let receipt = log.get(0).ok_or("missing governed cleanup observation")?;
+    assert!(receipt.verify_signature_for_subject(&receipt_pin, &subject.public_key().id())?);
+    assert!(receipt.decision.is_none());
+    assert_eq!(
+        receipt.receipt_kind,
+        chio_core::receipt::kinds::ReceiptKind::TraceObservation
+    );
+    let provenance = receipt
+        .governed_transaction_metadata()
+        .ok_or("missing verified intent")?;
+    assert_eq!(provenance.intent_id, "vendor-update-17");
+    assert_eq!(provenance.intent_hash, expected_hash);
+    assert!(provenance.max_amount.is_none());
+    assert!(provenance.approval.is_none());
+    assert!(provenance.economic_authorization.is_none());
+    assert_eq!(
+        receipt
+            .metadata
+            .as_ref()
+            .and_then(|m| m.pointer("/chio_runtime/pre_dispatch_cleanup_faults/0/step"))
+            .and_then(serde_json::Value::as_str),
+        Some("monetary_unwind")
+    );
+    Ok(())
+}
+
 #[test]
 fn drop_guard_records_verified_regex_grant_cleanup_fault() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -620,7 +718,7 @@ fn drop_guard_records_verified_regex_grant_cleanup_fault() -> Result<(), Box<dyn
 
     let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
     let subject = make_keypair();
-    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0)?;
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0, None)?;
 
     let log = kernel.receipt_log();
     assert_eq!(log.len(), 1);
@@ -675,7 +773,7 @@ fn drop_guard_refuses_cleanup_for_nonmatching_signed_regex_grant(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut kernel, _) = cleanup_kernel_with_receipt_pin()?;
     let subject = make_keypair();
-    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 1)?;
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 1, None)?;
     assert_eq!(
         kernel.receipt_log().len(),
         0,
