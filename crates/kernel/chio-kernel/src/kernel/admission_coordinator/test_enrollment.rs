@@ -8,6 +8,8 @@ mod cumulative;
 pub(in crate::kernel) use cumulative::{CumulativeEnrollment, CumulativeProfile};
 #[path = "test_enrollment/federated.rs"]
 mod federated;
+#[path = "test_enrollment/federated_cases.rs"]
+mod federated_cases;
 #[path = "test_enrollment/governed.rs"]
 mod governed;
 #[path = "test_enrollment/native.rs"]
@@ -41,6 +43,7 @@ enum LocalProfile {
     ClaimingVerifier,
     Cumulative(CumulativeProfile),
     FederatedReturn,
+    FederatedCase,
     Governed,
     Plain,
     Native,
@@ -176,7 +179,10 @@ impl TestAdmissionEnrollment {
     ) -> Result<(), KernelError> {
         if matches!(
             selection.1,
-            LocalProfile::Cumulative(_) | LocalProfile::Governed | LocalProfile::FederatedReturn
+            LocalProfile::Cumulative(_)
+                | LocalProfile::Governed
+                | LocalProfile::FederatedReturn
+                | LocalProfile::FederatedCase
         ) {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
@@ -311,7 +317,7 @@ fn local_request(policy: &ChioScope, request: &ToolCallRequest, profile: LocalPr
         && request.supplemental_authorization.is_none()
         && request.model_metadata.is_none()
         && match profile {
-            LocalProfile::FederatedReturn => {
+            LocalProfile::FederatedReturn | LocalProfile::FederatedCase => {
                 request.federated_origin_kernel_id.as_deref() == Some("kernel.org-a")
             }
             _ => request.federated_origin_kernel_id.is_none(),
@@ -336,7 +342,9 @@ fn prepare_local(
     let expected_profile = match selection {
         LocalProfile::ClaimingVerifier => claiming_verifier::expected_profile()?,
         LocalProfile::Governed => governed::expected_profile()?,
-        LocalProfile::FederatedReturn => federated::expected_profile()?,
+        LocalProfile::FederatedReturn | LocalProfile::FederatedCase => {
+            federated::expected_profile()?
+        }
         _ => AdmissionAuthorityProfileV1::unconfigured_for_test().map_err(durable_store_error)?,
     };
     if profile != expected_profile
@@ -476,6 +484,9 @@ impl OriginalToolRecoveries for TestAdmissionEnrollment {
             entry.cumulative.as_deref(),
             entry.governed.as_deref(),
         ) {
+            (LocalProfile::FederatedCase, Some(request), None, None) => {
+                original.with_test_attempt(request, None)
+            }
             (LocalProfile::Governed, None, None, Some(attempt)) => attempt.attach(original),
             (LocalProfile::Cumulative(_), None, Some(evidence), None) => {
                 evidence.attach_attempt(original)
@@ -876,3 +887,6 @@ fn authorization_and_status_recovery_pin_the_original_rail_and_mode() {
         None
     );
 }
+
+#[path = "test_enrollment/dpop.rs"]
+mod dpop_enrollment;

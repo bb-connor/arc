@@ -692,6 +692,11 @@ pub struct SessionAnchorState {
     auth_epoch: u64,
     auth_context_hash: String,
     issued_at: u64,
+    // Standalone sessions have only their local authentication fingerprint.
+    // A live kernel epoch retains its original public Receipt selection and
+    // the reference of the exact anchor acknowledged by the receipt store.
+    #[cfg(not(loom))]
+    committed: Option<(chio_core::crypto::PublicKey, SessionAnchorReference)>,
 }
 
 impl SessionAnchorState {
@@ -708,6 +713,8 @@ impl SessionAnchorState {
             auth_epoch,
             auth_context_hash,
             issued_at,
+            #[cfg(not(loom))]
+            committed: None,
         }
     }
 
@@ -727,7 +734,18 @@ impl SessionAnchorState {
         self.issued_at
     }
 
+    #[cfg(not(loom))]
+    pub(crate) fn committed(
+        &self,
+    ) -> Option<&(chio_core::crypto::PublicKey, SessionAnchorReference)> {
+        self.committed.as_ref()
+    }
+
     pub fn reference(&self) -> SessionAnchorReference {
+        #[cfg(not(loom))]
+        if let Some((_, reference)) = self.committed() {
+            return reference.clone();
+        }
         SessionAnchorReference::new(self.id.clone(), self.auth_context_hash.clone())
     }
 }
@@ -746,6 +764,7 @@ pub struct RequestLineageRecord {
 #[derive(Debug, Clone)]
 struct SessionInner {
     state: SessionState,
+    anchor_pending: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -772,6 +791,49 @@ pub struct SessionAnchorSnapshot {
 pub struct SessionRequestStart {
     pub session: SessionAnchorSnapshot,
     pub lineage: RequestLineageRecord,
+}
+
+/// Exclusive live transition. Callbacks run without session locks and
+/// readers continue to see the last committed epoch. A failed persistence
+/// or an unwind releases the reservation without publishing the candidate.
+#[cfg(not(loom))]
+pub(crate) struct SessionAnchorTransition<'a> {
+    session: &'a Session,
+    candidate: SessionAnchorSnapshot,
+    closing: bool,
+}
+
+#[cfg(not(loom))]
+impl SessionAnchorTransition<'_> {
+    pub(crate) fn candidate(&self) -> &SessionAnchorSnapshot {
+        &self.candidate
+    }
+
+    pub(crate) fn commit(
+        self,
+        key: chio_core::crypto::PublicKey,
+        reference: SessionAnchorReference,
+    ) {
+        let mut anchor = self.candidate.session_anchor.clone();
+        anchor.committed = Some((key, reference));
+        let mut inner = self.session.write_inner();
+        self.session.auth_state.replace(SessionAuthState {
+            session_anchor: anchor,
+            auth_context: self.candidate.auth_context.clone(),
+        });
+        if self.closing {
+            inner.state = SessionState::Closed;
+            drop(inner);
+            self.session.clear_closed_state();
+        }
+    }
+}
+
+#[cfg(not(loom))]
+impl Drop for SessionAnchorTransition<'_> {
+    fn drop(&mut self) {
+        self.session.write_inner().anchor_pending = false;
+    }
 }
 
 /// Session host object owned by the kernel.
@@ -851,7 +913,14 @@ impl Clone for Session {
         // In particular, an active snapshot cannot inherit the terminal epoch.
         let (inner, auth_state) = {
             let inner = self.read_inner();
-            (inner.clone(), self.auth_state.clone())
+            // The detached copy owns no live transition reservation.
+            (
+                SessionInner {
+                    state: inner.state,
+                    anchor_pending: false,
+                },
+                self.auth_state.clone(),
+            )
         };
         Self {
             clock: self.clock.clone(),
@@ -904,6 +973,7 @@ impl Session {
             agent_id,
             inner: RwLock::new(SessionInner {
                 state: SessionState::Initializing,
+                anchor_pending: false,
             }),
             auth_state: SnapshotState::new(SessionAuthState {
                 auth_context,
@@ -1163,6 +1233,92 @@ impl Session {
         self.subscriptions.contains_resource(uri)
     }
 
+    #[cfg(not(loom))]
+    pub(crate) fn commit_initial_anchor(
+        &mut self,
+        key: chio_core::crypto::PublicKey,
+        reference: SessionAnchorReference,
+    ) {
+        let mut state = write_lock(&self.auth_state.current);
+        state.session_anchor.committed = Some((key, reference));
+    }
+
+    fn require_stable_anchor(
+        &self,
+        inner: &SessionInner,
+        operation: &'static str,
+    ) -> Result<(), SessionError> {
+        if inner.anchor_pending {
+            return Err(SessionError::OperationNotAllowed {
+                session_id: self.id.clone(),
+                operation,
+                state: "session anchor transition pending",
+            });
+        }
+        Ok(())
+    }
+
+    /// Reserve a successor to the exact epoch selected before any callback.
+    /// A terminal close always advances the epoch, even for an anonymous user.
+    #[cfg(not(loom))]
+    pub(crate) fn reserve_anchor_transition(
+        &self,
+        expected: &SessionAnchorState,
+        next: Option<&SessionAuthContext>,
+    ) -> Result<Option<SessionAnchorTransition<'_>>, SessionError> {
+        let issued_at = self.trusted_timestamp()?;
+        let closing = next.is_none();
+        let operation = if closing { "close" } else { "set_auth_context" };
+        let mut inner = self.write_inner();
+        self.require_stable_anchor(&inner, operation)?;
+        if inner.state == SessionState::Closed {
+            return if closing {
+                Ok(None)
+            } else {
+                Err(SessionError::OperationNotAllowed {
+                    session_id: self.id.clone(),
+                    operation,
+                    state: inner.state.as_str(),
+                })
+            };
+        }
+        let current = self.session_anchor_snapshot();
+        // PublicKey equality compares IDs. Check the original bytes even
+        // when all of the epoch fields and the IDs still agree.
+        let same_key = matches!(
+            (current.session_anchor.committed(), expected.committed()),
+            (Some((live, _)), Some((pin, _))) if live.as_bytes() == pin.as_bytes()
+        );
+        if &current.session_anchor != expected || !same_key {
+            return Err(SessionError::OperationNotAllowed {
+                session_id: self.id.clone(),
+                operation,
+                state: "session anchor changed",
+            });
+        }
+        if closing {
+            self.require_drained(&mut inner)?;
+        } else if next == Some(&current.auth_context) {
+            return Ok(None);
+        }
+        let auth_context = next
+            .cloned()
+            .unwrap_or_else(SessionAuthContext::in_process_anonymous);
+        let epoch = next_auth_epoch(&self.id, expected.auth_epoch(), closing)?;
+        let candidate = SessionAnchorSnapshot {
+            session_id: self.id.clone(),
+            agent_id: self.agent_id.clone(),
+            session_anchor: SessionAnchorState::new(&self.id, &auth_context, epoch, issued_at),
+            auth_context,
+        };
+        inner.anchor_pending = true;
+        Ok(Some(SessionAnchorTransition {
+            session: self,
+            candidate,
+            closing,
+        }))
+    }
+
     /// Replace authentication atomically, refusing closed sessions or exhausted epochs.
     pub fn set_auth_context(
         &self,
@@ -1189,6 +1345,8 @@ impl Session {
             .trusted_timestamp()
             .map_err(SessionPersistError::Session)?;
         let state_guard = self.write_inner();
+        self.require_stable_anchor(&state_guard, "set_auth_context")
+            .map_err(SessionPersistError::Session)?;
         if state_guard.state == SessionState::Closed {
             return Err(SessionPersistError::Session(
                 SessionError::OperationNotAllowed {
@@ -1277,6 +1435,21 @@ impl Session {
         clippy::as_conversions,
         reason = "The active-request count is usize and only widens into the diagnostic u64 field on supported targets."
     )]
+    fn require_drained(&self, inner: &mut SessionInner) -> Result<(), SessionError> {
+        let active_count = self.inflight.len() as u64;
+        if active_count > 0 {
+            if inner.state != SessionState::Closed {
+                inner.state = SessionState::Draining;
+            }
+            return Err(SessionError::CloseRequiresDrain {
+                session_id: self.id.clone(),
+                active_count,
+            });
+        }
+
+        Ok(())
+    }
+
     pub fn close_persisted<E>(
         &self,
         persist: impl FnOnce(&SessionAnchorSnapshot, Option<&str>) -> Result<(), E>,
@@ -1289,18 +1462,10 @@ impl Session {
             return Ok(());
         }
 
-        let active_count = self.inflight.len() as u64;
-        if active_count > 0 {
-            if inner.state != SessionState::Closed {
-                inner.state = SessionState::Draining;
-            }
-            return Err(SessionPersistError::Session(
-                SessionError::CloseRequiresDrain {
-                    session_id: self.id.clone(),
-                    active_count,
-                },
-            ));
-        }
+        self.require_stable_anchor(&inner, "close")
+            .map_err(SessionPersistError::Session)?;
+        self.require_drained(&mut inner)
+            .map_err(SessionPersistError::Session)?;
 
         self.auth_state.replace_with(|current| {
             let auth_context = SessionAuthContext::in_process_anonymous();
@@ -1333,7 +1498,11 @@ impl Session {
 
         inner.state = SessionState::Closed;
         drop(inner);
+        self.clear_closed_state();
+        Ok(())
+    }
 
+    fn clear_closed_state(&self) {
         self.inflight.clear();
         self.subscriptions.clear();
         self.roots.replace(SessionRoots {
@@ -1342,7 +1511,6 @@ impl Session {
         });
         self.write_pending_url_elicitations().clear();
         self.write_late_events().clear();
-        Ok(())
     }
 
     pub fn ensure_operation_allowed(&self, operation: OperationKind) -> Result<(), SessionError> {
@@ -1371,6 +1539,7 @@ impl Session {
     ) -> Result<R, SessionError> {
         self.validate_context(context)?;
         let state_guard = self.read_inner();
+        self.require_stable_anchor(&state_guard, operation.as_str())?;
         if !operation_allowed_for_state(state_guard.state, operation) {
             return Err(SessionError::OperationNotAllowed {
                 session_id: self.id.clone(),
@@ -1393,6 +1562,7 @@ impl Session {
         self.validate_context(context)?;
 
         let state_guard = self.read_inner();
+        self.require_stable_anchor(&state_guard, operation_kind.as_str())?;
         let state = state_guard.state;
         if !operation_allowed_for_state(state, operation_kind) {
             return Err(SessionError::OperationNotAllowed {
@@ -1514,6 +1684,10 @@ impl Session {
         &self,
         request_id: &RequestId,
     ) -> Result<(), DispatchStartFailure> {
+        let guard = self.read_inner();
+        if guard.anchor_pending {
+            return Err(DispatchStartFailure::SessionAnchorChanged);
+        }
         self.auth_state.with_current(|auth_state| {
             self.inflight
                 .try_mark_dispatch_started(request_id, auth_state.session_anchor.id())
@@ -1550,6 +1724,7 @@ impl Session {
 
     fn transition(&self, next: SessionState) -> Result<(), SessionError> {
         let mut inner = self.write_inner();
+        self.require_stable_anchor(&inner, "transition")?;
         let valid = match (inner.state, next) {
             (SessionState::Initializing, SessionState::Ready)
             | (SessionState::Initializing, SessionState::Closed)

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kernel::receipt_identity::{with_identity_disposition, IdentityDisposition};
+use crate::kernel::responses::ResponseAuthority;
 
 fn failure(step: &'static str, error: KernelError) -> PostEffectError {
     PostEffectError::at(step, error)
@@ -214,6 +215,7 @@ fn prepare_ordinary(
             matches!(&error, KernelError::UrlElicitationsRequired { .. }).then_some(error);
         return Ok((prepared, deferred));
     }
+    let authority = ResponseAuthority::authenticated(inputs.snapshot, inputs.verified);
     // Ordinary value finalization keeps the admission-time receipt timestamp.
     let now = inputs.prepared.evaluation_timestamp;
     let metadata = merge_metadata_objects(
@@ -233,10 +235,10 @@ fn prepare_ordinary(
                 ) {
                     return kernel
                         .prepare_changed_ordinary_recovery_status(
+                            authority,
                             inputs.request,
                             inputs.matched_grant_index,
                             &metadata,
-                            &inputs.evidence,
                             inputs.validated_governed_admission.as_ref(),
                             &denial,
                         )
@@ -251,6 +253,7 @@ fn prepare_ordinary(
                 )?;
                 kernel
                     .prepare_budgeted_tool_output_with_cost_and_metadata(
+                        authority,
                         inputs.request,
                         output,
                         elapsed,
@@ -260,7 +263,6 @@ fn prepare_ordinary(
                             charge_result: inputs.budget.charge_result(),
                             reported_cost: reported_cost.as_ref(),
                             payment_authorization: inputs.payment.as_ref(),
-                            cap: &inputs.request.capability,
                             fault_progress: inputs.prepared.fault.as_mut(),
                         },
                         metadata,
@@ -279,6 +281,7 @@ fn prepare_ordinary(
                 match error {
                     KernelError::RequestIncomplete(reason) => kernel
                         .prepare_incomplete_response_with_output_metadata_and_payee_binding(
+                            authority,
                             inputs.request,
                             None,
                             &reason,
@@ -290,6 +293,7 @@ fn prepare_ordinary(
                         .map(|response| (response, None)),
                     error => kernel
                         .prepare_deny_response_with_metadata_and_payee_binding(
+                            authority,
                             inputs.request,
                             &Denial::from_error(&error),
                             now,

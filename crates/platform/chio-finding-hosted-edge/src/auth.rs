@@ -699,8 +699,9 @@ mod tests {
     use chio_core::capability::scope::{ChioScope, ToolGrant};
     use chio_core::capability::token::CapabilityTokenBody;
     use chio_core::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
     use chio_finding_market_port::HostedApiKeyRecord;
-    use chio_kernel::DpopProofBody;
+    use chio_kernel::dpop::{sign_dpop_proof, DpopProofBody};
     use std::sync::Mutex;
 
     struct MockRepository {
@@ -937,8 +938,8 @@ mod tests {
             let capability = CapabilityToken::sign(
                 CapabilityTokenBody {
                     id: "capability-a".to_owned(),
-                    issuer: authority.public_key(),
-                    subject: subject.public_key(),
+                    issuer: authority.public_key().id(),
+                    subject: subject.public_key().id(),
                     scope: ChioScope {
                         grants: vec![ToolGrant {
                             server_id: audience.clone(),
@@ -958,7 +959,7 @@ mod tests {
                     delegation_chain: vec![],
                     aggregate_invocation_budget: None,
                 },
-                &authority,
+                &RoleSigner::new(AuthorityRole::Capability, Arc::new(authority)),
             );
             assert!(capability.is_ok());
             if let Ok(capability) = capability {
@@ -968,7 +969,7 @@ mod tests {
                 });
                 let action_hash = request_action_hash(&unsigned).unwrap_or_default();
                 let body = DpopProofBody {
-                    replay_authority: replay_authority("hosted-dpop", 60),
+                    replay_authority: replay_authority("hosted-dpop", 60).proof_authority(),
                     schema: DPOP_SCHEMA.to_owned(),
                     capability_id: capability.id.clone(),
                     tool_server: audience,
@@ -976,14 +977,15 @@ mod tests {
                     action_hash,
                     nonce: "nonce-0000000001".to_owned(),
                     issued_at: 100,
-                    agent_key: subject.public_key(),
+                    agent_key_id: subject.public_key().id(),
                 };
-                let foreign = DpopProof::sign(
+                let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(subject));
+                let foreign = sign_dpop_proof(
                     DpopProofBody {
-                        replay_authority: replay_authority("foreign-dpop", 60),
+                        replay_authority: replay_authority("foreign-dpop", 60).proof_authority(),
                         ..body.clone()
                     },
-                    &subject,
+                    &signer,
                 );
                 assert!(foreign.is_ok());
                 if let Ok(foreign) = foreign {
@@ -999,7 +1001,7 @@ mod tests {
                         "dpop_authority_mismatch"
                     );
                 }
-                let proof = DpopProof::sign(body, &subject);
+                let proof = sign_dpop_proof(body, &signer);
                 assert!(proof.is_ok());
                 if let Ok(proof) = proof {
                     let mut wrong_binding = base_request(HostedAuthCredential::CapabilityDpop {

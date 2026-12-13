@@ -194,19 +194,32 @@ fn original_request_bound_artifacts_individually_exclude_new_id_eligibility() ->
     ] {
         let mut request = original.clone();
         match artifact {
-            "dpop" => request.dpop_proof = Some(chio_kernel::dpop::DpopProof::sign(chio_kernel::dpop::DpopProofBody {
-                schema: chio_kernel::dpop::DPOP_SCHEMA.into(),
-                replay_authority: serde_json::from_value(json!({
+            "dpop" => {
+                use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+                use chio_kernel::dpop::authority::DpopReplayAuthority;
+                assert_eq!(key.public_key().id(), request.capability.subject);
+                let authority: DpopReplayAuthority = serde_json::from_value(json!({
                     "destination_store_uuid": "018f9878-7047-7abc-8c98-120dc65700ea",
                     "dpop_authority_id": "process-test-dpop",
                     "expectation_id": "a".repeat(64),
                     "proof_ttl_secs": 300,
                     "max_clock_skew_secs": 30
-                }))?,
-                capability_id: request.capability.id.clone(), tool_server: request.server_id.clone(), tool_name: request.tool_name.clone(),
-                action_hash: sha256_hex(&canonical_json_bytes(&request.arguments)?), nonce: request.request_id.clone(),
-                issued_at: request.capability.issued_at, agent_key: key.public_key(),
-            }, &key)?),
+                }))?;
+                request.dpop_proof = Some(chio_kernel::dpop::sign_dpop_proof(
+                    chio_kernel::dpop::DpopProofBody {
+                        schema: chio_kernel::dpop::DPOP_SCHEMA.into(),
+                        replay_authority: authority.proof_authority(),
+                        capability_id: request.capability.id.clone(),
+                        tool_server: request.server_id.clone(),
+                        tool_name: request.tool_name.clone(),
+                        action_hash: sha256_hex(&canonical_json_bytes(&request.arguments)?),
+                        nonce: request.request_id.clone(),
+                        issued_at: request.capability.issued_at,
+                        agent_key_id: key.public_key().id(),
+                    },
+                    &RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key.clone())),
+                )?);
+            }
             "execution_nonce" => {
                 let nonce = ExecutionNonce { schema: "chio.execution-nonce.v1".into(), nonce_id: "nonce".into(), issued_at: i64::try_from(request.capability.issued_at)?, expires_at: i64::try_from(request.capability.expires_at)?,
                     bound_to: NonceBinding { subject_id: request.agent_id.clone(), request_id: request.request_id.clone(), capability_id: request.capability.id.clone(), tool_server: request.server_id.clone(), tool_name: request.tool_name.clone(), parameter_hash: sha256_hex(&canonical_json_bytes(&request.arguments)?) }, reserved_hold_id: None, reserving_request_id: None };

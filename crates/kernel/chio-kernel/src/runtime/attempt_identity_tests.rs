@@ -1,6 +1,6 @@
 use super::{ApprovalArtifactEvidence, ToolCallRequest};
 use crate::admission_operation::RetainedToolAdmissionRequestV1;
-use crate::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+use crate::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
 use crate::execution_nonce::{mint_execution_nonce, ExecutionNonceConfig, NonceBinding};
 use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot, LocalRootSeed};
 use crate::ThresholdApprovalReplayReservationV1;
@@ -158,21 +158,21 @@ impl ApprovalFixture {
             agent_id: capability.subject.to_hex(),
             tool_name: "tool-identity".into(),
             server_id: "server-identity".into(),
-            arguments,
-            dpop_proof: Some(DpopProof::sign(
+            dpop_proof: Some(sign_dpop_proof(
                 DpopProofBody {
                     schema: DPOP_SCHEMA.into(),
-                    replay_authority: crate::dpop::test_authority(),
+                    replay_authority: crate::dpop::test_authority().proof_authority(),
                     capability_id: "capability-identity".into(),
                     tool_server: "server-identity".into(),
                     tool_name: "tool-identity".into(),
-                    action_hash: digest("arguments"),
-                    nonce: "proof-nonce".into(),
+                    action_hash: chio_core_types::sha256_hex(&canonical_json_bytes(&arguments)?),
+                    nonce: "identity-proof-nonce".into(),
                     issued_at: 1,
-                    agent_key: subject.public_key(),
+                    agent_key_id: capability.subject,
                 },
-                &subject,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject)),
             )?),
+            arguments,
             execution_nonce: Some(mint_execution_nonce(
                 &snapshot,
                 NonceBinding {

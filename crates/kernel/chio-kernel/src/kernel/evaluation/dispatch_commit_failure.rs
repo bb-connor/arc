@@ -3,6 +3,7 @@
 use super::evaluation_helpers::PreDispatchCleanupDeny;
 use super::*;
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
+use crate::kernel::responses::ResponseAuthority;
 
 impl ChioKernel {
     /// A rejected security or local-freeze decision never authorizes a tool
@@ -54,6 +55,10 @@ impl ChioKernel {
                     // entering the store. Original holds and credentials remain
                     // owned for authoritative recovery, never optimistic refund.
                     self.build_deny_response_with_metadata_and_payee_binding(
+                        ResponseAuthority::authenticated(
+                            cleanup.original_signing.0,
+                            cleanup.original_signing.1,
+                        ),
                         cleanup.request,
                         cleanup.denial,
                         cleanup.timestamp,

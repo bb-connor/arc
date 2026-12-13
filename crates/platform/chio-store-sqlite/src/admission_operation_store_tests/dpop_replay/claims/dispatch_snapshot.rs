@@ -11,7 +11,7 @@ fn native_dpop_ledger_snapshot_retains_exact_claim_after_release() -> AnchoredTe
         &fixture,
         &authority,
         "dpop-ledger-snapshot",
-        "ledger-proof",
+        "sqlite-dpop-ledger-proof",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(

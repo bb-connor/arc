@@ -85,10 +85,29 @@ proof_record! {
 
 proof_record! {
     /// Unverified proof envelope. Decode untrusted bytes through the signed JSON parser.
-    #[derive(Clone, Debug, Serialize)]
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
     pub struct DpopProof {
         pub body: DpopProofBody,
         pub signature: Signature,
+    }
+}
+
+impl DpopProofBody {
+    /// The portable proof profile permits 16 to 128 graphic ASCII bytes.
+    #[must_use]
+    pub fn has_valid_nonce(&self) -> bool {
+        (16..=128).contains(&self.nonce.len())
+            && self.nonce.bytes().all(|byte| byte.is_ascii_graphic())
+    }
+
+    /// The action commitment is exactly one lowercase SHA-256 digest.
+    #[must_use]
+    pub fn has_valid_action_hash(&self) -> bool {
+        self.action_hash.len() == 64
+            && self
+                .action_hash
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     }
 }
 
@@ -273,14 +292,7 @@ fn decode_proof(text: &str) -> Result<DpopProof, SubjectProofError> {
         .and_then(|input| input.decode_signed())
         .map_err(|_| Malformed)?;
     let body = &proof.body;
-    if !(16..=128).contains(&body.nonce.len())
-        || !body.nonce.bytes().all(|byte| byte.is_ascii_graphic())
-        || body.action_hash.len() != 64
-        || !body
-            .action_hash
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if !body.has_valid_nonce() || !body.has_valid_action_hash() {
         return Err(Malformed);
     }
     Ok(proof)

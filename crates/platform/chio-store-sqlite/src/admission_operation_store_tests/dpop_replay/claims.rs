@@ -1,10 +1,12 @@
 use super::*;
 #[path = "claims/dispatch_snapshot.rs"]
 mod dispatch_snapshot;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_kernel::admission_operation::dpop_claim::*;
-use chio_kernel::dpop::authority::DpopReplayAuthority;
-use chio_kernel::dpop::{verify_dpop_proof_stateless, DPOP_SCHEMA};
-use chio_kernel::dpop::{DpopProof, DpopProofBody};
+use chio_kernel::dpop::authority::{
+    verify_dpop_proof_stateless, DpopInvocation, DpopReplayAuthority,
+};
+use chio_kernel::dpop::{sign_dpop_proof, DpopProof, DpopProofBody, DPOP_SCHEMA};
 
 #[path = "claims/budget.rs"]
 mod budget;
@@ -75,26 +77,31 @@ fn setup(
         )?;
     let request = retained.request_for_revalidation();
     let action_hash = sha256_hex(&canonical_json_bytes(&request.arguments)?);
-    let proof = DpopProof::sign(
+    let subject_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, subject.public_key())])?;
+    let proof = sign_dpop_proof(
         DpopProofBody {
             schema: DPOP_SCHEMA.into(),
-            replay_authority: authority.clone(),
+            replay_authority: authority.proof_authority(),
             capability_id: request.capability.id.clone(),
             tool_server: request.server_id.clone(),
             tool_name: request.tool_name.clone(),
             action_hash: action_hash.clone(),
             nonce: nonce.into(),
             issued_at: now_ms() / 1000,
-            agent_key: subject.public_key(),
+            agent_key_id: subject.public_key().id(),
         },
-        &subject,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject)),
     )?;
     let credential = DpopReplayCredentialV1::from_verified(verify_dpop_proof_stateless(
         &proof,
-        &request.capability,
-        &request.server_id,
-        &request.tool_name,
-        &action_hash,
+        DpopInvocation {
+            capability: &request.capability,
+            subject_keys: &subject_keys,
+            tool_server: &request.server_id,
+            tool_name: &request.tool_name,
+            action_hash: &action_hash,
+        },
         authority,
         now_ms() / 1000,
     )?);

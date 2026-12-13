@@ -49,15 +49,39 @@ impl PreparedResponse {
         self.record_mode
     }
 
+    /// Refuse a prepared artifact moved between requests or installations
+    /// before it can reach the append, federation or nonce ports.
+    fn require_original(
+        &self,
+        authority: ResponseAuthority<'_>,
+        request: &ToolCallRequest,
+    ) -> Result<(), KernelError> {
+        if self.response.request_id != request.request_id
+            || (self.allow_tail.is_some() && !self.receipt().is_allowed())
+        {
+            return Err(KernelError::OutputWithheld);
+        }
+        authority.require_receipt(request, self.receipt())
+    }
+
     pub(in crate::kernel) fn finish_delivery(
         mut self,
         kernel: &ChioKernel,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
         let Some(tail) = self.allow_tail.take() else {
             return Ok(self.response);
         };
         let receipt = &self.response.receipt;
+        let verified = authority.require_verified(request)?;
+        if self.response.request_id != request.request_id
+            || !receipt.is_allowed()
+            || receipt.subject != Some(verified.subject())
+            || receipt.capability_id != verified.id()
+        {
+            return Err(KernelError::OutputWithheld);
+        }
         info!(request_id = %request.request_id, tool = %request.tool_name,
             receipt_id = %receipt.id, "tool call allowed");
         if let Some(crate::memory_provenance::MemoryActionKind::Write { store, key }) =
@@ -74,7 +98,14 @@ impl PreparedResponse {
             AllowResponseNonce::MintForAllow => crate::kernel::security_dispatch::receipt_delivery(
                 &receipt.id,
                 ReceiptDeliveryStep::ExecutionNonce,
-                || kernel.mint_execution_nonce_for_allow(request, &request.capability, receipt),
+                || {
+                    kernel.mint_execution_nonce_for_allow(
+                        authority.snapshot(),
+                        request,
+                        &request.capability,
+                        receipt,
+                    )
+                },
             )?,
             AllowResponseNonce::Suppressed => None,
         };
@@ -87,10 +118,17 @@ impl ChioKernel {
     /// Executed calls publish through their owning post-effect obligation.
     pub(in crate::kernel) fn publish_prepared_response(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         prepared: PreparedResponse,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.record_chio_receipt_with_mode(request, prepared.receipt(), prepared.record_mode())?;
-        prepared.finish_delivery(self, request)
+        prepared.require_original(authority, request)?;
+        self.record_chio_receipt_with_mode(
+            authority.snapshot(),
+            request,
+            prepared.receipt(),
+            prepared.record_mode(),
+        )?;
+        prepared.finish_delivery(self, authority, request)
     }
 }

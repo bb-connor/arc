@@ -23,6 +23,7 @@ mod frozen;
 pub(crate) mod lease;
 pub(crate) mod publication;
 mod seeds;
+mod session_anchor;
 mod snapshot;
 pub use frozen::{FrozenSignerIdentityV1, FrozenSignerMismatch};
 pub use seeds::{AuthoritySeedSource, LocalRootSeed, SeedSourceError};

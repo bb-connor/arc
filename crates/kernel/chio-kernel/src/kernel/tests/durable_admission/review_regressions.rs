@@ -294,7 +294,6 @@ fn durable_server_url_elicitation_terminalizes_as_outcome_unknown() {
 
 #[test]
 fn dpop_profile_removal_distinguishes_selected_authority_from_configuration() {
-    use crate::admission_operation::{AdmissionDigest, DurableAdmissionMode};
     struct UnknownRead {
         inner: DurableUrlElicitationServer,
         calls: std::sync::Arc<AtomicU64>,
@@ -329,55 +328,13 @@ fn dpop_profile_removal_distinguishes_selected_authority_from_configuration() {
         }
     }
     for selected in [false, true] {
-        let (mut kernel, mut request, store, calls) = if selected {
-            super::dpop_acquisition::selected_profile_fixture()
-        } else {
-            durable_admission_fixture("unknown-configured-unselected-dpop")
-        };
-        kernel
-            .configure_durable_admission(DurableAdmissionMode::All, false)
-            .expect("all operations");
-        request.capability.scope.grants[0].max_invocations = None;
-        request.capability.signature = kernel
-            .config
-            .keypair
-            .sign_wrapped(
-                chio_core::capability::token::CHIO_CAPABILITY_SCHEMA,
-                &chio_core::canonical::CanonicalBytes::from_serializable(
-                    &request.capability.signing_body(),
-                )
-                .expect("canonical request"),
-            )
-            .expect("sign request");
-        kernel.register_tool_server(Box::new(UnknownRead {
-            inner: DurableUrlElicitationServer {
-                store: store.clone(),
-            },
-            calls: calls.clone(),
-        }));
-        if !selected {
-            kernel.dpop_authority = Some(
-                crate::dpop::authority::DpopReplayAuthority::new(
-                    crate::dpop::authority::DpopReplayAuthorityInput {
-                        destination_store_uuid: AdmissionIdentifier::try_new(
-                            "store",
-                            "11111111-1111-4111-8111-111111111111",
-                        )
-                        .expect("store"),
-                        dpop_authority_id: AdmissionIdentifier::try_new(
-                            "authority",
-                            "dpop-original",
-                        )
-                        .expect("authority"),
-                        expectation_id: AdmissionDigest::try_new("generation", "a".repeat(64))
-                            .expect("generation"),
-                        proof_ttl_secs: 60,
-                        max_clock_skew_secs: 5,
-                    },
-                )
-                .expect("profile"),
-            );
-        }
+        let (mut kernel, request, store, calls) =
+            super::dpop_acquisition::read_only_profile_fixture(selected, |store, calls| {
+                Box::new(UnknownRead {
+                    inner: DurableUrlElicitationServer { store },
+                    calls,
+                })
+            });
         assert!(!kernel.can_redispatch_unknown_read(&request));
         let incident =
             super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);

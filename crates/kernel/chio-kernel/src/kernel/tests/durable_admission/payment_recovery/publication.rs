@@ -12,6 +12,8 @@ use support::*;
 
 #[test]
 fn review_target_current_finding_status_withholds_resolved_output() -> TestResult {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
     let (mut kernel, mut request, store, invocations) =
         super::super::dpop_acquisition::selected_profile_fixture();
     let output = serde_json::json!({
@@ -27,7 +29,7 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
     );
     let output_digest = sha256_hex(&canonical_json_bytes(&output)?);
     let grant = publication_grant(&output_digest);
-    let buyer = Keypair::generate();
+    let buyer = Arc::new(Keypair::generate());
     request.capability =
         kernel.issue_capability(&buyer.public_key(), make_scope(vec![grant]), 300)?;
     request.agent_id = buyer.public_key().id().to_hex();
@@ -37,19 +39,19 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         .dpop_authority
         .clone()
         .ok_or("original DPoP authority")?;
-    request.dpop_proof = Some(crate::dpop::DpopProof::sign(
+    request.dpop_proof = Some(crate::dpop::sign_dpop_proof(
         crate::dpop::DpopProofBody {
             schema: crate::dpop::DPOP_SCHEMA.into(),
-            replay_authority: authority,
+            replay_authority: authority.proof_authority(),
             capability_id: request.capability.id.clone(),
             tool_server: request.server_id.clone(),
             tool_name: request.tool_name.clone(),
             action_hash: sha256_hex(&canonical_json_bytes(&request.arguments)?),
             nonce: "review-publication-proof".into(),
             issued_at: current_unix_timestamp(),
-            agent_key: buyer.public_key(),
+            agent_key_id: request.capability.subject,
         },
-        &buyer,
+        &RoleSigner::new(AuthorityRole::Subject, buyer.clone()),
     )?);
     let proof_bytes = b"review-verified-status-proof";
     let proof = publication_proof(proof_bytes);

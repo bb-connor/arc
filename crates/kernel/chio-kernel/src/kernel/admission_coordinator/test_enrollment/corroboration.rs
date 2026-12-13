@@ -26,6 +26,58 @@ impl OriginalToolRotationGuard for FixtureLease {
 }
 
 impl TestAdmissionEnrollment {
+    /// Prepare only the independent challenger in the top-level conflict
+    /// control. Both callers bind their exact requests while the journal
+    /// is empty. A subsequent occupied replay key must never bootstrap one.
+    pub(in crate::kernel) fn retain_competing_attempt(
+        &self,
+        kernel: &ChioKernel,
+        request: &ToolCallRequest,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        use AdmissionOperationStoreError::Fenced;
+
+        let entry = self.entry.get().ok_or(Fenced)?;
+        let selected = entry.plain_attempt.as_deref().ok_or(Fenced)?;
+        let runtime = kernel.durable_runtime().map_err(|_| Fenced)?;
+        if !matches!(entry.profile, LocalProfile::Plain)
+            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_authorities))
+            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_tool_recoveries))
+            || request.request_id != "durable-top-level"
+            || request.server_id != "durable-server"
+            || request.tool_name != "mutate"
+            || request.arguments != serde_json::json!({"record":"ledger-7","value":"reopened"})
+            || chio_core::canonical_json_bytes(request).map_err(|_| Fenced)?
+                != chio_core::canonical_json_bytes(selected).map_err(|_| Fenced)?
+        {
+            return Err(Fenced);
+        }
+        let _guard = runtime.lock_mutations().map_err(|_| Fenced)?;
+        if !Arc::ptr_eq(&entry.original, &kernel.authority_snapshot())
+            || runtime
+                .store
+                .load_by_replay_key(&entry.binding.replay_key())?
+                .is_some()
+            || runtime
+                .store
+                .load_by_operation_id(entry.binding.operation_id())?
+                .is_some()
+        {
+            return Err(Fenced);
+        }
+        // Use only the independently verified selection. The ordinary
+        // corroboration checks the full signed request and both provider
+        // slots retain the very same single-use capture.
+        runtime
+            .original_tool_recoveries
+            .retain_original(OriginalToolEnrollment::capture(
+                &entry.binding,
+                Arc::clone(&entry.original),
+                &entry.verified,
+                selected,
+                &entry.retained,
+            )?)
+    }
+
     pub(super) fn corroborate_plain(
         &self,
         enrollment: OriginalToolEnrollment,

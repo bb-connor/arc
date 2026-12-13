@@ -41,6 +41,7 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_allow_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: ToolCallOutput,
         timestamp: u64,
@@ -49,6 +50,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
         nonce: AllowResponseNonce,
     ) -> Result<PreparedResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
         let cap = &request.capability;
         if let Err(error) = self.check_revocation(cap) {
             let denial = Denial::new(
@@ -56,6 +58,7 @@ impl ChioKernel {
                 format!("capability authorization changed before allow finalization: {error}"),
             );
             return self.prepare_deny_response_with_metadata_and_payee_binding(
+                authority,
                 request,
                 &denial,
                 timestamp,
@@ -111,20 +114,25 @@ impl ChioKernel {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Allow,
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata,
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Allow,
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata,
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         Ok(PreparedResponse::allow(
             ToolCallResponse {
@@ -393,6 +401,39 @@ impl ChioKernel {
         }
     }
 
+    /// Check the requested parent against the independent Finding delivery
+    /// authorities on admission, pre-dispatch revalidation and finalization.
+    /// The record selects a pin by id. Only the configured bytes verify it.
+    pub(in crate::kernel) fn require_finding_delivery_parent(
+        &self,
+        parent_receipt_id: &str,
+        parent: &ChioReceipt,
+    ) -> Result<(), KernelError> {
+        let invalid = || {
+            KernelError::Internal(
+                "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
+            )
+        };
+        if parent.id != parent_receipt_id || !parent.is_allowed() {
+            return Err(invalid());
+        }
+        let mut candidates = self
+            .finding_delivery_receipt_authorities
+            .iter()
+            .filter(|key| key.id() == parent.signer);
+        let pinned = candidates.next().ok_or_else(invalid)?;
+        if candidates.any(|other| other.as_bytes() != pinned.as_bytes())
+            || !parent.verify_signature(pinned).map_err(|error| {
+                KernelError::Internal(format!(
+                    "Finding delivery receipt signature verification failed: {error}"
+                ))
+            })?
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     /// Validate the authenticated delivery, exact content, and durable parent
     /// receipt for a governed Finding memory write before tool dispatch.
     pub(crate) fn validate_finding_memory_write_admission(
@@ -468,21 +509,7 @@ impl ChioKernel {
                         "Finding delivery receipt binding is not durably available".to_owned(),
                     )
                 })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
+            self.require_finding_delivery_parent(parent_receipt_id, &parent)?;
             let delivery: chio_core::receipt::metadata::FindingDelivery = parent
                 .metadata
                 .as_ref()
@@ -624,21 +651,7 @@ impl ChioKernel {
                         "Finding delivery receipt binding is not durably available".to_owned(),
                     )
                 })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
+            self.require_finding_delivery_parent(parent_receipt_id, &parent)?;
             let delivery: chio_core::receipt::metadata::FindingDelivery = parent
                 .metadata
                 .as_ref()
@@ -811,21 +824,7 @@ impl ChioKernel {
                         "Finding delivery receipt binding is not durably available".to_owned(),
                     )
                 })?;
-            if parent.id != parent_receipt_id
-                || !parent.is_allowed()
-                || !self
-                    .finding_delivery_receipt_authorities
-                    .contains(&parent.kernel_key)
-                || !parent.verify_integrity_embedded_key().map_err(|error| {
-                    KernelError::Internal(format!(
-                        "Finding delivery receipt signature verification failed: {error}"
-                    ))
-                })?
-            {
-                return Err(KernelError::Internal(
-                    "Finding delivery receipt binding is not an authentic allow receipt".to_owned(),
-                ));
-            }
+            self.require_finding_delivery_parent(parent_receipt_id, &parent)?;
             let delivery_value = parent
                 .metadata
                 .as_ref()

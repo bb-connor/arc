@@ -439,6 +439,7 @@ impl ChioKernel {
             recovery_tool_servers: HashMap::new(),
             resource_providers: Vec::new(),
             prompt_providers: Vec::new(),
+            opening_sessions: DashMap::new(),
             sessions: DashMap::new(),
             receipt_log: {
                 let gauge = chio_bounded::SizeGauge::new();

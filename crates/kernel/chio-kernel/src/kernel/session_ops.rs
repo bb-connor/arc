@@ -68,12 +68,9 @@ fn generate_random_session_id(rng: &dyn Rng) -> Result<SessionId, KernelError> {
     )))
 }
 
-fn map_session_persist_error(error: SessionPersistError<KernelError>) -> KernelError {
-    match error {
-        SessionPersistError::Session(error) => KernelError::Session(error),
-        SessionPersistError::Persist(error) => error,
-    }
-}
+#[path = "session_ops/anchor.rs"]
+mod anchor;
+pub(in crate::kernel) use anchor::SessionAnchorAttempt;
 
 fn parse_tool_call_operation_dpop(
     operation: &ToolCallOperation,
@@ -120,31 +117,7 @@ impl ChioKernel {
         issued_capabilities: Vec<CapabilityToken>,
     ) -> Result<SessionId, KernelError> {
         info!(session_id = %session_id, agent_id = %agent_id, "opening session");
-        let session = self.with_sessions_write(|sessions| {
-            let session = Arc::new(Session::new_with_clock(
-                session_id.clone(),
-                agent_id,
-                issued_capabilities,
-                Arc::clone(&self.clock),
-            )?);
-            match sessions.entry(session_id.clone()) {
-                Entry::Occupied(_) => Err(KernelError::SessionAlreadyExists(session_id.clone())),
-                Entry::Vacant(entry) => {
-                    entry.insert(Arc::clone(&session));
-                    Ok(session)
-                }
-            }
-        })?;
-        let session_snapshot = session.session_anchor_snapshot();
-        if let Err(error) = self.persist_session_anchor_snapshot(&session_snapshot, None) {
-            self.with_sessions_write(|sessions| {
-                sessions.remove(&session_id);
-                Ok(())
-            })?;
-            return Err(error);
-        }
-
-        Ok(session_id)
+        self.open_anchored_session(session_id, agent_id, issued_capabilities)
     }
 
     /// Transition a session into the `ready` state once setup is complete.
@@ -162,13 +135,7 @@ impl ChioKernel {
         session_id: &SessionId,
         auth_context: SessionAuthContext,
     ) -> Result<(), KernelError> {
-        self.with_session_mut(session_id, |session| {
-            session
-                .set_auth_context_persisted(auth_context, |session_snapshot, supersedes| {
-                    self.persist_session_anchor_snapshot(session_snapshot, supersedes)
-                })
-                .map_err(map_session_persist_error)
-        })
+        self.change_session_anchor(session_id, Some(auth_context))
     }
 
     /// Persist peer capabilities negotiated at the edge for a session.
@@ -501,13 +468,7 @@ impl ChioKernel {
 
     /// Close a session and clear transient session-scoped state.
     pub fn close_session(&self, session_id: &SessionId) -> Result<(), KernelError> {
-        self.with_session_mut(session_id, |session| {
-            session
-                .close_persisted(|session_snapshot, supersedes| {
-                    self.persist_session_anchor_snapshot(session_snapshot, supersedes)
-                })
-                .map_err(map_session_persist_error)
-        })
+        self.change_session_anchor(session_id, None)
     }
 
     /// Inspect an existing session.
@@ -685,64 +646,12 @@ impl ChioKernel {
         })
     }
 
-    fn signed_session_anchor_for_snapshot(
-        &self,
-        snapshot: &SessionAnchorSnapshot,
-    ) -> Result<chio_core::session::SessionAnchor, KernelError> {
-        let body = chio_core::session::SessionAnchorBody::new(
-            snapshot.session_anchor.id().to_string(),
-            chio_core::session::SessionAnchorContext::new(
-                snapshot.session_id.clone(),
-                snapshot.agent_id.clone(),
-                snapshot.auth_context.clone(),
-                chio_core::session::SessionProofBinding::from_auth_context(&snapshot.auth_context),
-            ),
-            snapshot.session_anchor.auth_epoch(),
-            snapshot.session_anchor.issued_at(),
-            self.config.keypair.public_key(),
-        )
-        .map_err(|error| {
-            KernelError::Internal(format!("failed to build session anchor body: {error}"))
-        })?;
-
-        chio_core::session::SessionAnchor::sign(body, &self.config.keypair).map_err(|error| {
-            KernelError::Internal(format!("failed to sign session anchor: {error}"))
-        })
-    }
-
-    fn persist_session_anchor_snapshot(
-        &self,
-        session: &SessionAnchorSnapshot,
-        supersedes_anchor_id: Option<&str>,
-    ) -> Result<(), KernelError> {
-        let anchor = self.signed_session_anchor_for_snapshot(session)?;
-        let anchor_json = serde_json::to_value(&anchor).map_err(|error| {
-            KernelError::Internal(format!("failed to serialize session anchor: {error}"))
-        })?;
-        self.with_receipt_store(|store| {
-            Ok(store.record_session_anchor(
-                session.session_id.as_str(),
-                &anchor.id,
-                &anchor.auth_context_hash,
-                anchor.issued_at,
-                supersedes_anchor_id,
-                &anchor_json,
-            )?)
-        })?;
-        Ok(())
-    }
-
     fn persist_request_lineage_snapshot(
         &self,
         start: &SessionRequestStart,
     ) -> Result<(), KernelError> {
         let local_lineage = &start.lineage;
-        let anchor = self.signed_session_anchor_for_snapshot(&start.session)?;
-        let anchor_reference = anchor.reference().map_err(|error| {
-            KernelError::Internal(format!(
-                "failed to derive session anchor reference: {error}"
-            ))
-        })?;
+        let anchor_reference = anchor::request_reference(start)?;
         let lineage_mode = if local_lineage.parent_request_id.is_some() {
             chio_core::session::RequestLineageMode::LocalChild
         } else {
@@ -769,7 +678,7 @@ impl ChioKernel {
                     .parent_request_id
                     .as_ref()
                     .map(|value| value.as_str()),
-                Some(anchor.id.as_str()),
+                Some(local_lineage.session_anchor_id.as_str()),
                 local_lineage.started_at,
                 None,
                 &lineage_json,

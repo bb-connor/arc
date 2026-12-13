@@ -816,11 +816,12 @@ fn dispatch_credential_drop_contains_rollback_panic_during_unwind(
 fn committed_operation_owned_dpop_survives_reservation_drop(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let agent = make_keypair();
-    let (kernel, capability, store) = super::support_monetary::make_dpop_kernel_and_cap_with_store(
-        &agent,
-        "durable-credential-server",
-        "execute",
-    );
+    let (kernel, capability, store, enroll) =
+        super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(
+            &agent,
+            "durable-credential-server",
+            "execute",
+        );
     let mut request = make_request(
         "committed-dpop",
         &capability,
@@ -835,6 +836,7 @@ fn committed_operation_owned_dpop_survives_reservation_drop(
         &request.arguments,
         "committed-dpop-nonce",
     ));
+    enroll(&kernel, &request)?;
     let snapshot = kernel.authority_snapshot();
     let admission = super::durable_admission::dpop_acquisition::claim(&kernel, &request);
     let mut reservation = kernel.reserve_admitted_dispatch_credentials(

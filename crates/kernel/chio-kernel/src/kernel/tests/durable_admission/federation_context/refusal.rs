@@ -50,36 +50,25 @@ fn refusing_fixture(
     request_id: &str,
     cosign: bool,
 ) -> Result<RefusalFixture, Box<dyn std::error::Error>> {
-    let mut fixture = fixture(request_id)?;
-    let original = Arc::new(Mutex::new(None));
-    fixture
-        .kernel
-        .register_tool_server(Box::new(RefusingFederatedServer {
-            invocations: fixture.invocations.clone(),
-            admissions: fixture.kernel.receipt_federation_admissions.clone(),
-            original: original.clone(),
-        }));
-    let cosigns = Arc::new(AtomicU64::new(0));
-    if cosign {
-        fixture
-            .kernel
-            .set_federation_cosigner(Arc::new(InProcessCoSigner::new(
-                "kernel.org-a",
-                fixture.origin_keypair.clone(),
-                fixture.kernel.config.keypair.public_key(),
-            )));
+    let captured = Arc::new(Mutex::new(None));
+    let mode = if cosign {
+        Mode::AcceptCosign
     } else {
-        fixture
-            .kernel
-            .set_federation_cosigner(Arc::new(CountingRejectingCosigner {
-                calls: cosigns.clone(),
-            }));
-    }
-    let incident = super::super::unknown_incident_assertions::IncidentOrigin::before_dispatch(
-        &fixture.kernel,
+        Mode::RejectCosign
+    };
+    let fixture = original::configured_fixture(request_id, mode, |kernel, _, invocations| {
+        kernel.register_tool_server(Box::new(RefusingFederatedServer {
+            invocations: invocations.clone(),
+            admissions: kernel.receipt_federation_admissions.clone(),
+            original: captured.clone(),
+        }));
+    })?;
+    let incident = super::super::unknown_incident_assertions::IncidentOrigin::from_verified(
+        &fixture.snapshot,
+        &fixture.verified,
         &fixture.request,
     );
-    let result = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
+    let result = fixture.evaluate();
     let operation = assert_original_unknown_incident(
         &incident,
         &fixture.store,
@@ -112,7 +101,7 @@ fn refusing_fixture(
     } else {
         let error = result.expect_err("rejected co-signing withholds terminal delivery");
         assert_federation_failure(&error, &receipt.id, &reason);
-        assert_eq!(cosigns.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.cosigns.load(Ordering::SeqCst), 1);
     }
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.kernel.receipt_log().len(), 1);
@@ -123,7 +112,7 @@ fn refusing_fixture(
             .is_some(),
         cosign
     );
-    let original = original
+    let original = captured
         .lock()
         .map_err(|_| "captured treaty lock")?
         .take()
@@ -152,16 +141,13 @@ fn assert_federation_failure(error: &KernelError, receipt_id: &str, reason: &str
 fn federated_unknown_refusal_replays_existing_bilateral_artifacts() -> TestResult {
     let mut case = refusing_fixture("federated-refusal-artifact-replay", true)?;
     let admissions = Arc::new(AtomicU64::new(0));
-    case.fixture
-        .kernel
-        .set_runtime_admission_hook(Arc::new(RejectNewRuntimeAdmission(admissions.clone())));
+    let kernel = Arc::get_mut(&mut case.fixture.kernel).ok_or("unconsumed attempt")?;
+    kernel.set_runtime_admission_hook(Arc::new(RejectNewRuntimeAdmission(admissions.clone())));
     let cosigns = Arc::new(AtomicU64::new(0));
-    case.fixture
-        .kernel
-        .set_federation_cosigner(Arc::new(CountingRejectingCosigner {
-            calls: cosigns.clone(),
-        }));
-    let replay = recover(&case.fixture.kernel, &case.fixture.request)?;
+    kernel.set_federation_cosigner(Arc::new(CountingRejectingCosigner {
+        calls: cosigns.clone(),
+    }));
+    let replay = recover(&case.fixture.kernel, &case.fixture)?;
     assert_eq!(replay.verdict, Verdict::Deny);
     assert!(replay.output.is_none());
     assert_eq!(
@@ -176,10 +162,10 @@ fn federated_unknown_refusal_replays_existing_bilateral_artifacts() -> TestResul
         .ok_or("bilateral DSSE envelope")?;
     chio_federation::bilateral_dsse::verify_chio_bilateral_dsse_envelope(
         &envelope,
-        &case.fixture.origin_keypair.public_key(),
-        &case.fixture.kernel.config.keypair.public_key(),
+        &case.fixture.keys.origin_dsse.public_key(),
+        &case.fixture.keys.local_dsse,
     )?;
-    let repeated = recover(&case.fixture.kernel, &case.fixture.request)?;
+    let repeated = recover(&case.fixture.kernel, &case.fixture)?;
     assert_same_receipt(&repeated.receipt, &case.receipt);
     assert_eq!(cosigns.load(Ordering::SeqCst), 0);
     assert_eq!(admissions.load(Ordering::SeqCst), 0);
@@ -201,7 +187,7 @@ fn restarted_unknown_refusal_requires_its_original_federation_treaty() -> TestRe
                 snapshot,
             )
         });
-        let error = recover(&kernel, &case.fixture.request)
+        let error = recover(&kernel, &case.fixture)
             .expect_err("absent original treaty withholds federation delivery");
         assert_federation_failure(
             &error,
@@ -238,7 +224,7 @@ fn federated_refusal_replay_rejects_a_conflicting_dsse_envelope() -> TestResult 
         .lock()
         .map_err(|_| "DSSE cache lock")?
         .insert(case.receipt.id.clone(), foreign, now);
-    let error = recover(&case.fixture.kernel, &case.fixture.request)
+    let error = recover(&case.fixture.kernel, &case.fixture)
         .expect_err("conflicting bilateral body refuses delivery");
     assert_federation_failure(
         &error,
@@ -274,7 +260,7 @@ fn federated_refusal_replay_rejects_a_poisoned_artifact_cache() -> TestResult {
             Some(&"injected federation cache poison")
         );
     });
-    let error = recover(&case.fixture.kernel, &case.fixture.request)
+    let error = recover(&case.fixture.kernel, &case.fixture)
         .expect_err("poisoned federation cache refuses delivery");
     assert_federation_failure(
         &error,
@@ -298,6 +284,7 @@ fn federated_refusal_replay_rejects_a_poisoned_artifact_cache() -> TestResult {
 #[test]
 fn startup_recovery_terminalizes_a_federated_admission_without_its_original_treaty() -> TestResult {
     let fixture = fixture("federated-startup-recovery")?;
+    assert!(fixture.attempts.borrow().is_empty());
     let (kernel, admissions) = recovered_kernel(&fixture)?;
     let matching = resolve_required_matching_grants(
         &fixture.request.capability,
@@ -308,7 +295,14 @@ fn startup_recovery_terminalizes_a_federated_admission_without_its_original_trea
     )
     .map_err(|error| KernelError::DurableAdmission(error.to_string()))?;
     let admission = kernel
-        .begin_durable_tool_admission(&fixture.request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &fixture.snapshot,
+            &fixture.verified,
+            ReceiptTenant::LocalSystem,
+            &fixture.request,
+            &matching,
+            kernel.read_authority_time()?.get(),
+        )
         .map_err(|failure| *failure.error)?
         .ok_or("retained federated admission")?;
     drop(admission);
@@ -325,10 +319,12 @@ fn startup_recovery_terminalizes_a_federated_admission_without_its_original_trea
         .receipt
         .clone()
         .ok_or("recovery refusal receipt")?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(
+        receipt.verify_signature_for_subject(&fixture.keys.receipt, &fixture.verified.subject())?
+    );
     assert!(kernel.federation_dsse_envelope(&receipt.id).is_none());
     assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
-    let error = recover(&kernel, &fixture.request)
+    let error = recover(&kernel, &fixture)
         .expect_err("a caller replay withholds federation delivery without the treaty");
     assert_federation_failure(
         &error,

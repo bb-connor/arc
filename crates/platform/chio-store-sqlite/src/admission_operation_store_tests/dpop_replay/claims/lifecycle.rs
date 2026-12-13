@@ -9,7 +9,7 @@ fn released_dpop_identity_remains_spent_for_a_different_operation() -> AnchoredT
         &fixture,
         &authority,
         "released-original",
-        "released-replay",
+        "sqlite-dpop-released-replay",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(
@@ -30,7 +30,7 @@ fn released_dpop_identity_remains_spent_for_a_different_operation() -> AnchoredT
         &fixture,
         &authority,
         "released-other",
-        "released-replay",
+        "sqlite-dpop-released-replay",
         DpopReplayClaimPhase::Dispatch,
     )?;
     assert_ne!(
@@ -82,7 +82,7 @@ fn exact_claim_retry_release_and_successor_preserve_ownership() -> AnchoredTestR
         &fixture,
         &authority,
         "dpop-owner",
-        "private-nonce",
+        "sqlite-dpop-private-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(
@@ -149,7 +149,7 @@ fn exact_claim_retry_release_and_successor_preserve_ownership() -> AnchoredTestR
         history[1].disposition,
         DpopReplayClaimDisposition::ReservedBeforeDispatch
     );
-    assert!(!format!("{history:?}").contains("private-nonce"));
+    assert!(!format!("{history:?}").contains("sqlite-dpop-private-nonce"));
     assert_eq!(counts(&fixture), [3, 3, 1]);
     verify_admission_operation_invariants(
         &*fixture.store.connection()?,
@@ -167,7 +167,7 @@ fn substituted_invocation_generation_grant_or_phase_cannot_claim() -> AnchoredTe
         &fixture,
         &authority,
         "dpop-binding",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(
@@ -213,7 +213,7 @@ fn expiry_and_release_cannot_cross_dispatch_commit() -> AnchoredTestResult {
             &fixture,
             &authority,
             "dpop-dispatch",
-            "nonce",
+            "sqlite-dpop-nonce",
             DpopReplayClaimPhase::Dispatch,
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;
@@ -276,7 +276,7 @@ fn committed_claim_survives_source_loss_expiry_and_restart_without_release() -> 
         &fixture,
         &authority,
         "dpop-committed",
-        "spent-nonce",
+        "sqlite-dpop-spent-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let expires = credential.valid_through_unix_secs()? + 1;
@@ -350,7 +350,7 @@ fn committed_claim_survives_source_loss_expiry_and_restart_without_release() -> 
         &fixture,
         &authority,
         "replay",
-        "spent-nonce",
+        "sqlite-dpop-spent-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(&other, "another", fresh, DpopReplayClaimPhase::Dispatch)?;
@@ -371,7 +371,7 @@ fn expired_pre_dispatch_claim_can_be_released_from_recovered_exact_history() -> 
         &fixture,
         &authority,
         "dpop-cleanup",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::NoncePreflight,
     )?;
     let expires = credential.valid_through_unix_secs()? + 1;

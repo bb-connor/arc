@@ -16,7 +16,7 @@ fn real_nonce_preflight_requires_fresh_claim_but_recovers_and_cleans_expired_his
             &fixture,
             &domain,
             "dpop-preflight",
-            "nonce",
+            "sqlite-dpop-nonce",
             DpopReplayClaimPhase::NoncePreflight,
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;
@@ -139,7 +139,7 @@ fn generic_command_cannot_create_dpop_custody_from_an_attachment() -> AnchoredTe
         &fixture,
         &domain,
         "forged-dpop",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let count = global_count(&fixture);

@@ -53,7 +53,7 @@ fn real_budget_authorization_checks_new_authority_but_acknowledges_expired_histo
             &fixture,
             &binding,
             "real-budget-authorization",
-            "nonce",
+            "sqlite-dpop-nonce",
             DpopReplayClaimPhase::Dispatch,
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;
@@ -121,7 +121,7 @@ fn real_capture_checks_new_authority_but_acknowledges_expired_dispatch_history(
             &fixture,
             &binding,
             "real-budget-capture",
-            "nonce",
+            "sqlite-dpop-nonce",
             DpopReplayClaimPhase::Dispatch,
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;

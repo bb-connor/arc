@@ -93,8 +93,13 @@ impl ChioKernel {
         ))
     }
 
-    pub(crate) fn build_monetary_deny_response_with_metadata(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The selected authority and governed approval are independent inputs to the monetary denial."
+    )]
+    pub(in crate::kernel) fn build_monetary_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -102,6 +107,7 @@ impl ChioKernel {
         extra_metadata: RefusalReceiptMetadata,
         approval: DenialApproval<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
         let cap = &request.capability;
         let (matched_grant_index, financial_metadata) =
             self.monetary_deny_metadata(matching_grants, cap)?;
@@ -136,25 +142,30 @@ impl ChioKernel {
                     KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
                 })?;
 
-            let receipt = self.build_and_sign_receipt(ReceiptParams {
-                request_id: Some(&request.request_id),
-                capability_id: &cap.id,
-                tool_name: &request.tool_name,
-                server_id: &request.server_id,
-                decision: Decision::Deny {
-                    reason: denial.detail().to_string(),
-                    guard: "kernel".to_string(),
+            let receipt = self.build_and_sign_receipt(
+                authority.snapshot(),
+                Some(verified),
+                ReceiptParams {
+                    request_id: Some(&request.request_id),
+                    capability_id: verified.id(),
+                    subject: Some(verified.subject()),
+                    tool_name: &request.tool_name,
+                    server_id: &request.server_id,
+                    decision: Decision::Deny {
+                        reason: denial.detail().to_string(),
+                        guard: "kernel".to_string(),
+                    },
+                    action,
+                    content_hash: receipt_content.content_hash,
+                    canonical_content: receipt_content.canonical_content,
+                    metadata,
+                    timestamp,
+                    trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                    tenant_id: None,
                 },
-                action,
-                content_hash: receipt_content.content_hash,
-                canonical_content: receipt_content.canonical_content,
-                metadata,
-                timestamp,
-                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-                tenant_id: None,
-            })?;
+            )?;
 
-            self.record_chio_receipt_with_federation(request, &receipt)?;
+            self.record_chio_receipt_with_federation(authority.snapshot(), request, &receipt)?;
 
             return Ok(ToolCallResponse {
                 request_id: request.request_id.clone(),
@@ -170,6 +181,7 @@ impl ChioKernel {
 
         // A missing monetary grant does not change the validation outcome.
         self.build_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -184,8 +196,9 @@ impl ChioKernel {
         clippy::too_many_arguments,
         reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
     )]
-    pub(crate) fn build_pre_execution_monetary_deny_response_with_metadata_and_payee_binding(
+    pub(in crate::kernel) fn build_pre_execution_monetary_deny_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -196,6 +209,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_pre_execution_monetary_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -251,16 +265,26 @@ impl ChioKernel {
     )]
     fn build_pre_execution_monetary_deny_response_with_recording(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
         charge: &BudgetChargeResult,
         committed_cost_after_release: u64,
-        cap: &CapabilityToken,
+        charged_cap: &CapabilityToken,
         extra_metadata: RefusalReceiptMetadata,
         validated: Option<&ValidatedGovernedAdmission>,
         record_mode: ReceiptRecordMode,
     ) -> Result<ToolCallResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
+        // A separately retained charge must refer to the same signed body.
+        // Project metadata only from the request checked against the original issuer.
+        let cap = &request.capability;
+        if !std::ptr::eq(charged_cap, cap) && !verified.matches_verified_token_body(charged_cap) {
+            return Err(KernelError::ReceiptSigningFailed(
+                "pre-execution charge differs from the verified capability".into(),
+            ));
+        }
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
         let financial_metadata =
@@ -284,31 +308,36 @@ impl ChioKernel {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Deny {
-                reason: denial.detail().to_string(),
-                guard: "kernel".to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: merge_metadata_objects(
-                merge_metadata_objects(
-                    receipt_attribution_metadata(cap, Some(charge.grant_index))?,
-                    deny_extra_metadata,
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Deny {
+                    reason: denial.detail().to_string(),
+                    guard: "kernel".to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata: merge_metadata_objects(
+                    merge_metadata_objects(
+                        receipt_attribution_metadata(cap, Some(charge.grant_index))?,
+                        deny_extra_metadata,
+                    ),
+                    request_metadata,
                 ),
-                request_metadata,
-            ),
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
-        self.record_chio_receipt_with_mode(request, &receipt, record_mode)?;
+        self.record_chio_receipt_with_mode(authority.snapshot(), request, &receipt, record_mode)?;
 
         Ok(ToolCallResponse {
             request_id: request.request_id.clone(),
@@ -324,13 +353,18 @@ impl ChioKernel {
 
     fn build_local_v1_failclosed_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
-        denial: &Denial,
+        (denial, guard): (&Denial, &'static str),
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: Option<serde_json::Value>,
-        guard: &str,
     ) -> Result<ToolCallResponse, KernelError> {
+        let verified = if matched_grant_index.is_some() {
+            Some(authority.require_verified(request)?)
+        } else {
+            authority.verified(request)?
+        };
         let extra_metadata = self.prepare_refusal_receipt_metadata(
             &request.request_id,
             RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Reusable),
@@ -349,36 +383,41 @@ impl ChioKernel {
             ReceiptApprovalEvidence::UnauthenticatedRefusal,
         )?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Deny {
-                reason: denial.detail().to_string(),
-                guard: guard.to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: merge_metadata_objects(
-                merge_metadata_objects(
-                    merge_metadata_objects(receipt_content.metadata, request_metadata),
-                    extra_metadata,
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            verified,
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: &cap.id,
+                subject: verified.map(|capability| capability.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Deny {
+                    reason: denial.detail().to_string(),
+                    guard: guard.to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata: merge_metadata_objects(
+                    merge_metadata_objects(
+                        merge_metadata_objects(receipt_content.metadata, request_metadata),
+                        extra_metadata,
+                    ),
+                    receipt_attribution_metadata(cap, matched_grant_index)?,
                 ),
-                receipt_attribution_metadata(cap, matched_grant_index)?,
-            ),
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         // A fail-closed deny admits no tool, so it must always surface as a signed
         // verdict rather than a 500. When the deny fires because durable
         // persistence is down, appending to that same closed store would fail and
         // mask the verdict, so this records best-effort and never fails the deny on
         // a serving-closed store.
-        self.record_failclosed_deny_receipt(&receipt)?;
+        self.record_failclosed_deny_receipt(authority.snapshot(), &receipt)?;
 
         Ok(ToolCallResponse {
             request_id: request.request_id.clone(),
@@ -398,8 +437,9 @@ impl ChioKernel {
     /// would attempt the same peer-freshness lookup that just failed. The
     /// v1 deny receipt is signed by the local kernel and persisted as
     /// evidence of the closed admission.
-    pub(crate) fn build_negotiation_failclosed_deny_response_with_metadata(
+    pub(in crate::kernel) fn build_negotiation_failclosed_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -410,12 +450,12 @@ impl ChioKernel {
         // because that helper would re-run the freshness check we just
         // lost. The fail-closed deny is intentionally non-federated.
         self.build_local_v1_failclosed_deny_response_with_metadata(
+            authority,
             request,
-            denial,
+            (denial, "kernel.negotiation"),
             timestamp,
             matched_grant_index,
             extra_metadata,
-            "kernel.negotiation",
         )
     }
 
@@ -423,8 +463,9 @@ impl ChioKernel {
     /// path must not perform federation peer lookup or remote co-signing,
     /// because the kill switch is stronger than negotiation state and must
     /// always surface the emergency reason.
-    pub(crate) fn build_emergency_stop_deny_response_with_metadata(
+    pub(in crate::kernel) fn build_emergency_stop_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -448,12 +489,12 @@ impl ChioKernel {
             );
         }
         self.build_local_v1_failclosed_deny_response_with_metadata(
+            authority,
             request,
-            denial,
+            (denial, "kernel"),
             timestamp,
             matched_grant_index,
             Some(serde_json::Value::Object(metadata)),
-            "kernel",
         )
     }
 
@@ -468,8 +509,9 @@ impl ChioKernel {
     /// tower load-shed edge surfaces backpressure; this only records evidence and
     /// never changes the error. A receipt-persist failure is surfaced to the
     /// caller, which logs it without masking the shed decision (fail-closed).
-    pub(crate) fn record_overload_shed_deny_receipt(
+    pub(in crate::kernel) fn record_overload_shed_deny_receipt(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         resource: crate::OverloadResource,
         timestamp: u64,
@@ -482,12 +524,12 @@ impl ChioKernel {
         // Local, non-federated v1 deny receipt: the shed runs before receipt
         // negotiation and peer pinning, exactly like the emergency-stop path.
         let _response = self.build_local_v1_failclosed_deny_response_with_metadata(
+            authority,
             request,
-            &denial,
+            (&denial, "kernel.overload"),
             timestamp,
             None,
             extra_metadata,
-            "kernel.overload",
         )?;
         Ok(())
     }
@@ -495,8 +537,9 @@ impl ChioKernel {
     /// Build a Deny response for pre-dispatch receipt persistence admission.
     /// Federated dispatches require a durable local receipt store before any
     /// tool side effect, even when the negotiated receipt version is v1.
-    pub(crate) fn build_receipt_persistence_failclosed_deny_response_with_metadata(
+    pub(in crate::kernel) fn build_receipt_persistence_failclosed_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -504,19 +547,20 @@ impl ChioKernel {
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_local_v1_failclosed_deny_response_with_metadata(
+            authority,
             request,
-            denial,
+            (denial, "kernel.receipt_persistence"),
             timestamp,
             matched_grant_index,
             extra_metadata,
-            "kernel.receipt_persistence",
         )
     }
 
     /// Refusals before governed validation. After validation, pass the
     /// original admission to the payee-binding variant even without a payee.
-    pub(crate) fn build_deny_response_with_metadata(
+    pub(in crate::kernel) fn build_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -524,21 +568,23 @@ impl ChioKernel {
         extra_metadata: RefusalReceiptMetadata,
     ) -> Result<ToolCallResponse, KernelError> {
         let prepared = self.prepare_deny_response_with_metadata(
+            authority,
             request,
             denial,
             timestamp,
             matched_grant_index,
             extra_metadata,
         )?;
-        self.publish_prepared_response(request, prepared)
+        self.publish_prepared_response(authority, request, prepared)
     }
 
     #[allow(
         clippy::too_many_arguments,
         reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
     )]
-    pub(crate) fn build_deny_response_with_metadata_and_payee_binding(
+    pub(in crate::kernel) fn build_deny_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -547,6 +593,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -557,8 +604,13 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn build_runtime_admission_deny_response_with_metadata(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Runtime admission must retain both the original verification and the governed denial evidence."
+    )]
+    pub(in crate::kernel) fn build_runtime_admission_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -567,6 +619,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -583,6 +636,7 @@ impl ChioKernel {
     )]
     fn build_deny_response_with_recording(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -592,6 +646,7 @@ impl ChioKernel {
         record_mode: ReceiptRecordMode,
     ) -> Result<ToolCallResponse, KernelError> {
         let prepared = self.prepare_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -600,12 +655,13 @@ impl ChioKernel {
             approval,
             record_mode,
         )?;
-        self.publish_prepared_response(request, prepared)
+        self.publish_prepared_response(authority, request, prepared)
     }
 
     /// Prepare only a refusal that preceded governed validation.
     pub(in crate::kernel) fn prepare_deny_response_with_metadata(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -613,6 +669,7 @@ impl ChioKernel {
         extra_metadata: RefusalReceiptMetadata,
     ) -> Result<PreparedResponse, KernelError> {
         self.prepare_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -629,6 +686,7 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_deny_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -637,6 +695,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         self.prepare_deny_response_with_recording(
+            authority,
             request,
             denial,
             timestamp,
@@ -653,6 +712,7 @@ impl ChioKernel {
     )]
     fn prepare_deny_response_with_recording(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -661,6 +721,14 @@ impl ChioKernel {
         approval: DenialApproval<'_>,
         record_mode: ReceiptRecordMode,
     ) -> Result<PreparedResponse, KernelError> {
+        // Governed approval can fail after the capability has already verified.
+        // Keep that subject even when no governed evidence can be projected.
+        let verified =
+            if matched_grant_index.is_some() || matches!(approval, DenialApproval::Validated(_)) {
+                Some(authority.require_verified(request)?)
+            } else {
+                authority.verified(request)?
+            };
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
         let cap = &request.capability;
@@ -680,29 +748,34 @@ impl ChioKernel {
             )
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Deny {
-                reason: denial.detail().to_string(),
-                guard: "kernel".to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: merge_metadata_objects(
-                merge_metadata_objects(
-                    merge_metadata_objects(receipt_content.metadata, request_metadata),
-                    extra_metadata,
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            verified,
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: &cap.id,
+                subject: verified.map(|capability| capability.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Deny {
+                    reason: denial.detail().to_string(),
+                    guard: "kernel".to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata: merge_metadata_objects(
+                    merge_metadata_objects(
+                        merge_metadata_objects(receipt_content.metadata, request_metadata),
+                        extra_metadata,
+                    ),
+                    receipt_attribution_metadata(cap, matched_grant_index)?,
                 ),
-                receipt_attribution_metadata(cap, matched_grant_index)?,
-            ),
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         Ok(PreparedResponse::terminal(
             ToolCallResponse {

@@ -1,29 +1,44 @@
 use super::{
     ChioReceipt, ChioReceiptBody, Decision, FederationTreatyAdmissionBinding,
-    FederationTreatyVerification, KernelError, Keypair, RuntimeAdmissionContext,
-    RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallAction,
+    FederationTreatyVerification, KernelAuthoritySnapshot, KernelError, Keypair,
+    RuntimeAdmissionContext, RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallAction,
     VerifiedFederationTreatyMaterial,
 };
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleSigner};
+use chio_federation::bilateral_dsse::ToolHostSigningKeys;
+use std::sync::Arc;
+
 // Shared signed-treaty fixture for kernel unit and SQLite integration tests.
 pub(super) struct TreatyDsseAdmissionHook {
-    origin_keypair: Keypair,
-    local_keypair: Keypair,
+    origin: RoleSigner,
+    origin_pin: PublicKey,
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    receipt_pin: PublicKey,
+    local_dsse_pin: PublicKey,
 }
 
 impl TreatyDsseAdmissionHook {
-    pub(super) fn new(origin_keypair: Keypair, local_keypair: Keypair) -> Self {
+    pub(super) fn new(
+        origin_dsse: Arc<Keypair>,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+        receipt_pin: PublicKey,
+        local_dsse_pin: PublicKey,
+    ) -> Self {
         Self {
-            origin_keypair,
-            local_keypair,
+            origin_pin: origin_dsse.public_key(),
+            origin: RoleSigner::new(AuthorityRole::ExemptDsse, origin_dsse),
+            snapshot,
+            receipt_pin,
+            local_dsse_pin,
         }
     }
 
     pub(super) fn origin_public_key(&self) -> chio_core::PublicKey {
-        self.origin_keypair.public_key()
+        self.origin_pin.clone()
     }
 
     pub(super) fn local_public_key(&self) -> chio_core::PublicKey {
-        self.local_keypair.public_key()
+        self.local_dsse_pin.clone()
     }
 
     pub(super) fn extensions(
@@ -89,7 +104,17 @@ impl TreatyDsseAdmissionHook {
     ) -> Result<VerifiedFederationTreatyMaterial, KernelError> {
         let action = ToolCallAction::from_parameters(context.request.arguments.clone())
             .map_err(|error| KernelError::Internal(error.to_string()))?;
-        let source_receipt = ChioReceipt::sign(
+        let slots = self.snapshot.authorities();
+        let dsse = slots
+            .exempt_dsse()
+            .ok_or(KernelError::FederationCosignUnavailable)?;
+        let receipt = slots
+            .receipt()
+            .map_err(|error| KernelError::Internal(error.to_string()))?;
+        // This subjectless source predates dispatch. Its content and signer
+        // are checked by the portable receipt path before treaty signing.
+        let content = b"null";
+        let source_receipt = chio_kernel_core::sign_receipt(
             ChioReceiptBody {
                 id: format!("source-{}", context.request.request_id),
                 timestamp: context.now_unix_secs,
@@ -104,22 +129,26 @@ impl TreatyDsseAdmissionHook {
                 tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
                 redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
                 actor_chain: Vec::new(),
-                content_hash: "6".repeat(64),
+                content_hash: chio_core::crypto::sha256_hex(content),
                 policy_hash: "9".repeat(64),
                 evidence: Vec::new(),
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: self.local_public_key(),
-                bbs_projection_version: None,
+                signer: self.receipt_pin.id(),
+                subject: None,
             },
-            &self.local_keypair,
+            &receipt,
+            content,
         )
-        .map_err(|error| KernelError::Internal(error.to_string()))?;
+        .map_err(|error| KernelError::ReceiptSigningFailed(format!("treaty source {error:?}")))?;
         let envelope = chio_federation::bilateral_dsse::sign_chio_bilateral_dsse_envelope(
             &source_receipt,
-            &self.origin_keypair,
-            &self.local_keypair,
+            &self.origin,
+            ToolHostSigningKeys {
+                dsse,
+                receipt: &self.receipt_pin,
+            },
             "kernel.org-a",
             "kernel.org-b",
             &context.request.tool_name,

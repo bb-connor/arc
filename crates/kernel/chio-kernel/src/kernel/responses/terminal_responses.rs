@@ -5,8 +5,9 @@ impl ChioKernel {
         clippy::too_many_arguments,
         reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
     )]
-    pub(crate) fn build_cancelled_response_with_metadata_and_payee_binding(
+    pub(in crate::kernel) fn build_cancelled_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -15,6 +16,7 @@ impl ChioKernel {
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         let prepared = self.prepare_cancelled_response_with_metadata_and_payee_binding(
+            authority,
             request,
             denial,
             timestamp,
@@ -22,7 +24,7 @@ impl ChioKernel {
             extra_metadata,
             validated,
         )?;
-        self.publish_prepared_response(request, prepared)
+        self.publish_prepared_response(authority, request, prepared)
     }
 
     #[allow(
@@ -31,6 +33,7 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_cancelled_response_with_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         denial: &Denial,
         timestamp: u64,
@@ -38,6 +41,7 @@ impl ChioKernel {
         extra_metadata: RefusalReceiptMetadata,
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
         let cap = &request.capability;
@@ -56,28 +60,33 @@ impl ChioKernel {
             ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Cancelled {
-                reason: denial.detail().to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: merge_metadata_objects(
-                merge_metadata_objects(
-                    merge_metadata_objects(receipt_content.metadata, request_metadata),
-                    extra_metadata,
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Cancelled {
+                    reason: denial.detail().to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata: merge_metadata_objects(
+                    merge_metadata_objects(
+                        merge_metadata_objects(receipt_content.metadata, request_metadata),
+                        extra_metadata,
+                    ),
+                    receipt_attribution_metadata(cap, matched_grant_index)?,
                 ),
-                receipt_attribution_metadata(cap, matched_grant_index)?,
-            ),
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         Ok(PreparedResponse::terminal(
             ToolCallResponse {
@@ -102,6 +111,7 @@ impl ChioKernel {
     )]
     pub(in crate::kernel) fn prepare_incomplete_response_with_output_metadata_and_payee_binding(
         &self,
+        authority: ResponseAuthority<'_>,
         request: &ToolCallRequest,
         output: Option<ToolCallOutput>,
         reason: &str,
@@ -110,6 +120,7 @@ impl ChioKernel {
         extra_metadata: RefusalReceiptMetadata,
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
+        let verified = authority.require_verified(request)?;
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
         let cap = &request.capability;
@@ -128,28 +139,33 @@ impl ChioKernel {
             ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Incomplete {
-                reason: reason.to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: merge_metadata_objects(
-                merge_metadata_objects(
-                    merge_metadata_objects(receipt_content.metadata, request_metadata),
-                    extra_metadata,
+        let receipt = self.build_and_sign_receipt(
+            authority.snapshot(),
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Incomplete {
+                    reason: reason.to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata: merge_metadata_objects(
+                    merge_metadata_objects(
+                        merge_metadata_objects(receipt_content.metadata, request_metadata),
+                        extra_metadata,
+                    ),
+                    receipt_attribution_metadata(cap, matched_grant_index)?,
                 ),
-                receipt_attribution_metadata(cap, matched_grant_index)?,
-            ),
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )?;
 
         Ok(PreparedResponse::terminal(
             ToolCallResponse {

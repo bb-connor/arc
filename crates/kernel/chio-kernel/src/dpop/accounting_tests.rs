@@ -1,7 +1,9 @@
 use super::*;
 use crate::admission_operation::AdmissionIdentifier;
 use crate::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
-use chio_core::capability::{scope::ChioScope, token::CapabilityTokenBody};
+use crate::dpop::{sign_dpop_proof, DpopInvocation};
+use chio_core_types::capability::{scope::ChioScope, token::CapabilityTokenBody};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 
 use crate::replay_retention::tests::TestClock;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -106,50 +108,75 @@ fn successful_pruning_leaves_exact_capacity_for_live_replay_markers() -> TestRes
 
 #[test]
 fn proof_deadline_overflow_is_rejected_before_nonce_reservation() -> TestResult {
-    let key = Keypair::generate();
+    let issuer = Arc::new(Keypair::from_seed(&[31; 32]));
+    let subject = Arc::new(Keypair::from_seed(&[32; 32]));
+    let subject_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, subject.public_key())])?;
     let cap = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap".into(),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
-            expires_at: u64::MAX,
+            expires_at: 600,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Capability, issuer),
     )?;
-    let mut proof = DpopProof::sign(
+    let domain = test_authority();
+    let action_hash = sha256_hex(b"{}");
+    let proof = sign_dpop_proof(
         DpopProofBody {
             schema: DPOP_SCHEMA.into(),
-            replay_authority: test_authority(),
+            replay_authority: domain.proof_authority(),
             capability_id: cap.id.clone(),
             tool_server: "server".into(),
             tool_name: "tool".into(),
-            action_hash: "hash".into(),
-            nonce: "nonce".into(),
+            action_hash: action_hash.clone(),
+            nonce: "accounting-nonce-001".into(),
             issued_at: 1,
-            agent_key: key.public_key(),
+            agent_key_id: cap.subject,
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Subject, subject),
     )?;
-    proof.body.issued_at = u64::MAX;
-    let config = DpopConfig {
-        proof_ttl_secs: u64::MAX,
-        ..Default::default()
+    let store = clock_tests::store(Arc::new(TestClock::new(1)), 8);
+    let verify_and_reserve = |candidate: &DpopProof| {
+        let verified = verify_dpop_proof_stateless(
+            candidate,
+            DpopInvocation {
+                capability: &cap,
+                subject_keys: &subject_keys,
+                tool_server: "server",
+                tool_name: "tool",
+                action_hash: &action_hash,
+            },
+            &domain,
+            1,
+        )?;
+        store.check_and_insert_through(
+            verified.nonce(),
+            verified.capability_id(),
+            verified.valid_through_unix_secs(),
+        )
     };
-    let store = DpopNonceStore::new(8, Duration::from_secs(60))
-        .expect("positive replay store test capacities");
-    let result =
-        verify_dpop_proof_stateless(&proof, &cap, "server", "tool", "hash", &test_authority(), 1);
+    let mut overflow = proof.clone();
+    overflow.body.issued_at = u64::MAX;
     assert!(matches!(
-        result,
+        verify_and_reserve(&overflow),
         Err(KernelError::Dpop(DpopError::WindowOverflow))
     ));
     assert_eq!(store.utilization()?.0, 0);
     assert_eq!(store.identity_byte_utilization()?.0, 0);
-    assert!(store.check_and_insert("nonce", "cap")?);
+    assert!(verify_and_reserve(&proof)?);
+    assert!(!verify_and_reserve(&proof)?);
+    assert_eq!(store.utilization()?.0, 1);
+
+    let config = DpopConfig {
+        proof_ttl_secs: u64::MAX,
+        ..Default::default()
+    };
     assert!(dpop_freshness_admits(u64::MAX, 0, &config));
     assert!(!dpop_freshness_admits(u64::MAX, 1, &config));
     Ok(())

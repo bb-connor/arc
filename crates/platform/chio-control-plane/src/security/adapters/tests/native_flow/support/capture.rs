@@ -21,10 +21,11 @@ mod store_diagnostic;
 
 impl Fixture {
     fn configure_native_capture_dpop(&mut self) -> TestResult {
+        use chio_core::crypto::{AuthorityRole, RoleSigner};
         use chio_kernel::admission_operation::AdmissionDigest;
         use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
         use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
-        use chio_kernel::dpop::{DpopNonceStore, DpopProof, DpopProofBody};
+        use chio_kernel::dpop::{sign_dpop_proof, DpopNonceStore, DpopProofBody};
         let source = DpopNonceStore::with_clock(
             16,
             16,
@@ -69,10 +70,11 @@ impl Fixture {
         store.activate_dpop_replay_source(&authority, &source, &fence, now_ms()?)?;
         self.kernel
             .set_operation_owned_dpop_authority(authority.clone())?;
-        self.request.dpop_proof = Some(DpopProof::sign(
+        let subject_signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(self.agent.clone()));
+        self.request.dpop_proof = Some(sign_dpop_proof(
             DpopProofBody {
                 schema: chio_kernel::DPOP_SCHEMA.into(),
-                replay_authority: authority,
+                replay_authority: authority.proof_authority(),
                 capability_id: self.request.capability.id.clone(),
                 tool_server: self.request.server_id.clone(),
                 tool_name: self.request.tool_name.clone(),
@@ -81,9 +83,9 @@ impl Fixture {
                 )?),
                 nonce: "native-capture-original-proof".into(),
                 issued_at: now_ms()? / 1000,
-                agent_key: self.agent.public_key(),
+                agent_key_id: self.agent.public_key().id(),
             },
-            &self.agent,
+            &subject_signer,
         )?);
         Ok(())
     }

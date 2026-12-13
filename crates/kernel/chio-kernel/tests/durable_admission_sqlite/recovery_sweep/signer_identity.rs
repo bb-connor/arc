@@ -73,7 +73,11 @@ impl SweepSigner {
     fn config(&self) -> TestResult<KernelConfig> {
         let mut config = caller_kernel_config(self.authorities.clone());
         config.authorities.require_frozen(&self.identity)?;
-        let installed = config.authorities.receipt()?.public_key()?;
+        let installed = config
+            .authorities
+            .receipt()?
+            .public_key()
+            .map_err(|error| format!("reading the installed Receipt key failed ({error:?})"))?;
         assert_eq!(installed.id(), self.pin.id());
         assert_eq!(installed.as_bytes(), self.pin.as_bytes());
         let paid = config

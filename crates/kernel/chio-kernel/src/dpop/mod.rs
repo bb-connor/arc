@@ -14,16 +14,16 @@
 //! - `action_hash`:   SHA-256 hash of the serialized tool arguments
 //! - `nonce`:         caller-chosen random string (replay prevention)
 //! - `issued_at`:     Unix seconds when the proof was created
-//! - `agent_key`:     signer public key in canonical text form
+//! - `agent_key_id`:  identifier of the independently pinned Subject key
 //!
 //! Verification checks:
 //! 0. Resource bounds -- replay identity parts fit the shipped byte limit
 //! 1. Schema and authority -- `DPOP_SCHEMA` and the independently selected domain
-//! 2. Sender constraint -- `agent_key` must equal `capability.subject`
+//! 2. Sender constraint -- `agent_key_id` must equal `capability.subject`
 //! 3. Binding fields -- capability_id, tool_server, tool_name, action_hash all match
 //! 4. Freshness -- `issued_at + proof_ttl_secs >= now` and `issued_at <= now + max_clock_skew_secs`
 //! 5. Signature -- the signing wrapper under `chio.dpop_proof.v1`, verified
-//!    against `capability.subject`, whose encoding alone selects the algorithm
+//!    with the full key from the kernel's Subject resolver
 //! 6. Durable custody -- dispatch acquires an exact operation-owned replay claim
 
 use chio_security_types::clock::{Clock, SystemClock};
@@ -34,9 +34,11 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped, PublicKey, Signature, Signer};
+pub use chio_kernel_core::subject_proof::{
+    DpopProof, DpopProofBody, ProofReplayAuthority, CHIO_DPOP_PROOF_SCHEMA as DPOP_SCHEMA,
+};
 use chio_kernel_core::{dpop_freshness_valid, nonce_admits};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
@@ -49,16 +51,15 @@ mod accounting;
 mod error;
 pub use error::DpopError;
 pub mod authority;
-pub use authority::verify_dpop_proof_stateless;
+pub use authority::{verify_dpop_proof_stateless, DpopInvocation};
+mod proof;
+pub use proof::sign_dpop_proof;
 mod identity;
 pub mod replay_source;
 pub use identity::{
     validate_dpop_replay_identity, DEFAULT_DPOP_IDENTITY_BYTE_CAPACITY,
     MAX_DPOP_REPLAY_IDENTITY_PART_BYTES,
 };
-
-/// Schema identifier for Chio DPoP proofs.
-pub const DPOP_SCHEMA: &str = "chio.dpop_proof.v1";
 
 /// Default number of live DPoP nonce markers retained by the in-memory store.
 ///
@@ -70,69 +71,6 @@ pub const DEFAULT_DPOP_NONCE_STORE_CAPACITY: usize = 65_536;
 #[must_use]
 pub fn is_supported_dpop_schema(schema: &str) -> bool {
     schema == DPOP_SCHEMA
-}
-
-// ---------------------------------------------------------------------------
-// DpopProofBody
-// ---------------------------------------------------------------------------
-
-/// The signable body of a DPoP proof.
-///
-/// This is the canonical-JSON-serialized message that the agent signs.
-/// All fields are included in the signature; none are mutable after signing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DpopProofBody {
-    /// Schema identifier. Must equal `DPOP_SCHEMA`.
-    pub schema: String,
-    /// Exact durable replay domain, independently selected by the verifier.
-    pub replay_authority: authority::DpopReplayAuthority,
-    /// ID of the capability token being used for this invocation.
-    pub capability_id: String,
-    /// `server_id` of the tool server being called.
-    pub tool_server: String,
-    /// Name of the tool being invoked.
-    pub tool_name: String,
-    /// SHA-256 hex of the serialized tool arguments (action binding).
-    pub action_hash: String,
-    /// Caller-chosen random string, unique for this authority and capability.
-    pub nonce: String,
-    /// Unix seconds when this proof was created.
-    pub issued_at: u64,
-    /// Signer public key (must equal capability.subject).
-    pub agent_key: PublicKey,
-}
-
-// ---------------------------------------------------------------------------
-// DpopProof
-// ---------------------------------------------------------------------------
-
-/// A signed DPoP proof ready for transmission.
-///
-/// The `signature` covers the signing wrapper of the canonical `body`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DpopProof {
-    /// The proof body that was signed.
-    pub body: DpopProofBody,
-    /// Signature over the signing wrapper of the canonical `body`.
-    pub signature: Signature,
-}
-
-impl DpopProof {
-    /// Sign a proof body with the agent's signer.
-    ///
-    /// The signer's public key must equal `body.agent_key`. The signature
-    /// covers the signing wrapper of the canonical body under
-    /// `chio.dpop_proof.v1`.
-    pub fn sign(body: DpopProofBody, signer: &dyn Signer) -> Result<DpopProof, KernelError> {
-        let canonical = CanonicalBytes::from_serializable(&body)
-            .map_err(|e| DpopError::Encoding(Box::new(e)))?;
-        let signature = sign_wrapped_bytes(signer, DPOP_SCHEMA, &canonical)
-            .map_err(|e| DpopError::Signing(Box::new(e)))?
-            .signature;
-        Ok(DpopProof { body, signature })
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -474,67 +412,6 @@ fn checked_dpop_valid_through(issued_at: u64, ttl_secs: u64) -> Result<u64, Kern
         .ok_or_else(|| DpopError::WindowOverflow.into())
 }
 
-/// Shared cryptographic checks only. The caller must first enforce its exact
-/// schema and independently selected authority domain. This never burns a nonce.
-fn verify_dpop_bindings_at(
-    proof: &DpopProof,
-    capability: &CapabilityToken,
-    expected_tool_server: &str,
-    expected_tool_name: &str,
-    expected_action_hash: &str,
-    config: &DpopConfig,
-    now_secs: u64,
-) -> Result<(), KernelError> {
-    // Step 2: Sender constraint -- agent_key must equal capability.subject.
-    if proof.body.agent_key != capability.subject {
-        return Err(DpopError::Sender.into());
-    }
-    for (matches, reason) in [
-        (
-            proof.body.capability_id == capability.id,
-            DpopError::Capability,
-        ),
-        (
-            proof.body.tool_server == expected_tool_server,
-            DpopError::Server,
-        ),
-        (proof.body.tool_name == expected_tool_name, DpopError::Tool),
-        (
-            proof.body.action_hash == expected_action_hash,
-            DpopError::Action,
-        ),
-    ] {
-        if !matches {
-            return Err(reason.into());
-        }
-    }
-
-    // Step 4: Refuse an unrepresentable validity window before either the
-    // formal comparison predicate or replay reservation can accept it.
-    checked_dpop_valid_through(proof.body.issued_at, config.proof_ttl_secs)?;
-    // Saturation of now + skew is an intentional upper comparison bound.
-    if !dpop_freshness_admits(now_secs, proof.body.issued_at, config) {
-        if proof.body.issued_at > now_secs.saturating_add(config.max_clock_skew_secs) {
-            return Err(DpopError::NotYetValid.into());
-        }
-        return Err(DpopError::Expired.into());
-    }
-
-    // Step 5: Signature verification against the capability subject.
-    if verify_wrapped(
-        &capability.subject,
-        DPOP_SCHEMA,
-        &proof.body,
-        &proof.signature,
-    )
-    .is_err()
-    {
-        return Err(KernelError::Dpop(DpopError::Signature));
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) fn test_authority() -> authority::DpopReplayAuthority {
     serde_json::from_value(serde_json::json!({
@@ -573,32 +450,6 @@ mod backend_tests {
             ));
         }
         assert!(DpopNonceStore::new_with_per_capability_capacity(2, 2, Duration::ZERO).is_ok());
-    }
-
-    #[test]
-    fn ed25519_backend_produces_equivalent_dpop_proof() {
-        let kp = Keypair::generate();
-        let backend = kp.clone();
-        let body = DpopProofBody {
-            replay_authority: test_authority(),
-            schema: DPOP_SCHEMA.to_string(),
-            capability_id: "cap-1".to_string(),
-            tool_server: "srv".to_string(),
-            tool_name: "tool".to_string(),
-            action_hash: "hash".to_string(),
-            nonce: "nonce-1".to_string(),
-            issued_at: 1_000,
-            agent_key: kp.public_key(),
-        };
-        let proof = DpopProof::sign_with_backend(body.clone(), &backend).unwrap();
-        verify_wrapped(
-            &proof.body.agent_key,
-            DPOP_SCHEMA,
-            &proof.body,
-            &proof.signature,
-        )
-        .unwrap();
-        assert_eq!(proof, DpopProof::sign(body, &kp).unwrap());
     }
 
     #[test]
@@ -713,5 +564,4 @@ mod backend_tests {
     clippy::expect_used,
     reason = "Test and proof fixtures deliberately fail on violated setup invariants."
 )]
-#[path = "dpop/clock_tests.rs"]
 mod clock_tests;

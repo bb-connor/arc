@@ -9,7 +9,7 @@ use crate::admission_operation::dpop_claim::{
 };
 use crate::admission_operation::AdmissionRecoveryLease;
 use crate::dpop::authority::{
-    verify_dpop_proof_stateless, DpopReplayAuthority, VerifiedDpopReplayProof,
+    verify_dpop_proof_stateless, DpopInvocation, DpopReplayAuthority, VerifiedDpopReplayProof,
 };
 
 impl ChioKernel {
@@ -54,8 +54,11 @@ impl ChioKernel {
         Ok(now)
     }
 
+    // Use the same immutable role pins as the capability and the dispatch
+    // credential. A reload must never substitute a new Subject half way.
     pub(crate) fn verify_operation_owned_dpop(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         proof: &crate::dpop::DpopProof,
         capability: &CapabilityToken,
         server: &str,
@@ -71,10 +74,13 @@ impl ChioKernel {
             canonical_json_bytes(arguments).map_err(|_| error("DPoP action encoding failed"))?;
         verify_dpop_proof_stateless(
             proof,
-            capability,
-            server,
-            tool,
-            &sha256_hex(&action),
+            DpopInvocation {
+                capability,
+                subject_keys: snapshot,
+                tool_server: server,
+                tool_name: tool,
+                action_hash: &sha256_hex(&action),
+            },
             authority,
             now / 1000,
         )

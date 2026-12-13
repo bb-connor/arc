@@ -311,13 +311,16 @@ async fn subprocess_worker() -> Result {
             support::root(&runtime, &kernel, 1)?;
             let mut request = runtime.tool_request("root", "peek", "tools", "read", json!({}))?;
             if phase.ends_with("dpop") {
-                request.dpop_proof = Some(chio_kernel::dpop::DpopProof::sign(
+                use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+                let agent = support::parent_key();
+                assert_eq!(agent.public_key().id(), request.capability.subject);
+                request.dpop_proof = Some(chio_kernel::dpop::sign_dpop_proof(
                     chio_kernel::dpop::DpopProofBody {
                         schema: chio_kernel::dpop::DPOP_SCHEMA.into(),
                         replay_authority: kernel
                             .operation_owned_dpop_authority()
-                            .cloned()
-                            .ok_or("missing activated process DPoP authority")?,
+                            .ok_or("missing activated process DPoP authority")?
+                            .proof_authority(),
                         capability_id: request.capability.id.clone(),
                         tool_server: "tools".into(),
                         tool_name: "read".into(),
@@ -326,9 +329,9 @@ async fn subprocess_worker() -> Result {
                         ),
                         nonce: request.request_id.clone(),
                         issued_at: request.capability.issued_at,
-                        agent_key: support::parent_key().public_key(),
+                        agent_key_id: agent.public_key().id(),
                     },
-                    &support::parent_key(),
+                    &RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(agent)),
                 )?);
             } else if phase.ends_with("supplemental") {
                 request.supplemental_authorization = Some(chio_core_types::capability::supplemental_authorization::OpaqueSupplementalAuthorization {
@@ -377,9 +380,10 @@ async fn subprocess_worker() -> Result {
                     .ok_or("missing retained DPoP proof")?
                     .body
                     .replay_authority,
-                kernel
+                &kernel
                     .operation_owned_dpop_authority()
                     .ok_or("missing activated process DPoP authority")?
+                    .proof_authority()
             );
         }
         let response = runtime.invoke("root", "peek", &request).await?;

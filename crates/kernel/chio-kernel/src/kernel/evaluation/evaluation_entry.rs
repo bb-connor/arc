@@ -1,4 +1,6 @@
 use super::*;
+use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
+use crate::kernel::responses::ResponseAuthority;
 
 impl ChioKernel {
     pub(super) async fn evaluate_tool_call_async_with_session_context(
@@ -190,21 +192,51 @@ impl ChioKernel {
         .await
     }
 
+    /// Refuse a plan before capability verification, under the exact original selection.
     pub fn sign_planned_deny_response(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         code: ClientDenialCode,
         reason: &str,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
-        self.build_deny_response_with_metadata(
+        self.sign_planned_refusal(
+            authority,
             request,
             &Denial::new(code, reason),
-            self.read_authority_time()?.as_secs(),
-            None,
-            RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Reusable),
+            extra_metadata,
         )
+    }
+
+    fn sign_planned_refusal(
+        &self,
+        authority: super::EvaluationAuthority<'_>,
+        request: &ToolCallRequest,
+        denial: &Denial,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<ToolCallResponse, KernelError> {
+        let tenant = authority.checked_session_tenant(self, None)?;
+        // A planner has no session, negotiated peer or guard results. Do not
+        // borrow a surrounding evaluation's receipt context, even for the same ID.
+        RECEIPT_EVALUATION_SCOPE_KEY.sync_scope(uuid::Uuid::now_v7().to_string(), || {
+            let _request_tenant =
+                self.scope_receipt_tenant_id_for_request(&request.request_id, tenant.clone());
+            let _tenant = scope_receipt_tenant_id(tenant);
+            let _peer = scope_receipt_federation_admission(None);
+            let _pre = scope_pre_invocation_guard_output(PreInvocationGuardOutput::default());
+            let _post = scope_post_invocation_guard_evidence(Vec::new());
+            self.build_deny_response_with_metadata(
+                ResponseAuthority::unverified(authority.snapshot.as_ref()),
+                request,
+                denial,
+                self.read_authority_time()?.as_secs(),
+                None,
+                RefusalReceiptMetadata::new(metadata, IdentityDisposition::Reusable),
+            )
+        })
     }
 
     /// Evaluate a bridge request only after exact live-registry sidecar validation.
@@ -270,25 +302,25 @@ impl ChioKernel {
     /// Sign a planned bridge denial after exact live-registry sidecar validation.
     pub fn sign_planned_deny_response_with_manifest_security(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
-        code: ClientDenialCode,
-        reason: &str,
+        (code, reason): (ClientDenialCode, &str),
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
             registry,
             security,
             extra_metadata,
         )?;
-        self.build_deny_response_with_metadata(
+        self.sign_planned_refusal(
+            authority,
             request,
             &Denial::new(code, reason),
-            self.read_authority_time()?.as_secs(),
-            None,
-            RefusalReceiptMetadata::new(Some(metadata), IdentityDisposition::Reusable),
+            Some(metadata),
         )
     }
 

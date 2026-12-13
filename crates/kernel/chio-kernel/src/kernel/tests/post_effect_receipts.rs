@@ -361,25 +361,45 @@ fn a_tool_publication_error_cannot_discharge_the_current_call() {
 }
 
 #[test]
-fn preparing_a_terminal_response_does_not_append_it() {
-    let (kernel, request, _) = fixture();
-    let prepared = kernel
-        .prepare_allow_response_with_metadata_and_payee_binding(
-            &request,
-            ToolCallOutput::Value(serde_json::json!({"prepared": true})),
-            current_unix_timestamp(),
-            Some(0),
-            None,
-            None,
-            crate::kernel::responses::AllowResponseNonce::Suppressed,
-        )
-        .unwrap();
+fn preparing_a_terminal_response_does_not_append_it() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::AuthorityRole;
+
+    let kernel = make_kernel(make_config());
+    let agent_kp = make_keypair();
+    let scope = make_scope(vec![make_grant("receipt-test", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let (_, receipt_key) = snapshot
+        .authorities()
+        .slot_keys()
+        .find(|(role, _)| *role == AuthorityRole::Receipt)
+        .ok_or("missing Receipt slot")?;
+    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let request = make_request("post-effect-receipt", &cap, "read_file", "receipt-test");
+    let now = kernel.read_authority_time()?.as_secs();
+    let verified =
+        kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
+    let authority =
+        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
+    let prepared = kernel.prepare_allow_response_with_metadata_and_payee_binding(
+        authority,
+        &request,
+        ToolCallOutput::Value(serde_json::json!({"prepared": true})),
+        now,
+        Some(0),
+        None,
+        None,
+        crate::kernel::responses::AllowResponseNonce::Suppressed,
+    )?;
     assert!(kernel.receipt_log().is_empty());
-    let response = kernel
-        .publish_prepared_response(&request, prepared)
-        .unwrap();
+    let response = kernel.publish_prepared_response(authority, &request, prepared)?;
     assert_eq!(kernel.receipt_log().len(), 1);
     assert!(response.receipt.is_allowed());
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(receipt_key, &agent_kp.public_key().id())?);
+    Ok(())
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::budget_store::BudgetInvocationCaptureDecision;
+use crate::kernel::responses::ResponseAuthority;
 
 /// The admitted state a non-durable monetary dispatch captures from.
 pub(super) struct NonDurableInvocationCapture<'a> {
@@ -22,6 +23,7 @@ impl ChioKernel {
     /// the retained metadata; the denial is the response to return.
     pub(super) fn capture_non_durable_invocation(
         &self,
+        authority: ResponseAuthority<'_>,
         capture: NonDurableInvocationCapture<'_>,
     ) -> Result<Option<ToolCallResponse>, KernelError> {
         let NonDurableInvocationCapture {
@@ -35,6 +37,7 @@ impl ChioKernel {
             validated_governed_admission,
             pre_invocation_guard_output,
         } = capture;
+        authority.require_verified(request)?;
         match self.capture_invocation(cap, budget_mutation) {
             Ok(BudgetInvocationCaptureDecision::Captured(_)) => Ok(None),
             Ok(BudgetInvocationCaptureDecision::AlreadyCaptured(_)) => {
@@ -44,6 +47,7 @@ impl ChioKernel {
                 );
                 self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
                     self.build_capture_replay_deny_response(
+                        authority,
                         request,
                         &denial,
                         now,
@@ -70,6 +74,7 @@ impl ChioKernel {
                 );
                 self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
                     self.build_deny_response_with_metadata_and_payee_binding(
+                        authority,
                         request,
                         &denial,
                         now,

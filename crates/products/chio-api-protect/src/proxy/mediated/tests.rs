@@ -366,7 +366,7 @@ use chio_core_types::capability::governance::{
 };
 use chio_core_types::capability::scope::{Constraint, MonetaryAmount};
 use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
-use chio_kernel::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+use chio_kernel::dpop::{sign_dpop_proof, DpopProof, DpopProofBody, DPOP_SCHEMA};
 
 fn issue_governed_capability(
     kernel: &Arc<ChioKernel>,
@@ -540,9 +540,9 @@ fn dpop_proof_for(
         .duration_since(std::time::UNIX_EPOCH)
         .test_unwrap()
         .as_secs();
-    DpopProof::sign(
+    sign_dpop_proof(
         DpopProofBody {
-            replay_authority: authority.clone(),
+            replay_authority: authority.proof_authority(),
             schema: DPOP_SCHEMA.to_string(),
             capability_id: cap.id.clone(),
             tool_server: server.to_string(),
@@ -550,9 +550,12 @@ fn dpop_proof_for(
             action_hash,
             nonce: uuid::Uuid::now_v7().to_string(),
             issued_at: now,
-            agent_key: agent.public_key(),
+            agent_key_id: agent.public_key().id(),
         },
-        agent,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(agent.clone()),
+        ),
     )
     .test_unwrap()
 }

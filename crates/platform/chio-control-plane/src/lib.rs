@@ -950,15 +950,20 @@ mod tests {
                 300,
             )
             .unwrap();
-        let proof = chio_kernel::DpopProof::sign(
+        let authority: chio_kernel::dpop::authority::DpopReplayAuthority =
+            serde_json::from_str::<serde_json::Value>(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../tests/bindings/fixtures/dpop-authority-v1.json"
+            )))
+            .and_then(|vector| serde_json::from_value(vector["authority"].clone()))
+            .unwrap();
+        let agent_key_id = agent.public_key().id();
+        let subject_signer =
+            chio_core::RoleSigner::new(chio_core::AuthorityRole::Subject, Arc::new(agent));
+        let proof = chio_kernel::dpop::sign_dpop_proof(
             chio_kernel::DpopProofBody {
                 schema: chio_kernel::DPOP_SCHEMA.into(),
-                replay_authority: serde_json::from_str::<serde_json::Value>(include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../tests/bindings/fixtures/dpop-authority-v1.json"
-                )))
-                .and_then(|vector| serde_json::from_value(vector["authority"].clone()))
-                .unwrap(),
+                replay_authority: authority.proof_authority(),
                 capability_id: capability.id.clone(),
                 tool_server: "proof-srv".into(),
                 tool_name: "read".into(),
@@ -969,9 +974,9 @@ mod tests {
                     .unwrap()
                     .unix_millis()
                     .as_secs(),
-                agent_key: agent.public_key(),
+                agent_key_id,
             },
-            &agent,
+            &subject_signer,
         )
         .unwrap();
         assert!(matches!(

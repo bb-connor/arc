@@ -247,3 +247,111 @@ fn native_fixture_responses_include_governed_receipt_metadata() {
         .and_then(|value| value.get("governed_transaction"))
         .is_some());
 }
+
+#[test]
+fn native_dpop_refuses_subject_and_action_substitution() -> Result<(), NativeSuiteError> {
+    let mut fixture = build_fixture("valid_dpop")?;
+    let assertion = NativeAssertionSpec {
+        name: "valid DPoP proof".into(),
+        kind: NativeAssertionKind::DpopProofValid,
+        expected_bool: Some(true),
+        expected_string: None,
+    };
+    assert_eq!(
+        evaluate_artifact_assertion(&assertion, &fixture)?.status,
+        NativeStatus::Pass
+    );
+    let mut case = fixture.dpop_case()?;
+    let now = dpop_fixture_time()?;
+
+    // A matching, issuer-signed capability and proof for another subject
+    // still lack the independently configured Subject pin.
+    let other = capability_subject_keypair();
+    let other_cap = build_dpop_capability(&other, now)?;
+    let mut body = case.proof.body.clone();
+    body.agent_key_id = other.public_key().id();
+    let other_proof = sign_dpop_proof(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(other)),
+    )?;
+    case.proof = &other_proof;
+    assert!(!case.is_valid_at(now)?);
+    case.capability = &other_cap;
+    assert!(!case.is_valid_at(now)?);
+
+    let mut case = fixture.dpop_case()?;
+    case.expected_tool_name = "refund";
+    assert!(!case.is_valid_at(now)?);
+    let mut case = fixture.dpop_case()?;
+    case.expected_tool_server = "other";
+    assert!(!case.is_valid_at(now)?);
+
+    if let NativeFixture::Dpop {
+        expected_arguments, ..
+    } = &mut fixture
+    {
+        *expected_arguments = serde_json::json!({"amount": 26, "currency": "USD"});
+    }
+    assert_eq!(
+        evaluate_artifact_assertion(&assertion, &fixture)?.status,
+        NativeStatus::Fail
+    );
+    Ok(())
+}
+
+#[test]
+fn native_dpop_checks_the_issuer_signature_and_capability_window() -> Result<(), NativeSuiteError> {
+    let fixture = build_fixture("valid_dpop")?;
+    let mut case = fixture.dpop_case()?;
+    let now = dpop_fixture_time()?;
+    assert!(case.is_valid_at(now)?);
+    let mut body = case.capability.body();
+    let other_issuer = delegated_subject_keypair();
+    body.issuer = other_issuer.public_key().id();
+    let foreign = CapabilityToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(other_issuer)),
+    )?;
+    case.capability = &foreign;
+    assert!(!case.is_valid_at(now)?);
+
+    let mut case = fixture.dpop_case()?;
+    let mut tampered = case.capability.clone();
+    tampered.expires_at += 1;
+    case.capability = &tampered;
+    assert!(!case.is_valid_at(now)?);
+
+    // Keep the proof fresh so only the token's half-open window can reject.
+    let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(authority_keypair()));
+    for (issued_at, expires_at) in [(now - 1, now), (now + 1, now + 60)] {
+        let mut case = fixture.dpop_case()?;
+        let mut body = case.capability.body();
+        body.issued_at = issued_at;
+        body.expires_at = expires_at;
+        let invalid = CapabilityToken::sign(body, &issuer)?;
+        case.capability = &invalid;
+        assert!(!case.is_valid_at(now)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn native_dpop_checks_the_replay_domain_and_proof_deadline() -> Result<(), NativeSuiteError> {
+    let fixture = build_fixture("valid_dpop")?;
+    let mut case = fixture.dpop_case()?;
+    let now = dpop_fixture_time()?;
+    let deadline = case.proof.body.issued_at + case.authority.proof_ttl_secs();
+    assert!(case.is_valid_at(deadline)?);
+    assert!(case.capability.is_valid_at(deadline + 1));
+    assert!(!case.is_valid_at(deadline + 1)?);
+
+    let mut body = case.proof.body.clone();
+    body.replay_authority.dpop_authority_id = "other-authority".into();
+    let foreign = sign_dpop_proof(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(dpop_subject_keypair())),
+    )?;
+    case.proof = &foreign;
+    assert!(!case.is_valid_at(now)?);
+    Ok(())
+}

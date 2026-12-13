@@ -205,6 +205,7 @@ impl ChioKernel {
                 .ok_or(crate::dpop::DpopError::MissingProof)?;
             Some(DpopReplayCredentialV1::from_verified(
                 self.verify_operation_owned_dpop(
+                    snapshot,
                     proof,
                     cap,
                     &request.server_id,

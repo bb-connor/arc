@@ -585,57 +585,62 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
 
 #[test]
 fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
-    use crate::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+    use crate::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
     use chio_core::capability::governance::{
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     };
+    use std::sync::Arc;
 
     let operation = committed_operation("request-credential-retention");
     let issuer = Keypair::generate();
+    let agent = Keypair::generate();
+    let subject = agent.public_key().id();
+    let approver = Keypair::generate();
+    let arguments = json!({"retained_argument": "original"});
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-1".into(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-credential-retention".into(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: subject.to_hex(),
         capability,
         tool_name: "tool-1".into(),
         server_id: "server-1".into(),
-        arguments: json!({"retained_argument": "original"}),
         dpop_proof: Some(
-            DpopProof::sign(
+            sign_dpop_proof(
                 DpopProofBody {
                     schema: DPOP_SCHEMA.into(),
-                    replay_authority: crate::dpop::test_authority(),
+                    replay_authority: crate::dpop::test_authority().proof_authority(),
                     capability_id: "capability-1".into(),
                     tool_server: "server-1".into(),
                     tool_name: "tool-1".into(),
-                    action_hash: sha("arguments"),
+                    action_hash: sha256_hex(&canonical_json_bytes(&arguments).unwrap()),
                     nonce: "TRANSIENT_PROOF_CANARY".into(),
                     issued_at: 1,
-                    agent_key: issuer.public_key(),
+                    agent_key_id: subject,
                 },
-                &issuer,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(agent)),
             )
             .unwrap(),
         ),
+        arguments,
         approval_token: Some(
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: "TRANSIENT_APPROVAL_CANARY".into(),
-                    approver: issuer.public_key(),
-                    subject: issuer.public_key(),
+                    approver: approver.public_key().id(),
+                    subject,
                     governed_intent_hash: sha("intent"),
                     request_id: "request-credential-retention".into(),
                     threshold_proposal_hash: None,
@@ -643,7 +648,7 @@ fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
                     expires_at: 2,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                &issuer,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
             )
             .unwrap(),
         ),

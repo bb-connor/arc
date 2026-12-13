@@ -212,7 +212,7 @@ references = 1
 [[constructor_sites]]
 id = "C25"
 path = "bench/chio-loadgen/src/stack.rs"
-symbol = "StackHarness::boot_inner"
+symbol = "boot_kernel"
 target = "ChioKernel::new"
 references = 1
 
@@ -237,14 +237,14 @@ references = 1
 id = "D001"
 path = "bench/chio-loadgen/src/stack.rs"
 symbol = "StackHarness::dispatch_allow_once"
-target = ".evaluate_tool_call"
+target = ".evaluate_local_tool_call"
 references = 1
 
 [[dispatch_sites]]
 id = "D002"
 path = "bench/chio-loadgen/src/stack.rs"
 symbol = "StackHarness::dispatch_once_verdict"
-target = ".evaluate_tool_call"
+target = ".evaluate_local_tool_call"
 references = 1
 
 [[dispatch_sites]]
@@ -447,7 +447,7 @@ references = 1
 id = "D033"
 path = "crates/kernel/chio-kernel/src/kernel/evaluation/sync_evaluation_wrapper.rs"
 symbol = "ChioKernel::evaluate_tool_call_sync_inner"
-target = ".evaluate_tool_call_sync_with_session_context"
+target = ".evaluate_tool_call_sync_with_session_and_security_context"
 references = 1
 
 [[dispatch_sites]]
@@ -457,12 +457,9 @@ symbol = "ChioKernel::evaluate_tool_call_sync_with_session_and_security_context"
 target = ".evaluate_tool_call_sync_with_session_guard_attempt"
 references = 1
 
-[[dispatch_sites]]
-id = "D035"
-path = "crates/kernel/chio-kernel/src/kernel/evaluation/sync_evaluation_wrapper.rs"
-symbol = "ChioKernel::evaluate_tool_call_sync_with_session_context"
-target = ".evaluate_tool_call_sync_with_session_and_security_context"
-references = 1
+# D035 retired. The intermediate evaluate_tool_call_sync_with_session_context
+# helper is now cfg(test) only. D033 forwards directly to the security context
+# entry, so no second production call replaces D035.
 
 [[dispatch_sites]]
 id = "D038"
@@ -727,7 +724,7 @@ references = 1
 id = "D085"
 path = "crates/products/chio-api-protect/src/proxy/mediated.rs"
 symbol = "sidecar_evaluate_tool_call_mediated_handler"
-target = ".authorize_tool_call_reserving_blocking_with_metadata"
+target = ".reserve_local_mediated_call"
 references = 1
 
 [[dispatch_sites]]
@@ -802,6 +799,14 @@ symbol = "RemoteSessionFactory::bind_approval_intent"
 target = "chio_control_plane::build_kernel_with_clock"
 references = 1
 
+# This ChioKernel is the portable C ABI wrapper with its own replay store.
+[[constructor_sites]]
+id = "C35"
+path = "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs"
+symbol = "chio_kernel_new"
+target = "ChioKernel::new"
+references = 1
+
 # The sync session bridge carries its owned guard attempt through the normal
 # asynchronous kernel evaluation path.
 [[dispatch_sites]]
@@ -809,4 +814,37 @@ id = "D092"
 path = "crates/kernel/chio-kernel/src/kernel/evaluation/sync_evaluation_wrapper.rs"
 symbol = "ChioKernel::evaluate_tool_call_sync_with_session_guard_attempt"
 target = ".evaluate_tool_call_async_with_session_context"
+references = 1
+
+# Benchmark setup only. D001 and D002 share the enrollment and use distinct IDs.
+[[dispatch_sites]]
+id = "D093"
+path = "bench/chio-loadgen/src/stack.rs"
+symbol = "StackHarness::boot_inner"
+target = ".enroll_local_tool_calls"
+references = 1
+
+# A local request ID is consumed before forwarding to ordinary evaluation.
+[[dispatch_sites]]
+id = "D094"
+path = "crates/kernel/chio-kernel/src/kernel/evaluation/original/local.rs"
+symbol = "ChioKernel::evaluate_local_tool_call"
+target = ".evaluate_tool_call"
+references = 1
+
+# D085 starts a local reservation. The kernel owns its original authority.
+[[dispatch_sites]]
+id = "D095"
+path = "crates/kernel/chio-kernel/src/kernel/evaluation/original.rs"
+symbol = "ChioKernel::reserve_local_mediated_call"
+target = ".authorize_tool_call_reserving_blocking_with_metadata"
+references = 1
+
+# Federated return fixture only. Its parent module is gated by cfg(test),
+# but the physical source file contains the dispatch in a one-shot closure.
+[[dispatch_sites]]
+id = "D096"
+path = "crates/kernel/chio-kernel/src/kernel/admission_coordinator/test_enrollment/federated.rs"
+symbol = "TestAdmissionEnrollment::enroll_federated_return"
+target = ".evaluate_tool_call_sync_with_session_and_security_context"
 references = 1

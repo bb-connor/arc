@@ -1,4 +1,13 @@
 use super::*;
+use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use crate::kernel::tests::federation_cosign::CosignKeys;
+use chio_kernel_core::VerifiedCapability;
+
+#[path = "federation_context/original.rs"]
+mod original;
+use original::{recovered_kernel, Mode};
 
 #[path = "federation_context/evidence.rs"]
 mod evidence;
@@ -27,48 +36,35 @@ impl RuntimeAdmissionHook for RejectNewRuntimeAdmission {
     }
 }
 
-struct Fixture {
-    kernel: ChioKernel,
-    request: ToolCallRequest,
-    store: Arc<TestAdmissionOperationStore>,
-    invocations: Arc<AtomicU64>,
-    origin_keypair: Keypair,
+pub(super) struct Fixture {
+    kernel: Arc<ChioKernel>,
+    request: Arc<ToolCallRequest>,
+    pub(super) store: Arc<TestAdmissionOperationStore>,
+    pub(super) invocations: Arc<AtomicU64>,
+    pub(super) cosigns: Arc<AtomicU64>,
+    keys: CosignKeys,
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    verified: VerifiedCapability,
+    enrollment: Arc<TestAdmissionEnrollment>,
+    attempts: std::cell::RefCell<Vec<original::Attempt>>,
+    restart_config: std::cell::RefCell<Option<KernelConfig>>,
 }
 
 fn fixture(request_id: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
-    let (mut kernel, mut request, store, invocations) = durable_admission_fixture(request_id);
-    kernel.set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))?;
-    kernel.set_federation_local_kernel_id("kernel.org-b");
-    let origin_keypair = Keypair::generate();
-    let trust = KernelTrustExchange::new("kernel.org-b", kernel.config.keypair.clone())
-        .with_trusted_peer("kernel.org-a", origin_keypair.public_key());
-    let peer = handshake_and_pin(
-        &trust,
-        "kernel.org-a",
-        &origin_keypair,
-        current_unix_timestamp_ms() / 1_000,
-    );
-    let mut kernel = kernel.with_federation_peers(vec![peer]);
-    kernel.set_runtime_admission_hook(Arc::new(TreatyDsseAdmissionHook::new(
-        origin_keypair.clone(),
-        kernel.config.keypair.clone(),
-    )));
-    kernel.set_federation_cosigner(Arc::new(CountingRejectingCosigner {
-        calls: Arc::new(AtomicU64::new(0)),
-    }));
-    request.federated_origin_kernel_id = Some("kernel.org-a".into());
-    Ok(Fixture {
-        kernel,
-        request,
-        store,
-        invocations,
-        origin_keypair,
-    })
+    original::configured_fixture(
+        request_id,
+        Mode::RejectCosign,
+        super::recovery::checking_server,
+    )
+}
+
+pub(super) fn cosign_retry_fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
+    fixture("durable-federation-cosign-retry")
 }
 
 fn completed_fixture(request_id: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
     let fixture = fixture(request_id)?;
-    let result = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
+    let result = fixture.evaluate();
     assert!(
         matches!(result, Err(KernelError::Internal(reason)) if reason.contains("bilateral co-sign failed"))
     );
@@ -80,35 +76,8 @@ fn completed_fixture(request_id: &str) -> Result<Fixture, Box<dyn std::error::Er
     Ok(fixture)
 }
 
-fn recovered_kernel(fixture: &Fixture) -> Result<(ChioKernel, Arc<AtomicU64>), KernelError> {
-    let mut config = make_config();
-    config.keypair = fixture.kernel.config.keypair.clone();
-    config.policy_hash = fixture.kernel.config.policy_hash.clone();
-    let mut kernel = make_kernel(config);
-    kernel.set_federation_local_kernel_id("kernel.org-b");
-    kernel.set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))?;
-    kernel.set_durable_admission_store(
-        fixture.store.clone(),
-        fixture.store.clone(),
-        admission_test_fence(),
-    )?;
-    kernel.set_budget_store_handle(fixture.store.budget_store());
-    let admissions = Arc::new(AtomicU64::new(0));
-    kernel.set_runtime_admission_hook(Arc::new(RejectNewRuntimeAdmission(admissions.clone())));
-    kernel.set_federation_cosigner(Arc::new(InProcessCoSigner::new(
-        "kernel.org-a",
-        fixture.origin_keypair.clone(),
-        kernel.config.keypair.public_key(),
-    )));
-    // No tool registration and no current peer pins. Historical finalization
-    // must use the retained qualified outcome, not dispatch or fresh defaults.
-    Ok((kernel, admissions))
-}
-
-fn recover(
-    kernel: &ChioKernel,
-    request: &ToolCallRequest,
-) -> Result<ToolCallResponse, KernelError> {
+fn recover(kernel: &ChioKernel, fixture: &Fixture) -> Result<ToolCallResponse, KernelError> {
+    let request = fixture.request.as_ref();
     let matching = resolve_required_matching_grants(
         &request.capability,
         &request.tool_name,
@@ -118,27 +87,64 @@ fn recover(
     )
     .map_err(|error| KernelError::DurableAdmission(error.to_string()))?;
     let mut admission = kernel
-        .begin_durable_tool_admission(request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &fixture.snapshot,
+            &fixture.verified,
+            ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            kernel.read_authority_time()?.get(),
+        )
         .map_err(|failure| *failure.error)?
         .ok_or_else(|| KernelError::DurableAdmission("missing test admission".into()))?;
     kernel
-        .recover_durable_tool_admission(&mut admission, request)?
+        .recover_durable_tool_admission(
+            &fixture.snapshot,
+            &fixture.verified,
+            &mut admission,
+            request,
+        )?
         .ok_or_else(|| KernelError::DurableAdmission("missing recovered response".into()))
+}
+
+#[test]
+fn copied_request_cannot_use_or_replenish_the_original_federation_attempt() -> TestResult {
+    let mut fixture = fixture("retained-federation-restart")?;
+    let original = fixture.request.clone();
+    for candidate in [Arc::new(original.as_ref().clone()), original] {
+        fixture.request = candidate;
+        assert!(
+            matches!(fixture.evaluate(), Err(KernelError::DurableAdmission(reason))
+            if reason == "unreserved federation attempt")
+        );
+    }
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.cosigns.load(Ordering::SeqCst), 0);
+    assert!(fixture
+        .store
+        .state
+        .lock()
+        .map_err(|_| "test lock")?
+        .operation
+        .is_none());
+    Ok(())
 }
 
 #[test]
 fn retained_federation_context_recovers_without_live_peer_or_new_runtime_admission() -> TestResult {
     let fixture = completed_fixture("retained-federation-restart")?;
     let (kernel, admissions) = recovered_kernel(&fixture)?;
-    let response = recover(&kernel, &fixture.request)?;
+    let response = recover(&kernel, &fixture)?;
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admissions.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     assert!(kernel
         .federation_dsse_envelope(&response.receipt.id)
         .is_some());
-    assert!(response.receipt.verify_integrity_embedded_key()?);
-    let repeated = recover(&kernel, &fixture.request)?;
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&fixture.keys.receipt, &fixture.verified.subject())?);
+    let repeated = recover(&kernel, &fixture)?;
     assert_same_receipt(&response.receipt, &repeated.receipt);
     assert_eq!(admissions.load(Ordering::SeqCst), 0);
     Ok(())
@@ -268,7 +274,7 @@ fn retained_federation_context_tampering_fails_the_committed_outcome_binding() -
         state.raw_outcome = Some(RawInvocationOutcomeV1::from_persisted(raw)?);
     }
     let (kernel, admissions) = recovered_kernel(&fixture)?;
-    let result = recover(&kernel, &fixture.request);
+    let result = recover(&kernel, &fixture);
     assert!(result
         .as_ref()
         .is_err_and(|error| error.to_string().contains("outcome.raw_invocation_blob")));
@@ -286,8 +292,7 @@ fn retained_federation_context_does_not_bypass_public_replay_revocation() -> Tes
     let original = fixture.store.operation();
     let receipts = fixture.kernel.receipt_log().len();
     let error = fixture
-        .kernel
-        .evaluate_tool_call_blocking(&fixture.request)
+        .evaluate()
         .expect_err("revoked replay must not release output or create a terminal");
     assert!(
         matches!(error, KernelError::DurableAdmission(ref reason)
@@ -315,31 +320,17 @@ fn nested_retained_federation_context_rejection_compensates_before_dispatch() ->
 }
 
 fn assert_wrong_treaty_pin_is_compensated(nested: bool) -> TestResult {
-    let mut fixture = fixture("retained-federation-wrong-pin")?;
-    fixture
-        .kernel
-        .set_runtime_admission_hook(Arc::new(TreatyDsseAdmissionHook::new(
-            Keypair::generate(),
-            fixture.kernel.config.keypair.clone(),
-        )));
-    let result = if nested {
-        let session = fixture
-            .kernel
-            .open_session("federation-parent".into(), Vec::new())?;
-        fixture.kernel.activate_session(&session)?;
-        let parent = make_operation_context(&session, "parent-request", "federation-parent");
-        fixture
-            .kernel
-            .begin_session_request(&parent, OperationKind::ToolCall, true)?;
-        fixture.kernel.evaluate_tool_call_with_nested_flow_client(
-            &parent,
-            &fixture.request,
-            &mut NoopNestedFlowClient,
-            None,
-        )
+    let mode = if nested {
+        Mode::NestedWrongPin
     } else {
-        fixture.kernel.evaluate_tool_call_blocking(&fixture.request)
+        Mode::RejectCosign
     };
+    let fixture = original::configured_fixture(
+        "retained-federation-wrong-pin",
+        mode,
+        super::recovery::checking_server,
+    )?;
+    let result = fixture.evaluate();
     assert!(result.as_ref().is_err_and(|error| error
         .to_string()
         .contains("participants do not match the admitted peer snapshot")));
@@ -367,7 +358,7 @@ fn assert_wrong_treaty_pin_is_compensated(nested: bool) -> TestResult {
 fn retained_federation_context_finalizing_recovery_survives_owner_rotation() -> TestResult {
     let fixture = fixture("retained-federation-finalizing")?;
     fixture.store.fail_next_terminal_projection();
-    let result = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
+    let result = fixture.evaluate();
     assert!(result.as_ref().is_err_and(|error| error
         .to_string()
         .contains("injected terminal projection failure")));
@@ -383,7 +374,13 @@ fn retained_federation_context_finalizing_recovery_survives_owner_rotation() -> 
         owner_epoch: 2,
     };
     fixture.store.rotate_fence(fence.clone());
-    kernel.set_durable_admission_store(fixture.store.clone(), fixture.store.clone(), fence)?;
+    kernel.set_durable_admission_store(
+        fixture.store.clone(),
+        fixture.store.clone(),
+        fence,
+        fixture.enrollment.clone(),
+        fixture.enrollment.clone(),
+    )?;
     // Startup counts the finalized operation and its receipt projection separately.
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 2);
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
@@ -395,6 +392,9 @@ fn retained_federation_context_finalizing_recovery_survives_owner_rotation() -> 
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     let state = fixture.store.state.lock().map_err(|_| "test lock")?;
     let receipt = state.receipt.as_ref().ok_or("receipt")?;
+    assert!(
+        receipt.verify_signature_for_subject(&fixture.keys.receipt, &fixture.verified.subject())?
+    );
     assert!(kernel.federation_dsse_envelope(&receipt.id).is_some());
     Ok(())
 }

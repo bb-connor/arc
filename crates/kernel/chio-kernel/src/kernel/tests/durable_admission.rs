@@ -2161,7 +2161,7 @@ fn assert_finalization_crash_recovers(
     expected_versions: (Option<u64>, Option<u64>),
 ) {
     let (kernel, request, store, invocations) = durable_admission_fixture(request_id);
-    // Reserve both one-use handles before injecting the fault. Recovery
+    // Reserve all three one-use handles before injecting the fault. Recovery
     // cannot select a fresh authority from the retained operation.
     let snapshot = kernel.authority_snapshot();
     let first = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
@@ -2178,6 +2178,13 @@ fn assert_finalization_crash_recovers(
         crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
     )
     .expect("original finalization replay");
+    let completed = crate::kernel::evaluation::OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("original completed replay");
     inject(&store);
 
     let error = kernel
@@ -2217,7 +2224,7 @@ fn assert_finalization_crash_recovers(
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(&request)
+        .evaluate_tool_call_blocking(completed, &request)
         .expect("completed replay must redeliver the recovered result");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(replay.receipt.id, recovered.receipt.id);

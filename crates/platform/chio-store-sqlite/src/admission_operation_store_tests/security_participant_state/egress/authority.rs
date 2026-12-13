@@ -67,10 +67,10 @@ fn changed_arguments_payload_context_and_selected_authority_deny_before_writes(
 
 #[test]
 fn live_credential_substitution_cannot_reuse_acquisition_or_commitment() -> AnchoredTestResult {
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
     use chio_kernel::admission_operation::AdmissionDigest;
     use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
-    use chio_kernel::dpop::{DpopProof, DpopProofBody, DPOP_SCHEMA};
+    use chio_kernel::dpop::{sign_dpop_proof, DpopProofBody, DPOP_SCHEMA};
     let fixture = fixture();
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let mut pending = pending(&fixture, "egress-live-envelope", None)?;
@@ -78,10 +78,11 @@ fn live_credential_substitution_cannot_reuse_acquisition_or_commitment() -> Anch
     let commitment = commitment(&acquired)?;
     let before = counts(&fixture)?;
     let original = pending.request.clone();
-    let key = Keypair::generate();
+    let key = super::super::super::retained_request::original_subject();
+    assert_eq!(key.public_key().id(), original.capability.subject);
     // Signed fixture material exercises full-envelope equality, not DPoP
     // verification. The native custody writer grants no credential authority.
-    pending.request.dpop_proof = Some(DpopProof::sign(
+    pending.request.dpop_proof = Some(sign_dpop_proof(
         DpopProofBody {
             schema: DPOP_SCHEMA.into(),
             replay_authority: DpopReplayAuthority::new(DpopReplayAuthorityInput {
@@ -93,7 +94,8 @@ fn live_credential_substitution_cannot_reuse_acquisition_or_commitment() -> Anch
                 )?,
                 proof_ttl_secs: 60,
                 max_clock_skew_secs: 30,
-            })?,
+            })?
+            .proof_authority(),
             capability_id: original.capability.id.clone(),
             tool_server: original.server_id.clone(),
             tool_name: original.tool_name.clone(),
@@ -105,9 +107,9 @@ fn live_credential_substitution_cannot_reuse_acquisition_or_commitment() -> Anch
                 .into(),
             nonce: "private-transient-proof".into(),
             issued_at: now_ms() / 1000,
-            agent_key: key.public_key(),
+            agent_key_id: key.public_key().id(),
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key)),
     )?);
     let (_, retained) = fixture
         .store

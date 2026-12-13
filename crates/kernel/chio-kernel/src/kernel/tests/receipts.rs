@@ -1183,7 +1183,7 @@ fn streamed_tool_byte_limit_truncates_output_and_marks_receipt_incomplete() {
 }
 
 #[test]
-fn redaction_reapplies_stream_chunk_cap() {
+fn redaction_reapplies_stream_chunk_cap() -> Result<(), Box<dyn std::error::Error>> {
     // apply_stream_limits runs on the ORIGINAL tool output, before the
     // post-invocation pipeline. A Redact hook that emits a stream with more chunks
     // than `max_stream_chunks` would otherwise bypass the retained-chunk cap and
@@ -1210,6 +1210,7 @@ fn redaction_reapplies_stream_chunk_cap() {
         }
     }
 
+    let _clock = chio_test_support::clock::scope_unix_secs(100);
     let mut config = make_config();
     config.max_stream_total_bytes = 0; // unlimited bytes: isolate the chunk cap
     config.memory_budget.max_stream_chunks = 2;
@@ -1219,8 +1220,16 @@ fn redaction_reapplies_stream_chunk_cap() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-redact-recap", &cap, "read_file", "srv-a");
+    let now = kernel.read_authority_time()?.as_secs();
+    let verified =
+        kernel.verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)?;
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
+    let authority =
+        crate::kernel::responses::ResponseAuthority::authenticated(&snapshot, &verified);
 
     // The ORIGINAL output is a small 1-chunk stream that passes the first cap pass.
     let output = ToolServerOutput::Stream(ToolServerStreamResult::Complete(ToolCallStream {
@@ -1229,21 +1238,24 @@ fn redaction_reapplies_stream_chunk_cap() {
         }],
     }));
 
-    let prepared = kernel
-        .prepare_tool_output_with_metadata_and_payee_binding(
-            &request,
-            output,
-            std::time::Duration::from_secs(0),
-            100,
-            0,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-    let response = kernel
-        .publish_prepared_response(&request, prepared)
-        .unwrap();
+    let prepared = kernel.prepare_tool_output_with_metadata_and_payee_binding(
+        authority,
+        &request,
+        output,
+        std::time::Duration::from_secs(0),
+        now,
+        0,
+        None,
+        None,
+        None,
+    )?;
+    assert!(kernel.receipt_log().is_empty());
+    let response = kernel.publish_prepared_response(authority, &request, prepared)?;
+    assert_eq!(kernel.receipt_log().len(), 1);
+    assert_eq!(response.verdict, Verdict::Deny);
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&receipt_key, &agent_kp.public_key().id())?);
 
     // The redacted 5-chunk stream must be truncated to the 2-chunk cap and marked
     // incomplete, not signed and receipted verbatim.
@@ -1270,6 +1282,7 @@ fn redaction_reapplies_stream_chunk_cap() {
         .and_then(|metadata| metadata.get("stream"))
         .expect("stream metadata");
     assert_eq!(stream_metadata["chunks_received"].as_u64(), Some(2));
+    Ok(())
 }
 
 #[test]

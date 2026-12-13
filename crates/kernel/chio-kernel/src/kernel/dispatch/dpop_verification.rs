@@ -3,10 +3,20 @@
 use super::*;
 
 impl ChioKernel {
-    /// Require the request's proof for a non-consuming preview. Credential
-    /// reservation remains a separate operation-owned dispatch step.
+    #[cfg(test)]
     pub(crate) fn verify_required_dpop_preview(
         &self,
+        request: &ToolCallRequest,
+        cap: &CapabilityToken,
+    ) -> Result<(), KernelError> {
+        self.verify_required_dpop_preview_at(&self.authority_snapshot(), request, cap)
+    }
+
+    /// Verify against the admission's original selection. Reservation remains
+    /// a separate operation-owned dispatch step.
+    pub(crate) fn verify_required_dpop_preview_at(
+        &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
     ) -> Result<(), KernelError> {
@@ -16,13 +26,15 @@ impl ChioKernel {
             .dpop_proof
             .as_ref()
             .ok_or(KernelError::Dpop(crate::dpop::DpopError::MissingProof))?;
-        self.verify_dpop_for_permission_preview(
+        self.verify_operation_owned_dpop(
+            snapshot,
             proof,
             cap,
             &request.server_id,
             &request.tool_name,
             &request.arguments,
         )
+        .map(|_| ())
     }
 
     /// Verify a proof against the activated, independently selected authority.
@@ -36,6 +48,7 @@ impl ChioKernel {
         arguments: &serde_json::Value,
     ) -> Result<(), KernelError> {
         self.verify_operation_owned_dpop(
+            &self.authority_snapshot(),
             proof,
             cap,
             expected_tool_server,

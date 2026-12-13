@@ -7,6 +7,7 @@ use crate::budget_store::BudgetInvocationCaptureDecision;
 use crate::finding_denial::denied_metadata;
 use crate::kernel::admission_coordinator::{DispatchTransport, DurableRefusalResponse};
 use crate::kernel::dispatch::dispatch_admission_error_reason;
+use crate::kernel::responses::ResponseAuthority;
 use crate::kernel::validation::ambiguous_payment_authorization_metadata;
 
 impl ChioKernel {
@@ -126,6 +127,7 @@ impl ChioKernel {
         // carries the correct tenant tag.
         let tenant_id = authority.checked_session_tenant(self, Some(&parent_context.session_id))?;
         let snapshot = authority.snapshot.as_ref();
+        let response_authority = ResponseAuthority::unverified(snapshot);
         let _tenant_request_scope =
             self.scope_receipt_tenant_id_for_request(&request.request_id, tenant_id.clone());
         let _tenant_scope = scope_receipt_tenant_id(tenant_id);
@@ -146,6 +148,7 @@ impl ChioKernel {
                 "emergency stop active -- denying evaluate_tool_call (nested flow)"
             );
             return self.build_emergency_stop_deny_response_with_metadata(
+                response_authority,
                 request,
                 &Denial::new(ClientDenialCode::EmergencyStop, EMERGENCY_STOP_DENY_REASON),
                 now,
@@ -171,6 +174,7 @@ impl ChioKernel {
             // surfaces backpressure; a receipt-persist failure is logged but must
             // not mask the shed decision (fail-closed).
             if let Err(receipt_error) = self.record_overload_shed_deny_receipt(
+                response_authority,
                 request,
                 crate::OverloadResource::Allocation,
                 now,
@@ -203,7 +207,12 @@ impl ChioKernel {
                     "receipt federation admission failed pre-dispatch (nested flow)"
                 );
                 return self.build_negotiation_failclosed_deny_response_with_metadata(
-                    request, &denial, now, None, None,
+                    response_authority,
+                    request,
+                    &denial,
+                    now,
+                    None,
+                    None,
                 );
             }
         };
@@ -231,6 +240,7 @@ impl ChioKernel {
             );
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "authorization extension rejected");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -243,6 +253,7 @@ impl ChioKernel {
             let denial = Denial::from_error(&error);
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "Finding memory write rejected pre-dispatch (nested flow)");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -270,6 +281,7 @@ impl ChioKernel {
                 );
                 warn!(request_id = %request.request_id, msg = %redacted!(denial.detail()), "capability rejected");
                 return self.build_deny_response_with_metadata(
+                    response_authority,
                     request,
                     &denial,
                     now,
@@ -281,11 +293,14 @@ impl ChioKernel {
                 );
             }
         };
+        // From here even refusals carry the original verified subject.
+        let response_authority = ResponseAuthority::authenticated(snapshot, &verified);
 
         if let Err(e) = check_time_bounds(cap, now) {
             let denial = Denial::from_error(&e);
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "capability rejected");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -298,6 +313,7 @@ impl ChioKernel {
             let denial = Denial::from_error(&e);
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "capability rejected");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -307,13 +323,20 @@ impl ChioKernel {
         }
 
         if let Err(e) = self.validate_delegation_admission(cap) {
-            return self.deny_admission_error(request, &e, now, extra_metadata.clone());
+            return self.deny_admission_error(
+                response_authority,
+                request,
+                &e,
+                now,
+                extra_metadata.clone(),
+            );
         }
 
         if let Err(e) = check_subject_binding(cap, &request.agent_id) {
             let denial = Denial::from_error(&e);
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "capability rejected");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -354,6 +377,7 @@ impl ChioKernel {
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "capability rejected");
                 return self.build_deny_response_with_metadata(
+                    response_authority,
                     request,
                     &denial,
                     now,
@@ -371,6 +395,7 @@ impl ChioKernel {
                 Err(reason) => {
                     warn!(request_id = %request.request_id, reason, "delivery contract denied");
                     return self.build_deny_response_with_metadata(
+                        response_authority,
                         request,
                         &Denial::new(ClientDenialCode::DeliveryContractUnsupported, reason),
                         now,
@@ -393,17 +418,19 @@ impl ChioKernel {
             let verification = request.dpop_proof.as_ref().map_or_else(
                 || Err(KernelError::Dpop(crate::dpop::DpopError::MissingProof)),
                 |proof| {
-                    self.verify_dpop_for_permission_preview(
+                    self.verify_operation_owned_dpop(
+                        snapshot,
                         proof,
                         cap,
                         &request.server_id,
                         &request.tool_name,
                         &request.arguments,
                     )
+                    .map(|_| ())
                 },
             );
             if let Err(e) = verification {
-                return self.deny_admission_error(request, &e, now, None);
+                return self.deny_admission_error(response_authority, request, &e, now, None);
             }
         }
 
@@ -411,6 +438,7 @@ impl ChioKernel {
             let denial = Denial::from_error(&e);
             warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "tool target not registered");
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -434,7 +462,12 @@ impl ChioKernel {
                 "federated receipt persistence unavailable pre-dispatch (nested flow)"
             );
             return self.build_receipt_persistence_failclosed_deny_response_with_metadata(
-                request, &denial, now, None, None,
+                response_authority,
+                request,
+                &denial,
+                now,
+                None,
+                None,
             );
         }
         if let Err(error) = self.ensure_tcb_locks_healthy() {
@@ -445,7 +478,12 @@ impl ChioKernel {
                 "tcb lock poisoned pre-dispatch (nested flow)"
             );
             return self.build_receipt_persistence_failclosed_deny_response_with_metadata(
-                request, &denial, now, None, None,
+                response_authority,
+                request,
+                &denial,
+                now,
+                None,
+                None,
             );
         }
         self.ensure_post_effect_evidence_latch_clear()?;
@@ -457,7 +495,12 @@ impl ChioKernel {
                 "receipt persistence unavailable pre-dispatch (nested flow)"
             );
             return self.build_receipt_persistence_failclosed_deny_response_with_metadata(
-                request, &denial, now, None, None,
+                response_authority,
+                request,
+                &denial,
+                now,
+                None,
+                None,
             );
         }
         if let Err(error) = self.ensure_revocation_durability_ready() {
@@ -468,7 +511,12 @@ impl ChioKernel {
                 "revocation durability unavailable pre-dispatch (nested flow)"
             );
             return self.build_receipt_persistence_failclosed_deny_response_with_metadata(
-                request, &denial, now, None, None,
+                response_authority,
+                request,
+                &denial,
+                now,
+                None,
+                None,
             );
         }
 
@@ -492,6 +540,7 @@ impl ChioKernel {
                 let denial = Denial::new(error.error.client_denial_code(), error.to_string());
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "durable admission denied (nested flow)");
                 return self.build_deny_response_with_metadata(
+                    response_authority,
                     request,
                     &denial,
                     now,
@@ -537,6 +586,7 @@ impl ChioKernel {
                 return Ok(response);
             }
             return self.build_deny_response_with_metadata(
+                response_authority,
                 request,
                 &denial,
                 now,
@@ -581,6 +631,7 @@ impl ChioKernel {
                     return Ok(response);
                 }
                 return self.build_deny_response_with_metadata(
+                    response_authority,
                     request,
                     &denial,
                     now,
@@ -1097,6 +1148,7 @@ impl ChioKernel {
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "durable capture boundary could not be confirmed (nested flow)");
                 return self.build_deny_response_with_metadata_and_payee_binding(
+                    response_authority,
                     request,
                     &denial,
                     now,
@@ -1125,6 +1177,7 @@ impl ChioKernel {
                         &pre_invocation_guard_output,
                         || {
                             self.build_capture_replay_deny_response(
+                                response_authority,
                                 request,
                                 &denial,
                                 now,
@@ -1153,6 +1206,7 @@ impl ChioKernel {
                         &pre_invocation_guard_output,
                         || {
                             self.build_deny_response_with_metadata_and_payee_binding(
+                                response_authority,
                                 request,
                                 &denial,
                                 now,
@@ -1329,6 +1383,7 @@ impl ChioKernel {
                 );
                 return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
                     self.build_deny_response_with_metadata_and_payee_binding(
+                        response_authority,
                         request,
                         &denial,
                         now,

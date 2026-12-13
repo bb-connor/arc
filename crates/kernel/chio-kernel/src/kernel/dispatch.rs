@@ -784,7 +784,8 @@ impl ChioKernel {
                 .dpop_proof
                 .as_ref()
                 .ok_or(crate::dpop::DpopError::MissingProof)?;
-            self.verify_dpop_for_permission_preview(
+            self.verify_operation_owned_dpop(
+                snapshot,
                 proof,
                 &request.capability,
                 &request.server_id,

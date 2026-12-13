@@ -6,7 +6,7 @@ use super::evaluation_helpers::ExecutionNonceReservingResponse;
 use super::*;
 use crate::execution_nonce::SignedExecutionNonce;
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
-use crate::kernel::responses::PreflightNonceSource;
+use crate::kernel::responses::{PreflightNonceSource, ResponseAuthority};
 use crate::ToolInvocationCost;
 
 /// A reservation or receipt is never execution permission. Only `Authorized`
@@ -374,6 +374,7 @@ impl ChioKernel {
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "caller execution reservation could not be confirmed");
                 return self.build_deny_response_with_metadata_and_payee_binding(
+                    ResponseAuthority::authenticated(authority.snapshot.as_ref(), verified),
                     request,
                     &denial,
                     now,

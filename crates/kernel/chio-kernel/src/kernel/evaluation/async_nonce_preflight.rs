@@ -3,7 +3,7 @@
 use super::evaluation_helpers::{ExecutionNonceReservingResponse, PreDispatchCleanupDeny};
 use super::*;
 use crate::kernel::dispatch::dispatch_admission_error_reason;
-use crate::kernel::responses::PreflightNonceSource;
+use crate::kernel::responses::{PreflightNonceSource, ResponseAuthority};
 use crate::kernel::validation::ReservedPrepaymentFailure;
 
 /// Evaluation state at the strict-nonce preflight: every admission check has
@@ -356,6 +356,7 @@ impl ChioKernel {
                 let denial = Denial::new(ClientDenialCode::PaymentUnavailable, reason);
                 return self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
                     self.build_deny_response_with_metadata_and_payee_binding(
+                        ResponseAuthority::authenticated(authority.snapshot.as_ref(), initial),
                         request,
                         &denial,
                         revalidation_now_unix_ms / 1000,

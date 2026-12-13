@@ -773,7 +773,11 @@ impl<'a> Discharged<'a> {
                         }
                     })?;
                 }
-                let response = prepared.finish_delivery(self.kernel, request)?;
+                let authority = crate::kernel::responses::ResponseAuthority::authenticated(
+                    parts.inputs.snapshot,
+                    parts.inputs.verified,
+                );
+                let response = prepared.finish_delivery(self.kernel, authority, request)?;
                 deferred_error.map_or(Ok(response), Err)
             }
             Delivery::Durable(delivery) => {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleKeyResolver};
 
 pub(super) struct Fixture {
     pub(super) kernel: ChioKernel,
@@ -25,17 +26,35 @@ impl Fixture {
         let clock = Arc::new(FixtureClock(AtomicU64::new(current_unix_timestamp())));
         let mut config = make_config();
         config.policy_hash = sha256_hex(b"prepared-credential-test-policy");
+        let agent = make_keypair();
+        let subject = agent.public_key();
+        let mut grant = make_grant("prepared-server", "execute");
+        grant.dpop_required = dpop_required.then_some(true);
+        let policy = make_scope(vec![grant]);
+        if dpop_required {
+            let issuer = config
+                .authorities
+                .key_id(AuthorityRole::Capability)
+                .ok_or("prepared fixture Capability slot")?;
+            assert!(config
+                .capability_trust_roots
+                .insert(issuer, scope_hash(&policy)?)
+                .is_none());
+            assert!(config
+                .verify_only_keys
+                .insert(
+                    AuthorityRole::Subject,
+                    KeySet::from_untrusted_keys([subject.clone()])?,
+                )
+                .is_none());
+        }
         let mut kernel = ChioKernel::new_with_clock(config, clock.clone())?;
         let dpop = dpop_required.then(|| {
             super::super::durable_admission::dpop_acquisition::install_fixture_authority(
                 &mut kernel,
             )
         });
-        let agent = make_keypair();
-        let mut grant = make_grant("prepared-server", "execute");
-        grant.dpop_required = dpop_required.then_some(true);
-        let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 3600);
-        let subject = agent.public_key();
+        let capability = make_capability(&kernel, &agent, policy, 3600);
         assert_eq!(capability.subject, subject.id());
         let approver = make_keypair();
         let tenant = "dispatch-fixture-tenant";
@@ -72,13 +91,21 @@ impl Fixture {
         ));
         request.governed_intent = Some(intent);
         if dpop_required {
+            let pinned = snapshot
+                .resolve(AuthorityRole::Subject, &subject.id())
+                .ok_or("prepared fixture Subject")?;
+            assert_eq!(pinned.as_bytes(), subject.as_bytes());
+            assert_eq!(
+                snapshot.trusted_scope_hash(&capability.issuer),
+                Some(scope_hash(&capability.scope)?)
+            );
             request.dpop_proof = Some(make_dpop_proof(
                 &agent,
                 &capability,
                 &request.server_id,
                 &request.tool_name,
                 &request.arguments,
-                "prepared-proof",
+                "prepared-proof-nonce",
             ));
         }
         let nonce_config = ExecutionNonceConfig {

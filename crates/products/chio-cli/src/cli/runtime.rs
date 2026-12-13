@@ -816,7 +816,7 @@ pub(crate) fn cmd_check(
 
     let agent_kp = Keypair::generate();
     let agent_pk = agent_kp.public_key();
-    let session_agent_id = agent_pk.to_hex();
+    let session_agent_id = agent_pk.id().to_hex();
     let params: serde_json::Value = crate::input::text(params_str)?;
     let initial_caps = issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
     let cap = match select_capability_for_request(&initial_caps, tool, server, &params) {
@@ -832,12 +832,15 @@ pub(crate) fn cmd_check(
     let dpop_proof = if chio_kernel::capability_request_requires_dpop_with_model_metadata(
         &cap, tool, server, &params, None,
     )? {
-        let proof = chio_kernel::dpop::DpopProof::sign(
+        let proof = chio_kernel::dpop::sign_dpop_proof(
             chio_kernel::dpop::DpopProofBody {
                 schema: chio_kernel::DPOP_SCHEMA.to_string(),
-                replay_authority: kernel.operation_owned_dpop_authority().cloned().ok_or(
-                    chio_kernel::KernelError::Dpop(chio_kernel::dpop::DpopError::MissingAuthority),
-                )?,
+                replay_authority: kernel
+                    .operation_owned_dpop_authority()
+                    .ok_or(chio_kernel::KernelError::Dpop(
+                        chio_kernel::dpop::DpopError::MissingAuthority,
+                    ))?
+                    .proof_authority(),
                 capability_id: cap.id.clone(),
                 tool_server: server.to_string(),
                 tool_name: tool.to_string(),
@@ -846,9 +849,12 @@ pub(crate) fn cmd_check(
                 ),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 issued_at: kernel.authority_clock_reading()?.unix_millis().as_secs(),
-                agent_key: agent_pk.clone(),
+                agent_key_id: agent_pk.id(),
             },
-            &agent_kp,
+            &chio_core_types::RoleSigner::new(
+                chio_core_types::AuthorityRole::Subject,
+                Arc::new(agent_kp),
+            ),
         )?;
         Some(serde_json::to_value(proof)?)
     } else {

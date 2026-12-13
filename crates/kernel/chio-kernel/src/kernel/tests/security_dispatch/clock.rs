@@ -132,16 +132,20 @@ fn dpop_rule_codes_survive_root_and_nested_signed_denials() -> TestResult {
                 "srv-a",
                 "read_file",
                 &request.arguments,
-                "nonce",
+                "denial-proof-nonce",
             );
             match kind {
-                0 => proof.body.action_hash = "wrong-action".into(),
+                0 => {
+                    let wrong = chio_core_types::sha256_hex(b"wrong-action");
+                    assert_ne!(proof.body.action_hash, wrong);
+                    proof.body.action_hash = wrong;
+                }
                 1 => proof.body.issued_at = 1,
                 2 => {
                     proof.signature =
                         crate::wrapper_refusals::unrelated_signature(&Keypair::generate())
                 }
-                3 => proof.body.replay_authority = crate::dpop::test_authority(),
+                3 => proof.body.replay_authority = crate::dpop::test_authority().proof_authority(),
                 _ => {}
             }
             request.dpop_proof = (kind != 4).then_some(proof);
@@ -193,11 +197,12 @@ fn default_approval_store_follows_the_kernel_clock() -> TestResult {
 fn dropped_dispatch_retains_operation_owned_dpop() -> TestResult {
     use crate::admission_operation::dpop_claim::DpopReplayClaimDisposition;
     let agent = Keypair::generate();
-    let (kernel, cap, store) = super::super::support_monetary::make_dpop_kernel_and_cap_with_store(
-        &agent,
-        "srv-a",
-        "read_file",
-    );
+    let (kernel, cap, store, enroll) =
+        super::super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(
+            &agent,
+            "srv-a",
+            "read_file",
+        );
     let mut request = make_request("dropped-dpop", &cap, "read_file", "srv-a");
     request.dpop_proof = Some(make_dpop_proof(
         &agent,
@@ -205,8 +210,9 @@ fn dropped_dispatch_retains_operation_owned_dpop() -> TestResult {
         "srv-a",
         "read_file",
         &request.arguments,
-        "nonce",
+        "dropped-proof-nonce",
     ));
+    enroll(&kernel, &request)?;
     let snapshot = kernel.authority_snapshot();
     let admission = super::super::durable_admission::dpop_acquisition::claim(&kernel, &request);
     let mut reservation = kernel.reserve_admitted_dispatch_credentials(

@@ -10,7 +10,7 @@ fn lost_claim_acknowledgement_recovers_the_exact_new_version_without_reacquisiti
         &fixture,
         &authority,
         "lost-claim-ack",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(
@@ -50,7 +50,7 @@ fn claim_history_is_immutable_even_without_recursive_triggers() -> AnchoredTestR
         &fixture,
         &authority,
         "immutable-claim",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(
@@ -112,7 +112,7 @@ fn claim_cutpoints_roll_back_the_operation_history_and_global_commit() -> Anchor
             &fixture,
             &authority,
             table,
-            "nonce",
+            "sqlite-dpop-nonce",
             DpopReplayClaimPhase::Dispatch,
         )?;
         let intent = candidate(
@@ -159,7 +159,7 @@ fn malformed_or_missing_physical_claim_history_denies_readback() -> AnchoredTest
         let fixture = fixture_real_time();
         let source = Source::new(&fixture, true)?;
         let authority = activate(&fixture, &source)?;
-        let (operation, lease, credential) = setup(&fixture, &authority, "dpop-corrupt", "nonce", DpopReplayClaimPhase::Dispatch)?;
+        let (operation, lease, credential) = setup(&fixture, &authority, "dpop-corrupt", "sqlite-dpop-nonce", DpopReplayClaimPhase::Dispatch)?;
         let intent = candidate(&operation, "claim", credential, DpopReplayClaimPhase::Dispatch)?;
         let (operation, _) = fixture.store.claim_dpop_replay(&operation, &lease, &intent, now_ms())?;
         let corrupt = Connection::open(&fixture.database)?;
@@ -178,7 +178,7 @@ fn release_failure_retains_exact_custody_until_a_successful_retry() -> AnchoredT
         &fixture,
         &authority,
         "dpop-release",
-        "nonce",
+        "sqlite-dpop-nonce",
         DpopReplayClaimPhase::Dispatch,
     )?;
     let intent = candidate(

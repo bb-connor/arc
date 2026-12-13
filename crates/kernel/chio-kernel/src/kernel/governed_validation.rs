@@ -11,7 +11,8 @@ use super::*;
 use crate::kernel::key_resolver::KernelKeyResolver;
 use crate::runtime::ApprovalArtifactEvidence;
 use chio_core::canonical::CanonicalBytes;
-use chio_core_types::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
+use chio_core_types::crypto::{ensure_schema_role, AuthorityRole, KeyId, RoleKeyResolver};
+use chio_credit::{CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA};
 
 type VerifiedDispatchApproval = (String, KeyId, KernelKeyResolver);
 
@@ -1004,7 +1005,7 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         bond_id: &str,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<(), KernelError> {
         let Some(bond_row) = self.with_receipt_store(|store| {
             store.resolve_credit_bond(bond_id).map_err(|error| {
@@ -1025,38 +1026,54 @@ impl ChioKernel {
             ))
         })?;
 
-        let signed_bond = &bond_row.bond;
-        let trusted = self.trusted_issuer_keys();
-        let Some(credit_authority) = trusted.iter().find(|key| **key == signed_bond.signer_key)
-        else {
+        // The store supplies evidence. Only the request's original role pins
+        // can authorize its signer, even if the kernel rotated during lookup.
+        let verified = ensure_schema_role(
+            CREDIT_BOND_ARTIFACT_SCHEMA,
+            AuthorityRole::TrustServiceAttestation,
+        )
+        .and_then(|()| bond_row.bond.verify(context.snapshot))
+        .map_err(|error| {
+            KernelError::GovernedTransactionDenied(match error {
+                chio_core_types::Error::UnresolvedSigner { .. }
+                | chio_core_types::Error::SignerKeyMismatch => format!(
+                    "delegation bond `{bond_id}` signer is not the trusted credit authority"
+                ),
+                _ => format!("delegation bond `{bond_id}` failed signature verification: {error}"),
+            })
+        })?;
+        let bond = verified.body();
+        if bond.bond_id != bond_id {
             return Err(KernelError::GovernedTransactionDenied(format!(
-                "delegation bond `{bond_id}` signer is not the trusted credit authority"
-            )));
-        };
-        let signature_valid = signed_bond
-            .verify_signature(credit_authority)
-            .map_err(|error| {
-                KernelError::GovernedTransactionDenied(format!(
-                    "delegation bond `{bond_id}` failed signature verification: {error}"
-                ))
-            })?;
-        if !signature_valid {
-            return Err(KernelError::GovernedTransactionDenied(format!(
-                "delegation bond `{bond_id}` failed signature verification"
+                "delegation bond `{bond_id}` does not match the signed bond ID"
             )));
         }
-        if bond_row.lifecycle_state != CreditBondLifecycleState::Active {
+        if bond.schema != CREDIT_BOND_ARTIFACT_SCHEMA
+            || bond.report.schema != CREDIT_BOND_REPORT_SCHEMA
+        {
+            return Err(KernelError::GovernedTransactionDenied(format!(
+                "delegation bond `{bond_id}` has an unsupported bond or report schema"
+            )));
+        }
+        if bond_row.lifecycle_state != CreditBondLifecycleState::Active
+            || bond.lifecycle_state != CreditBondLifecycleState::Active
+        {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` is not active"
             )));
         }
-        if signed_bond.body.expires_at <= now {
+        if bond.expires_at <= context.now {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` is expired"
             )));
         }
+        if bond.issued_at > context.now {
+            return Err(KernelError::GovernedTransactionDenied(format!(
+                "delegation bond `{bond_id}` is not yet valid"
+            )));
+        }
 
-        let report = &signed_bond.body.report;
+        let report = &bond.report;
         if !report.support_boundary.autonomy_gating_supported {
             return Err(KernelError::GovernedTransactionDenied(format!(
                 "delegation bond `{bond_id}` does not advertise runtime autonomy gating support"
@@ -1144,7 +1161,7 @@ impl ChioKernel {
         intent: &chio_core::capability::governance::GovernedTransactionIntent,
         minimum_autonomy_tier: Option<GovernedAutonomyTier>,
         verified_runtime_attestation: Option<&VerifiedRuntimeAttestationRecord>,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<(), KernelError> {
         let autonomy = match (intent.autonomy.as_ref(), minimum_autonomy_tier) {
             (None, None) => return Ok(()),
@@ -1201,7 +1218,7 @@ impl ChioKernel {
                 autonomy.tier
             ))
         })?;
-        self.validate_governed_autonomy_bond(request, cap, bond_id, now)
+        self.validate_governed_autonomy_bond(request, cap, bond_id, context)
     }
 
     pub(crate) fn validate_governed_transaction_pure(
@@ -1341,7 +1358,7 @@ impl ChioKernel {
             intent,
             minimum_autonomy_tier,
             verified_runtime_attestation.as_ref(),
-            now,
+            &context,
         )?;
 
         let projected_cost = grant

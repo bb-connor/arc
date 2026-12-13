@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use super::evaluation_helpers::PreDispatchCleanupDeny;
 use super::*;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
-use crate::kernel::responses::DenialApproval;
+use crate::kernel::responses::{DenialApproval, ResponseAuthority};
 use crate::kernel::validation::BudgetDecisionContext;
 
 /// Inputs to nested-flow grant selection: the matching grants in specificity
@@ -60,6 +60,7 @@ impl ChioKernel {
             session_roots,
         } = selection;
         let snapshot = authority.snapshot.as_ref();
+        let response_authority = ResponseAuthority::authenticated(snapshot, verified);
         // Keep each refusal paired with the candidate that failed. Only
         // a completed validation can authenticate an ungoverned request.
         let mut budget_error = None;
@@ -211,6 +212,7 @@ impl ChioKernel {
                             }
                         }
                         self.build_runtime_admission_deny_response_with_metadata(
+                            response_authority,
                             request,
                             &denial,
                             now,
@@ -326,6 +328,7 @@ impl ChioKernel {
                     return self
                         .with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
                             self.build_pending_approval_response_with_metadata(
+                                response_authority,
                                 request,
                                 &proposal,
                                 now,
@@ -411,6 +414,7 @@ impl ChioKernel {
                                 }
                             }
                             self.build_monetary_deny_response_with_metadata(
+                                response_authority,
                                 request,
                                 &denial,
                                 now,
@@ -480,6 +484,7 @@ impl ChioKernel {
                                 }
                             }
                             self.build_monetary_deny_response_with_metadata(
+                                response_authority,
                                 request,
                                 &denial,
                                 now,
@@ -561,6 +566,7 @@ impl ChioKernel {
             }
             return self
                 .build_monetary_deny_response_with_metadata(
+                    response_authority,
                     request,
                     &denial,
                     now,

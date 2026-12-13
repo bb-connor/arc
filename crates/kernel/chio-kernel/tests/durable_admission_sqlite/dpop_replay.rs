@@ -3,6 +3,7 @@ use super::*;
 
 #[path = "dpop_replay/inbound.rs"]
 mod inbound;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::admission_operation::dpop_claim::{
     DpopReplayClaimDisposition, DpopReplayClaimHistoryV1, DpopReplayClaimPhase,
 };
@@ -11,7 +12,7 @@ use chio_kernel::admission_operation::{
 };
 use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
 use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
-use chio_kernel::dpop::{DpopNonceStore, DpopProof, DpopProofBody, DPOP_SCHEMA};
+use chio_kernel::dpop::{sign_dpop_proof, DpopNonceStore, DpopProof, DpopProofBody, DPOP_SCHEMA};
 use chio_store_sqlite::SqliteAdmissionOperationStore;
 
 const SERVER: &str = "sqlite-dpop-server";
@@ -136,19 +137,19 @@ impl DpopRoute {
     }
 
     fn proof(&self, nonce: &str) -> Result<DpopProof, Box<dyn Error>> {
-        Ok(DpopProof::sign(
+        Ok(sign_dpop_proof(
             DpopProofBody {
                 schema: DPOP_SCHEMA.into(),
-                replay_authority: self.domain.clone(),
+                replay_authority: self.domain.proof_authority(),
                 capability_id: self.capability.id.clone(),
                 tool_server: SERVER.into(),
                 tool_name: TOOL.into(),
                 action_hash: sha256_hex(&canonical_json_bytes(&arguments())?),
                 nonce: nonce.into(),
                 issued_at: now_unix_ms()? / 1000,
-                agent_key: self.agent.public_key(),
+                agent_key_id: self.capability.subject,
             },
-            &self.agent,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(self.agent.clone())),
         )?)
     }
 
@@ -158,7 +159,7 @@ impl DpopRoute {
             capability: self.capability.clone(),
             tool_name: TOOL.to_owned(),
             server_id: SERVER.to_owned(),
-            agent_id: self.capability.subject.id().to_hex(),
+            agent_id: self.capability.subject.to_hex(),
             arguments: arguments(),
             dpop_proof: Some(proof.clone()),
             execution_nonce: None,

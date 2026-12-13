@@ -567,6 +567,7 @@ pub struct ChioKernel {
         HashMap<ServerId, Arc<dyn crate::recovery::RecoveryToolServerConnection>>,
     pub(super) resource_providers: Vec<Box<dyn ResourceProvider>>,
     pub(super) prompt_providers: Vec<Box<dyn PromptProvider>>,
+    pub(super) opening_sessions: DashMap<SessionId, ()>,
     pub(super) sessions: DashMap<SessionId, Arc<Session>>,
     pub(super) receipt_log: Arc<Mutex<ReceiptLog>>,
     pub(super) child_receipt_log: Arc<Mutex<ChildReceiptLog>>,

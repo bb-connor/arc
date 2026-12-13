@@ -941,7 +941,7 @@ pub(super) fn make_governed_autonomy_context(
 }
 
 pub(super) struct CreditBondFixture<'a> {
-    pub(super) signer: &'a Keypair,
+    pub(super) signer: &'a RoleSigner,
     pub(super) cap: &'a CapabilityToken,
     pub(super) server: &'a str,
     pub(super) tool: &'a str,
@@ -1175,11 +1175,35 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     CapabilityToken,
     Arc<super::durable_admission::TestAdmissionOperationStore>,
 ) {
+    let (kernel, capability, store, _) =
+        make_dpop_kernel_and_cap_with_enrollment(agent_kp, server, tool);
+    (kernel, capability, store)
+}
+
+/// Pin the agent and policy before issuance. Enroll the completed request once.
+pub(super) fn make_dpop_kernel_and_cap_with_enrollment(
+    agent_kp: &Keypair,
+    server: &str,
+    tool: &str,
+) -> (
+    ChioKernel,
+    CapabilityToken,
+    Arc<super::durable_admission::TestAdmissionOperationStore>,
+    impl FnOnce(&ChioKernel, &ToolCallRequest) -> Result<(), KernelError>,
+) {
+    let authorities = make_config().authorities;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .expect("active Capability slot");
+    let subjects = chio_core_types::crypto::KeySet::from_untrusted_keys([agent_kp.public_key()])
+        .expect("independent DPoP Subject");
+    let policy = make_scope(vec![make_dpop_grant(server, tool)]);
+    let root = scope_hash(&policy).expect("DPoP grant scope");
     let config = KernelConfig {
-        authorities: make_config().authorities,
-        verify_only_keys: Default::default(),
+        authorities,
+        verify_only_keys: [(AuthorityRole::Subject, subjects)].into(),
         capability_issuers: Default::default(),
-        capability_trust_roots: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: chio_core::crypto::sha256_hex(b"dpop-test-policy"),
         allow_sampling: false,
@@ -1198,14 +1222,21 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     let mut kernel = make_kernel(config);
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
 
-    let store = super::durable_admission::dpop_acquisition::install_fixture_authority(&mut kernel);
-
-    let grant = make_dpop_grant(server, tool);
+    let enrollment = crate::kernel::admission_coordinator::TestAdmissionEnrollment::dpop_fixture(
+        agent_kp.public_key(),
+        super::durable_admission::dpop_acquisition::fixture_authority(),
+    );
+    let store = super::durable_admission::dpop_acquisition::install_enrolled_fixture_authority(
+        &mut kernel,
+        enrollment.clone(),
+    );
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), policy.clone(), 3600)
         .unwrap();
 
-    (kernel, cap, store)
+    (kernel, cap, store, move |kernel, request| {
+        enrollment.enroll(kernel, &policy, request)
+    })
 }
 
 /// Build a valid DPoP proof for a given request context.
@@ -1225,7 +1256,8 @@ pub(super) fn make_dpop_proof(
         .expect("time error")
         .as_secs();
     let body = dpop::DpopProofBody {
-        replay_authority: super::durable_admission::dpop_acquisition::fixture_authority(),
+        replay_authority: super::durable_admission::dpop_acquisition::fixture_authority()
+            .proof_authority(),
         schema: dpop::DPOP_SCHEMA.to_string(),
         capability_id: cap.id.clone(),
         tool_server: server.to_string(),
@@ -1233,9 +1265,10 @@ pub(super) fn make_dpop_proof(
         action_hash,
         nonce: nonce.to_string(),
         issued_at: now_secs,
-        agent_key: agent_kp.public_key(),
+        agent_key_id: cap.subject,
     };
-    dpop::DpopProof::sign(body, agent_kp).expect("DPoP sign failed")
+    let subject = RoleSigner::new(AuthorityRole::Subject, Arc::new(agent_kp.clone()));
+    dpop::sign_dpop_proof(body, &subject).expect("DPoP sign failed")
 }
 
 /// A budget store spy that authorizes holds normally but returns `Err` on every

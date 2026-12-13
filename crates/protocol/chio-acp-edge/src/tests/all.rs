@@ -1059,6 +1059,10 @@ mod tests {
             ));
     }
 
+    fn dpop_subject_signer(agent: &Keypair) -> chio_core::RoleSigner {
+        chio_core::RoleSigner::new(chio_core::AuthorityRole::Subject, Arc::new(agent.clone()))
+    }
+
     fn dpop_proof_for_request(
         agent: &Keypair,
         capability: &CapabilityToken,
@@ -1072,7 +1076,7 @@ mod tests {
             .test_expect("arguments should serialize to canonical JSON");
         let action_hash = chio_core::crypto::sha256_hex(&args_bytes);
         let body = dpop::DpopProofBody {
-            replay_authority: authority.clone(),
+            replay_authority: authority.proof_authority(),
             schema: dpop::DPOP_SCHEMA.to_string(),
             capability_id: capability.id.clone(),
             tool_server: server_id.to_string(),
@@ -1080,9 +1084,10 @@ mod tests {
             action_hash,
             nonce: nonce.to_string(),
             issued_at: current_unix_timestamp(),
-            agent_key: agent.public_key(),
+            agent_key_id: agent.public_key().id(),
         };
-        dpop::DpopProof::sign(body, agent).test_expect("DPoP proof should sign")
+        dpop::sign_dpop_proof(body, &dpop_subject_signer(agent))
+            .test_expect("DPoP proof should sign")
     }
 
     fn assert_receipt_write_prometheus_sample_at_least(outcome: &str, minimum: u64) {
