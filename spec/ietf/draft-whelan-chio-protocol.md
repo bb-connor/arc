@@ -60,37 +60,77 @@ informative:
 
 --- abstract
 
-Authority to request an operation and evidence that a kernel
-executed it are distinct. This document specifies a post-quantum
-protocol for granting, delegating, exercising and stopping authority
-over an agent's actions. It binds each signature to a schema
-and a canonical body, requires independent trust in the signer's
-role, and defines how a kernel handles retries when the outcome of
-a tool call is uncertain. It includes reproducible signature tests.
-Optional extensions govern receipt histories, coordinated work,
-budget reservations, approvals and economic exchange. The document
-maps single calls to a native stream and a hosted agent interface.
+Chio is a post-quantum protocol for delegated computation across
+administrative domains. A principal can authorize an agent to
+pursue a task without prescribing the sequence of operations by
+which it will do so. The protocol specifies how the limits of
+that authority survive further delegation, concurrent execution,
+and failure.
+
+Chio distinguishes decisions that an operator can make on the
+strength of signed evidence from decisions that require
+coordination among operators. A kernel can verify a chain of
+grants and apply local policy independently. Kernels that can
+consume the same quota must agree on its use. The protocol
+defines the signed statements, durable operation records, and
+rules for admission and recovery that give these decisions
+effect.
 
 --- middle
 
 # Introduction {#introduction}
 
-Consider an agent authorized to pay one invoice. Its request reaches
-a payment tool, but the connection closes before a response arrives.
-The agent still has a valid grant. The kernel still has a valid
-request. Neither fact tells the kernel whether to pay again.
+An engineering firm can delegate the search for a design to a
+hundred agents and authorize the fabrication of a single
+prototype.
 
-Chio separates three questions. Who granted authority? Who requested
-this operation under that authority? What did the kernel observe?
-Each answer has a different signer or a different signed statement.
-A durable operation record connects the answers across failures.
+The firm need not know in advance which agent will produce the
+design, which fabrication service will accept it, or even the
+sequence of computations that will lead to it. It can
+nevertheless specify who may commit its funds, how much may be
+spent, and whether a further delegation is permitted. Each
+fabrication service, in turn, sets its own conditions for
+accepting work.
 
-This document defines two conformance boundaries. The signature
-profile can be implemented without a tool runner. The kernel profile
-adds authorization, dispatch, and evidence requirements. An
-application using the kernel profile also needs a shared definition
-of its signed bodies and request transport. This document does not
-allocate a network endpoint or standardize a tool catalog.
+Suppose two agents submit different designs to different
+services. Both requests can be authentic, both grants valid, and
+both designs acceptable under local policy. The signatures on
+either request convey no information about the other. If either
+service can consume the firm's one remaining invocation, the two
+admission decisions have a common dependency.
+
+Chio makes that dependency explicit. Under the aggregate budget
+extension, grants issued to different agents can refer to the
+same quota. Each kernel verifies the authority conveyed to its
+caller and checks the proposed operation against local policy.
+Before dispatch, it reserves the invocation against the common
+quota. The services need to agree on the disposition of that
+invocation even if they share no other part of their scheduling
+policy ({{budget-shares}}).
+
+A second difficulty arises if a service accepts a design but its
+reply is lost. The agent can authenticate a new request. The
+service must determine whether the agent is asking about the
+original order or placing another one. Chio assigns an identity
+to the operation that persists across attempts. If dispatch was
+possible and the outcome remains unknown, the kernel retains the
+reservation while it seeks evidence of what occurred
+({{dispatch}}).
+
+Suppose the firm commissions an independent inspection. The
+inspector can rely on a signed receipt from the fabrication
+service for the facts it attests to, subject to the inspector's
+own trust policy. Authority to order the inspection comes
+separately from the firm. The coordination extension applies this
+principle at each handoff between kernels
+({{call-chain-continuation}}).
+
+The signature profile defines how to produce and verify
+individual statements. The kernel profile adds the rules for
+admission, dispatch, recovery, and evidence. An application
+profile defines the signed bodies and the request binding. The
+protocol leaves the choice of network endpoint and tool catalog
+to the application.
 
 # Conventions and Terminology {#terminology}
 
