@@ -22,7 +22,10 @@ use chio_core_types::{
         kinds::{
             BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
         },
-        metadata::FINANCIAL_METADATA_KEY,
+        metadata::{
+            BUDGET_AUTHORITY_METADATA_KEY, CHANNEL_METADATA_KEY, FINANCIAL_METADATA_KEY,
+            GOVERNED_TRANSACTION_METADATA_KEY,
+        },
         signing::ReceiptSigningHandle,
     },
 };
@@ -325,6 +328,60 @@ fn native_cleanup_cannot_issue_a_decision_or_use_the_subjectless_path() -> TestR
 }
 
 #[test]
+fn native_cleanup_limits_governed_metadata_to_the_original_intent_provenance() -> TestResult {
+    let f = Fixture::new(None)?;
+    let provenance = json!({
+        "intent_id":"intent-cleanup",
+        "intent_hash":sha256_hex(b"intent-cleanup"),
+        "purpose":"record cleanup",
+        "server_id":SERVER,
+        "tool_name":TOOL
+    });
+    let mut metadata = f.metadata();
+    metadata[GOVERNED_TRANSACTION_METADATA_KEY] = provenance.clone();
+    let report = Report::new(metadata.clone())?;
+    let receipt = f
+        .sign(f.fault(&report), f.body(&report)?, &report)
+        .map_err(|error| format!("{error:?}"))?;
+    assert!(receipt.verify_signature_for_subject(&f.receipt_pin, &f.subject)?);
+    assert!(receipt.decision.is_none());
+    let intent = receipt
+        .governed_transaction_metadata()
+        .ok_or("missing governed provenance")?;
+    assert_eq!(intent.intent_id, "intent-cleanup");
+    assert!(intent.economic_authorization.is_none());
+
+    for (field, value) in [
+        ("economic_authorization", json!({"status":"settled"})),
+        ("economic_authorization", Value::Null),
+        ("max_amount", json!({"currency":"USD","units":1})),
+        ("approval", json!({"token_id":"unexpected"})),
+        (
+            "commerce",
+            json!({"seller":"other","shared_payment_token_id":"p"}),
+        ),
+        ("metered_billing", json!({"settlement_mode":"prepaid"})),
+        ("autonomy", json!({"delegation_bond_id":"b"})),
+        ("server_id", json!("another-server")),
+        ("tool_name", json!("another-tool")),
+        ("intent_hash", json!("")),
+        ("unrecognized", json!(true)),
+    ] {
+        let mut changed = metadata.clone();
+        changed[GOVERNED_TRANSACTION_METADATA_KEY][field] = value;
+        let report = Report::new(changed)?;
+        f.refuse(
+            f.fault(&report),
+            f.body(&report)?,
+            &report,
+            AdmissionMismatch,
+        );
+    }
+    assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
 fn native_cleanup_refuses_terminal_and_charged_metadata_even_with_matching_content() -> TestResult {
     let f = Fixture::new(None)?;
     let operation = json!({"request_id":REQUEST, "operation_id":sha256_hex(b"operation")});
@@ -335,6 +392,18 @@ fn native_cleanup_refuses_terminal_and_charged_metadata_even_with_matching_conte
             json!({"admission_operation":operation}),
         ),
         (FINANCIAL_METADATA_KEY, charged::block(f.issuer, 1, 0)),
+        (
+            BUDGET_AUTHORITY_METADATA_KEY,
+            json!({"hold_id":"h","authorize":{},"terminal":{}}),
+        ),
+        (BUDGET_AUTHORITY_METADATA_KEY, Value::Null),
+        (CHANNEL_METADATA_KEY, json!({"channel_id":"channel"})),
+        (CHANNEL_METADATA_KEY, Value::Null),
+        (
+            GOVERNED_TRANSACTION_METADATA_KEY,
+            json!({"economic_authorization":{}}),
+        ),
+        (GOVERNED_TRANSACTION_METADATA_KEY, Value::Null),
     ] {
         let mut metadata = f.metadata();
         metadata

@@ -9,7 +9,10 @@ use chio_core::receipt::{
     signing::ReceiptSigningHandle,
 };
 use chio_core_types::crypto::{AuthorityRole, KeyId};
-use chio_kernel_core::{NativeCleanupBinding, VerifiedCapability};
+use chio_core_types::receipt::metadata::GOVERNED_TRANSACTION_METADATA_KEY;
+use chio_kernel_core::{
+    MatchedGrant, NativeCleanupBinding, ReceiptSigningError, VerifiedCapability,
+};
 use chio_log_redact::redacted;
 use tracing::warn;
 
@@ -80,11 +83,60 @@ pub(crate) fn reserved_runtime_admission_ids(metadata: Option<&serde_json::Value
 
 /// Private, single-use projection of a failed release. Only the guard
 /// recording the failure can construct it.
-pub(super) struct CleanupFault<'a>(NativeCleanupBinding<'a>);
+pub(super) struct CleanupFault<'a> {
+    request: &'a ToolCallRequest,
+    binding: NativeCleanupBinding<'a>,
+}
 
 impl<'a> CleanupFault<'a> {
-    pub(super) fn project(self) -> NativeCleanupBinding<'a> {
-        self.0
+    pub(super) fn project(
+        self,
+    ) -> Result<(NativeCleanupBinding<'a>, MatchedGrant<'a>), ReceiptSigningError> {
+        let mismatch = ReceiptSigningError::AdmissionMismatch;
+        let Self { request, binding } = self;
+        let cap = &request.capability;
+        // Reproduce only the pure native request match. The guard is armed
+        // after governance succeeds. No current policies, pricing or leases
+        // are consulted again and no new winning grant may be selected.
+        if !binding.verified.matches_verified_token_body(cap)
+            || binding.request_id != request.request_id
+            || binding.tool_name != request.tool_name
+            || binding.server_id != request.server_id
+            || !core::ptr::eq(binding.arguments, &request.arguments)
+        {
+            return Err(mismatch);
+        }
+        let selected = crate::resolve_required_matching_grants(
+            cap,
+            binding.tool_name,
+            binding.server_id,
+            binding.arguments,
+            request.model_metadata.as_ref(),
+        )
+        .map_err(|_| ReceiptSigningError::AdmissionMismatch)?
+        .into_iter()
+        .find(|candidate| candidate.index == binding.grant_index)
+        .ok_or(ReceiptSigningError::AdmissionMismatch)?;
+        if !cap
+            .scope
+            .grants
+            .get(selected.index)
+            .is_some_and(|raw| core::ptr::eq(raw, selected.grant))
+        {
+            return Err(mismatch);
+        }
+        let grant = binding
+            .verified
+            .scope()
+            .grants
+            .get(selected.index)
+            .ok_or(ReceiptSigningError::AdmissionMismatch)?;
+        let matched = MatchedGrant {
+            index: selected.index,
+            grant,
+            specificity: selected.specificity,
+        };
+        Ok((binding, matched))
     }
 }
 
@@ -441,6 +493,13 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 .and_then(serde_json::Value::as_object)
                 .cloned()
                 .unwrap_or_default();
+            // Only the verified request below can provide governed provenance.
+            // Never merge in a second block supplied by an admission participant.
+            if metadata.contains_key(GOVERNED_TRANSACTION_METADATA_KEY) {
+                return Err(KernelError::ReceiptSigningFailed(
+                    "cleanup metadata contains a second governed transaction".into(),
+                ));
+            }
             let mut runtime = metadata
                 .remove("chio_runtime")
                 .and_then(|value| value.as_object().cloned())
@@ -472,7 +531,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
             let validated = self.receipt_context.validated_governed_admission.as_ref();
             let proof =
                 ValidatedGovernedAdmission::receipt_approval_evidence(validated, self.request)?;
-            let request_metadata = request_receipt_metadata_with_payee_binding(
+            let mut request_metadata = request_receipt_metadata_with_payee_binding(
                 self.request,
                 self.kernel.attestation_trust_policy.as_ref(),
                 now.as_secs(),
@@ -480,6 +539,26 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
                 crate::receipt_support::ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
             )?;
+            if let Some(provenance) = request_metadata
+                .as_mut()
+                .and_then(|value| value.get_mut(GOVERNED_TRANSACTION_METADATA_KEY))
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                // Preserve the verified intent and call chain without issuing
+                // an approval or economic record for a failed release.
+                provenance.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "intent_id"
+                            | "intent_hash"
+                            | "server_id"
+                            | "tool_name"
+                            | "purpose"
+                            | "runtime_assurance"
+                            | "call_chain"
+                    )
+                });
+            }
             let metadata = merge_metadata_objects(
                 merge_metadata_objects(metadata, request_metadata),
                 receipt_attribution_metadata(self.cap, Some(self.matched_grant_index))?,
@@ -518,20 +597,23 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 signer,
                 subject: Some(self.verified.subject()),
             };
-            let fault = CleanupFault(NativeCleanupBinding {
-                verified: self.verified,
-                signer,
-                request_id: &self.request.request_id,
-                namespace,
-                tenant_id: tenant_id.as_deref(),
-                server_id: &self.request.server_id,
-                tool_name: &self.request.tool_name,
-                arguments: &self.request.arguments,
-                policy_hash: &self.kernel.config.policy_hash,
-                metadata_hash: &metadata_hash,
-                grant_index: self.matched_grant_index,
-                security_binding: self.cap.security_binding().map_err(encode_error)?,
-            });
+            let fault = CleanupFault {
+                request: self.request,
+                binding: NativeCleanupBinding {
+                    verified: self.verified,
+                    signer,
+                    request_id: &self.request.request_id,
+                    namespace,
+                    tenant_id: tenant_id.as_deref(),
+                    server_id: &self.request.server_id,
+                    tool_name: &self.request.tool_name,
+                    arguments: &self.request.arguments,
+                    policy_hash: &self.kernel.config.policy_hash,
+                    metadata_hash: &metadata_hash,
+                    grant_index: self.matched_grant_index,
+                    security_binding: self.cap.security_binding().map_err(encode_error)?,
+                },
+            };
             let receipt = snapshot
                 .authorities()
                 .cleanup_receipt()

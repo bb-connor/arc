@@ -541,6 +541,149 @@ fn drop_guard_reverse_failure_records_cleanup_fault() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+fn drop_after_regex_grant_reverse_failure(
+    kernel: &mut ChioKernel,
+    subject: &Keypair,
+    selected_index: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    kernel.set_budget_store(Box::new(ReverseFailingBudgetStore::new()));
+    let grant = |pattern: &str| {
+        let mut grant =
+            make_monetary_grant("srv-chio-runtime", "destructive_update", 100, 1_000, "USD");
+        grant
+            .constraints
+            .push(Constraint::RegexMatch(pattern.into()));
+        grant
+    };
+    let scope = make_scope(vec![
+        grant("^vendor-ledger-[0-9]+$"),
+        grant("^internal-ledger-[0-9]+$"),
+    ]);
+    set_capability_trust_root_for_scope(kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let cap = kernel.issue_capability(&subject.public_key(), scope, 300)?;
+    let request = make_request_with_arguments(
+        "req-regex-drop-reverse-failure",
+        &cap,
+        "destructive_update",
+        "srv-chio-runtime",
+        serde_json::json!({"record": "vendor-ledger-7"}),
+    );
+
+    // Full verification and native matching select only grant zero. The
+    // control supplies a different in-range index without changing the token.
+    let (authority, verified) = verify_drop_request(kernel, &snapshot, &request, subject)?;
+    let selected = verified
+        .scope()
+        .grants
+        .get(selected_index)
+        .ok_or("missing signed grant")?;
+    assert!(matches!(
+        selected.constraints.as_slice(),
+        [Constraint::RegexMatch(_)]
+    ));
+    authorize_fabricated_drop_hold(kernel, &cap.id)?;
+    let mutation = PreExecutionBudgetMutation::Charge(make_fabricated_drop_charge());
+    drop(PostAdmissionDropGuard::new(
+        kernel,
+        &request,
+        (authority, &verified),
+        selected_index,
+        &mutation,
+        None,
+        PostAdmissionReceiptContext {
+            session_id: None,
+            security_context: None,
+            operation: None,
+            extra_metadata: None,
+            pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
+            validated_governed_admission: None,
+        },
+        false,
+    ));
+
+    // A refused observation must not be mistaken for successful cleanup.
+    let usage = kernel
+        .with_budget_store(|store| Ok(store.get_usage(&cap.id, 0)?))?
+        .ok_or("missing admitted exposure")?;
+    assert_eq!(usage.total_cost_exposed, 5);
+    assert_eq!(usage.total_cost_realized_spend, 0);
+    Ok(())
+}
+
+#[test]
+fn drop_guard_records_verified_regex_grant_cleanup_fault() -> Result<(), Box<dyn std::error::Error>>
+{
+    use chio_core::receipt::kinds::{
+        BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
+    };
+
+    let (mut kernel, receipt_pin) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 0)?;
+
+    let log = kernel.receipt_log();
+    assert_eq!(log.len(), 1);
+    let receipt = log.get(0).ok_or("missing regex cleanup observation")?;
+    assert_eq!(receipt.signer, receipt_pin.id());
+    assert!(receipt.verify_signature_for_subject(&receipt_pin, &subject.public_key().id())?);
+    assert!(receipt.decision.is_none());
+    assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
+    assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
+    assert_eq!(
+        receipt.observation_outcome,
+        Some(ObservationOutcome::Observed)
+    );
+    assert_eq!(receipt.tool_origin, ToolOrigin::ChioInternal);
+    assert_eq!(receipt.trust_level, TrustLevel::Verified);
+    assert_eq!(
+        receipt.action.parameters,
+        serde_json::json!({"record": "vendor-ledger-7"})
+    );
+    let metadata = receipt
+        .metadata
+        .as_ref()
+        .ok_or("missing cleanup metadata")?;
+    assert_eq!(
+        metadata
+            .pointer("/attribution/grant_index")
+            .and_then(serde_json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        metadata
+            .pointer("/chio_runtime/pre_dispatch_cleanup_failed")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    let fault = metadata
+        .pointer("/chio_runtime/pre_dispatch_cleanup_faults/0")
+        .ok_or("missing reversal fault")?;
+    assert_eq!(
+        fault.get("step").and_then(serde_json::Value::as_str),
+        Some("monetary_unwind")
+    );
+    assert_eq!(
+        fault.get("hold_ids"),
+        Some(&serde_json::json!(["hold-drop-guard-tests"]))
+    );
+    Ok(())
+}
+
+#[test]
+fn drop_guard_refuses_cleanup_for_nonmatching_signed_regex_grant(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, _) = cleanup_kernel_with_receipt_pin()?;
+    let subject = make_keypair();
+    drop_after_regex_grant_reverse_failure(&mut kernel, &subject, 1)?;
+    assert_eq!(
+        kernel.receipt_log().len(),
+        0,
+        "an in-range grant for other arguments cannot authorize this observation"
+    );
+    Ok(())
+}
+
 #[test]
 fn drop_pre_dispatch_releases_reservations_no_receipt() -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());

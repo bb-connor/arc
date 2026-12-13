@@ -247,7 +247,7 @@ impl KernelAuthorities {
     pub(in crate::kernel) fn cleanup_receipt<'a>(
         &self,
     ) -> Result<NativeCleanupSigner<'_, 'a, CleanupFault<'a>>, ReceiptSigningError> {
-        NativeCleanupSigner::new(&self.receipt.signer, CleanupFault::project)
+        NativeCleanupSigner::for_native_match(&self.receipt.signer, CleanupFault::project)
     }
 
     /// Borrow the portable checkpoint signer when this slot is installed.

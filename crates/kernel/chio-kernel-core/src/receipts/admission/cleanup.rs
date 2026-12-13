@@ -2,12 +2,17 @@
 //! It can never issue a decision, complete an operation or authorize a charge.
 
 use chio_core_types::capability::caveat::CapabilitySecurityBinding;
+use chio_core_types::capability::scope::Operation;
 use chio_core_types::crypto::{canonical_json_bytes, KeyId, RoleSigner};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
+use chio_core_types::receipt::governance::GovernedTransactionReceiptMetadata;
 use chio_core_types::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
-use chio_core_types::receipt::metadata::FINANCIAL_METADATA_KEY;
+use chio_core_types::receipt::metadata::{
+    BUDGET_AUTHORITY_METADATA_KEY, CHANNEL_METADATA_KEY, FINANCIAL_METADATA_KEY,
+    GOVERNED_TRANSACTION_METADATA_KEY,
+};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use serde_json::Value;
 
@@ -16,7 +21,7 @@ use super::{
     ReceiptSigningError,
 };
 use crate::capability_verify::{SecurityBindingState, VerifiedCapability};
-use crate::scope::grant_covers;
+use crate::scope::{grant_covers, MatchedGrant};
 
 /// Original inputs of the failed cleanup, projected from the host guard.
 /// The verified capability identifies whose grant was being unwound. It
@@ -38,7 +43,14 @@ pub struct NativeCleanupBinding<'a> {
     pub security_binding: Option<CapabilitySecurityBinding>,
 }
 
-impl NativeCleanupBinding<'_> {
+// Only the signer installation chooses which matcher supplies the proof.
+// In particular a portable refusal can never fall through to native matching.
+enum Coverage<'a> {
+    Portable,
+    Native(MatchedGrant<'a>),
+}
+
+impl<'a> NativeCleanupBinding<'a> {
     fn matches_session(&self) -> bool {
         match (self.verified.security_binding(), &self.security_binding) {
             (SecurityBindingState::Absent, None) => true,
@@ -50,6 +62,32 @@ impl NativeCleanupBinding<'_> {
             }
             _ => false,
         }
+    }
+
+    // A failed release may identify the original governed request and
+    // its lineage. It cannot attest to approval, billing or settlement.
+    fn matches_provenance(&self, metadata: &Value) -> bool {
+        let Some(value) = metadata.get(GOVERNED_TRANSACTION_METADATA_KEY) else {
+            return true;
+        };
+        let Ok(record) =
+            serde_json::from_value::<GovernedTransactionReceiptMetadata>(value.clone())
+        else {
+            return false;
+        };
+        record.server_id == self.server_id
+            && record.tool_name == self.tool_name
+            && !record.intent_id.is_empty()
+            && valid_digest(&record.intent_hash)
+            && record.economic_authorization.is_none()
+            && record.approval.is_none()
+            && record.metered_billing.is_none()
+            && record.commerce.is_none()
+            && record.autonomy.is_none()
+            && record.max_amount.is_none()
+            // Refuse extra or null-valued authority fields even when
+            // deserialization would ignore them.
+            && serde_json::to_value(&record).is_ok_and(|canonical| &canonical == value)
     }
 
     fn matches_metadata(&self, metadata: &Value) -> bool {
@@ -91,12 +129,16 @@ impl NativeCleanupBinding<'_> {
             && metadata.get("admission_operation").is_none()
             && metadata.get("protocol_admission").is_none()
             && metadata.get(FINANCIAL_METADATA_KEY).is_none()
+            && metadata.get(BUDGET_AUTHORITY_METADATA_KEY).is_none()
+            && metadata.get(CHANNEL_METADATA_KEY).is_none()
+            && self.matches_provenance(metadata)
     }
 
     fn bind(
         self,
         body: ChioReceiptBody,
         content: &[u8],
+        coverage: Coverage<'a>,
     ) -> Result<ChioReceiptBody, ReceiptSigningError> {
         if body.signer != self.signer {
             return Err(ReceiptSigningError::SignerKeyMismatch);
@@ -125,6 +167,21 @@ impl NativeCleanupBinding<'_> {
             .grants
             .get(self.grant_index)
             .ok_or(ReceiptSigningError::AdmissionMismatch)?;
+        let covered = match coverage {
+            Coverage::Portable => matches!(
+                grant_covers(grant, self.tool_name, self.server_id, self.arguments),
+                Ok(true)
+            ),
+            // The native matcher checked the original argument object, model
+            // metadata and route. It must return this exact verified grant.
+            Coverage::Native(selected) => {
+                selected.index == self.grant_index
+                    && core::ptr::eq(grant, selected.grant)
+                    && (grant.tool_name == self.tool_name || grant.tool_name == "*")
+                    && (grant.server_id == self.server_id || grant.server_id == "*")
+                    && grant.operations.contains(&Operation::Invoke)
+            }
+        };
         let subject = self.verified.subject();
         if !self.verified.has_full_verification()
             || !valid_digest(self.namespace)
@@ -139,10 +196,7 @@ impl NativeCleanupBinding<'_> {
             || body.tool_name != self.tool_name
             || &body.action.parameters != self.arguments
             || !body.action.verify_hash().unwrap_or(false)
-            || !matches!(
-                grant_covers(grant, self.tool_name, self.server_id, self.arguments),
-                Ok(true)
-            )
+            || !covered
             || body.receipt_kind != ReceiptKind::TraceObservation
             || body.boundary_class != BoundaryClass::DetectOnly
             || body.observation_outcome != Some(ObservationOutcome::Observed)
@@ -160,12 +214,20 @@ impl NativeCleanupBinding<'_> {
     }
 }
 
+type NativeProjector<'a, Fault> =
+    fn(Fault) -> Result<(NativeCleanupBinding<'a>, MatchedGrant<'a>), ReceiptSigningError>;
+
+enum Projector<'a, Fault> {
+    Portable(fn(Fault) -> NativeCleanupBinding<'a>),
+    Native(NativeProjector<'a, Fault>),
+}
+
 /// Receipt authority usable only with a consumed host cleanup fault.
 /// The host installs the projector alongside its Receipt slot. It never
 /// exposes the role signer to the code that assembles the proposed body.
 pub struct NativeCleanupSigner<'key, 'request, Fault> {
     signer: ReceiptSigner<'key>,
-    project: fn(Fault) -> NativeCleanupBinding<'request>,
+    project: Projector<'request, Fault>,
 }
 
 impl<'key, 'request, Fault> NativeCleanupSigner<'key, 'request, Fault> {
@@ -179,7 +241,24 @@ impl<'key, 'request, Fault> NativeCleanupSigner<'key, 'request, Fault> {
     ) -> Result<Self, ReceiptSigningError> {
         Ok(Self {
             signer: ReceiptSigner::new(signer)?,
-            project,
+            project: Projector::Portable(project),
+        })
+    }
+
+    /// Install the native kernel's grant resolver with its Receipt slot.
+    /// The projector must consume a failed release and resolve the selected
+    /// grant on the original, verified request, including host constraints.
+    /// It cannot supply a decision or a second grant on a failed match.
+    ///
+    /// # Errors
+    /// Rejects a role other than Receipt.
+    pub fn for_native_match(
+        signer: &'key RoleSigner,
+        project: NativeProjector<'request, Fault>,
+    ) -> Result<Self, ReceiptSigningError> {
+        Ok(Self {
+            signer: ReceiptSigner::new(signer)?,
+            project: Projector::Native(project),
         })
     }
 
@@ -195,7 +274,14 @@ impl<'key, 'request, Fault> NativeCleanupSigner<'key, 'request, Fault> {
     ) -> Result<ChioReceipt, ReceiptSigningError> {
         let (_, content) = handle.into_parts();
         let body = check_content(body, &content)?;
-        let body = (self.project)(fault).bind(body, &content)?;
+        let (binding, coverage) = match &self.project {
+            Projector::Portable(project) => (project(fault), Coverage::Portable),
+            Projector::Native(project) => {
+                let (binding, selected) = project(fault)?;
+                (binding, Coverage::Native(selected))
+            }
+        };
+        let body = binding.bind(body, &content, coverage)?;
         sign_checked_body(body, &self.signer)
     }
 }
