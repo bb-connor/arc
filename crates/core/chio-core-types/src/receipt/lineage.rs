@@ -513,7 +513,7 @@ impl<'de> Deserialize<'de> for SignedBodyRef {
 /// from the envelope: [`Self::verify`] resolves it for the role the schema
 /// table gives `T::SCHEMA_ID`, and [`Self::verify_as`] takes it from side
 /// keys under an id a verified body names.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedExportEnvelope<T> {
     /// Unsigned export payload.
@@ -523,6 +523,31 @@ pub struct SignedExportEnvelope<T> {
     /// Signature over the signing wrapper of the canonical `body` under
     /// `T::SCHEMA_ID`.
     pub signature: Signature,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for SignedExportEnvelope<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        use crate::canonical::JsonObject;
+
+        // The registered export envelope and its body are both named records.
+        // Forward their maps directly to retain duplicate-field detection.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire<T> {
+            body: JsonObject<T>,
+            signer: KeyId,
+            signature: Signature,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire<T>>::deserialize(deserializer)?;
+        Ok(Self {
+            body: wire.body.0,
+            signer: wire.signer,
+            signature: wire.signature,
+        })
+    }
 }
 
 impl<T> SignedExportEnvelope<T>

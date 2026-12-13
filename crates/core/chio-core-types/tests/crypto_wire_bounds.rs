@@ -10,6 +10,45 @@ use serde::Deserialize;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+// Test decoding alone. Signature verification has its own role-pinned tests.
+#[test]
+fn export_envelope_and_body_require_named_fields() -> TestResult {
+    use chio_core_types::receipt::lineage::SignedExportEnvelope;
+    use serde_json::json;
+    #[derive(Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        value: u32,
+    }
+    type Export = SignedExportEnvelope<Body>;
+    let (key, signature) = fixture()?;
+    let signer = key.id();
+    let good = json!({"body": {"value": 9}, "signer": signer, "signature": signature});
+    let record: Export = serde_json::from_value(good.clone())?;
+    assert_eq!(record.body.value, 9);
+    assert_eq!(serde_json::to_value(&record)?, good);
+    for invalid in [
+        json!([{"value": 9}, signer, signature]),
+        json!({"body": [9], "signer": signer, "signature": signature}),
+        json!({"body": {"value": 9}, "signer": signer, "signature": signature, "signerKey": key}),
+        json!({"body": {"value": 9, "extra": 0}, "signer": signer, "signature": signature}),
+    ] {
+        assert!(serde_json::from_slice::<Export>(&serde_json::to_vec(&invalid)?).is_err());
+        assert!(serde_json::from_value::<Export>(invalid).is_err());
+    }
+    let signature = serde_json::to_string(&signature)?;
+    let signer = serde_json::to_string(&signer)?;
+    for duplicate in [
+        format!(
+            r#"{{"body":{{"value":9}},"signer":{signer},"signer":{signer},"signature":{signature}}}"#
+        ),
+        format!(r#"{{"body":{{"value":9,"value":9}},"signer":{signer},"signature":{signature}}}"#),
+    ] {
+        assert!(serde_json::from_str::<Export>(&duplicate).is_err());
+    }
+    Ok(())
+}
+
 const JWS: &[u8] = b"aGVhZGVy.cGF5bG9hZA";
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
