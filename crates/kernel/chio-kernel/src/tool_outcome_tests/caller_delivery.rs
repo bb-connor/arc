@@ -138,3 +138,6 @@ fn noncaller_outcome_refuses_caller_delivery_evidence() -> Result<(), Box<dyn st
     );
     Ok(())
 }
+
+#[path = "caller_delivery/ordinary.rs"]
+mod ordinary;
