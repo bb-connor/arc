@@ -15,7 +15,7 @@ fn request_and_decision() -> Result<(ApprovalRequest, ApprovalDecision), Box<dyn
     let request = ApprovalRequest {
         approval_id: "ap23-persisted".into(),
         policy_id: "policy-a".into(),
-        subject_id: subject.public_key().to_hex(),
+        subject_id: subject.public_key().id().to_hex(),
         capability_id: "cap-a".into(),
         subject_public_key: Some(subject.public_key()),
         tool_server: "srv".into(),
@@ -91,8 +91,9 @@ fn ap23_concurrent_resolution_retains_one_signed_decision_after_reopen() -> Test
         .ok_or("resolution missing")?;
     assert_eq!(retained.request, request);
     assert_eq!(retained.token, decision.token);
-    assert_eq!(retained.approver_hex, decision.approver.to_hex());
+    assert_eq!(retained.approver_hex, decision.approver.id().to_hex());
     assert!(retained.token.verify_integrity_embedded_key()?);
+    assert!(retained.token.verify_signature(&decision.approver)?);
     Ok(())
 }
 

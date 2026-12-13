@@ -38,7 +38,7 @@ pub(super) fn load_collector(
         || row
             .get::<_, String>("subject_fingerprint")
             .map_err(collector_error)?
-            != body.subject.to_hex()
+            != body.subject.id().to_hex()
         || row
             .get::<_, String>("authorizing_capability_digest")
             .map_err(collector_error)?
@@ -57,7 +57,7 @@ pub(super) fn load_collector(
         || row
             .get::<_, Option<String>>("submitter_fingerprint")
             .map_err(collector_error)?
-            != record.submitter.as_ref().map(|key| key.to_hex())
+            != record.submitter.as_ref().map(|key| key.id().to_hex())
         || row
             .get::<_, i64>("require_submitter_separation")
             .map_err(collector_error)?
@@ -107,7 +107,7 @@ fn validate_votes(
             || row
                 .get::<_, String>("approver_fingerprint")
                 .map_err(collector_error)?
-                != token.approver.to_hex()
+                != token.approver.id().to_hex()
             || row
                 .get::<_, String>("canonical_token_digest")
                 .map_err(collector_error)?

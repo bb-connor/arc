@@ -87,14 +87,14 @@ impl ThresholdApprovalCollectorStore for SqliteApprovalStore {
                     &body.proposal_id,
                     &body.request_id,
                     &body.governed_intent_hash,
-                    body.subject.to_hex(),
+                    body.subject.id().to_hex(),
                     &body.authorizing_capability_digest,
                     &body.policy_hash,
                     i64::from(body.threshold),
                     &body.eligible_set_digest,
                     i64::try_from(body.proposal_created_at).map_err(collector_error)?,
                     i64::try_from(body.proposal_deadline).map_err(collector_error)?,
-                    proposal.submitter.as_ref().map(|key| key.to_hex()),
+                    proposal.submitter.as_ref().map(|key| key.id().to_hex()),
                     i64::from(proposal.require_submitter_separation),
                     collector_state_name(proposal.state),
                     i64::try_from(proposal.version).map_err(collector_error)?,
@@ -191,6 +191,7 @@ impl ThresholdApprovalCollectorStore for SqliteApprovalStore {
             ThresholdApprovalCollectorStoreError::Serialization(error.to_string())
         })?;
         let token_json = encode_collector(token)?;
+        let approver_fingerprint = token.approver.id().to_hex();
         let write_result = if let Some(replaced_token_id) = replaced_token_id {
             transaction.execute(
                 r#"
@@ -201,7 +202,7 @@ impl ThresholdApprovalCollectorStore for SqliteApprovalStore {
                 "#,
                 params![
                     &token.id,
-                    token.approver.to_hex(),
+                    approver_fingerprint,
                     token_digest,
                     token_json,
                     i64::try_from(updated_at).map_err(collector_error)?,
@@ -220,7 +221,7 @@ impl ThresholdApprovalCollectorStore for SqliteApprovalStore {
                 params![
                     proposal_id,
                     &token.id,
-                    token.approver.to_hex(),
+                    approver_fingerprint,
                     token_digest,
                     token_json,
                     i64::try_from(updated_at).map_err(collector_error)?,

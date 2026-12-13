@@ -9,7 +9,7 @@ use chio_core::capability::governance::{
 use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequest, ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, Keypair, PublicKey};
 use chio_kernel::approval::{
     ThresholdApprovalProposalCreationContext, ThresholdApprovalProposalCreationParameters,
 };
@@ -27,6 +27,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 struct Fixture {
     directory: tempfile::TempDir,
     authority: Keypair,
+    approver: Keypair,
     initial: ThresholdApprovalCollectorProposal,
     vote: GovernedApprovalToken,
     context: ThresholdApprovalProposalCreationContext,
@@ -34,6 +35,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> TestResult<Self> {
+        Self::with_submitter(None)
+    }
+
+    fn with_submitter(submitter: Option<PublicKey>) -> TestResult<Self> {
         let directory = tempfile::tempdir()?;
         let authority = Keypair::generate();
         let approver = Keypair::generate();
@@ -87,8 +92,8 @@ impl Fixture {
                 authorization_capability_hash: proposal.body.authorizing_capability_digest.clone(),
                 authorizing_capability_expires_at: 200,
                 governed_operation_expires_at: 200,
-                submitter: None,
-                separation_of_duties: false,
+                separation_of_duties: submitter.is_some(),
+                submitter,
             },
         )?;
         let store = Arc::new(SqliteApprovalStore::open(
@@ -105,6 +110,7 @@ impl Fixture {
         Ok(Self {
             directory,
             authority,
+            approver,
             initial,
             vote,
             context,
@@ -130,15 +136,77 @@ impl Fixture {
         Ok((store, collector))
     }
 
+    fn assert_indexed_vote(&self, vote: &GovernedApprovalToken, now: u64) -> TestResult {
+        let (_, collector) = self.reopen()?;
+        let restored = collector
+            .get_proposal("proposal-1", now)?
+            .ok_or("missing proposal")?;
+        assert_eq!(restored.proposal, self.initial.proposal);
+        assert_eq!(restored.submitter.as_ref(), self.context.submitter());
+        assert_eq!(restored.tokens.as_slice(), std::slice::from_ref(vote));
+        assert!(restored
+            .proposal
+            .verify_signature(&self.authority.public_key())?);
+        assert!(vote.verify_signature_at(&self.approver.public_key(), now)?);
+
+        let conn = self.connection()?;
+        let mut statement = conn.prepare(
+            "SELECT c.subject_fingerprint, c.submitter_fingerprint, v.approver_fingerprint,
+                    c.proposal_json, c.requirement_json, c.record_json,
+                    v.canonical_token_digest, v.token_json
+             FROM chio_threshold_approval_collectors c
+             JOIN chio_threshold_approval_collector_votes v USING (proposal_id)
+             WHERE c.proposal_id = ?1",
+        )?;
+        let mut rows = statement.query(["proposal-1"])?;
+        let row = rows.next()?.ok_or("missing indexed vote")?;
+        assert_eq!(
+            row.get::<_, String>("subject_fingerprint")?,
+            self.initial.proposal.body.subject.id().to_hex()
+        );
+        assert_eq!(
+            row.get::<_, Option<String>>("submitter_fingerprint")?,
+            self.context.submitter().map(|key| key.id().to_hex())
+        );
+        assert_eq!(
+            row.get::<_, String>("approver_fingerprint")?,
+            self.approver.public_key().id().to_hex()
+        );
+        assert_eq!(
+            row.get::<_, Vec<u8>>("proposal_json")?,
+            chio_core::canonical_json_bytes(&self.initial.proposal)?
+        );
+        assert_eq!(
+            row.get::<_, Vec<u8>>("requirement_json")?,
+            chio_core::canonical_json_bytes(&self.initial.requirement)?
+        );
+        assert_eq!(
+            row.get::<_, Vec<u8>>("record_json")?,
+            chio_core::canonical_json_bytes(&restored)?
+        );
+        assert_eq!(
+            row.get::<_, String>("canonical_token_digest")?,
+            vote.artifact_digest()?
+        );
+        assert_eq!(
+            row.get::<_, Vec<u8>>("token_json")?,
+            chio_core::canonical_json_bytes(vote)?
+        );
+        assert!(rows.next()?.is_none());
+        Ok(())
+    }
+
     fn assert_rejected_without_writes(&self) -> TestResult {
         let conn = self.connection()?;
-        let before: Vec<u8> = conn.query_row(
-            "SELECT record_json FROM chio_threshold_approval_collectors",
-            [],
-            |row| row.get(0),
-        )?;
+        let before = persisted_rows(&conn)?;
         let (store, collector) = self.reopen()?;
-        assert!(store.get("proposal-1").is_err());
+        let read = store.get("proposal-1");
+        assert!(
+            matches!(&read, Err(ThresholdApprovalCollectorStoreError::Serialization(reason))
+                if reason == "threshold approval persisted records are inconsistent"),
+            "{read:?}"
+        );
+        assert!(store.create(&self.initial).is_err());
         assert!(collector.get_proposal("proposal-1", 120).is_err());
         assert!(collector.deliver("proposal-1", 120).is_err());
         assert!(collector.cancel("proposal-1", 120).is_err());
@@ -160,20 +228,114 @@ impl Fixture {
                 120,
             )
             .is_err());
-        let after: Vec<u8> = conn.query_row(
-            "SELECT record_json FROM chio_threshold_approval_collectors",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_eq!(before, after);
+        assert_eq!(before, persisted_rows(&conn)?);
         Ok(())
     }
+}
+
+fn persisted_rows(connection: &Connection) -> TestResult<Vec<Vec<rusqlite::types::Value>>> {
+    let mut rows = Vec::new();
+    for sql in [
+        "SELECT * FROM chio_threshold_approval_collectors ORDER BY proposal_id",
+        "SELECT * FROM chio_threshold_approval_collector_votes ORDER BY proposal_id, token_id",
+    ] {
+        let mut statement = connection.prepare(sql)?;
+        let columns = statement.column_count();
+        let mut cursor = statement.query([])?;
+        while let Some(row) = cursor.next()? {
+            rows.push(
+                (0..columns)
+                    .map(|i| row.get(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+        }
+    }
+    Ok(rows)
 }
 
 fn fixed_context_resolver(
     context: ThresholdApprovalProposalCreationContext,
 ) -> Arc<dyn ThresholdApprovalContextResolver> {
     Arc::new(move |_: &str, _: u64| Ok(context.clone()))
+}
+
+#[test]
+fn indexed_key_ids_preserve_signed_material_on_insert_and_vote_replacement() -> TestResult {
+    let fixture = Fixture::with_submitter(Some(Keypair::generate().public_key()))?;
+    fixture.assert_indexed_vote(&fixture.vote, 110)?;
+    let mut body = fixture.vote.body();
+    body.id = "replacement".into();
+    body.issued_at = fixture.vote.expires_at;
+    body.expires_at = fixture.initial.proposal.body.proposal_deadline;
+    let replacement = GovernedApprovalToken::sign(body, &fixture.approver)?;
+    let (_, collector) = fixture.reopen()?;
+    let updated =
+        collector.submit_token("proposal-1", replacement.clone(), replacement.issued_at)?;
+    assert_eq!(updated.version, 2);
+    drop(collector);
+    fixture.assert_indexed_vote(&replacement, replacement.issued_at)
+}
+
+#[test]
+fn recovery_refuses_swapped_key_ids_and_full_keys_in_each_fingerprint_index() -> TestResult {
+    let submitter = Keypair::generate().public_key();
+    let fixture = Fixture::with_submitter(Some(submitter.clone()))?;
+    let conn = fixture.connection()?;
+    let subject = &fixture.initial.proposal.body.subject;
+    let approver = &fixture.vote.approver;
+    for (sql, key, wrong_key) in [
+        (
+            "UPDATE chio_threshold_approval_collectors SET subject_fingerprint = ?1",
+            subject,
+            approver,
+        ),
+        (
+            "UPDATE chio_threshold_approval_collectors SET submitter_fingerprint = ?1",
+            &submitter,
+            subject,
+        ),
+        (
+            "UPDATE chio_threshold_approval_collector_votes SET approver_fingerprint = ?1",
+            approver,
+            &submitter,
+        ),
+    ] {
+        let expected = key.id().to_hex();
+        for wrong in [
+            wrong_key.id().to_hex(),
+            key.to_text(),
+            hex::encode(key.as_bytes()),
+            sha256_hex(key.as_bytes()),
+            format!(" {expected}"),
+        ] {
+            assert_ne!(wrong, expected);
+            assert_eq!(conn.execute(sql, [&wrong])?, 1);
+            fixture.assert_rejected_without_writes()?;
+            assert_eq!(conn.execute(sql, [&expected])?, 1);
+        }
+    }
+    fixture.assert_indexed_vote(&fixture.vote, 110)
+}
+
+#[test]
+fn recovery_requires_submitter_index_presence_to_match_the_typed_record() -> TestResult {
+    let submitter = Keypair::generate().public_key();
+    for (record, index) in [
+        (None, Some(submitter.id().to_hex())),
+        (Some(submitter), None),
+    ] {
+        let fixture = Fixture::with_submitter(record)?;
+        fixture.assert_indexed_vote(&fixture.vote, 110)?;
+        assert_eq!(
+            fixture.connection()?.execute(
+                "UPDATE chio_threshold_approval_collectors SET submitter_fingerprint = ?1",
+                [index],
+            )?,
+            1
+        );
+        fixture.assert_rejected_without_writes()?;
+    }
+    Ok(())
 }
 
 #[test]
