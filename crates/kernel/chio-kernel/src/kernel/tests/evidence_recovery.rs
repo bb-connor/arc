@@ -187,9 +187,9 @@ fn fixture_with_backend(backend: Arc<dyn Signer>) -> (ChioKernel, Evidence, Arc<
     let agent = make_keypair();
     let subject = agent.public_key().id();
     let parent = make_operation_context(&SessionId::new(SESSION), PARENT_ID, &subject.to_hex());
+    let snapshot = kernel.authority_snapshot();
     let capability = make_capability(&kernel, &agent, scope, 300);
     let request = make_request(PARENT_ID, &capability, "read_file", "srv-a");
-    let snapshot = kernel.authority_snapshot();
     let verified = kernel
         .verify_capability_full_pre_admit(
             &snapshot,

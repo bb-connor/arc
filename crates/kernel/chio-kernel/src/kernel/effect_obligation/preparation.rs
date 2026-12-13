@@ -76,7 +76,86 @@ impl DischargeBinding {
     }
 }
 
+// Keep the in-flight selection distinct from the public evidence sent to
+// recovery. A weak reference preserves allocation identity without retaining
+// a signing backend after the evaluation releases it.
+struct OrdinarySelection {
+    snapshot: std::sync::Weak<crate::kernel::authorities::KernelAuthoritySnapshot>,
+    presentation: chio_core::Hash,
+}
+
+fn presentation_digest(request: &ToolCallRequest) -> Result<chio_core::Hash, KernelError> {
+    // Unlike the logical receipt binding, include the actual signed envelopes.
+    let bytes = chio_core::canonical_json_bytes(request)
+        .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+    Ok(chio_core::sha256(&bytes))
+}
+
+struct DispatchSource<'a> {
+    snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    tenant: ReceiptTenant<'a>,
+    verified: &'a chio_kernel_core::VerifiedCapability,
+    request: &'a ToolCallRequest,
+    parent: Option<&'a OperationContext>,
+    grant_index: usize,
+    budget: &'a PreExecutionBudgetMutation,
+}
+
+fn budget_matches_grant(budget: &PreExecutionBudgetMutation, index: usize) -> bool {
+    match budget {
+        PreExecutionBudgetMutation::None => true,
+        PreExecutionBudgetMutation::Invocation { grant_index } => *grant_index == index,
+        PreExecutionBudgetMutation::InvocationHold(charge)
+        | PreExecutionBudgetMutation::Charge(charge) => charge.grant_index == index,
+    }
+}
+
+impl PreparedPostEffect {
+    fn confirm_source(&self, source: DispatchSource<'_>) -> Result<&RecoveryBinding, KernelError> {
+        let selection = self
+            .ordinary
+            .as_ref()
+            .ok_or_else(RecoveryBinding::mismatch)?;
+        let tenant = match source.tenant {
+            ReceiptTenant::LocalSystem => None,
+            ReceiptTenant::Authenticated(id) => Some(id),
+        };
+        if !self.is_ordinary()
+            || !std::ptr::eq(selection.snapshot.as_ptr(), source.snapshot)
+            || self.binding.grant_index != source.grant_index
+            || !budget_matches_grant(source.budget, source.grant_index)
+            || !source
+                .verified
+                .matches_verified_token_body(&source.request.capability)
+            || selection.presentation != presentation_digest(source.request)?
+        {
+            return Err(RecoveryBinding::mismatch());
+        }
+        self.original
+            .require_context(&self.binding, source.verified, tenant, source.parent)?;
+        Ok(&self.original)
+    }
+}
+
+impl PostEffectInputs<'_> {
+    pub(super) fn original_binding(&self) -> Result<&RecoveryBinding, KernelError> {
+        if self.admission.is_some() || self.return_context.is_some() {
+            return Err(RecoveryBinding::mismatch());
+        }
+        self.prepared.confirm_source(DispatchSource {
+            snapshot: self.snapshot,
+            tenant: self.tenant,
+            verified: self.verified,
+            request: self.request,
+            parent: self.parent_context,
+            grant_index: self.matched_grant_index,
+            budget: &self.budget,
+        })
+    }
+}
+
 pub(in crate::kernel) struct PreparedPostEffect {
+    ordinary: Option<OrdinarySelection>,
     native_allow: NativeAllowCustody,
     pub(super) original: RecoveryBinding,
     pub(super) binding: DischargeBinding,
@@ -86,7 +165,7 @@ pub(in crate::kernel) struct PreparedPostEffect {
 }
 
 pub(in crate::kernel) struct PostEffectPreparation<'a> {
-    pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub snapshot: &'a std::sync::Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
     pub tenant: ReceiptTenant<'a>,
     pub verified: &'a chio_kernel_core::VerifiedCapability,
     pub parent: Option<&'a OperationContext>,
@@ -157,6 +236,7 @@ impl ChioKernel {
         )?;
         if input.admission.is_some() {
             return Ok(PreparedPostEffect {
+                ordinary: None,
                 original,
                 native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
@@ -165,6 +245,20 @@ impl ChioKernel {
                 slot: None,
             });
         }
+        if input
+            .verified
+            .scope()
+            .grants
+            .get(input.matched_grant_index)
+            .is_none()
+            || !budget_matches_grant(input.budget, input.matched_grant_index)
+        {
+            return Err(RecoveryBinding::mismatch());
+        }
+        let selection = OrdinarySelection {
+            snapshot: std::sync::Arc::downgrade(input.snapshot),
+            presentation: presentation_digest(input.request)?,
+        };
         // Keep mandatory authority and retention evidence. Caller extras and
         // returned output do not belong in the reserved fault template.
         let minimal = input
@@ -245,6 +339,7 @@ impl ChioKernel {
             std::num::NonZeroUsize::new(bytes).ok_or(KernelError::PostEffectEvidenceCapacity)?;
         let slot = self.acquire_post_effect_evidence_slot(bytes)?;
         Ok(PreparedPostEffect {
+            ordinary: Some(selection),
             original,
             native_allow: NativeAllowCustody::Open,
             binding,

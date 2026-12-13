@@ -66,7 +66,7 @@ pub(in crate::kernel) struct RecoveryBinding {
 }
 
 impl RecoveryBinding {
-    fn mismatch() -> KernelError {
+    pub(super) fn mismatch() -> KernelError {
         KernelError::ReceiptSigningFailed(
             "post-effect evidence differs from the original admission or Receipt selection".into(),
         )
@@ -132,6 +132,24 @@ impl RecoveryBinding {
             chio_core::canonical_json_bytes(&(request_id, capability_id, server, tool, arguments))
                 .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
         Ok(chio_core::sha256(&bytes))
+    }
+
+    pub(super) fn require_context(
+        &self,
+        binding: &super::DischargeBinding,
+        verified: &VerifiedCapability,
+        tenant: Option<&str>,
+        parent: Option<&crate::OperationContext>,
+    ) -> Result<(), KernelError> {
+        if &self.admission != binding
+            || self.subject != verified.subject()
+            || self.tenant_id.as_deref() != tenant
+            || self.parent.as_ref().map(|(s, r)| (s, r))
+                != parent.map(|context| (&context.session_id, &context.request_id))
+        {
+            return Err(Self::mismatch());
+        }
+        Ok(())
     }
 
     pub(in crate::kernel) fn key(&self) -> &PublicKey {

@@ -5,7 +5,6 @@
 use super::{DischargeBinding, PreparedPostEffect};
 use crate::kernel::effect_obligation::PostEffectInputs;
 use crate::kernel::evaluation::receipt_permit::NativeAllowPermit;
-use crate::kernel::PreExecutionBudgetMutation;
 use crate::KernelError;
 use chio_core_types::receipt::{body::ChioReceiptBody, decision::Decision};
 
@@ -35,8 +34,9 @@ impl PreparedPostEffect {
         Ok(&self.binding)
     }
 
-    fn is_ordinary(&self) -> bool {
-        self.binding.operation_id.is_none()
+    pub(super) fn is_ordinary(&self) -> bool {
+        self.ordinary.is_some()
+            && self.binding.operation_id.is_none()
             && self.slot.is_some()
             && self.fault.is_some()
             && self.binding.namespace.len() == 64
@@ -90,20 +90,13 @@ impl PostEffectInputs<'_> {
         &mut self,
         body: &ChioReceiptBody,
     ) -> Result<NativeAllowPermit, KernelError> {
+        if let Err(error) = self.original_binding() {
+            self.prepared.hold_native_allow();
+            return Err(error);
+        }
         let prepared = &mut self.prepared;
         let binding = &prepared.binding;
-        let budget_index = match &self.budget {
-            PreExecutionBudgetMutation::None => None,
-            PreExecutionBudgetMutation::Invocation { grant_index } => Some(*grant_index),
-            PreExecutionBudgetMutation::InvocationHold(charge)
-            | PreExecutionBudgetMutation::Charge(charge) => Some(charge.grant_index),
-        };
-        if self.admission.is_some()
-            || self.return_context.is_some()
-            || !prepared.is_ordinary()
-            || binding.grant_index != self.matched_grant_index
-            || budget_index.is_some_and(|index| index != binding.grant_index)
-            || binding.request_id != self.request.request_id
+        if binding.request_id != self.request.request_id
             || binding.capability_id != self.request.capability.id
             || binding.server_id != self.request.server_id
             || binding.tool_name != self.request.tool_name

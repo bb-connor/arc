@@ -77,7 +77,7 @@ pub(super) fn verify_drop_request<'a>(
 
 pub(super) fn drop_owned_post_effect(
     kernel: &ChioKernel,
-    snapshot: &KernelAuthoritySnapshot,
+    snapshot: &Arc<KernelAuthoritySnapshot>,
     request: &ToolCallRequest,
     mutation: PreExecutionBudgetMutation,
     metadata: Option<serde_json::Value>,
@@ -120,6 +120,7 @@ pub(super) fn drop_owned_post_effect(
             kernel,
             PostEffectInputs {
                 snapshot,
+                tenant: ReceiptTenant::LocalSystem,
                 verified: &verified,
                 request,
                 matched_grant_index: 0,

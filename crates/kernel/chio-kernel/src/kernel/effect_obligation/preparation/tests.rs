@@ -106,6 +106,7 @@ struct FaultAdmission {
     verified: VerifiedCapability,
     grant_index: usize,
     started_ms: u64,
+    budget: PreExecutionBudgetMutation,
 }
 
 impl FaultAdmission {
@@ -162,8 +163,8 @@ impl FaultAdmission {
             chio_test_support::clock::clock(),
         )?;
         let subject = Keypair::generate().public_key();
-        let request = Self::issue_request(&kernel, &subject, scope)?;
         let snapshot = kernel.authority_snapshot();
+        let request = Self::issue_request(&kernel, &subject, scope)?;
         let now = kernel.read_authority_time()?;
         let verified = kernel.verify_capability_full_pre_admit(
             &snapshot,
@@ -195,6 +196,7 @@ impl FaultAdmission {
             verified,
             grant_index: index,
             started_ms: now.get(),
+            budget: PreExecutionBudgetMutation::None,
         })
     }
 
@@ -223,6 +225,18 @@ impl FaultAdmission {
         })
     }
 
+    fn source(&self) -> DispatchSource<'_> {
+        DispatchSource {
+            snapshot: &self.snapshot,
+            tenant: ReceiptTenant::LocalSystem,
+            verified: &self.verified,
+            request: &self.request,
+            parent: None,
+            grant_index: self.grant_index,
+            budget: &self.budget,
+        }
+    }
+
     fn prepare(
         &self,
         request: &ToolCallRequest,
@@ -235,11 +249,11 @@ impl FaultAdmission {
             parent: None,
             request,
             matched_grant_index: self.grant_index,
-            budget: &PreExecutionBudgetMutation::None,
+            budget: &self.budget,
             payment: None,
             metadata: &None,
             evidence: &crate::kernel::PreInvocationGuardOutput::default(),
-            payee: None,
+            validated_governed_admission: None,
             admission: None,
             evaluation_started_at: self.started_ms,
         })
@@ -297,6 +311,79 @@ fn fault_preparation_requires_evaluation_scope_and_the_original_signed_capabilit
                 if reason == "reserved fault tenant differs from the original admission"
         ));
     });
+    Ok(())
+}
+
+#[test]
+fn ordinary_completion_keeps_the_admission_selection_across_a_root_refresh() -> TestResult {
+    let admission = FaultAdmission::new()?;
+    let prepared = RECEIPT_EVALUATION_SCOPE_KEY.sync_scope("issued".into(), || {
+        admission.prepare(&admission.request, ReceiptTenant::LocalSystem)
+    })?;
+    let issuer = admission.verified.issuer();
+    let key = admission
+        .snapshot
+        .current_capability_issuer(&issuer)
+        .ok_or("missing issuer")?;
+    let root = admission
+        .snapshot
+        .trusted_scope_hash(&issuer)
+        .ok_or("missing policy")?;
+    let old = admission
+        .kernel
+        .set_capability_trust_root(key, root.clone())?;
+    assert_eq!(old, Some(root));
+    let updated = admission.kernel.authority_snapshot();
+    assert!(!Arc::ptr_eq(&updated, &admission.snapshot));
+    assert_eq!(
+        updated.authorities().key_id(AuthorityRole::Receipt),
+        Some(admission.slot.pin.id())
+    );
+    assert!(matches!(
+        prepared.confirm_source(DispatchSource {snapshot: &updated, ..admission.source()}),
+        Err(KernelError::ReceiptSigningFailed(reason)) if reason == ORIGINAL_MISMATCH
+    ));
+    let original = prepared.confirm_source(admission.source())?;
+    assert_eq!(original.key(), &admission.slot.pin);
+    Ok(())
+}
+
+#[test]
+fn ordinary_completion_checks_the_signed_request_tenant_grant_and_budget() -> TestResult {
+    let admission = FaultAdmission::new()?;
+    let prepared = RECEIPT_EVALUATION_SCOPE_KEY.sync_scope("issued".into(), || {
+        admission.prepare(&admission.request, ReceiptTenant::LocalSystem)
+    })?;
+    let mut changed = admission.request.clone();
+    changed.agent_id = Keypair::generate().public_key().id().to_hex();
+    let other_index = admission.grant_index + 1;
+    let other_budget = PreExecutionBudgetMutation::Invocation {
+        grant_index: other_index,
+    };
+    for crossed in [
+        DispatchSource {
+            request: &changed,
+            ..admission.source()
+        },
+        DispatchSource {
+            tenant: ReceiptTenant::Authenticated("tenant-a"),
+            ..admission.source()
+        },
+        DispatchSource {
+            grant_index: other_index,
+            ..admission.source()
+        },
+        DispatchSource {
+            budget: &other_budget,
+            ..admission.source()
+        },
+    ] {
+        assert!(matches!(
+            prepared.confirm_source(crossed),
+            Err(KernelError::ReceiptSigningFailed(reason)) if reason == ORIGINAL_MISMATCH
+        ));
+    }
+    prepared.confirm_source(admission.source())?;
     Ok(())
 }
 

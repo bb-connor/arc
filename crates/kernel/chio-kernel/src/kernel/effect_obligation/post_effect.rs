@@ -203,6 +203,7 @@ fn prepare_ordinary(
     })?;
     // Refuse before any ordinary response builder can request a signature.
     parts
+        .inputs
         .original_binding()
         .map_err(|error| failure("receipt_binding", error))?;
     let inputs = &mut parts.inputs;

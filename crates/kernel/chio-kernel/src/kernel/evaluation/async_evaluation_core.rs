@@ -2069,7 +2069,7 @@ impl ChioKernel {
             ))
         } else {
             self.prepare_post_effect(crate::kernel::effect_obligation::PostEffectPreparation {
-                snapshot,
+                snapshot: authority.snapshot,
                 verified: &final_verified,
                 tenant: authority.tenant,
                 parent: None,
@@ -2122,6 +2122,7 @@ impl ChioKernel {
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
                 snapshot,
+                tenant: authority.tenant,
                 verified: &final_verified,
                 request,
                 matched_grant_index,

@@ -1655,7 +1655,7 @@ impl ChioKernel {
         let has_monetary_charge = budget_mutation.charge_result().is_some();
         let prepared_post_effect = match self
             .prepare_post_effect(crate::kernel::effect_obligation::PostEffectPreparation {
-                snapshot,
+                snapshot: authority.snapshot,
                 verified: &dispatch_verified,
                 tenant: authority.tenant,
                 parent: Some(parent_context),
@@ -1721,6 +1721,7 @@ impl ChioKernel {
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
                 snapshot,
+                tenant: authority.tenant,
                 verified: &dispatch_verified,
                 request,
                 matched_grant_index,

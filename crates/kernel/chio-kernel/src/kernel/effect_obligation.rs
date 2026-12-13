@@ -30,6 +30,7 @@ pub(in crate::kernel) type ObservedToolReturn =
 pub(in crate::kernel) struct PostEffectInputs<'a> {
     // Borrow the original selection and final dispatch verification through delivery.
     pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub tenant: crate::kernel::receipt_identity::ReceiptTenant<'a>,
     pub verified: &'a chio_kernel_core::VerifiedCapability,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
@@ -318,7 +319,7 @@ impl<'a> PostEffectObligation<'a> {
         };
         let capability = &parts.inputs.request.capability;
         let key = match self.binding.validate_receipt(receipt).and_then(|()| {
-            let original = &parts.inputs.prepared.original;
+            let original = parts.inputs.original_binding()?;
             original.verify_receipt(receipt)?;
             Ok(original.key().clone())
         }) {
