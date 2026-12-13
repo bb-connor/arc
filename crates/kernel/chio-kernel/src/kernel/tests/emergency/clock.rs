@@ -96,18 +96,19 @@ impl Clock for ObservingClock {
 }
 
 #[test]
-fn emergency_stop_is_published_before_authority_time_is_read() {
+fn emergency_stop_is_published_before_authority_time_is_read(
+) -> Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(ObservingClock {
         heads: std::sync::OnceLock::new(),
         stopped_at_read: std::sync::Mutex::new(Vec::new()),
     });
-    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone());
+    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone())?;
     assert!(clock
         .heads
         .set(kernel.stop_control().heads().clone())
         .is_ok());
 
-    kernel.emergency_stop("ordering").unwrap();
+    kernel.emergency_stop("ordering")?;
 
     let observed = clock.stopped_at_read.lock().unwrap().clone();
     assert!(!observed.is_empty(), "the stop must read authority time");
@@ -116,4 +117,5 @@ fn emergency_stop_is_published_before_authority_time_is_read() {
         "every authority-time read must observe the published stop"
     );
     assert_eq!(kernel.emergency_stopped_since(), Some(1_800_000_000));
+    Ok(())
 }

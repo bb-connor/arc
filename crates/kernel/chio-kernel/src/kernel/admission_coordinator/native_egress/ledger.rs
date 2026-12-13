@@ -162,6 +162,7 @@ impl<'a> PreparedNativeSecurityEgress<'a> {
         policy_json: &[u8],
     ) -> Result<NativeSecurityDispatchLedgerRecordV1, KernelError> {
         let policy = self.validate_ledger_input(grant_index, policy_json)?;
+        self.require_fresh_workload()?;
         let runtime = self.kernel.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(self.observation.observed_at_unix_ms())?;

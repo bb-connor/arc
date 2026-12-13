@@ -253,6 +253,7 @@ impl ChioKernel {
             ));
         }
         self.validate_return_context_admission(
+            snapshot,
             admission,
             input.request,
             input.matched_grant_index,
@@ -392,12 +393,18 @@ impl ChioKernel {
 
     fn validate_return_context_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         matched_grant_index: usize,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<(), KernelError> {
-        self.validate_security_invocation_context_binding(request, security_context, None)?;
+        self.validate_security_invocation_context_binding(
+            request,
+            security_context,
+            None,
+            snapshot,
+        )?;
         let security_binding = self.admission_security_binding(security_context)?;
         if let Some(original) = admission.retained_request.as_ref() {
             self.validate_original_authority_profile(original)?;

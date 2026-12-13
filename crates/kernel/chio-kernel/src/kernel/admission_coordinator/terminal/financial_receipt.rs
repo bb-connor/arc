@@ -123,7 +123,7 @@ impl ChioKernel {
                     ))
                 || financial.delegation_depth
                     != u32::try_from(request.capability.delegation_chain.len()).unwrap_or(u32::MAX)
-                || financial.root_budget_holder != request.capability.issuer.id().to_hex()
+                || financial.root_budget_holder != request.capability.issuer.to_hex()
                 || financial.budget_total != expected_ceiling
                 || financial.budget_remaining.is_some() != financial.budget_total.is_some()
                 || financial.budget_remaining > financial.budget_total

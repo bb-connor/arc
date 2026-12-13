@@ -189,7 +189,12 @@ impl ChioKernel {
                 fresh()?
                     .require_binding(context.operation().binding(), AdmissionAuthorityUse::Fresh)
                     .map_err(recovery_required)?;
-                self.prepare_durable_native_output(input.admission, input.lease, context)?;
+                self.prepare_durable_native_output(
+                    input.snapshot,
+                    input.admission,
+                    input.lease,
+                    context,
+                )?;
                 fresh()?
                     .require_binding(context.operation().binding(), AdmissionAuthorityUse::Fresh)
                     .map_err(recovery_required)
@@ -200,6 +205,31 @@ impl ChioKernel {
         );
         // A live callback can outlast its authority. Resolve before locking,
         // then bind the fresh credential to the exact checkpoint operation.
+        let native = input
+            .admission
+            .original_native_security_authority_binding()
+            .is_some();
+        if native {
+            // The final release callback consumed the owner. It cannot
+            // authorize checkpointing if the original tool custody was lost.
+            let retained = input
+                .admission
+                .original_retained_request()
+                .ok_or_else(|| recovery_required("missing native release request"))?;
+            let context = input
+                .raw
+                .security_invocation_context()
+                .ok_or_else(|| recovery_required("missing native release context"))?;
+            let request = input.raw.recovery_request().map_err(recovery_required)?;
+            super::super::security_dispatch::callback("native release checkpoint", || {
+                self.require_fresh_native_workload(
+                    &input.admission.operation,
+                    retained,
+                    &request,
+                    context,
+                )
+            })?;
+        }
         let checkpoint = fresh()?;
         let _guard = runtime.lock_mutations()?;
         checkpoint
@@ -208,6 +238,28 @@ impl ChioKernel {
                 AdmissionAuthorityUse::Fresh,
             )
             .map_err(recovery_required)?;
+        if native {
+            let now = runtime
+                .refresh_trusted_time(input.trusted_now_unix_ms)
+                .map_err(recovery_required)?;
+            let (current, original) = super::native_acquisition::store_call(|| {
+                runtime.store.load_retained_tool_request(
+                    input.admission.operation.binding().operation_id(),
+                    &runtime.fence,
+                    now,
+                )
+            })
+            .map_err(recovery_required)?
+            .ok_or_else(|| recovery_required("native release admission disappeared"))?;
+            if current != input.admission.operation
+                || input
+                    .admission
+                    .original_retained_request()
+                    .is_none_or(|retained| retained.canonical_bytes() != original.canonical_bytes())
+            {
+                return Err(recovery_required("native release admission changed"));
+            }
+        }
         // Do not renew or replace the original operation lease after an
         // unlocked callback. The physical checkpoint write must reject an
         // expired lease, a changed owner, or substituted finalization records.

@@ -37,8 +37,23 @@ pub struct NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
 
 impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
     pub fn prepare_egress(&self) -> Result<PreparedNativeSecurityEgress<'a>, KernelError> {
-        self.kernel.prepare_native_security_egress(
-            self.admission.operation().binding().operation_id(),
+        self.kernel.validate_security_invocation_context_binding(
+            self.request,
+            Some(self.context),
+            None,
+            self.snapshot,
+        )?;
+        self.kernel.require_fresh_return_authority(
+            self.snapshot,
+            self.admitted,
+            self.admission,
+            self.request,
+        )?;
+        self.kernel.prepare_checked_native_egress(
+            self.admission.operation(),
+            self.admission
+                .original_retained_request()
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?,
             self.request,
             self.context,
         )

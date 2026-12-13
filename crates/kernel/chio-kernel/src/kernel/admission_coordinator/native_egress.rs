@@ -147,18 +147,82 @@ impl ChioKernel {
         request: &'a ToolCallRequest,
         context: &SecurityInvocationContext,
     ) -> Result<PreparedNativeSecurityEgress<'a>, KernelError> {
-        self.validate_security_invocation_context_binding(request, Some(context), None)?;
+        let runtime = self.durable_runtime()?;
+        let (operation, original) = {
+            let _guard = runtime.lock_mutations()?;
+            let now = runtime.refresh_trusted_time(0)?;
+            store_call(|| {
+                runtime
+                    .store
+                    .load_retained_tool_request(operation_id, &runtime.fence, now)
+            })?
+            .ok_or_else(|| invalid("native egress original admission is absent"))?
+        };
+        if operation.binding().operation_id() != operation_id {
+            return Err(invalid("native egress read returned another operation"));
+        }
+        // Check the retained inputs before consulting either provider. The
+        // live native selection is checked on the fenced readback below.
+        operation
+            .validate()
+            .map_err(|error| invalid(&error.to_string()))?;
+        original
+            .validate_native_security_context(context)
+            .map_err(durable_store_error)?;
+        self.require_fresh_native_workload(&operation, &original, request, context)?;
+        self.prepare_checked_native_egress(&operation, &original, request, context)
+    }
+
+    // Never call either independent provider under the mutation lock. The
+    // caller must recheck the entire operation and retained bytes after this.
+    pub(super) fn require_fresh_native_workload(
+        &self,
+        operation: &AdmissionOperationV1,
+        retained: &RetainedToolAdmissionRequestV1,
+        request: &ToolCallRequest,
+        context: &SecurityInvocationContext,
+    ) -> Result<(), KernelError> {
+        let runtime = self.durable_runtime()?;
+        let binding = operation.binding();
+        retained
+            .validate_binding(binding)
+            .and_then(|()| retained.validate_request_material(request))
+            .map_err(durable_store_error)?;
+        let recovery = runtime
+            .original_tool_recoveries
+            .resolve(binding, AdmissionAuthorityUse::Fresh)
+            .map_err(durable_store_error)?;
+        let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
+        let frozen = retained.frozen_receipt_signing_identity().public_key();
+        if authority.receipt_key().id() != frozen.id()
+            || authority.receipt_key().as_bytes() != frozen.as_bytes()
+        {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        let (snapshot, _) = recovery.require_original_fresh(binding, request, &authority)?;
+        self.validate_security_invocation_context_binding(request, Some(context), None, snapshot)
+    }
+
+    fn prepare_checked_native_egress<'a>(
+        &'a self,
+        expected: &AdmissionOperationV1,
+        retained: &RetainedToolAdmissionRequestV1,
+        request: &'a ToolCallRequest,
+        context: &SecurityInvocationContext,
+    ) -> Result<PreparedNativeSecurityEgress<'a>, KernelError> {
         let runtime = self.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
         let (operation, original) = store_call(|| {
-            runtime
-                .store
-                .load_retained_tool_request(operation_id, &runtime.fence, now)
+            runtime.store.load_retained_tool_request(
+                expected.binding().operation_id(),
+                &runtime.fence,
+                now,
+            )
         })?
         .ok_or_else(|| invalid("native egress original admission is absent"))?;
-        if operation.binding().operation_id() != operation_id {
-            return Err(invalid("native egress read returned another operation"));
+        if &operation != expected || original.canonical_bytes() != retained.canonical_bytes() {
+            return Err(invalid("native egress original custody changed"));
         }
         self.validate_native_egress_original(&operation, &original, request, context)?;
         let binding = original
@@ -302,6 +366,7 @@ impl<'a> PreparedNativeSecurityEgress<'a> {
         self,
         expires_at_unix_ms: u64,
     ) -> Result<AcquiredNativeSecurityEgress<'a>, KernelError> {
+        self.require_fresh_workload()?;
         let runtime = self.kernel.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(self.observation.observed_at_unix_ms())?;
@@ -363,6 +428,15 @@ impl<'a> PreparedNativeSecurityEgress<'a> {
             prepared: self,
             history,
         })
+    }
+
+    fn require_fresh_workload(&self) -> Result<(), KernelError> {
+        self.kernel.require_fresh_native_workload(
+            &self.operation,
+            &self.original,
+            self.request,
+            &self.context,
+        )
     }
 
     fn revalidate(&self, runtime: &DurableAdmissionRuntime, now: u64) -> Result<(), KernelError> {
@@ -463,6 +537,7 @@ impl AcquiredNativeSecurityEgress<'_> {
         consumption: Option<&chio_security_types::ports::DeclassificationConsumptionEvidenceCommit>,
     ) -> Result<NativeSecurityEgressHistoryV1, KernelError> {
         let prepared = &self.prepared;
+        prepared.require_fresh_workload()?;
         let runtime = prepared.kernel.durable_runtime()?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(prepared.observation.observed_at_unix_ms())?;

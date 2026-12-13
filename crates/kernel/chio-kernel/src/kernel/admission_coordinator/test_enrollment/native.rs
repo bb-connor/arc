@@ -87,7 +87,12 @@ impl TestAdmissionEnrollment {
         {
             return Err(mismatch());
         }
-        kernel.validate_security_invocation_context_binding(request, Some(context), session)?;
+        kernel.validate_security_invocation_context_binding(
+            request,
+            Some(context),
+            session,
+            snapshot.as_ref(),
+        )?;
         let security = AdmissionSecurityBindingV1::from_trusted_selection(
             Some(context),
             true,

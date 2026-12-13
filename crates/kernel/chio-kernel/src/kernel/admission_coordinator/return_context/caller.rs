@@ -829,6 +829,7 @@ impl ChioKernel {
             request,
             wire.security_invocation_context.as_ref(),
             None,
+            snapshot,
         )?;
         let security_binding =
             self.admission_security_binding(wire.security_invocation_context.as_ref())?;

@@ -24,7 +24,12 @@ impl ChioKernel {
             dispatch: dispatch_mode,
             session_guard_attempt,
         } = disposition;
-        self.validate_security_invocation_context_binding(request, security_context, session_id)?;
+        self.validate_security_invocation_context_binding(
+            request,
+            security_context,
+            session_id,
+            authority.snapshot.as_ref(),
+        )?;
         self.validate_session_threshold_intent(request, session_id)?;
         let now_unix_ms = self.read_authority_time()?.get();
         let now = now_unix_ms / 1000;

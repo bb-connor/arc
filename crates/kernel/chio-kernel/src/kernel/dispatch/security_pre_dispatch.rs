@@ -1,6 +1,7 @@
 //! Security context binding and the pre-dispatch commitment hook.
 
 use super::*;
+use crate::authority::CapabilityAuthority;
 use crate::kernel::admission_coordinator::DurableToolAdmission;
 
 const SECURITY_PRE_DISPATCH_GUARD_NAME: &str = "chio-security-pre-dispatch";
@@ -92,11 +93,14 @@ impl ChioKernel {
         request: &ToolCallRequest,
         security_context: Option<&SecurityInvocationContext>,
         authenticated_session_id: Option<&SessionId>,
+        original: &KernelAuthoritySnapshot,
     ) -> Result<(), KernelError> {
         let capability_binding = request.capability.security_binding().map_err(|error| {
             KernelError::GuardDenied(format!("capability security binding is invalid: {error}"))
         })?;
-        let expected_workload = self.capability_authority.workload_binding();
+        // Workload policy belongs to the original host selection. A token
+        // issuer, even one trusted for verification, cannot supply this pin.
+        let expected_workload = self.local_capability_authority(original).workload_binding();
         let Some(security_context) = security_context else {
             if capability_binding.is_some() || expected_workload.is_some() {
                 return Err(KernelError::GuardDenied(

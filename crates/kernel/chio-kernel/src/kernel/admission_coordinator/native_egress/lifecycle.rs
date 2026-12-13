@@ -79,6 +79,7 @@ impl CapturedLifecycle {
             request,
             self.context.security_invocation_context.as_ref(),
             None,
+            snapshot,
         )?;
         kernel.check_revocation(&request.capability)?;
         if kernel.is_emergency_stopped() {
@@ -261,7 +262,27 @@ impl ChioKernel {
             let mut stage = NativeDispatchFault::HandoffEntry;
             let handoff =
                 crate::kernel::security_dispatch::callback("native lifecycle handoff", || {
-                    captured.finish(snapshot, self, authority.admission, request, &mut stage)
+                    let deadline = captured.valid_until_unix_ms;
+                    let owner = captured.finish(
+                        snapshot,
+                        self,
+                        authority.admission,
+                        request,
+                        &mut stage,
+                    )?;
+                    // The hook, physical readback and caller restoration may all
+                    // outlast the original selection. No mutation lock is held.
+                    self.require_fresh_return_authority(
+                        snapshot,
+                        admitted,
+                        authority.admission,
+                        request,
+                    )?;
+                    if self.durable_runtime()?.refresh_trusted_time(0)? >= deadline {
+                        stage = NativeDispatchFault::HandoffDeadlineAfterReadback;
+                        return Err(invalid("native lifecycle expired before handoff"));
+                    }
+                    Ok(owner)
                 });
             fault = Some(stage);
             handoff

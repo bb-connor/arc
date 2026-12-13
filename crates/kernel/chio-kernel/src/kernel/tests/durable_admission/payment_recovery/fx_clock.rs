@@ -358,7 +358,7 @@ struct OrdinaryFx {
 
 fn ordinary_fx(name: &str, stamp: QuoteStamp) -> Fallible<OrdinaryFx> {
     let timeline = Timeline::new()?;
-    let mut kernel = ChioKernel::new_with_clock(make_monetary_config(), timeline.clock.clone());
+    let mut kernel = ChioKernel::new_with_clock(make_monetary_config(), timeline.clock.clone())?;
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
     kernel.set_price_oracle(timeline.oracle(stamp, &Arc::new(AtomicU64::new(USD_PER_ETH))));
     kernel.register_tool_server(Box::new(MonetaryCostServer::new(

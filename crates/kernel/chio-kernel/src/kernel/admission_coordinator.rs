@@ -715,7 +715,12 @@ impl ChioKernel {
                     admitted_receipt_metadata,
                 )
                 .map_err(|error| KernelError::InvalidReceiptMetadata(error.to_string()))?;
-            self.validate_security_invocation_context_binding(request, security_context, None)?;
+            self.validate_security_invocation_context_binding(
+                request,
+                security_context,
+                None,
+                snapshot,
+            )?;
             let security_binding = self.admission_security_binding(security_context)?;
             let aggregate_quota = self.verify_aggregate_quota_for_admission(
                 snapshot,

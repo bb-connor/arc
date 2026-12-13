@@ -34,8 +34,8 @@ fn fixture() -> (ChioReceiptBody, ToolCallAction, Decision, String, String) {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: Keypair::from_seed(&[7; 32]).public_key(),
-        bbs_projection_version: None,
+        signer: Keypair::from_seed(&[7; 32]).public_key().id(),
+        subject: None,
     };
     (body, action, decision, content_hash, policy_hash)
 }

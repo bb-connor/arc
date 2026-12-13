@@ -355,6 +355,7 @@ fn capture_case<H: SecurityPreDispatchHook + 'static>(
         &request,
         Some(&context),
         parent.as_ref().map(|p| &p.session_id),
+        snapshot.as_ref(),
     )?;
     enrollment.enroll_native_local(
         &kernel,

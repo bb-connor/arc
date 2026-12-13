@@ -118,6 +118,7 @@ impl ChioKernel {
             request,
             security_context,
             Some(&parent_context.session_id),
+            authority.snapshot.as_ref(),
         )?;
         self.validate_session_threshold_intent(request, Some(&parent_context.session_id))?;
         // Install the parent session's tenant_id so every
