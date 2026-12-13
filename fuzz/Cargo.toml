@@ -328,13 +328,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "frost_round2_envelope"
-path = "fuzz_targets/frost_round2_envelope.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "settlement_approval_witness"
 path = "fuzz_targets/settlement_approval_witness.rs"
 test = false

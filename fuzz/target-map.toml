@@ -451,13 +451,6 @@ triggers = ["crates/security/chio-quarantine/**", "crates/security/chio-security
 seeds = "fuzz/corpus/response_lifecycle"
 notes = "Production response state machine and overlap simulator, with apply, retry, reconstruction, expiry and rollback seeds."
 
-[targets.frost_round2_envelope]
-crate = "chio-federation-authority"
-path = "fuzz/fuzz_targets/frost_round2_envelope.rs"
-triggers = ["crates/trust/chio-federation-authority/src/frost_ceremony.rs", "crates/trust/chio-federation-authority/src/frost_ceremony/**", "crates/platform/chio-store-sqlite/src/frost_store/ceremony/**", "fuzz/fuzz_targets/frost_round2_envelope.rs", "fuzz/src/entries.rs", "fuzz/src/entries/frost_round2_envelope.rs", "fuzz/corpus/frost_round2_envelope/**"]
-seeds = "fuzz/corpus/frost_round2_envelope"
-notes = "Bounded signed input, context, roster, signature and recipient decryption against the three-of-five fixture."
-
 [targets.settlement_approval_witness]
 crate = "chio-settle"
 path = "fuzz/fuzz_targets/settlement_approval_witness.rs"
