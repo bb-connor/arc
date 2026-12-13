@@ -1155,14 +1155,39 @@ pub struct ThresholdApprovalReplayReservationV1 {
 }
 
 impl ThresholdApprovalReplayReservationV1 {
-    /// Reverify the signed evidence for both admission and reload. The caller
-    /// supplies the original policy's Capability pin and resolver independently
-    /// of the proposal. Reload uses the retained requirement, even after rotation.
-    /// Live authorization and current-time checks remain with the admitting caller.
+    /// Derive the reservation from its signed evidence and check it against
+    /// the complete approval set already verified by the caller.
     pub fn new(
         proposal: ThresholdApprovalProposal,
         tokens: Vec<GovernedApprovalToken>,
         verified_set: ApprovalSetBody,
+        requirement: &ThresholdApprovalRequirement,
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self, crate::admission_operation::AdmissionOperationStoreError> {
+        let reservation = Self::from_evidence(
+            proposal,
+            tokens,
+            requirement,
+            expected_policy_authority,
+            keys,
+        )?;
+        if reservation.verified_set != verified_set {
+            return Err(crate::admission_operation::AdmissionOperationStoreError::Invariant(
+                "threshold approval replay set does not match its signed proposal and distinct tokens"
+                    .to_owned(),
+            ));
+        }
+        Ok(reservation)
+    }
+
+    /// Reverify the signed evidence for both admission and reload. The caller
+    /// supplies the original policy's Capability pin and resolver independently
+    /// of the proposal. Reload uses the retained requirement, even after rotation.
+    /// Live authorization and current-time checks remain with the admitting caller.
+    pub fn from_evidence(
+        proposal: ThresholdApprovalProposal,
+        tokens: Vec<GovernedApprovalToken>,
         requirement: &ThresholdApprovalRequirement,
         expected_policy_authority: &KeyId,
         keys: &dyn RoleKeyResolver,
@@ -1180,17 +1205,15 @@ impl ThresholdApprovalReplayReservationV1 {
         // The verifier derived eligibility from the roster. Also require its
         // retained representation to be canonical before persisting it again.
         requirement.validate().map_err(Invariant)?;
-        let reconstructed = ApprovalSetBody::new(&verified, &proposal)
+        let verified_set = ApprovalSetBody::new(&verified, &proposal)
             .map_err(|error| Invariant(error.to_string()))?;
-        if reconstructed != verified_set
-            || reconstructed
-                .token_digests()
-                .array_windows::<2>()
-                .any(|[left, right]| left >= right)
+        if verified_set
+            .token_digests()
+            .array_windows::<2>()
+            .any(|[left, right]| left >= right)
         {
             return Err(Invariant(
-                "threshold approval replay set does not match its signed proposal and distinct tokens"
-                    .to_owned(),
+                "threshold approval replay token digests are not strictly ordered".to_owned(),
             ));
         }
         Ok(Self {
@@ -1764,6 +1787,73 @@ mod threshold_replay_tests {
             original_keys,
             retained,
         })
+    }
+
+    #[test]
+    fn threshold_replay_constructors_resolve_the_policy_key_once() -> TestResult {
+        struct CountedKeys<'a> {
+            keys: &'a DisjointRoleKeys,
+            calls: std::cell::Cell<usize>,
+        }
+
+        impl RoleKeyResolver for CountedKeys<'_> {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                self.calls.set(self.calls.get() + 1);
+                self.keys.resolve(role, id)
+            }
+        }
+
+        let f = fixture()?;
+        let retained = &f.retained;
+        let policy_id = f.policy.public_key()?.id();
+        let keys = CountedKeys {
+            keys: &f.original_keys,
+            calls: std::cell::Cell::new(0),
+        };
+        let derived = ThresholdApprovalReplayReservationV1::from_evidence(
+            retained.proposal().clone(),
+            retained.tokens().to_vec(),
+            retained.requirement(),
+            &policy_id,
+            &keys,
+        )?;
+        assert_eq!(keys.calls.replace(0), 1);
+        assert_eq!(derived, *retained);
+        let checked = ThresholdApprovalReplayReservationV1::new(
+            retained.proposal().clone(),
+            retained.tokens().to_vec(),
+            derived.verified_set().clone(),
+            retained.requirement(),
+            &policy_id,
+            &keys,
+        )?;
+        assert_eq!(keys.calls.get(), 1);
+        assert_eq!(checked, derived);
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_replay_from_evidence_rejects_invalid_signature_or_duplicate_vote() -> TestResult {
+        let f = fixture()?;
+        let retained = &f.retained;
+        let policy_id = f.policy.public_key()?.id();
+        let derive = |tokens| {
+            ThresholdApprovalReplayReservationV1::from_evidence(
+                retained.proposal().clone(),
+                tokens,
+                retained.requirement(),
+                &policy_id,
+                &f.original_keys,
+            )
+        };
+        let vote = retained.tokens()[0].clone();
+        let mut invalid = vote.clone();
+        invalid.signature = retained.proposal().signature.clone();
+        assert!(derive(vec![invalid]).is_err());
+        let resigned = GovernedApprovalToken::sign(vote.body(), &f.approver)?;
+        assert_ne!(vote.signature, resigned.signature);
+        assert!(derive(vec![vote, resigned]).is_err());
+        Ok(())
     }
 
     #[test]

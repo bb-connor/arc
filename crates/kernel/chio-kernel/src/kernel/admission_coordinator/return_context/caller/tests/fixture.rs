@@ -212,7 +212,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
             matched_grant_index: 0,
             extra_receipt_metadata: None,
             pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            governed_admission: None,
             verified_purchase: None,
             verified_recovery: None,
             trusted_now_unix_ms: now,

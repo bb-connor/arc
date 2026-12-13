@@ -96,7 +96,7 @@ pub(in crate::kernel) struct PostEffectPreparation<'a> {
     pub payment: Option<&'a PaymentAuthorization>,
     pub metadata: &'a Option<serde_json::Value>,
     pub evidence: &'a crate::kernel::PreInvocationGuardOutput,
-    pub payee: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub admission: Option<&'a DurableToolAdmission>,
     pub evaluation_started_at: u64,
 }
@@ -185,12 +185,16 @@ impl ChioKernel {
             })),
         );
         let metadata = with_identity_disposition(metadata, IdentityDisposition::Terminal);
+        let validated = input.validated_governed_admission;
+        let proof =
+            ValidatedGovernedAdmission::receipt_approval_evidence(validated, input.request)?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             input.request,
             self.attestation_trust_policy.as_ref(),
             input.evaluation_started_at / 1_000,
             metadata.as_ref(),
-            input.payee,
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+            crate::receipt_support::ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
         )?;
         let canonical_content = b"null".to_vec();
         let signer = original.key().id();

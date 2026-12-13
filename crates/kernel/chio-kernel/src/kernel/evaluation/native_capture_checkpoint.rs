@@ -14,7 +14,7 @@ pub(super) struct NativeCaptureCheckpointContext<'a> {
     pub matched_grant_index: usize,
     pub payment_authorization: Option<&'a PaymentAuthorization>,
     pub metadata: Option<&'a serde_json::Value>,
-    pub verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub validated_governed_admission: Option<&'a crate::kernel::ValidatedGovernedAdmission>,
     pub budget_lease_acquired: bool,
     pub evidence: &'a crate::kernel::PreInvocationGuardOutput,
 }
@@ -55,7 +55,8 @@ impl ChioKernel {
                 payment_authorization: context.payment_authorization,
                 durable_operation: admission.as_deref().map(DurableToolAdmission::operation),
                 runtime_admission_metadata: context.metadata.cloned(),
-                verified_payee_binding: context.verified_payee_binding,
+                validated_governed_admission: context.validated_governed_admission,
+                original_signing: (context.snapshot, context.admitted),
                 budget_lease_acquired: context.budget_lease_acquired,
             },
             credentials,

@@ -10,6 +10,9 @@ use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
+mod threshold;
+pub use threshold::OriginalThresholdAuthority;
+
 use super::{
     AdmissionExecutionNonceReservationV1, AdmissionOperationBindingV1,
     AdmissionOperationStoreError, AdmissionOperationV1, RetainedToolAdmissionRequestV1,
@@ -43,6 +46,22 @@ pub trait OriginalAdmissionAuthorities: Send + Sync {
         binding: &AdmissionOperationBindingV1,
         usage: AdmissionAuthorityUse,
     ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError>;
+
+    /// Return the authenticated issuance from the original host enrollment.
+    /// For fresh use, fence retirement through the caller's commit. A row
+    /// or a proposal supplied by the caller cannot establish the enrollment.
+    ///
+    /// # Errors
+    /// Refuse an absent, ambiguous, substituted or retired authorization.
+    fn resolve_threshold(
+        &self,
+        _binding: &AdmissionOperationBindingV1,
+        _usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalThresholdAuthority, AdmissionOperationStoreError> {
+        Err(AdmissionOperationStoreError::Unavailable(
+            "original threshold approval authority is unavailable".into(),
+        ))
+    }
 }
 
 /// An explicit refusal for stores with no independent custody installed.

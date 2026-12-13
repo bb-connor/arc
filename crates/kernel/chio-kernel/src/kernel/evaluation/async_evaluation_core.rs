@@ -4,6 +4,7 @@ use super::evaluation_helpers::PreDispatchCleanupDeny;
 use super::invocation_capture::NonDurableInvocationCapture;
 use super::*;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
+use crate::kernel::responses::DenialApproval;
 use crate::kernel::validation::{ambiguous_payment_authorization_metadata, BudgetDecisionContext};
 use crate::{finding_denial::denied_metadata, kernel::dispatch::dispatch_admission_error_reason};
 
@@ -463,6 +464,7 @@ impl ChioKernel {
             durable_admission.as_ref(),
             now,
             extra_metadata.as_ref(),
+            (snapshot, &initial),
         )? {
             return Ok(denial);
         }
@@ -484,7 +486,9 @@ impl ChioKernel {
                     cancelled: false,
                     matched_grant_index: None,
                     metadata: extra_metadata.clone(),
-                    verified_payee_binding: None,
+                    original_signing: (snapshot, &initial),
+                    original_request: request,
+                    governed_admission: None,
                 },
             )? {
                 return Ok(response);
@@ -505,6 +509,8 @@ impl ChioKernel {
             );
         }
 
+        // Keep each refusal paired with the candidate that failed. Only
+        // a completed validation can authenticate an ungoverned request.
         let mut budget_error = None;
         let mut budget_error_metadata = None;
         let mut runtime_release_retained = false;
@@ -538,7 +544,7 @@ impl ChioKernel {
             ) {
                 Ok(validated) => validated,
                 Err(error) => {
-                    governed_error.get_or_insert(error);
+                    governed_error.get_or_insert((error, None));
                     continue;
                 }
             };
@@ -546,7 +552,7 @@ impl ChioKernel {
                 match self.governed_call_chain_receipt_evidence(request, cap, None) {
                     Ok(evidence) => evidence,
                     Err(error) => {
-                        governed_error.get_or_insert(error);
+                        governed_error.get_or_insert((error, Some(validated_governed_admission)));
                         continue;
                     }
                 };
@@ -561,9 +567,7 @@ impl ChioKernel {
                 PostAdmissionReceiptContext {
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
-                    verified_payee_binding: validated_governed_admission
-                        .as_ref()
-                        .and_then(|admission| admission.verified_payee_binding.clone()),
+                    validated_governed_admission: validated_governed_admission.clone(),
                 },
                 false,
             )
@@ -571,6 +575,7 @@ impl ChioKernel {
                 durable_admission
                     .as_ref()
                     .map(DurableToolAdmission::operation),
+                (snapshot, &initial),
             );
             let guard_result = self
                 .run_guards_within_budget(
@@ -589,7 +594,7 @@ impl ChioKernel {
                 Err(error) => {
                     let msg = error.error.to_string();
                     warn!(request_id = %request.request_id, reason = %redacted!(&msg), "guard denied");
-                    guard_denial.get_or_insert(error);
+                    guard_denial.get_or_insert((error, validated_governed_admission));
                     continue;
                 }
             };
@@ -641,7 +646,9 @@ impl ChioKernel {
                                     cancelled: false,
                                     matched_grant_index: Some(matching.index),
                                     metadata: runtime_metadata.clone(),
-                                    verified_payee_binding: None,
+                                    original_signing: (snapshot, &initial),
+                                    original_request: request,
+                                    governed_admission: validated_governed_admission.as_ref(),
                                 },
                             )
                         })?
@@ -663,6 +670,7 @@ impl ChioKernel {
                                 IdentityDisposition::Reusable
                             },
                         ),
+                        validated_governed_admission.as_ref(),
                     )
                 });
             }
@@ -710,7 +718,8 @@ impl ChioKernel {
                                     .map(DurableToolAdmission::operation),
                                 runtime_admission_metadata: error
                                     .rejection_metadata(runtime_metadata),
-                                verified_payee_binding: None,
+                                validated_governed_admission: validated_governed_admission.as_ref(),
+                                original_signing: (snapshot, &initial),
                                 budget_lease_acquired: false,
                             },
                         );
@@ -742,17 +751,23 @@ impl ChioKernel {
                         // same way an exhausted budget does, rather than telling the
                         // caller to collect approval for an operation whose
                         // pre-dispatch lease was never released.
-                        budget_error = Some(KernelError::DurableAdmission(
-                            "runtime admission reservation retained on pending approval"
-                                .to_string(),
+                        budget_error = Some((
+                            KernelError::DurableAdmission(
+                                "runtime admission reservation retained on pending approval"
+                                    .to_string(),
+                            ),
+                            Some(validated_governed_admission),
                         ));
                         budget_error_metadata = runtime_metadata;
                         runtime_release_retained = true;
                         break;
                     }
                     if grant_index != matching.index {
-                        budget_error = Some(KernelError::Internal(
-                            "pending approval changed the selected grant".to_owned(),
+                        budget_error = Some((
+                            KernelError::Internal(
+                                "pending approval changed the selected grant".to_owned(),
+                            ),
+                            Some(validated_governed_admission),
                         ));
                         budget_error_metadata = runtime_metadata;
                         break;
@@ -766,6 +781,7 @@ impl ChioKernel {
                                 now,
                                 grant_index,
                                 runtime_metadata,
+                                validated_governed_admission.as_ref(),
                             )
                         },
                     );
@@ -778,7 +794,7 @@ impl ChioKernel {
                                 .map(DurableToolAdmission::operation),
                             runtime_metadata,
                         );
-                    budget_error = Some(
+                    budget_error = Some((
                         if required_delivery_grant_index == Some(matching.index)
                             && matching_grants.len() > 1
                         {
@@ -789,7 +805,8 @@ impl ChioKernel {
                         } else {
                             error
                         },
-                    );
+                        Some(validated_governed_admission),
+                    ));
                     if !runtime_release_confirmed {
                         budget_error_metadata = runtime_metadata;
                         runtime_release_retained = true;
@@ -833,7 +850,9 @@ impl ChioKernel {
                                             financial_metadata,
                                             receipt_metadata.clone(),
                                         ),
-                                        verified_payee_binding: None,
+                                        original_signing: (snapshot, &initial),
+                                        original_request: request,
+                                        governed_admission: validated_governed_admission.as_ref(),
                                     },
                                 )
                             },
@@ -849,7 +868,6 @@ impl ChioKernel {
                                 &denial,
                                 now,
                                 &matching_grants,
-                                cap,
                                 RefusalReceiptMetadata::new(
                                     receipt_metadata,
                                     if durable_admission.is_some() || !runtime_release_confirmed {
@@ -858,6 +876,7 @@ impl ChioKernel {
                                         IdentityDisposition::Reusable
                                     },
                                 ),
+                                DenialApproval::Validated(validated_governed_admission.as_ref()),
                             )
                         },
                     );
@@ -879,7 +898,7 @@ impl ChioKernel {
             // A recorded budget denial still wins, since it carries the
             // stuck-reservation evidence the loop broke out to preserve.
             if budget_error.is_none() {
-                if let Some(guard) = guard_denial {
+                if let Some((guard, validated_governed_admission)) = guard_denial {
                     let denial = Denial::from_error(&guard.error);
                     let receipt_metadata = self.merge_budget_receipt_metadata(
                         extra_metadata.clone(),
@@ -905,7 +924,9 @@ impl ChioKernel {
                                             financial_metadata,
                                             receipt_metadata.clone(),
                                         ),
-                                        verified_payee_binding: None,
+                                        original_signing: (snapshot, &initial),
+                                        original_request: request,
+                                        governed_admission: validated_governed_admission.as_ref(),
                                     },
                                 )
                             })?
@@ -919,7 +940,6 @@ impl ChioKernel {
                             &denial,
                             now,
                             &matching_grants,
-                            cap,
                             RefusalReceiptMetadata::new(
                                 receipt_metadata,
                                 if durable_admission.is_some() {
@@ -928,15 +948,26 @@ impl ChioKernel {
                                     IdentityDisposition::Reusable
                                 },
                             ),
+                            DenialApproval::Validated(validated_governed_admission.as_ref()),
                         )
                     });
                 }
             }
-            let error = budget_error.or(governed_error).unwrap_or_else(|| {
-                KernelError::DurableAdmission(
-                    "retained budget hold does not identify a matching grant".to_string(),
+            let (error, approval) = budget_error.or(governed_error).unwrap_or_else(|| {
+                (
+                    KernelError::DurableAdmission(
+                        "retained budget hold does not identify a matching grant".to_string(),
+                    ),
+                    None,
                 )
             });
+            let (governed_admission, denial_approval) = match approval.as_ref() {
+                Some(validated) => (
+                    validated.as_ref(),
+                    DenialApproval::Validated(validated.as_ref()),
+                ),
+                None => (None, DenialApproval::Unverified),
+            };
             let denial = Denial::from_error(&error);
             if durable_admission.as_ref().is_some_and(|admission| {
                 runtime_release_retained
@@ -974,7 +1005,9 @@ impl ChioKernel {
                                 financial_metadata,
                                 receipt_metadata.clone(),
                             ),
-                            verified_payee_binding: None,
+                            original_signing: (snapshot, &initial),
+                            original_request: request,
+                            governed_admission,
                         },
                     )?
                 {
@@ -986,7 +1019,6 @@ impl ChioKernel {
                 &denial,
                 now,
                 &matching_grants,
-                cap,
                 RefusalReceiptMetadata::new(
                     receipt_metadata,
                     if durable_admission.is_some() || runtime_release_retained {
@@ -995,6 +1027,7 @@ impl ChioKernel {
                         IdentityDisposition::Reusable
                     },
                 ),
+                denial_approval,
             );
         };
         let matched_grant = matching_grants
@@ -1013,9 +1046,6 @@ impl ChioKernel {
                     .as_ref()
                     .and_then(|admission| admission.verified_runtime_attestation.clone()),
             );
-        let verified_governed_payee_binding = validated_governed_admission
-            .as_ref()
-            .and_then(|admission| admission.verified_payee_binding.clone());
         let _governed_call_chain_receipt_evidence_scope =
             scope_governed_call_chain_receipt_evidence(governed_call_chain_receipt_evidence);
 
@@ -1058,7 +1088,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: extra_metadata,
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         // Admission failed: this evaluation acquired no
                         // lease, so there is nothing for cleanup to release.
                         budget_lease_acquired: false,
@@ -1088,7 +1119,7 @@ impl ChioKernel {
                     durable_admission: &mut durable_admission,
                     extra_metadata,
                     pre_invocation_guard_output: &pre_invocation_guard_output,
-                    verified_governed_payee_binding: &verified_governed_payee_binding,
+                    validated_governed_admission: validated_governed_admission.as_ref(),
                     budget_lease_acquired,
                 })
                 .await;
@@ -1115,7 +1146,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: error.rejection_metadata(extra_metadata),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission: validated_governed_admission.as_ref(),
+                    original_signing: (snapshot, &initial),
                     budget_lease_acquired,
                 })
             });
@@ -1171,7 +1203,8 @@ impl ChioKernel {
                                     .as_ref()
                                     .map(DurableToolAdmission::operation),
                                 runtime_admission_metadata: extra_metadata.clone(),
-                                verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                                validated_governed_admission: validated_governed_admission.as_ref(),
+                                original_signing: (snapshot, &initial),
                                 budget_lease_acquired,
                             })
                         },
@@ -1198,7 +1231,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: denied_metadata(&extra_metadata, &denial),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     })
                 })
@@ -1266,7 +1300,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: extra_metadata,
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission: validated_governed_admission.as_ref(),
+                    original_signing: (snapshot, &initial),
                     budget_lease_acquired,
                 })
             });
@@ -1297,7 +1332,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: extra_metadata,
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission: validated_governed_admission.as_ref(),
+                    original_signing: (snapshot, &initial),
                     budget_lease_acquired,
                 })
             });
@@ -1339,7 +1375,8 @@ impl ChioKernel {
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: error
                             .rejection_metadata(extra_metadata.clone()),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     })
                 });
@@ -1361,7 +1398,7 @@ impl ChioKernel {
                 PostAdmissionReceiptContext {
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: pre_invocation_guard_output.clone(),
-                    verified_payee_binding: verified_governed_payee_binding.clone(),
+                    validated_governed_admission: validated_governed_admission.clone(),
                 },
                 budget_lease_acquired,
             )
@@ -1369,6 +1406,7 @@ impl ChioKernel {
                 durable_admission
                     .as_ref()
                     .map(DurableToolAdmission::operation),
+                (snapshot, &initial),
             );
             let result = self
                 .wait_for_tool_dispatch_readiness(
@@ -1439,7 +1477,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: error.denied_metadata(&extra_metadata),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     })
                 });
@@ -1447,6 +1486,7 @@ impl ChioKernel {
         };
         if matches!(dispatch_mode, DispatchMode::ReserveForCaller) {
             return self.finish_caller_reservation(CallerReservation {
+                validated_governed_admission: validated_governed_admission.as_ref(),
                 authority,
                 request,
                 durable_admission: durable_admission.as_mut(),
@@ -1469,7 +1509,7 @@ impl ChioKernel {
 
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "durable capture boundary could not be confirmed");
-                return self.build_deny_response_with_metadata(
+                return self.build_deny_response_with_metadata_and_payee_binding(
                     request,
                     &denial,
                     now,
@@ -1481,6 +1521,7 @@ impl ChioKernel {
                         ),
                         IdentityDisposition::Retained,
                     ),
+                    validated_governed_admission.as_ref(),
                 );
             }
         }
@@ -1493,7 +1534,7 @@ impl ChioKernel {
                 matched_grant_index,
                 extra_metadata: &extra_metadata,
                 budget_lease_acquired,
-                verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                validated_governed_admission: validated_governed_admission.as_ref(),
                 pre_invocation_guard_output: &pre_invocation_guard_output,
             })?;
             if let Some(denial) = denial {
@@ -1506,7 +1547,7 @@ impl ChioKernel {
             budget_mutation.charge_result(),
             durable_admission.as_ref(),
             now_unix_ms,
-            verified_governed_payee_binding.as_ref(),
+            validated_governed_admission.as_ref(),
         ) {
             Ok(authorization) => {
                 if authorization.is_some() {
@@ -1538,8 +1579,9 @@ impl ChioKernel {
                                             .as_ref()
                                             .map(DurableToolAdmission::operation),
                                         runtime_admission_metadata: extra_metadata.clone(),
-                                        verified_payee_binding: verified_governed_payee_binding
+                                        validated_governed_admission: validated_governed_admission
                                             .as_ref(),
+                                        original_signing: (snapshot, &initial),
                                         budget_lease_acquired,
                                     },
                                     PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -1592,7 +1634,8 @@ impl ChioKernel {
                                         .map(DurableToolAdmission::operation),
                                     cleanup_metadata,
                                     budget_lease_acquired,
-                                    verified_governed_payee_binding.as_ref(),
+                                    validated_governed_admission.as_ref(),
+                                    (snapshot, &initial),
                                 )
                             },
                         );
@@ -1613,8 +1656,9 @@ impl ChioKernel {
                                         .as_ref()
                                         .map(DurableToolAdmission::operation),
                                     runtime_admission_metadata: cleanup_metadata,
-                                    verified_payee_binding: verified_governed_payee_binding
+                                    validated_governed_admission: validated_governed_admission
                                         .as_ref(),
+                                    original_signing: (snapshot, &initial),
                                     budget_lease_acquired,
                                 },
                                 PaymentCredentialDisposition::NonePresent,
@@ -1656,7 +1700,7 @@ impl ChioKernel {
                         now,
                         Some(matched_grant_index),
                         RefusalReceiptMetadata::new(metadata, IdentityDisposition::Retained),
-                        verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission.as_ref(),
                     )
                 });
             }
@@ -1718,8 +1762,9 @@ impl ChioKernel {
                                         .map(DurableToolAdmission::operation),
                                     runtime_admission_metadata: error
                                         .denied_metadata(&extra_metadata),
-                                    verified_payee_binding: verified_governed_payee_binding
+                                    validated_governed_admission: validated_governed_admission
                                         .as_ref(),
+                                    original_signing: (snapshot, &initial),
                                     budget_lease_acquired,
                                 },
                                 PaymentCredentialDisposition::RetainedAfterAuthorization,
@@ -1755,7 +1800,8 @@ impl ChioKernel {
                         .as_ref()
                         .map(DurableToolAdmission::operation),
                     runtime_admission_metadata: extra_metadata.clone(),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    validated_governed_admission: validated_governed_admission.as_ref(),
+                    original_signing: (snapshot, &initial),
                     budget_lease_acquired,
                 };
                 self.build_session_dispatch_refusal_response(
@@ -1806,7 +1852,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: error.denied_metadata(&extra_metadata),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     },
                     if payment_authorization.is_some() {
@@ -1832,7 +1879,7 @@ impl ChioKernel {
                 matched_grant_index,
                 payment_authorization: payment_authorization.as_ref(),
                 metadata: extra_metadata.as_ref(),
-                verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                validated_governed_admission: validated_governed_admission.as_ref(),
                 budget_lease_acquired,
                 evidence: &pre_invocation_guard_output,
             },
@@ -1864,7 +1911,8 @@ impl ChioKernel {
                             .as_ref()
                             .map(DurableToolAdmission::operation),
                         runtime_admission_metadata: extra_metadata.clone(),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     },
                     credential_reservation,
@@ -1897,7 +1945,8 @@ impl ChioKernel {
                                 .as_ref()
                                 .map(DurableToolAdmission::operation),
                             runtime_admission_metadata: extra_metadata.clone(),
-                            verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                            validated_governed_admission: validated_governed_admission.as_ref(),
+                            original_signing: (snapshot, &initial),
                             budget_lease_acquired,
                         },
                         PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -1922,7 +1971,7 @@ impl ChioKernel {
                     matched_grant_index,
                     extra_receipt_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: &pre_invocation_guard_output,
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                    governed_admission: validated_governed_admission.as_ref(),
                     verified_purchase: verified_finding_admission.purchase.as_ref(),
                     verified_recovery: verified_finding_admission.recovery.as_ref(),
                     trusted_now_unix_ms: now_unix_ms,
@@ -1948,7 +1997,8 @@ impl ChioKernel {
                             payment_authorization: payment_authorization.as_ref(),
                             durable_operation: Some(admission.operation()),
                             runtime_admission_metadata: extra_metadata,
-                            verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                            validated_governed_admission: validated_governed_admission.as_ref(),
+                            original_signing: (snapshot, &initial),
                             budget_lease_acquired,
                         },
                         credential_reservation,
@@ -1975,6 +2025,7 @@ impl ChioKernel {
                 durable_admission.as_ref(),
                 matched_grant_index,
                 extra_metadata,
+                validated_governed_admission.as_ref(),
             );
         }
         let Some(server) = server else {
@@ -2008,7 +2059,7 @@ impl ChioKernel {
                 payment: payment_authorization.as_ref(),
                 metadata: &extra_metadata,
                 evidence: &pre_invocation_guard_output,
-                payee: verified_governed_payee_binding.as_ref(),
+                validated_governed_admission: validated_governed_admission.as_ref(),
                 admission: durable_admission.as_ref(),
                 evaluation_started_at: now_unix_ms,
             })
@@ -2033,7 +2084,8 @@ impl ChioKernel {
                         payment_authorization: payment_authorization.as_ref(),
                         durable_operation: None,
                         runtime_admission_metadata: extra_metadata,
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        validated_governed_admission: validated_governed_admission.as_ref(),
+                        original_signing: (snapshot, &initial),
                         budget_lease_acquired,
                     },
                     credential_reservation,
@@ -2057,7 +2109,7 @@ impl ChioKernel {
                 payment: payment_authorization,
                 metadata: extra_metadata,
                 evidence: pre_invocation_guard_output,
-                payee: verified_governed_payee_binding,
+                validated_governed_admission,
                 admission: durable_admission,
                 return_context: durable_return_context,
                 credentials: credential_reservation,

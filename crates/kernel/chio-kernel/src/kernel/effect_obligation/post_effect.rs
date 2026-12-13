@@ -229,7 +229,7 @@ fn prepare_ordinary(
                             inputs.matched_grant_index,
                             &metadata,
                             &inputs.evidence,
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                             &denial,
                         )
                         .map(|response| (response, None));
@@ -256,7 +256,7 @@ fn prepare_ordinary(
                             fault_progress: inputs.prepared.fault.as_mut(),
                         },
                         metadata,
-                        inputs.payee.as_ref(),
+                        inputs.validated_governed_admission.as_ref(),
                         inputs.security_context,
                     )
                     .map(|response| (response, None))
@@ -282,7 +282,7 @@ fn prepare_ordinary(
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, Some(error))),
                     KernelError::RequestCancelled { request_id, .. } => {
@@ -307,7 +307,7 @@ fn prepare_ordinary(
                                     metadata,
                                     IdentityDisposition::Terminal,
                                 ),
-                                inputs.payee.as_ref(),
+                                inputs.validated_governed_admission.as_ref(),
                             )
                             .map(|response| (response, None))
                     }
@@ -324,7 +324,7 @@ fn prepare_ordinary(
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, None)),
                     KernelError::RequestIncomplete(reason) => kernel
@@ -335,7 +335,7 @@ fn prepare_ordinary(
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, None)),
                     error => kernel
@@ -345,7 +345,7 @@ fn prepare_ordinary(
                             now,
                             Some(inputs.matched_grant_index),
                             RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.payee.as_ref(),
+                            inputs.validated_governed_admission.as_ref(),
                         )
                         .map(|response| (response, None)),
                 }

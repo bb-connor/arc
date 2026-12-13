@@ -81,7 +81,7 @@ fn caller_observation_metadata_cannot_be_injected_before_dispatch() -> TestResul
             matched_grant_index: 0,
             extra_receipt_metadata: Some(metadata),
             pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            verified_payee_binding: None,
+            governed_admission: None,
             verified_purchase: None,
             verified_recovery: None,
             trusted_now_unix_ms: current_unix_timestamp_ms(),

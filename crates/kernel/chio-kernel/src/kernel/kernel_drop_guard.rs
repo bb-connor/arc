@@ -8,11 +8,13 @@ use chio_core::receipt::{
     },
     signing::ReceiptSigningHandle,
 };
+use chio_kernel_core::VerifiedCapability;
 use chio_log_redact::redacted;
 use tracing::warn;
 
 use crate::admission_operation::{AdmissionOperationV1, LOCAL_SYSTEM_TENANT_ID};
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::{ClientDenialCode, Denial};
 use crate::receipt_support::{
     next_receipt_id, receipt_attribution_metadata, request_receipt_metadata_with_payee_binding,
@@ -21,7 +23,7 @@ use crate::{CapabilityToken, PaymentAuthorization, ToolCallRequest};
 
 use super::{
     current_scoped_receipt_tenant_id, merge_metadata_objects, ChioKernel,
-    PreExecutionBudgetMutation, VerifiedGovernedPayeeBinding,
+    PreExecutionBudgetMutation, ValidatedGovernedAdmission,
 };
 
 const PRE_DISPATCH_CLEANUP_FAULT_REASON: &str =
@@ -30,7 +32,7 @@ const PRE_DISPATCH_CLEANUP_FAULT_REASON: &str =
 pub(crate) struct PostAdmissionReceiptContext {
     pub(crate) extra_metadata: Option<serde_json::Value>,
     pub(crate) pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput,
-    pub(crate) verified_payee_binding: Option<VerifiedGovernedPayeeBinding>,
+    pub(crate) validated_governed_admission: Option<ValidatedGovernedAdmission>,
 }
 
 /// A single pre-dispatch cleanup step that failed. Collected so a signed fault
@@ -71,6 +73,13 @@ pub(crate) fn reserved_runtime_admission_ids(metadata: Option<&serde_json::Value
     ids
 }
 
+/// A cancelled durable operation needs the same frozen authority and full
+/// admission proof as the evaluation that acquired its reservations.
+struct DurableDropContext<'a> {
+    operation: &'a AdmissionOperationV1,
+    original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
+}
+
 /// Owns cleanup while an admitted request remains before dispatch.
 /// PostEffectObligation takes custody when execution can begin.
 pub(crate) struct PostAdmissionDropGuard<'a> {
@@ -89,7 +98,7 @@ pub(crate) struct PostAdmissionDropGuard<'a> {
     /// overlapping evaluation that still holds it keeps its share protected.
     /// Gates the step-4 child-budget release in `handle_pre_dispatch_drop`.
     budget_lease_acquired: bool,
-    durable_operation: Option<&'a AdmissionOperationV1>,
+    durable: Option<DurableDropContext<'a>>,
     armed: bool,
 }
 
@@ -117,7 +126,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
             payment_authorization,
             receipt_context,
             budget_lease_acquired,
-            durable_operation: None,
+            durable: None,
             armed: true,
         }
     }
@@ -125,9 +134,17 @@ impl<'a> PostAdmissionDropGuard<'a> {
     pub(crate) fn with_durable_operation(
         mut self,
         operation: Option<&'a AdmissionOperationV1>,
+        original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
     ) -> Self {
-        self.durable_operation = operation;
+        self.durable = operation.map(|operation| DurableDropContext {
+            operation,
+            original_signing,
+        });
         self
+    }
+
+    fn durable_operation(&self) -> Option<&'a AdmissionOperationV1> {
+        self.durable.as_ref().map(|durable| durable.operation)
     }
 
     pub(crate) fn disarm(&mut self) {
@@ -146,7 +163,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 self.cap,
                 self.budget_mutation.charge_result(),
                 self.payment_authorization,
-                self.durable_operation,
+                self.durable_operation(),
             ) {
                 Ok(_) => {}
                 Err(error) => {
@@ -209,7 +226,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
 
         // 3. Runtime-admission reservation release.
         if let Err(error) = self.kernel.release_runtime_admission_reservations(
-            self.durable_operation,
+            self.durable_operation(),
             self.receipt_context.extra_metadata.as_ref(),
         ) {
             let reason = redacted!(&error).to_string();
@@ -266,7 +283,8 @@ impl<'a> PostAdmissionDropGuard<'a> {
         }
 
         if faults.is_empty() {
-            if let Some(operation) = self.durable_operation {
+            if let Some(durable) = &self.durable {
+                let operation = durable.operation;
                 if let Err(error) = self.kernel.with_pre_invocation_guard_output(
                     &self.receipt_context.pre_invocation_guard_output,
                     || {
@@ -277,6 +295,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
                                 self.payment_authorization,
                                 None,
                                 DurableRefusalResponse {
+                                    original_signing: durable.original_signing,
                                     denial: &Denial::new(
                                         ClientDenialCode::RequestCancelled,
                                         "evaluation cancelled before dispatch",
@@ -284,9 +303,10 @@ impl<'a> PostAdmissionDropGuard<'a> {
                                     cancelled: true,
                                     matched_grant_index: self.matched_grant_index,
                                     metadata: self.receipt_context.extra_metadata.clone(),
-                                    verified_payee_binding: self
+                                    original_request: self.request,
+                                    governed_admission: self
                                         .receipt_context
-                                        .verified_payee_binding
+                                        .validated_governed_admission
                                         .as_ref(),
                                 },
                             )
@@ -332,7 +352,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
             self.kernel.ensure_receipt_persistence_ready()?;
             let authority = std::sync::Arc::clone(&self.kernel.signing_authority.backend);
             let authority_key = self.kernel.receipt_signing_public_key()?;
-            let namespace = match self.durable_operation {
+            let namespace = match self.durable_operation() {
                 Some(operation) => operation.binding().request_namespace_digest().clone(),
                 None => self
                     .kernel
@@ -340,7 +360,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
                     .digest()
                     .clone(),
             };
-            let tenant_id = match self.durable_operation {
+            let tenant_id = match self.durable_operation() {
                 Some(operation) => {
                     let binding = operation.binding().to_persisted();
                     let tenant = binding.authenticated_tenant_id.as_str();
@@ -386,12 +406,16 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 }),
             );
             let metadata = Some(serde_json::Value::Object(metadata));
+            let validated = self.receipt_context.validated_governed_admission.as_ref();
+            let proof =
+                ValidatedGovernedAdmission::receipt_approval_evidence(validated, self.request)?;
             let request_metadata = request_receipt_metadata_with_payee_binding(
                 self.request,
                 self.kernel.attestation_trust_policy.as_ref(),
                 now.as_secs(),
                 metadata.as_ref(),
-                self.receipt_context.verified_payee_binding.as_ref(),
+                validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+                crate::receipt_support::ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
             )?;
             let metadata = merge_metadata_objects(
                 merge_metadata_objects(metadata, request_metadata),

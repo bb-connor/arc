@@ -1626,7 +1626,7 @@ impl ChioKernel {
         charge_result: Option<&BudgetChargeResult>,
         durable_admission: Option<&DurableToolAdmission>,
         trusted_now_unix_ms: u64,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<Option<PaymentAuthorization>, PaymentError> {
         let (amount_units, currency) = if let Some(amount) = Self::mustprepay_quoted_amount(request)
         {
@@ -1645,27 +1645,24 @@ impl ChioKernel {
             }
             return Ok(None);
         };
-        let mut durable_journal = durable_admission
-            .filter(|_| charge_result.is_some())
-            .map(|admission| {
-                self.load_durable_payment_journal(admission)
-                    .map_err(|error| PaymentError::RailError(error.to_string()))
-            })
-            .transpose()?;
-        if let Some(journal) = durable_journal.as_ref() {
-            Self::validate_durable_payment_authorization_intent(
-                adapter.as_ref(),
-                journal,
-                amount_units,
-                &currency,
-            )?;
-            if let Some(authorization) =
-                crate::payment::replayed_payment_authorization(adapter.as_ref(), journal)?
-            {
-                return Ok(Some(authorization));
+        // Replay can invoke adapter callbacks and return a settled payment.
+        // Check the original admission before that boundary on both paths.
+        let verified_payee_binding =
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref());
+        let evidence = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
+            .map_err(|error| PaymentError::RailError(error.to_string()))?;
+        let approval_token_id = match evidence.as_ref() {
+            Some(crate::runtime::ApprovalArtifactEvidence::Singular { .. }) => {
+                let token = request.approval_token.as_ref().ok_or_else(|| {
+                    PaymentError::RailError("verified payment approval token is absent".to_owned())
+                })?;
+                Some(token.id.clone())
             }
-        }
-
+            Some(crate::runtime::ApprovalArtifactEvidence::Threshold { retained, .. }) => {
+                Some(retained.proposal().body().proposal_id.clone())
+            }
+            None => None,
+        };
         let governed = request
             .governed_intent
             .as_ref()
@@ -1678,16 +1675,7 @@ impl ChioKernel {
                         purpose: intent.purpose.clone(),
                         server_id: intent.server_id.clone(),
                         tool_name: intent.tool_name.clone(),
-                        approval_token_id: request
-                            .approval_token
-                            .as_ref()
-                            .map(|token| token.id.clone())
-                            .or_else(|| {
-                                request
-                                    .threshold_approval_proposal
-                                    .as_ref()
-                                    .map(|proposal| proposal.body.proposal_id.clone())
-                            }),
+                        approval_token_id,
                     })
                     .map_err(|error| {
                         PaymentError::RailError(format!(
@@ -1709,7 +1697,7 @@ impl ChioKernel {
                 )
             })?;
             let approval_artifact_digest = request
-                .approval_artifact_digest()
+                .approval_artifact_digest(evidence.as_ref())
                 .map_err(|error| PaymentError::RailError(error.to_string()))?
                 .ok_or_else(|| {
                     PaymentError::RailError(
@@ -1752,6 +1740,27 @@ impl ChioKernel {
             || request.server_id.clone(),
             |binding| binding.beneficiary_id().to_owned(),
         );
+
+        let mut durable_journal = durable_admission
+            .filter(|_| charge_result.is_some())
+            .map(|admission| {
+                self.load_durable_payment_journal(admission)
+                    .map_err(|error| PaymentError::RailError(error.to_string()))
+            })
+            .transpose()?;
+        if let Some(journal) = durable_journal.as_ref() {
+            Self::validate_durable_payment_authorization_intent(
+                adapter.as_ref(),
+                journal,
+                amount_units,
+                &currency,
+            )?;
+            if let Some(authorization) =
+                crate::payment::replayed_payment_authorization(adapter.as_ref(), journal)?
+            {
+                return Ok(Some(authorization));
+            }
+        }
 
         let authorization_request = PaymentAuthorizeRequest {
             amount_units,
@@ -1841,7 +1850,7 @@ impl ChioKernel {
         charge_result: Option<&BudgetChargeResult>,
         durable_admission: Option<&DurableToolAdmission>,
         trusted_now_unix_ms: u64,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<Option<ReservedPrepayment>, ReservedPrepaymentFailure> {
         if !Self::is_governed_mustprepay_request(request) {
             return Ok(None);
@@ -1852,7 +1861,7 @@ impl ChioKernel {
                 charge_result,
                 durable_admission,
                 trusted_now_unix_ms,
-                verified_payee_binding,
+                validated,
             )
             .map_err(|error| ReservedPrepaymentFailure::Denied {
                 ambiguity: error.outcome_evidence().is_some().then(|| {

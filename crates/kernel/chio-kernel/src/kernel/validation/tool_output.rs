@@ -25,7 +25,7 @@ impl ChioKernel {
         timestamp: u64,
         charge: &BudgetChargeResult,
         extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         mut fault_progress: Option<
             &mut crate::kernel::effect_obligation::recovery::PreparedFaultReceipt,
         >,
@@ -93,7 +93,7 @@ impl ChioKernel {
                     timestamp,
                     Some(charge.grant_index),
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::Suppressed,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Incomplete { reason, .. }) => self
@@ -107,7 +107,7 @@ impl ChioKernel {
                         self.mark_runtime_admission_reservations_retained_fail_closed(metadata),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
         }
     }
@@ -125,7 +125,7 @@ impl ChioKernel {
         matched_grant_index: usize,
         cost_context: crate::kernel::responses::PrepareToolOutputCostContext<'_>,
         mut extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<crate::kernel::responses::PreparedResponse, KernelError> {
         let crate::kernel::responses::PrepareToolOutputCostContext {
@@ -183,7 +183,7 @@ impl ChioKernel {
                             if let Some(progress) = fault_progress.as_deref_mut() {
                                 progress.observe_economics(metadata.as_ref());
                             }
-                            return self.prepare_deny_response_with_metadata(
+                            return self.prepare_deny_response_with_metadata_and_payee_binding(
                                 request,
                                 &Denial::new(
                                     ClientDenialCode::PaymentUnavailable,
@@ -197,6 +197,7 @@ impl ChioKernel {
                                 RefusalReceiptMetadata::new(self.mark_runtime_admission_reservations_retained_fail_closed(
                                     metadata,
                                 ), IdentityDisposition::Terminal),
+                                validated_governed_admission,
                             );
                         }
                     };
@@ -220,7 +221,7 @@ impl ChioKernel {
                     progress.observe_economics(extra_metadata.as_ref());
                 }
                 if settlement.settlement_status != SettlementStatus::Settled {
-                    return self.prepare_deny_response_with_metadata(
+                    return self.prepare_deny_response_with_metadata_and_payee_binding(
                         request,
                         &Denial::new(
                             ClientDenialCode::PaymentUnavailable,
@@ -229,6 +230,7 @@ impl ChioKernel {
                         timestamp,
                         Some(matched_grant_index),
                         RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Terminal),
+                        validated_governed_admission,
                     );
                 }
                 let (payment_reference, settlement_status) = settlement.into_receipt_parts();
@@ -266,7 +268,7 @@ impl ChioKernel {
                     timestamp,
                     matched_grant_index,
                     metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     security_context,
                 );
             }
@@ -277,7 +279,7 @@ impl ChioKernel {
                 timestamp,
                 matched_grant_index,
                 extra_metadata,
-                verified_payee_binding,
+                validated_governed_admission,
                 security_context,
             );
         };
@@ -292,7 +294,7 @@ impl ChioKernel {
                 timestamp,
                 charge,
                 extra_metadata,
-                verified_payee_binding,
+                validated_governed_admission,
                 fault_progress,
             );
         }
@@ -609,7 +611,7 @@ impl ChioKernel {
                     timestamp,
                     Some(charge.grant_index),
                     merged_extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     match preminted_execution_nonce {
                         Some(nonce) => AllowResponseNonce::Preminted(nonce),
                         None => AllowResponseNonce::MintForAllow,
@@ -640,7 +642,7 @@ impl ChioKernel {
                         ),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 )
             }
         }

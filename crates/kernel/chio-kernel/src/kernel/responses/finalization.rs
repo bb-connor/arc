@@ -29,7 +29,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: usize,
         extra_metadata: Option<serde_json::Value>,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<PreparedResponse, KernelError> {
         let output = self.apply_stream_limits(output, elapsed)?;
@@ -60,7 +60,7 @@ impl ChioKernel {
                     ),
                     IdentityDisposition::Terminal,
                 ),
-                verified_payee_binding,
+                validated_governed_admission,
             );
         }
         if let Err(error) = self.validate_guarded_output(
@@ -80,7 +80,7 @@ impl ChioKernel {
                     ),
                     IdentityDisposition::Terminal,
                 ),
-                verified_payee_binding,
+                validated_governed_admission,
             );
         }
 
@@ -92,7 +92,7 @@ impl ChioKernel {
                     timestamp,
                     Some(matched_grant_index),
                     post_invocation.extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::MintForAllow,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Complete(stream)) => self
@@ -102,7 +102,7 @@ impl ChioKernel {
                     timestamp,
                     Some(matched_grant_index),
                     post_invocation.extra_metadata,
-                    verified_payee_binding,
+                    validated_governed_admission,
                     AllowResponseNonce::MintForAllow,
                 ),
             ToolServerOutput::Stream(ToolServerStreamResult::Incomplete { stream, reason }) => self
@@ -118,7 +118,7 @@ impl ChioKernel {
                         ),
                         IdentityDisposition::Terminal,
                     ),
-                    verified_payee_binding,
+                    validated_governed_admission,
                 ),
         }
     }
