@@ -3596,6 +3596,7 @@ version = "0.1.0"
 dependencies = [
  "chio-core-types",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
 ]
 
@@ -4171,7 +4172,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "chio-attest-verify",
  "chio-core",
  "chio-decision-model",
  "chio-fixed",
@@ -4774,7 +4774,6 @@ dependencies = [
 name = "chio-pheromone"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chio-core-types",
  "hex",
  "serde",
@@ -5479,6 +5478,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 1.0.69",
 ]
 
@@ -5750,10 +5750,10 @@ dependencies = [
 name = "chio-weights"
 version = "0.1.0"
 dependencies = [
- "chio-attest-verify",
  "chio-core-types",
  "chio-lineage",
  "chio-provider-conformance",
+ "chio-security-types",
  "chrono",
  "hex",
  "serde",

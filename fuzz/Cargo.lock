@@ -2537,7 +2537,6 @@ dependencies = [
 name = "chio-pheromone"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chio-core-types",
  "hex",
  "serde",
@@ -2836,6 +2835,7 @@ dependencies = [
  "chio-core-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 1.0.69",
 ]
 
@@ -2959,9 +2959,9 @@ dependencies = [
 name = "chio-weights"
 version = "0.1.0"
 dependencies = [
- "chio-attest-verify",
  "chio-core-types",
  "chio-lineage",
+ "chio-security-types",
  "chrono",
  "hex",
  "serde",
@@ -10206,7 +10206,6 @@ dependencies = [
  "lazy_static",
  "nom",
  "oid-registry",
- "ring",
  "rusticata-macros",
  "thiserror 1.0.69",
  "time",
