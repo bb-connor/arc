@@ -191,10 +191,7 @@ impl Web3OperatorPins {
 
     /// Perform every operator comparison before resolving keys or verifying
     /// signatures, including when called from the enclosing settlement verifier.
-    pub(crate) fn check_anchor(
-        &self,
-        proof: &AnchorInclusionProof,
-    ) -> Result<(), Web3ContractError> {
+    pub fn check_anchor(&self, proof: &AnchorInclusionProof) -> Result<(), Web3ContractError> {
         self.validate()?;
         if proof.key_binding_certificate.certificate.chio_key != self.subject
             || proof.receipt.signer != self.receipt
@@ -686,8 +683,10 @@ pub fn verify_anchor_inclusion_proof(
     Ok(())
 }
 
+/// Canonical signed fields projected from a checkpoint statement.
+/// Projection alone establishes neither signature validity nor signer trust.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Web3CheckpointStatementBody {
+pub struct Web3CheckpointStatementBody {
     schema: String,
     checkpoint_seq: u64,
     batch_start_seq: u64,
@@ -703,7 +702,8 @@ pub(crate) struct Web3CheckpointStatementBody {
     chain_root: Option<Hash>,
 }
 
-pub(crate) fn checkpoint_statement_body(
+/// Prepare the exact checkpoint body for independent signature verification.
+pub fn checkpoint_statement_body(
     statement: &Web3CheckpointStatement,
 ) -> Web3CheckpointStatementBody {
     Web3CheckpointStatementBody {
