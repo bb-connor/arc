@@ -292,15 +292,13 @@ liability to insurance providers.
 ### 1.5 chio-settle: On-Chain Settlement
 
 **Purpose:** Turns approved capital instructions into real contract calls on
-EVM and Solana, projects on-chain state back into the Chio receipt family.
+EVM, projects on-chain state back into the Chio receipt family.
 
 **Key modules:**
 
 - `evm` -- EVM contract integration: escrow dispatch, bond lock/release/impair/
   expiry, dual-sign release, Merkle release, ERC-20 approval, gas estimation,
   transaction submission and confirmation, on-chain state reading
-- `solana` -- Solana-native settlement with Ed25519-first parity checks,
-  commitment comparison, and binding verification
 - `ccip` -- Chainlink CCIP cross-chain messaging for cross-chain settlement
 - `payments` -- x402 payment requirements, Circle nanopayment evaluation,
   ERC-4337 paymaster compatibility
@@ -552,7 +550,6 @@ Capital Execution Instruction (chio-credit)
     v
 On-Chain Settlement (chio-settle) -- when rail.kind = Web3
     |-- EVM: escrow dispatch, bond lock/release
-    |-- Solana: Ed25519-native settlement
     |-- CCIP: cross-chain messaging
     |-- x402: HTTP payment protocol
     |-- Circle: managed-custody nanopayments
@@ -705,18 +702,7 @@ The EVM module provides typed functions for:
 Each function produces a `PreparedEvmCall` with gas estimation and static
 validation before any on-chain submission occurs.
 
-### 4.2 Solana Settlement
-
-The Solana module provides Ed25519-first parity:
-
-- `prepare_solana_settlement` -- prepares a settlement transaction using the
-  Ed25519 program for signature verification
-- `verify_solana_binding_and_receipt` -- verifies that a Solana settlement
-  matches the Chio receipt
-- `compare_commitments` -- produces a `CommitmentConsistencyReport` comparing
-  Chio-side and Solana-side commitment state
-
-### 4.3 Cross-Chain Settlement (CCIP)
+### 4.2 Cross-Chain Settlement (CCIP)
 
 For cross-chain scenarios, the CCIP module provides:
 
@@ -726,7 +712,7 @@ For cross-chain scenarios, the CCIP module provides:
 - `reconcile_ccip_delivery` -- checks message delivery status and produces
   typed reconciliation outcomes
 
-### 4.4 Payment Protocol Adapters
+### 4.3 Payment Protocol Adapters
 
 chio-settle also provides adapters for HTTP-native payment protocols:
 
@@ -737,7 +723,7 @@ chio-settle also provides adapters for HTTP-native payment protocols:
 - **ERC-4337:** `prepare_paymaster_compatibility` -- assesses paymaster
   compatibility for account-abstracted settlement
 
-### 4.5 When On-Chain Matters
+### 4.4 When On-Chain Matters
 
 Not every Chio settlement goes on-chain. On-chain settlement is appropriate
 when:
@@ -934,7 +920,7 @@ Quick reference for navigating the codebase:
 | `chio-underwriting` | `crates/economy/chio-underwriting/src/lib.rs` | `evaluate_underwriting_policy_input`, `UnderwritingDecisionArtifact`, `UnderwritingRiskClass`, `UnderwritingPremiumQuote` |
 | `chio-credit` | `crates/economy/chio-credit/src/lib.rs` | `ExposureLedgerReport`, `CreditScorecardReport`, `CreditFacilityArtifact`, `CreditBondArtifact`, `CreditLossLifecycleArtifact`, `CapitalBookReport`, `CapitalExecutionInstructionArtifact` |
 | `chio-market` | `crates/economy/chio-market/src/lib.rs` | `LiabilityProviderReport`, `LiabilityQuoteRequestArtifact`, `LiabilityQuoteResponseArtifact`, `LiabilityBoundCoverageArtifact`, `LiabilityClaimPackageArtifact` |
-| `chio-settle` | `crates/economy/chio-settle/src/lib.rs` | `prepare_web3_escrow_dispatch`, `prepare_bond_lock`, `prepare_solana_settlement`, `prepare_ccip_settlement_message`, `build_x402_payment_requirements` |
+| `chio-settle` | `crates/economy/chio-settle/src/lib.rs` | `prepare_web3_escrow_dispatch`, `prepare_bond_lock`, `prepare_ccip_settlement_message`, `build_x402_payment_requirements` |
 | `chio-listing` | `crates/economy/chio-listing/src/lib.rs` | `GenericListingArtifact`, `GenericNamespaceArtifact`, `GenericTrustActivationArtifact` |
 | `chio-open-market` | `crates/economy/chio-open-market/src/fee_schedule.rs`, `crates/economy/chio-open-market/src/penalty.rs`, `crates/economy/chio-open-market/src/evaluation.rs` | `OpenMarketFeeScheduleArtifact`, `OpenMarketPenaltyArtifact`, `evaluate_open_market_penalty` |
 

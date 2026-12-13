@@ -9,11 +9,10 @@ This profile does not widen `chio-settle` itself into a generic bridge,
 scheduler, or gas-sponsorship system. Those overlays remain separate bounded
 profiles on top of this runtime.
 
-It covers four connected surfaces:
+It covers three connected surfaces:
 
 - the EVM settlement dispatcher over the official escrow and bond contracts
 - the finality, timeout, refund, reversal, and bond-observation layer
-- the bounded Solana-native Ed25519 settlement preparation lane
 - the qualification and operator runbook surface that keeps custody and role
   assumptions explicit
 
@@ -38,9 +37,6 @@ runtime example at `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`.
 - projection of observed chain state back into
   `chio.web3-settlement-execution-receipt.v1` without mutating prior signed Chio
   truth
-- one bounded Solana settlement-preparation model that verifies Chio Ed25519
-  receipts and key bindings locally, then emits a canonical
-  `chio.settle.solana-release.v1` payload for parity checks
 - one persistent Ganache runtime-devnet harness that qualifies the full local
   EVM lane end to end
 - one generated end-to-end qualification bundle under
@@ -53,7 +49,6 @@ runtime example at `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`.
 ## Machine-Readable Artifacts
 
 - `docs/standards/CHIO_SETTLE_FINALITY_REPORT_EXAMPLE.json`
-- `docs/standards/CHIO_SETTLE_SOLANA_RELEASE_EXAMPLE.json`
 - `docs/standards/CHIO_SETTLE_QUALIFICATION_MATRIX.json`
 - `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`
 
@@ -69,7 +64,7 @@ The shipped operator surface is explicit and narrow:
   `chio-anchor`; `chio-settle` does not publish roots independently
 - web3 settlement lanes require local durable receipt storage plus
   kernel-signed checkpoints; append-only remote receipt mirrors are not a
-  supported substitute for Merkle or Solana evidence
+  supported substitute for Merkle evidence
 - cross-currency conversion evidence stays explicit; when a lane marks FX
   evidence as required, the execution receipt must carry
   `authority = chio_link_runtime_v1` evidence from `chio-link` rather than from a
@@ -81,8 +76,6 @@ The shipped operator surface is explicit and narrow:
 - bond-vault reserve requirement fields mirror signed Chio bond terms for
   operator review, but on-chain locked and slashed balances still apply only to
   collateral
-- Solana support is bounded to local verification and canonical instruction
-  preparation, not live broadcast or indexing
 - automation, CCIP coordination, and payment-interop surfaces may support this
   runtime, but they are documented separately and do not change the core
   dispatch or settlement authority model
@@ -121,10 +114,6 @@ The shipped settlement lanes are:
   vault state
 - integrated FX-backed dual-sign execution plus recovery qualification over the
   generated `target/web3-e2e-qualification/` artifact family
-- Solana-native Ed25519 settlement preparation and commitment-parity checks,
-  for receipts signed by a kernel key in the Solana config
-  `kernel_authority.trusted_keys` set, with a binding certificate naming that
-  same key
 
 ## Failure Posture
 
@@ -164,6 +153,5 @@ This profile does not yet claim:
   autonomously rather than coordinating bounded settlement state
 - automatic gas sponsorship or hidden paymaster deductions; the shipped
   interop layer remains explicit compatibility only
-- direct Solana transaction broadcast or on-chain Solana program verification
 
 Those surfaces remain outside this settlement runtime profile.
