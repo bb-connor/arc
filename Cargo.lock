@@ -5757,6 +5757,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chio-web3-release"
+version = "0.1.0"
+dependencies = [
+ "alloy-primitives",
+ "alloy-sol-types",
+ "chio-core-types",
+ "chio-lms",
+ "chio-web3-bindings",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "chio-weights"
 version = "0.1.0"
 dependencies = [
