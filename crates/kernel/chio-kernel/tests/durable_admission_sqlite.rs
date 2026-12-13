@@ -547,6 +547,72 @@ impl ToolOutcomeStore for FailOnceOutcomeStore {
 
 impl QualifiedToolOutcomeStore for FailOnceOutcomeStore {}
 
+// The caller fixtures keep the same role slots for the entire installation
+// and independently pin the authorized scope before taking a snapshot.
+fn caller_kernel_config(authorities: Arc<chio_kernel::KernelAuthorities>) -> KernelConfig {
+    KernelConfig {
+        authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
+        max_delegation_depth: 5,
+        policy_hash: sha256_hex(b"sqlite-durable-admission-test-policy"),
+        allow_sampling: false,
+        allow_sampling_tool_use: false,
+        allow_elicitation: false,
+        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        require_web3_evidence: false,
+        allow_ephemeral_receipt_log: true,
+        allow_ephemeral_revocation_store: true,
+        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        retention_config: None,
+        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
+        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+    }
+}
+
+// Bind the invocation to the actual reservation before receiving the
+// authorization. This lookup supplies no signing or verification authority.
+fn reserved_caller_invocation(
+    authority: &SqliteAuthorityStore,
+    request: &ToolCallRequest,
+    nonce: &chio_kernel::execution_nonce::SignedExecutionNonce,
+    now: u64,
+) -> Result<chio_kernel::caller_delivery::CallerInvocationBindingV1, Box<dyn Error>> {
+    use chio_kernel::admission_operation::{AdmissionDigest, AdmissionIdentifier};
+    use chio_kernel::caller_delivery::CallerInvocationBindingV1;
+
+    let nonce_id = AdmissionIdentifier::try_new("execution_nonce_id", nonce.nonce_id())?;
+    let (operation, _) = authority
+        .admission_operation_store()
+        .load_retained_tool_request_by_execution_nonce(&nonce_id, &authority.mutation_fence(), now)?
+        .ok_or("original reserved operation")?;
+    let binding = operation.binding();
+    assert_eq!(operation.execution_nonce_id(), Some(&nonce_id));
+    assert_eq!(binding.request_id().as_str(), request.request_id.as_str());
+    assert_eq!(
+        binding.capability_id().as_str(),
+        request.capability.id.as_str()
+    );
+    Ok(CallerInvocationBindingV1 {
+        operation_id: binding.operation_id().clone(),
+        request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
+        request_binding_hash: binding.request_binding_hash().clone(),
+        capability_id: AdmissionIdentifier::try_new(
+            "capability_id",
+            request.capability.id.clone(),
+        )?,
+        capability_digest: AdmissionDigest::try_new(
+            "capability_digest",
+            sha256_hex(&canonical_json_bytes(&request.capability)?),
+        )?,
+        server_id: AdmissionIdentifier::try_new("server_id", request.server_id.clone())?,
+        tool_name: AdmissionIdentifier::try_new("tool_name", request.tool_name.clone())?,
+        parameters_digest: binding.action_parameter_hash().clone(),
+    })
+}
+
 fn kernel_config(keypair: Keypair) -> KernelConfig {
     KernelConfig {
         keypair,
@@ -634,7 +700,7 @@ fn request(capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "mutate".to_owned(),
         server_id: "sqlite-durable-server".to_owned(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({"record": "ledger-11", "value": "committed"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -655,7 +721,7 @@ fn zero_charge_request(capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "mutate".to_owned(),
         server_id: "sqlite-durable-zero-server".to_owned(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({"record": "ledger-zero"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -676,7 +742,7 @@ fn paid_request(capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "mutate".to_owned(),
         server_id: "sqlite-durable-paid-server".to_owned(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({"record": "ledger-unknown", "value": "committed"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1729,7 +1795,7 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
         capability: capability.clone(),
         tool_name: "mutate".to_owned(),
         server_id: "sqlite-durable-stream-server".to_owned(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({"record": "ledger-stream"}),
         dpop_proof: None,
         execution_nonce: None,

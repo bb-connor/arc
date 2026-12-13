@@ -7,7 +7,7 @@ impl VerifiedAdmissionReceipt {
     )]
     pub(crate) fn from_kernel_verified_refusal(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         expected_decision: &Decision,
         expected_tool_server: &str,
         expected_tool_name: &str,
@@ -28,7 +28,7 @@ impl VerifiedAdmissionReceipt {
         let null_digest = AdmissionDigest::try_new("null_output_digest", sha256_hex(b"null"))?;
         Self::qualify(
             receipt,
-            expected_kernel_public_key,
+            authority,
             expected_decision,
             expected_tool_server,
             expected_tool_name,

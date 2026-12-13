@@ -1,6 +1,7 @@
 //! A terminal consumption retains and verifies its signed authorization source.
 
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifiedAuthorizationReceiptConsumption {
@@ -27,9 +28,10 @@ struct Wire {
 }
 
 impl VerifiedAuthorizationReceiptConsumption {
-    /// Verify historical source and consumer receipts against the exact admitted
-    /// request. The committing store must independently authenticate the kernel
-    /// claimant and live recovery lease; this proof cannot authorize dispatch.
+    /// Verify both receipts under the original Receipt key bound to the
+    /// admitted request and requested use. This proof cannot authorize
+    /// dispatch. The committing store must independently authenticate the
+    /// kernel claimant and live recovery lease.
     #[allow(
         clippy::too_many_arguments,
         reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
@@ -38,20 +40,27 @@ impl VerifiedAuthorizationReceiptConsumption {
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
         consumer: &ChioReceipt,
-        expected_kernel: &PublicKey,
         source: &ChioReceipt,
         consumption: AuthorizationReceiptConsumption,
         outcome_id: AdmissionDigest,
         outcome_version: u64,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<Self, AdmissionOperationError> {
         let mismatch = || AdmissionOperationError::TerminalProjectionBindingMismatch;
+        // This checks the operation binding and usage before authenticating
+        // the consumer. The source must verify under the same Receipt pin.
         validate_receipt_projection(
             consumer,
             operation,
             context,
-            AdmissionOperationState::Completed,
-            AdmissionCompensationStatus::NotCompensated,
+            (
+                AdmissionOperationState::Completed,
+                AdmissionCompensationStatus::NotCompensated,
+            ),
             Some((&outcome_id, outcome_version)),
+            authority,
+            usage,
         )?;
         validate_positive_ijson("authorization_outcome_version", outcome_version)?;
         operation.validate_completed_tool_outcome_attachment(&outcome_id)?;
@@ -67,14 +76,9 @@ impl VerifiedAuthorizationReceiptConsumption {
             &canonical_json_bytes(payload)
                 .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?,
         );
-        if source.kernel_key != *expected_kernel
-            || consumer.kernel_key != *expected_kernel
-            || !source
-                .verify_integrity_embedded_key()
-                .map_err(|_| mismatch())?
-            || !consumer
-                .verify_integrity_embedded_key()
-                .map_err(|_| mismatch())?
+        if !source
+            .verify_signature(authority.receipt_key())
+            .map_err(|_| mismatch())?
             || !source.action.verify_hash().map_err(|_| mismatch())?
             || !consumer.action.verify_hash().map_err(|_| mismatch())?
             || !source.is_allowed()
@@ -130,6 +134,7 @@ impl VerifiedAuthorizationReceiptConsumption {
                 AdmissionOperationState::Completed,
             )?,
             consumption,
+            // Retain the signed evidence and use its body reference as the digest.
             source_receipt: source.clone(),
             source_receipt_digest: receipt_digest(source)?,
             authorization_capability_hash: operation
@@ -143,12 +148,14 @@ impl VerifiedAuthorizationReceiptConsumption {
 
     /// Decode retained evidence and rerun source verification. No deserializer
     /// can construct this proof without its receipt and operation bindings.
+    /// A historical check cannot replace fresh verification at commit.
     pub fn from_canonical_record_verified(
         bytes: &[u8],
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
         consumer: &ChioReceipt,
-        expected_kernel: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<Self, AdmissionOperationError> {
         let wire: Wire = chio_core::canonical::UntrustedJsonText::from_wire(
             bytes,
@@ -159,12 +166,15 @@ impl VerifiedAuthorizationReceiptConsumption {
             operation,
             context,
             consumer,
-            expected_kernel,
             &wire.source_receipt,
             wire.consumption,
             wire.outcome_id,
             wire.outcome_version,
+            authority,
+            usage,
         )?;
+        // This exact byte comparison checks the retained record, including
+        // its signature. It never compares independently signed receipts.
         if verified.binding != wire.binding
             || verified.source_receipt_digest != wire.source_receipt_digest
             || verified.authorization_capability_hash != wire.authorization_capability_hash
@@ -182,8 +192,9 @@ impl VerifiedAuthorizationReceiptConsumption {
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
         receipt: &VerifiedAdmissionReceipt,
-        outcome_id: &AdmissionDigest,
-        outcome_version: u64,
+        (outcome_id, outcome_version): (&AdmissionDigest, u64),
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<(), AdmissionOperationError> {
         self.binding
             .validate_against(operation, context, AdmissionOperationState::Completed)?;
@@ -191,11 +202,12 @@ impl VerifiedAuthorizationReceiptConsumption {
             operation,
             context,
             receipt.receipt(),
-            &receipt.receipt().kernel_key,
             &self.source_receipt,
             self.consumption.clone(),
             outcome_id.clone(),
             outcome_version,
+            authority,
+            usage,
         )?;
         if canonical_json_bytes(self)
             .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?

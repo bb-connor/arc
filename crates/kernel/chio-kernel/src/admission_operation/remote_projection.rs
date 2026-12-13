@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chio_core::canonical::CanonicalBytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{verify_wrapped_bytes, Keypair, PublicKey, Signature};
+use chio_core::crypto::{verify_wrapped_bytes, PublicKey, Signature};
 use chio_core::receipt::{
     body::ChioReceipt,
     decision::Decision,
@@ -16,6 +16,7 @@ use chio_credit::obligation::{
     ObligationAtomV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1,
 };
+use chio_kernel_core::ReceiptSigner;
 use chio_settle::channel::derive_channel_receipt_authority_digest;
 use serde::{Deserialize, Serialize};
 
@@ -216,15 +217,36 @@ struct UntrustedOutcomeUnknownProjectionV1 {
 }
 
 impl SignedAdmissionTerminalProjectionV1 {
+    /// Return an untrusted lookup hint for the fenced operation.
+    ///
+    /// Resolve the original authority from the independent operation binding.
+    /// Verify this envelope and compare the verified context, operation and
+    /// store fence before using any evidence or applying effects.
+    pub fn untrusted_operation_id(&self) -> &AdmissionOperationId {
+        &self.body.context.operation_id
+    }
+
     pub fn from_verified(
         source_operation: &AdmissionOperationV1,
         projection: &AdmissionTerminalProjection,
         capabilities: &AdmissionProjectionCapabilities,
-        signer: &Keypair,
+        signer: &ReceiptSigner<'_>,
+        authority: &OriginalAdmissionAuthority,
     ) -> Result<Self, AdmissionOperationError> {
+        authority
+            .require_binding(source_operation.binding(), AdmissionAuthorityUse::Fresh)
+            .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
+        let selected = signer
+            .public_key()
+            .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;
+        require_original_receipt_key(&selected, authority.receipt_key(), authority.dispatch_key())?;
         let canonical = projection.canonical_projection()?;
-        let terminal_operation =
-            source_operation.apply_terminal_projection(projection, capabilities)?;
+        let terminal_operation = source_operation.apply_terminal_projection(
+            projection,
+            capabilities,
+            authority,
+            AdmissionAuthorityUse::Fresh,
+        )?;
         let (authorization_consumption, observer) = match projection {
             AdmissionTerminalProjection::Completed(completed) => (
                 completed
@@ -278,7 +300,7 @@ impl SignedAdmissionTerminalProjectionV1 {
             .collect();
         let body = SignedAdmissionTerminalProjectionBodyV1 {
             schema: SIGNED_TERMINAL_PROJECTION_SCHEMA.to_owned(),
-            signer_key: signer.public_key(),
+            signer_key: authority.receipt_key().clone(),
             context: projection.context().clone(),
             source_operation: source_operation.to_persisted(),
             terminal_operation: terminal_operation.to_persisted(),
@@ -290,19 +312,23 @@ impl SignedAdmissionTerminalProjectionV1 {
         };
         let signature = sign_projection(signer, &body)?;
         let envelope = Self { body, signature };
-        envelope.verify_integrity_embedded_key()?;
+        envelope.verify(authority, AdmissionAuthorityUse::Fresh)?;
         Ok(envelope)
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(
+    /// Verify the projection against the original admission authority for the
+    /// requested use. The signed key field only corroborates that selection.
+    pub fn verify(
         &self,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<VerifiedAdmissionTerminalProjectionV1, AdmissionOperationError> {
         let mismatch = || AdmissionOperationError::TerminalProjectionBindingMismatch;
+        let receipt_key = authority.receipt_key();
+        require_original_receipt_key(&self.body.signer_key, receipt_key, authority.dispatch_key())?;
         if self.body.schema != SIGNED_TERMINAL_PROJECTION_SCHEMA
             || verify_wrapped_bytes(
-                &self.body.signer_key,
+                receipt_key,
                 SIGNED_TERMINAL_PROJECTION_SCHEMA,
                 &signing_body(&self.body)?,
                 &self.signature,
@@ -314,6 +340,9 @@ impl SignedAdmissionTerminalProjectionV1 {
         self.body.context.validate()?;
         let source_operation =
             AdmissionOperationV1::from_persisted(self.body.source_operation.clone())?;
+        authority
+            .require_binding(source_operation.binding(), usage)
+            .map_err(|_| mismatch())?;
         let terminal_operation =
             AdmissionOperationV1::from_persisted(self.body.terminal_operation.clone())?;
         let projection_json = decode_bounded(
@@ -340,12 +369,13 @@ impl SignedAdmissionTerminalProjectionV1 {
         )?;
         let records = validate_records(&self.body.records, &manifest)?;
         validate_record_set(&source_operation, terminal_operation.state(), &records)?;
-        validate_receipt_record(
+        let receipt = validate_receipt_record(
             &records,
             &source_operation,
             &terminal_operation,
             &self.body.context,
-            &self.body.signer_key,
+            authority,
+            usage,
         )?;
         validate_unknown_projection_body(
             &projection_json,
@@ -362,8 +392,13 @@ impl SignedAdmissionTerminalProjectionV1 {
             &self.body.context,
             self.body.observer.as_ref(),
         )?;
-        let channel_terminal =
-            validate_channel_terminal_record(&records, &source_operation, &self.body.context)?;
+        let channel_terminal = validate_channel_terminal_record(
+            &records,
+            &source_operation,
+            &self.body.context,
+            receipt.as_ref(),
+            authority,
+        )?;
         let anchored_economic_mutation = validate_economic_mutation_result_record(
             &records,
             &source_operation,
@@ -379,14 +414,15 @@ impl SignedAdmissionTerminalProjectionV1 {
             )?;
         validate_sidecars(
             &source_operation,
-            &self.body.context,
+            &self.body,
             &projection_json,
             &records,
-            self.body.authorization_consumption.as_ref(),
-            self.body.observer.as_ref(),
+            receipt.as_ref(),
+            authority,
+            usage,
         )?;
         Ok(VerifiedAdmissionTerminalProjectionV1 {
-            signer_key: self.body.signer_key.clone(),
+            signer_key: receipt_key.clone(),
             context: self.body.context.clone(),
             source_operation,
             terminal_operation,
@@ -406,7 +442,7 @@ impl SignedAdmissionTerminalProjectionV1 {
     pub(crate) fn with_replay_receipt_id_for_test(
         mut self,
         receipt_id: AdmissionIdentifier,
-        signer: &Keypair,
+        signer: &ReceiptSigner<'_>,
     ) -> Result<Self, AdmissionOperationError> {
         let Some(AdmissionTerminalReplay::Receipt {
             receipt_id: replay_receipt_id,
@@ -504,13 +540,28 @@ fn signing_body(
         .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))
 }
 
+fn require_original_receipt_key(
+    candidate: &PublicKey,
+    receipt: &PublicKey,
+    dispatch: &PublicKey,
+) -> Result<(), AdmissionOperationError> {
+    if candidate != receipt || receipt.id() == dispatch.id() {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
+    }
+    Ok(())
+}
+
 fn sign_projection(
-    signer: &Keypair,
+    signer: &ReceiptSigner<'_>,
     body: &SignedAdmissionTerminalProjectionBodyV1,
 ) -> Result<Signature, AdmissionOperationError> {
-    signer
-        .sign_wrapped(SIGNED_TERMINAL_PROJECTION_SCHEMA, &signing_body(body)?)
-        .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))
+    let outcome = signer
+        .sign_admission_terminal_projection(&signing_body(body)?)
+        .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;
+    if outcome.public_key != body.signer_key {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
+    }
+    Ok(outcome.signature)
 }
 
 fn decode_bounded(value: &str, maximum: usize) -> Result<Vec<u8>, AdmissionOperationError> {
@@ -862,10 +913,23 @@ fn channel_terminal_charge(
     Ok(charge)
 }
 
+fn channel_receipt_digest(
+    receipt: &ChioReceipt,
+) -> Result<AdmissionDigest, AdmissionOperationError> {
+    AdmissionDigest::try_new(
+        "channel_terminal_receipt_digest",
+        chio_core::receipt::receipt_body_ref(receipt)
+            .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?
+            .to_hex(),
+    )
+}
+
 fn validate_channel_terminal_record(
     records: &[VerifiedAdmissionTerminalProjectionRecordV1],
     source: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
+    verified_receipt: Option<&ChioReceipt>,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<Option<VerifiedChannelTerminalProjectionV1>, AdmissionOperationError> {
     let Some(record) = records
         .iter()
@@ -881,26 +945,14 @@ fn validate_channel_terminal_record(
     if channel.record_id() != record.record_id() {
         return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
     }
-    let receipt_record = records
-        .iter()
-        .find(|record| record.kind == AdmissionProjectionRecordKind::Receipt)
-        .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
-    let receipt: ChioReceipt = chio_core::canonical::UntrustedJsonText::from_wire(
-        receipt_record.canonical_json(),
-        crate::admission_operation::MAX_ADMISSION_TERMINAL_RECORD_BYTES,
-    )
-    .and_then(|input| input.decode_signed())
-    .map_err(AdmissionOperationError::from)?;
-    let receipt_digest = AdmissionDigest::try_new(
-        "channel_terminal_receipt_digest",
-        sha256_hex(
-            &canonical_json_bytes(&receipt)
-                .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?,
-        ),
-    )?;
+    // Use the exact record already verified against the frozen Receipt key.
+    // Record commitments still cover its full signed bytes.
+    let receipt =
+        verified_receipt.ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
+    let receipt_digest = channel_receipt_digest(receipt)?;
     let expected_authority = AdmissionDigest::try_new(
         "channel_terminal_receipt_authority_digest",
-        derive_channel_receipt_authority_digest(&receipt.kernel_key)
+        derive_channel_receipt_authority_digest(authority.receipt_key())
             .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?,
     )?;
     let financial = receipt
@@ -945,7 +997,7 @@ fn validate_channel_terminal_record(
     {
         return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
     }
-    validate_channel_obligation_record(records, source, context, &channel, &receipt, tool_record)?;
+    validate_channel_obligation_record(records, source, context, &channel, receipt, tool_record)?;
     Ok(Some(channel))
 }
 
@@ -1062,27 +1114,27 @@ fn validate_receipt_record(
     source: &AdmissionOperationV1,
     terminal: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
-    signer_key: &PublicKey,
-) -> Result<(), AdmissionOperationError> {
+    authority: &OriginalAdmissionAuthority,
+    usage: AdmissionAuthorityUse,
+) -> Result<Option<ChioReceipt>, AdmissionOperationError> {
     let Some(record) = records
         .iter()
         .find(|record| record.kind == AdmissionProjectionRecordKind::Receipt)
     else {
-        return Ok(());
+        return Ok(None);
     };
     let receipt: ChioReceipt = chio_core::canonical::UntrustedJsonText::from_wire(
-        &record.canonical_json,
-        crate::admission_operation::MAX_ADMISSION_TERMINAL_RECORD_BYTES,
-    )
-    .and_then(|input| input.decode_signed())
-    .map_err(AdmissionOperationError::from)?;
+        record.canonical_json(),
+        MAX_ADMISSION_TERMINAL_RECORD_BYTES,
+    )?
+    .decode_canonical()?;
     let replay_receipt_matches = matches!(
         terminal.terminal_replay(),
         Some(AdmissionTerminalReplay::Receipt { receipt_id, .. })
             if receipt_id.as_str() == receipt.id
     );
     if receipt.id != record.record_id.as_str()
-        || receipt.kernel_key != *signer_key
+        || receipt.signer != authority.receipt_key().id()
         || !replay_receipt_matches
     {
         return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
@@ -1131,10 +1183,12 @@ fn validate_receipt_record(
         &receipt,
         source,
         context,
-        terminal.state(),
-        compensation,
+        (terminal.state(), compensation),
         outcome,
-    )
+        authority,
+        usage,
+    )?;
+    Ok(Some(receipt))
 }
 
 fn validate_unknown_projection_body(
@@ -1448,32 +1502,30 @@ fn validate_denied_payment_terminal_record(
 
 fn validate_sidecars(
     operation: &AdmissionOperationV1,
-    context: &AdmissionProjectionContext,
+    envelope: &SignedAdmissionTerminalProjectionBodyV1,
     projection_json: &[u8],
     records: &[VerifiedAdmissionTerminalProjectionRecordV1],
-    authorization: Option<&AuthorizationReceiptConsumption>,
-    observer: Option<&AdmissionTerminalObserverProjectionV1>,
+    verified_receipt: Option<&ChioReceipt>,
+    authority: &OriginalAdmissionAuthority,
+    usage: AdmissionAuthorityUse,
 ) -> Result<(), AdmissionOperationError> {
+    let context = &envelope.context;
+    let authorization = envelope.authorization_consumption.as_ref();
+    let observer = envelope.observer.as_ref();
     let authorization_record = records
         .iter()
         .find(|record| record.kind == AdmissionProjectionRecordKind::AuthorizationConsumption);
     match (authorization_record, authorization) {
         (Some(record), Some(authorization)) => {
-            let receipt_record = records
-                .iter()
-                .find(|record| record.kind == AdmissionProjectionRecordKind::Receipt)
+            let receipt = verified_receipt
                 .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
-            let receipt: ChioReceipt = chio_core::canonical::UntrustedJsonText::from_wire(
-                receipt_record.canonical_json(),
-                MAX_ADMISSION_TERMINAL_RECORD_BYTES,
-            )?
-            .decode_canonical()?;
             let verified = VerifiedAuthorizationReceiptConsumption::from_canonical_record_verified(
                 record.canonical_json(),
                 operation,
                 context,
-                &receipt,
-                &receipt.kernel_key,
+                receipt,
+                authority,
+                usage,
             )?;
             let body: serde_json::Value = chio_core::canonical::UntrustedJsonText::from_wire(
                 projection_json,
@@ -1496,7 +1548,7 @@ fn validate_sidecars(
                 || body.get("authorization") != Some(&proof)
                 || body.get("tool_outcome") != Some(&outcome)
                 || body.get("receipt")
-                    != Some(&serde_json::to_value(&receipt).map_err(|error| {
+                    != Some(&serde_json::to_value(receipt).map_err(|error| {
                         AdmissionOperationError::CanonicalJson(error.to_string())
                     })?)
                 || proof.get("outcome_id") != outcome.get("outcome_id")
@@ -1536,6 +1588,9 @@ fn validate_sidecars(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceiptBody, decision::ToolCallAction, metadata::DELIVERY_CONTRACT_SCHEMA,
     };
@@ -1552,9 +1607,11 @@ mod tests {
         guard: &str,
     ) -> Result<ChioReceipt, AdmissionOperationError> {
         let keypair = Keypair::generate();
+        let public = keypair.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair));
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?;
-        ChioReceipt::sign(
+        let receipt = ChioReceipt::sign(
             ChioReceiptBody {
                 id: "remote-denied-receipt".to_owned(),
                 timestamp: 1,
@@ -1585,12 +1642,66 @@ mod tests {
                 })),
                 trust_level: Default::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: public.id(),
+                subject: None,
             },
-            &keypair,
+            &signer,
         )
-        .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))
+        .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?;
+        if !receipt
+            .verify_signature(&public)
+            .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?
+        {
+            return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
+        }
+        Ok(receipt)
+    }
+
+    #[test]
+    fn terminal_projection_requires_the_original_receipt_key_and_distinct_dispatch(
+    ) -> Result<(), chio_kernel_core::ReceiptSigningError> {
+        let original = Keypair::generate();
+        let receipt = original.public_key();
+        let receipt_role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(original));
+        let signer = ReceiptSigner::new(&receipt_role)?;
+        let other = Keypair::generate();
+        let dispatch = other.public_key();
+        let dispatch_role = RoleSigner::new(AuthorityRole::Dispatch, Arc::new(other));
+        assert!(ReceiptSigner::new(&dispatch_role).is_err());
+        let replacement = Keypair::generate().public_key();
+        assert_eq!(
+            require_original_receipt_key(&signer.public_key()?, &receipt, &dispatch),
+            Ok(())
+        );
+        for (candidate, dispatch_key) in [
+            (&replacement, &dispatch),
+            (&dispatch, &dispatch),
+            (&receipt, &receipt),
+        ] {
+            assert_eq!(
+                require_original_receipt_key(candidate, &receipt, dispatch_key),
+                Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_projection_channel_receipt_identity_excludes_the_signature(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let receipt = digest_denial_receipt(
+            "delivered output does not match the committed output digest",
+            "delivery_contract",
+        )?;
+        let digest = channel_receipt_digest(&receipt)?;
+        let mut preimage = b"chio.kernel.receipt-body-ref.v1\0".to_vec();
+        preimage.extend_from_slice(&canonical_json_bytes(&receipt.body())?);
+        assert_eq!(digest.as_str(), sha256_hex(&preimage));
+        assert_ne!(
+            digest.as_str(),
+            sha256_hex(&canonical_json_bytes(&receipt)?)
+        );
+        Ok(())
     }
 
     #[test]

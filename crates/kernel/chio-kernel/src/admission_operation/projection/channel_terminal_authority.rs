@@ -1,6 +1,7 @@
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use crate::tool_outcome::sign_channel_terminal_outcome_commitment;
-use crate::Keypair;
+use chio_kernel_core::ReceiptSigner;
 use chio_settle::channel::{
     SignedChannelTerminalOutcomeCommitmentV1, VerifiedAdmittedChannelReservationV1,
 };
@@ -169,13 +170,33 @@ fn same_admitted_reservation(
         && expected.ready_effect_head_digest() == actual.ready_effect_head_digest()
 }
 
+fn require_fresh_receipt_signer(
+    operation: &AdmissionOperationV1,
+    signer: &ReceiptSigner<'_>,
+    original: &OriginalAdmissionAuthority,
+) -> Result<(), ChannelTerminalAuthorityError> {
+    original
+        .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
+        .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
+    if original.receipt_key().id() == original.dispatch_key().id()
+        || &signer
+            .public_key()
+            .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?
+            != original.receipt_key()
+    {
+        return Err(ChannelTerminalAuthorityError::BindingMismatch);
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare_channel_terminal_projection(
     authority: Option<&dyn QualifiedChannelTerminalAuthority>,
     operation: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
     receipt: &VerifiedAdmissionReceipt,
     tool_outcome: &ToolOutcomeTerminalEvidenceV1,
-    kernel_keypair: &Keypair,
+    signer: &ReceiptSigner<'_>,
+    original: &OriginalAdmissionAuthority,
 ) -> Result<PreparedChannelTerminalProjectionV1, ChannelTerminalAuthorityError> {
     if !operation.binding().participant_requirements().channel {
         return Err(ChannelTerminalAuthorityError::BindingMismatch);
@@ -185,6 +206,7 @@ pub(crate) fn prepare_channel_terminal_projection(
             "no qualified channel terminal authority is configured".to_owned(),
         )
     })?;
+    require_fresh_receipt_signer(operation, signer, original)?;
     let reservation = authority.load_admitted_reservation(operation, context)?;
     let terminal_outcome = sign_channel_terminal_outcome_commitment(
         operation,
@@ -192,7 +214,8 @@ pub(crate) fn prepare_channel_terminal_projection(
         receipt,
         tool_outcome,
         context,
-        kernel_keypair,
+        signer,
+        original,
     )
     .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
     let advance = authority.prepare_terminal_advance(ChannelTerminalAdvanceRequest {
@@ -216,6 +239,7 @@ pub(crate) fn prepare_channel_terminal_projection(
         receipt,
         tool_outcome,
         &advance,
+        original,
     )
     .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
     Ok(PreparedChannelTerminalProjectionV1 {
@@ -238,19 +262,22 @@ pub(crate) fn commit_prepared_channel_terminal_projection(
     projection: &AdmissionTerminalProjection,
     capabilities: &AdmissionProjectionCapabilities,
     prepared: &PreparedChannelTerminalProjectionV1,
-    kernel_keypair: &Keypair,
+    signer: &ReceiptSigner<'_>,
+    original: &OriginalAdmissionAuthority,
     active_fence: &StoreMutationFence,
     trusted_now_unix_ms: u64,
 ) -> Result<AdmissionTerminal, ChannelTerminalAuthorityError> {
+    require_fresh_receipt_signer(operation, signer, original)?;
     let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
         operation,
         projection,
         capabilities,
-        kernel_keypair,
+        signer,
+        original,
     )
     .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
     let verified = envelope
-        .verify_integrity_embedded_key()
+        .verify(original, AdmissionAuthorityUse::Fresh)
         .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
     if verified.channel_terminal() != Some(prepared.channel()) {
         return Err(ChannelTerminalAuthorityError::BindingMismatch);

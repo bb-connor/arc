@@ -1,11 +1,10 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::PublicKey;
 use chio_core::economic_continuity::{
     EconomicAdmissionHandoffStateV1, EconomicContentV1, EconomicEffectSlotV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorViewV1, EconomicStateBatchV1,
     VerifiedEconomicStateBatchAdvance,
 };
-use chio_core::receipt::{body::ChioReceipt, decision::Decision};
+use chio_core::receipt::{body::ChioReceipt, decision::Decision, receipt_body_ref};
 use chio_settle::channel::{
     derive_channel_receipt_authority_digest, ChannelEscrowReservationViewV1,
     ChannelLifecycleViewV1, SignedChannelReservationV1, SignedChannelStateV1,
@@ -94,14 +93,14 @@ impl VerifiedAdmissionReceipt {
     #[allow(dead_code)]
     pub(crate) fn from_kernel_verified(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
         tool_outcome: &ToolOutcomeTerminalEvidenceV1,
     ) -> Result<Self, AdmissionOperationError> {
         Self::from_kernel_verified_terminal(
             receipt,
-            expected_kernel_public_key,
+            authority,
             &Decision::Allow,
             operation,
             context,
@@ -112,7 +111,7 @@ impl VerifiedAdmissionReceipt {
     #[allow(dead_code)]
     pub(crate) fn from_kernel_verified_terminal(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         expected_decision: &Decision,
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
@@ -123,7 +122,7 @@ impl VerifiedAdmissionReceipt {
             .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
         Self::qualify(
             receipt,
-            expected_kernel_public_key,
+            authority,
             expected_decision,
             tool_outcome.tool_server().as_str(),
             tool_outcome.tool_name().as_str(),
@@ -148,7 +147,7 @@ impl VerifiedAdmissionReceipt {
     )]
     pub(crate) fn from_kernel_verified_denied_after_delivery(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         expected_decision: &Decision,
         expected_tool_server: &str,
         expected_tool_name: &str,
@@ -158,7 +157,7 @@ impl VerifiedAdmissionReceipt {
     ) -> Result<Self, AdmissionOperationError> {
         Self::qualify(
             receipt,
-            expected_kernel_public_key,
+            authority,
             expected_decision,
             expected_tool_server,
             expected_tool_name,
@@ -179,7 +178,7 @@ impl VerifiedAdmissionReceipt {
     )]
     pub fn from_kernel_verified_for_test(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         expected_decision: &Decision,
         expected_tool_server: &str,
         expected_tool_name: &str,
@@ -193,7 +192,7 @@ impl VerifiedAdmissionReceipt {
     ) -> Result<Self, AdmissionOperationError> {
         Self::qualify(
             receipt,
-            expected_kernel_public_key,
+            authority,
             expected_decision,
             expected_tool_server,
             expected_tool_name,
@@ -213,7 +212,7 @@ impl VerifiedAdmissionReceipt {
     )]
     fn qualify(
         receipt: ChioReceipt,
-        expected_kernel_public_key: &PublicKey,
+        authority: &OriginalAdmissionAuthority,
         expected_decision: &Decision,
         expected_tool_server: &str,
         expected_tool_name: &str,
@@ -226,11 +225,7 @@ impl VerifiedAdmissionReceipt {
         tool_outcome: Option<(&AdmissionDigest, u64)>,
     ) -> Result<Self, AdmissionOperationError> {
         let mismatch = || AdmissionOperationError::TerminalProjectionBindingMismatch;
-        if receipt.kernel_key != *expected_kernel_public_key
-            || !receipt
-                .verify_integrity_embedded_key()
-                .map_err(|_| mismatch())?
-            || receipt.decision.as_ref() != Some(expected_decision)
+        if receipt.decision.as_ref() != Some(expected_decision)
             || (projected_state == AdmissionOperationState::Completed
                 && !matches!(
                     expected_decision,
@@ -250,9 +245,10 @@ impl VerifiedAdmissionReceipt {
             &receipt,
             operation,
             context,
-            projected_state,
-            compensation_status,
+            (projected_state, compensation_status),
             tool_outcome,
+            authority,
+            AdmissionAuthorityUse::Fresh,
         )?;
         Ok(Self(receipt))
     }
@@ -266,17 +262,19 @@ impl VerifiedAdmissionReceipt {
         &self,
         operation: &AdmissionOperationV1,
         context: &AdmissionProjectionContext,
-        projected_state: AdmissionOperationState,
-        compensation_status: AdmissionCompensationStatus,
+        terminal: (AdmissionOperationState, AdmissionCompensationStatus),
         tool_outcome: Option<(&AdmissionDigest, u64)>,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<(), AdmissionOperationError> {
         validate_receipt_projection(
             &self.0,
             operation,
             context,
-            projected_state,
-            compensation_status,
+            terminal,
             tool_outcome,
+            authority,
+            usage,
         )
     }
 }
@@ -687,9 +685,9 @@ admission_projection_binding!(AdmissionIncident);
 pub(super) fn receipt_digest(
     receipt: &ChioReceipt,
 ) -> Result<AdmissionDigest, AdmissionOperationError> {
-    let bytes = canonical_json_bytes(receipt)
+    let reference = receipt_body_ref(receipt)
         .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?;
-    AdmissionDigest::try_new("consumer_receipt_digest", sha256_hex(&bytes))
+    AdmissionDigest::try_new("consumer_receipt_digest", reference.to_hex())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1200,14 +1198,17 @@ impl AdmissionReceiptOrIncident {
         context: &AdmissionProjectionContext,
         projected_state: AdmissionOperationState,
         compensation_status: AdmissionCompensationStatus,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<(), AdmissionOperationError> {
         match self {
             Self::Receipt(receipt) => receipt.validate_against(
                 operation,
                 context,
-                projected_state,
-                compensation_status,
+                (projected_state, compensation_status),
                 None,
+                authority,
+                usage,
             ),
             Self::Incident(incident) => {
                 incident.validate_against(operation, context, projected_state)
@@ -1220,12 +1221,21 @@ pub(super) fn validate_receipt_projection(
     receipt: &ChioReceipt,
     operation: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
-    projected_state: AdmissionOperationState,
-    compensation_status: AdmissionCompensationStatus,
+    (projected_state, compensation_status): (AdmissionOperationState, AdmissionCompensationStatus),
     tool_outcome: Option<(&AdmissionDigest, u64)>,
+    authority: &OriginalAdmissionAuthority,
+    usage: AdmissionAuthorityUse,
 ) -> Result<(), AdmissionOperationError> {
     let mismatch = || AdmissionOperationError::TerminalProjectionBindingMismatch;
     validate_projection_context(operation, context, projected_state)?;
+    authority
+        .require_binding(operation.binding(), usage)
+        .map_err(|_| mismatch())?;
+    let pinned = authority.receipt_key();
+    let signer = pinned.id();
+    if signer == authority.dispatch_key().id() || receipt.signer != signer {
+        return Err(mismatch());
+    }
     if matches!(
         projected_state,
         AdmissionOperationState::CompensatedBeforeDispatch
@@ -1257,9 +1267,7 @@ pub(super) fn validate_receipt_projection(
         || receipt.capability_id != operation.binding.capability_id.as_str()
         || receipt.policy_hash != operation.binding.policy_hash.as_str()
         || receipt.tenant_id.as_deref() != expected_tenant
-        || !receipt
-            .verify_integrity_embedded_key()
-            .map_err(|_| mismatch())?
+        || !receipt.verify_signature(pinned).map_err(|_| mismatch())?
     {
         return Err(mismatch());
     }
@@ -1645,12 +1653,19 @@ impl AdmissionOperationV1 {
         Ok(())
     }
 
+    /// Compute the projected operation without committing it. A store applying
+    /// a new transition must independently require fresh authority.
     pub fn apply_terminal_projection(
         &self,
         projection: &AdmissionTerminalProjection,
         capabilities: &AdmissionProjectionCapabilities,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
     ) -> Result<Self, AdmissionOperationError> {
         self.validate()?;
+        authority
+            .require_binding(self.binding(), usage)
+            .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
         capabilities.validate_for(self, projection)?;
         let context = projection.context();
         let projection_digest = projection.projection_digest()?;
@@ -1681,6 +1696,17 @@ impl AdmissionOperationV1 {
                     .tool_outcome
                     .as_ref()
                     .map(|value| (value.outcome_id(), value.outcome_version()));
+                completed.receipt.validate_against(
+                    self,
+                    context,
+                    (
+                        AdmissionOperationState::Completed,
+                        AdmissionCompensationStatus::NotCompensated,
+                    ),
+                    outcome,
+                    authority,
+                    usage,
+                )?;
                 if let Some(payment) = &completed.payment_evidence {
                     let (outcome_id, outcome_version) = outcome
                         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
@@ -1723,8 +1749,9 @@ impl AdmissionOperationV1 {
                         self,
                         context,
                         &completed.receipt,
-                        outcome_id,
-                        outcome_version,
+                        (outcome_id, outcome_version),
+                        authority,
+                        usage,
                     )?;
                 }
                 if let Some(observer_work) = &completed.observer_work {
@@ -1748,20 +1775,11 @@ impl AdmissionOperationV1 {
                         self,
                         context,
                         &completed.receipt,
-                        tool_outcome,
-                        completed.obligation.as_ref(),
+                        (tool_outcome, completed.obligation.as_ref()),
+                        authority,
+                        usage,
                     )?;
                 }
-                completed.receipt.validate_against(
-                    self,
-                    context,
-                    AdmissionOperationState::Completed,
-                    AdmissionCompensationStatus::NotCompensated,
-                    completed
-                        .tool_outcome
-                        .as_ref()
-                        .map(|outcome| (outcome.outcome_id(), outcome.outcome_version())),
-                )?;
                 (
                     AdmissionOperationState::Completed,
                     AdmissionTerminalReplay::Receipt {
@@ -1784,6 +1802,8 @@ impl AdmissionOperationV1 {
                     context,
                     AdmissionOperationState::CompensatedBeforeDispatch,
                     AdmissionCompensationStatus::CompensatedBeforeDispatch,
+                    authority,
+                    usage,
                 )?;
                 (
                     AdmissionOperationState::CompensatedBeforeDispatch,
@@ -1815,6 +1835,8 @@ impl AdmissionOperationV1 {
                     context,
                     AdmissionOperationState::DeniedAfterDelivery,
                     AdmissionCompensationStatus::NotCompensated,
+                    authority,
+                    usage,
                 )?;
                 if payment_evidence.is_some() || observer_work.is_some() {
                     let outcome_id = self
@@ -1862,6 +1884,8 @@ impl AdmissionOperationV1 {
                     context,
                     AdmissionOperationState::NotAcceptedAfterDispatchCommit,
                     AdmissionCompensationStatus::NotAcceptedAfterDispatchCommit,
+                    authority,
+                    usage,
                 )?;
                 (
                     AdmissionOperationState::NotAcceptedAfterDispatchCommit,
@@ -1879,9 +1903,13 @@ impl AdmissionOperationV1 {
                 receipt.validate_against(
                     self,
                     context,
-                    AdmissionOperationState::OutcomeUnknownAfterDispatch,
-                    AdmissionCompensationStatus::NotCompensated,
+                    (
+                        AdmissionOperationState::OutcomeUnknownAfterDispatch,
+                        AdmissionCompensationStatus::NotCompensated,
+                    ),
                     None,
+                    authority,
+                    usage,
                 )?;
                 (
                     AdmissionOperationState::OutcomeUnknownAfterDispatch,

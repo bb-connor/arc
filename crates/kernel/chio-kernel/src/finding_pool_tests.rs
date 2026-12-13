@@ -14,6 +14,7 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct RecordingLedger {
+    debit_pins: Vec<RecordedDebitPins>,
     decisions: Mutex<Vec<FindingPoolTerminalDecision>>,
     claims: Mutex<Vec<(String, u64, Option<String>)>>,
     active_claim_operations: Mutex<Vec<String>>,
@@ -457,7 +458,42 @@ impl FindingPoolLedger for RecordingLedger {
     }
 }
 
+struct RecordedDebitPins {
+    purchase_id: &'static str,
+    tenant: Option<&'static str>,
+    usage: FindingPoolDebitUse,
+    allocation: PublicKey,
+    purchaser: PublicKey,
+}
+
+impl FindingPoolDebitAuthorityResolver for RecordingLedger {
+    fn resolve_debit_authorities(
+        &self,
+        purchase_id: &str,
+        tenant_id: Option<&str>,
+        usage: FindingPoolDebitUse,
+    ) -> Result<FindingPoolDebitAuthorities, FindingPoolLedgerError> {
+        let mut matches = self.debit_pins.iter().filter(|pins| {
+            pins.purchase_id == purchase_id && pins.tenant == tenant_id && pins.usage == usage
+        });
+        let pins = matches
+            .next()
+            .ok_or(FindingPoolLedgerError::ReservationMissing)?;
+        if matches.next().is_some() {
+            return Err(FindingPoolLedgerError::ReplayConflict);
+        }
+        Ok(FindingPoolDebitAuthorities {
+            allocation: pins.allocation.clone(),
+            purchaser: pins.purchaser.clone(),
+        })
+    }
+}
+
 impl QualifiedFindingPoolLedger for RecordingLedger {
+    fn debit_authority_resolver(&self) -> &dyn FindingPoolDebitAuthorityResolver {
+        self
+    }
+
     fn ledger_domain(&self) -> &str {
         "ledger:test-recording"
     }
@@ -1534,4 +1570,337 @@ fn pool_terminal_preflight_rejects_partial_capture_without_mutation() {
     };
     assert!(decisions.is_empty());
     assert!(kernel.receipt_log().receipts().is_empty());
+}
+
+mod debit_authorities {
+    use super::*;
+    use chio_core_types::capability::scope::{
+        ChioScope, Constraint, FindingPurchaseMarkerV1, FindingSettlementSelector, Operation,
+        ToolGrant,
+    };
+    use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    use chio_core_types::session::{RequestId, SessionId};
+    use chio_swarm_authority::finding_pool::{
+        sign_finding_pool_allocation, swarm_budget_pool_sha256, FindingPoolAllocation,
+        FINDING_POOL_ALLOCATION_SCHEMA_V1, FINDING_POOL_PURPOSE_V1,
+    };
+    use chio_swarm_authority::CHIO_SWARM_BUDGET_POOL_SCHEMA;
+
+    const PURCHASE: &str = "purchase:debit";
+    const TENANT: Option<&str> = Some("tenant:debit");
+
+    fn pins(usage: FindingPoolDebitUse, pool_seed: u8, buyer_seed: u8) -> RecordedDebitPins {
+        RecordedDebitPins {
+            purchase_id: PURCHASE,
+            tenant: TENANT,
+            usage,
+            allocation: Keypair::from_seed(&[pool_seed; 32]).public_key(),
+            purchaser: Keypair::from_seed(&[buyer_seed; 32]).public_key(),
+        }
+    }
+
+    #[test]
+    fn recording_ledger_requires_exact_unambiguous_debit_pins() {
+        use FindingPoolDebitUse::{Fresh, Historical};
+        let ledger = RecordingLedger {
+            debit_pins: vec![pins(Historical, 41, 42)],
+            ..Default::default()
+        };
+        for (purchase, tenant, usage) in [
+            ("purchase:other", TENANT, Historical),
+            (PURCHASE, None, Historical),
+            (PURCHASE, Some("tenant:other"), Historical),
+            (PURCHASE, TENANT, Fresh),
+        ] {
+            assert!(matches!(
+                ledger
+                    .debit_authority_resolver()
+                    .resolve_debit_authorities(purchase, tenant, usage),
+                Err(FindingPoolLedgerError::ReservationMissing)
+            ));
+        }
+        let ambiguous = RecordingLedger {
+            debit_pins: vec![pins(Historical, 41, 42), pins(Historical, 43, 44)],
+            ..Default::default()
+        };
+        assert!(matches!(
+            ambiguous.resolve_debit_authorities(PURCHASE, TENANT, Historical),
+            Err(FindingPoolLedgerError::ReplayConflict)
+        ));
+        let reused = Keypair::from_seed(&[41; 32]).public_key();
+        let overlap = FindingPoolDebitAuthorities {
+            allocation: reused.clone(),
+            purchaser: reused,
+        };
+        assert!(matches!(
+            overlap.role_pins(),
+            Err(FindingPoolDebitError::PurchaserMismatch)
+        ));
+    }
+
+    // This verifier-only fixture issues no mutation receipt and installs no ledger.
+    fn debit_kernel(allocation_seed: u8) -> Result<ChioKernel, Box<dyn std::error::Error>> {
+        use crate::kernel::authorities::{
+            AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec,
+        };
+        let role = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: role(AuthorityRole::Receipt, 51),
+                dispatch: role(AuthorityRole::Dispatch, 52),
+                capability: role(AuthorityRole::Capability, 53),
+                checkpoint: Some(role(AuthorityRole::Checkpoint, 54)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )?;
+        let mut kernel = ChioKernel::new_with_clock(
+            KernelConfig {
+                authorities: Arc::new(authorities),
+                verify_only_keys: Default::default(),
+                capability_issuers: Default::default(),
+                capability_trust_roots: Default::default(),
+                max_delegation_depth: 1,
+                policy_hash: "debit-verification".to_owned(),
+                allow_sampling: false,
+                allow_sampling_tool_use: false,
+                allow_elicitation: false,
+                max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+                max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+                require_web3_evidence: false,
+                allow_ephemeral_receipt_log: true,
+                allow_ephemeral_revocation_store: true,
+                checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+                retention_config: None,
+                memory_budget: MemoryBudgetConfig::defaults(),
+                deadlines: HotPathDeadlineConfig::default(),
+            },
+            chio_test_support::clock::clock(),
+        )?;
+        kernel.set_finding_pool_allocation_authority(
+            Keypair::from_seed(&[allocation_seed; 32]).public_key(),
+        )?;
+        Ok(kernel)
+    }
+
+    #[test]
+    fn signed_debit_replay_binds_verified_allocation_across_rotation(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use FindingPoolDebitUse::{Fresh, Historical};
+        let ledger = RecordingLedger {
+            debit_pins: vec![pins(Historical, 41, 42), pins(Fresh, 43, 44)],
+            ..Default::default()
+        };
+        let kernel = debit_kernel(43)?;
+        let before_rotation = debit_kernel(41)?;
+        let fresh_ledger = RecordingLedger {
+            debit_pins: vec![pins(Fresh, 41, 42)],
+            ..Default::default()
+        };
+        let resolver = ledger.debit_authority_resolver();
+        let original = resolver.resolve_debit_authorities(PURCHASE, TENANT, Historical)?;
+        let pool_signer = RoleSigner::new(
+            AuthorityRole::FindingPool,
+            Arc::new(Keypair::from_seed(&[41; 32])),
+        );
+        let buyer = RoleSigner::new(
+            AuthorityRole::Subject,
+            Arc::new(Keypair::from_seed(&[42; 32])),
+        );
+        let pool = SwarmBudgetPool {
+            schema: CHIO_SWARM_BUDGET_POOL_SCHEMA.to_owned(),
+            pool_id: "pool:debit".to_owned(),
+            graph_id: "graph:debit".to_owned(),
+            currency: "USD".to_owned(),
+            total_units: 25,
+            allocations: Vec::new(),
+        };
+        let first = sign_finding_pool_allocation(
+            FindingPoolAllocation {
+                schema: FINDING_POOL_ALLOCATION_SCHEMA_V1.to_owned(),
+                allocation_id: String::new(),
+                ledger_domain: ledger.ledger_domain().to_owned(),
+                ledger_store_binding_sha256: ledger.ledger_store_binding_sha256().to_owned(),
+                pool_id: pool.pool_id.clone(),
+                pool_sha256: swarm_budget_pool_sha256(&pool)?,
+                graph_id: pool.graph_id.clone(),
+                purpose: FINDING_POOL_PURPOSE_V1.to_owned(),
+                purchaser_id: "buyer:debit".to_owned(),
+                purchaser_key: original.purchaser.id(),
+                currency: pool.currency.clone(),
+                amount_units: "25".to_owned(),
+                nonce: "nonce:first".to_owned(),
+                authority: original.allocation.id(),
+                issued_at_unix_ms: 1_000,
+                expires_at_unix_ms: 5_000,
+            },
+            &pool_signer,
+        )?;
+        let second = sign_finding_pool_allocation(first.body.clone(), &pool_signer)?;
+        assert_ne!(first.signature, second.signature);
+        assert_ne!(
+            allocation_evidence_digest(&first)?,
+            allocation_evidence_digest(&second)?
+        );
+        let mut changed = first.body.clone();
+        changed.nonce = "nonce:other".to_owned();
+        let third = sign_finding_pool_allocation(changed, &pool_signer)?;
+        let issuer = Keypair::from_seed(&[45; 32]);
+        let issuer_pin = issuer.public_key();
+        let marker = FindingPurchaseMarkerV1 {
+            finding_id: "a".repeat(64),
+            listing_id: "listing:debit".to_owned(),
+            settlement: FindingSettlementSelector::LocalReversibleHold,
+        };
+        let output = "c".repeat(64);
+        let capability = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: "capability:debit".to_owned(),
+                issuer: issuer_pin.id(),
+                subject: original.purchaser.id(),
+                scope: ChioScope {
+                    grants: vec![ToolGrant {
+                        server_id: "server:debit".to_owned(),
+                        tool_name: "read_finding".to_owned(),
+                        operations: vec![Operation::Invoke],
+                        constraints: vec![
+                            Constraint::RequireFindingPurchase(Box::new(marker.clone())),
+                            Constraint::OutputDigestSha256(output.clone()),
+                        ],
+                        max_invocations: Some(1),
+                        max_cost_per_invocation: Some(MonetaryAmount {
+                            units: 25,
+                            currency: pool.currency.clone(),
+                        }),
+                        max_total_cost: None,
+                        dpop_required: None,
+                    }],
+                    ..ChioScope::default()
+                },
+                issued_at: 1,
+                expires_at: 5,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+        )?;
+        assert!(capability.verify_signature(&issuer_pin)?);
+        let operation = OperationContext::new(
+            SessionId::new("session:debit"),
+            RequestId::new("request:debit"),
+            original.purchaser.id().to_hex(),
+        );
+        let arguments = serde_json::json!({"finding_id":marker.finding_id});
+        let context_b64 = "e30=";
+        let mut initial: Option<(SignedBodyRef, String, SignedFindingPoolDebitAuthorization)> =
+            None;
+        for (allocation, same_statement) in [(&first, true), (&second, true), (&third, false)] {
+            let digest = allocation_evidence_digest(allocation)?;
+            let authorization = SignedFindingPoolDebitAuthorization::sign(
+                FindingPoolDebitAuthorization {
+                    schema: FINDING_POOL_DEBIT_AUTHORIZATION_SCHEMA_V1.to_owned(),
+                    purchase_id: PURCHASE.to_owned(),
+                    allocation_envelope_sha256: digest.clone(),
+                    purchaser_id: "buyer:debit".to_owned(),
+                    purchase_context_sha256: sha256_hex(context_b64.as_bytes()),
+                    capability_id: capability.id.clone(),
+                    server_id: "server:debit".to_owned(),
+                    tool_name: "read_finding".to_owned(),
+                    arguments_sha256: sha256_hex(&canonical_json_bytes(&arguments)?),
+                    expected_output_digest: output.clone(),
+                    expires_at_unix_ms: "4000".to_owned(),
+                },
+                &buyer,
+            )?;
+            let mut request = FindingPoolDebitRequest {
+                operation_context: &operation,
+                allocation,
+                pool: &pool,
+                expected_allocation_envelope_sha256: &digest,
+                purchaser_id: "buyer:debit",
+                purchaser_authorization: &authorization,
+                purchase_context: FindingPurchaseContextView {
+                    marker: &marker,
+                    context_b64,
+                    capability: &capability,
+                    server_id: "server:debit",
+                    tool_name: "read_finding",
+                    arguments: &arguments,
+                    expected_output_digest: &output,
+                },
+                status_proof_b64: None,
+            };
+            let verify = |input: &FindingPoolDebitRequest<'_>, usage| {
+                kernel.verify_finding_pool_debit_request(input, &ledger, TENANT, usage, 2_000)
+            };
+            if initial.is_none() {
+                let fresh = before_rotation.verify_finding_pool_debit_request(
+                    &request,
+                    &fresh_ledger,
+                    TENANT,
+                    Fresh,
+                    2_000,
+                )?;
+                assert_eq!(fresh.purchaser_key, original.purchaser);
+                assert_eq!(fresh.allocation_envelope_sha256, digest);
+                assert!(matches!(
+                    kernel.verify_finding_pool_debit_request(
+                        &request,
+                        &fresh_ledger,
+                        TENANT,
+                        Fresh,
+                        2_000
+                    ),
+                    Err(FindingPoolDebitError::Allocation(_))
+                ));
+            }
+            let verified = verify(&request, Historical)?;
+            assert_eq!(verified.authorization_expires_at, 4_000);
+            assert_eq!(verified.purchaser_key, original.purchaser);
+            assert_eq!(verified.allocation_envelope_sha256, digest);
+            assert!(matches!(
+                verify(&request, Fresh),
+                Err(FindingPoolDebitError::Allocation(_))
+            ));
+            let reference = verified.allocation.body_ref;
+            let binding = verified.debit_request_binding_sha256;
+            if let Some((first_ref, first_binding, first_authorization)) = &initial {
+                assert_eq!(*first_ref == reference, same_statement);
+                assert_eq!(*first_binding == binding, same_statement);
+                // A stable replay identity never authorizes a stale physical envelope.
+                request.purchaser_authorization = first_authorization;
+                assert!(matches!(
+                    verify(&request, Historical),
+                    Err(FindingPoolDebitError::PurchaserAuthorization(reason)) if reason == "authorization does not bind the debit request"
+                ));
+                request.purchaser_authorization = &authorization;
+            } else {
+                initial = Some((reference, binding, authorization.clone()));
+            }
+            let other_buyer = RecordingLedger {
+                debit_pins: vec![pins(Historical, 41, 44)],
+                ..Default::default()
+            };
+            assert!(matches!(
+                kernel.verify_finding_pool_debit_request(
+                    &request,
+                    &other_buyer,
+                    TENANT,
+                    Historical,
+                    2_000
+                ),
+                Err(FindingPoolDebitError::PurchaserMismatch)
+            ));
+            let mut tampered = authorization.clone();
+            tampered.body.tool_name = "another_tool".to_owned();
+            request.purchaser_authorization = &tampered;
+            assert!(matches!(
+                verify(&request, Historical),
+                Err(FindingPoolDebitError::PurchaserAuthorization(reason)) if reason == "signature is invalid"
+            ));
+        }
+        Ok(())
+    }
 }

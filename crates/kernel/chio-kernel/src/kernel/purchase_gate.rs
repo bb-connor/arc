@@ -5,7 +5,7 @@ use base64::Engine as _;
 use chio_core::capability::scope::{
     Constraint, FindingPurchaseMarkerV1, FindingSettlementSelector, MonetaryAmount, ToolGrant,
 };
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey};
 
 use super::delivery_contract::{
     finding_status_delivery_denial, preserve_terminal_delivery_denial, DeliveryEvaluation,
@@ -70,6 +70,12 @@ fn validate_verified_purchase_binding(
         ));
     }
     Ok(())
+}
+
+// The debit verifier supplies the independently pinned Subject key. Only
+// compare the reservation's canonical key text after matching the typed ID.
+fn pool_payer_matches(purchaser: &PublicKey, subject: KeyId, payer_key_hex: &str) -> bool {
+    purchaser.id() == subject && purchaser.to_text() == payer_key_hex
 }
 
 fn is_lower_hex64(value: &str) -> bool {
@@ -268,6 +274,7 @@ impl ChioKernel {
     pub(crate) fn verify_purchase_context_for_pool(
         &self,
         view: &FindingPurchaseContextView<'_>,
+        purchaser: &PublicKey,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
         let verifier = self.finding_purchase_verifier.as_ref().ok_or_else(|| {
             FindingDenial::unavailable(
@@ -280,7 +287,7 @@ impl ChioKernel {
         if verified.finding_id != view.marker.finding_id
             || verified.listing_id != view.marker.listing_id
             || verified.payload_sha256 != view.expected_output_digest
-            || verified.payer_key_hex != view.capability.subject.to_text()
+            || !pool_payer_matches(purchaser, view.capability.subject, &verified.payer_key_hex)
         {
             return Err(FindingDenial::binding_mismatch(
                 "purchase context does not bind the pool debit request",
@@ -705,6 +712,30 @@ mod tests {
     use crate::{HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig};
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn pool_payer_requires_both_pinned_subject_id_and_full_key_text() {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
+
+        let buyer = Keypair::from_seed(&[41; 32]).public_key();
+        let other = Keypair::from_seed(&[42; 32]).public_key();
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, buyer.clone()),
+            (AuthorityRole::FindingPool, other.clone()),
+        ])
+        .expect("distinct debit authorities");
+        let purchaser = pins
+            .resolve(AuthorityRole::Subject, &buyer.id())
+            .expect("pinned purchaser");
+        let buyer_text = buyer.to_text();
+        let other_text = other.to_text();
+        let id_text = buyer.id().to_hex();
+        assert!(pool_payer_matches(&purchaser, buyer.id(), &buyer_text));
+        assert!(!pool_payer_matches(&purchaser, other.id(), &buyer_text));
+        assert!(!pool_payer_matches(&purchaser, buyer.id(), &other_text));
+        assert!(!pool_payer_matches(&purchaser, other.id(), &other_text));
+        assert!(!pool_payer_matches(&purchaser, buyer.id(), &id_text));
+    }
 
     struct RotatedStatusVerifier {
         calls: AtomicU64,

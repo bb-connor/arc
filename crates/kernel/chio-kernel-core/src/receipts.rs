@@ -12,15 +12,24 @@
 
 use alloc::string::ToString;
 
-use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleSigner, Signer};
+use chio_core_types::canonical::{CanonicalBytes, CanonicalJsonWitness};
+use chio_core_types::crypto::{
+    ensure_schema_role, sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, PublicKey,
+    RoleSigner, Signer, SigningOutcome,
+};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{body::ChioReceipt, body::ChioReceiptBody};
+use chio_core_types::signed_artifact::CHIO_CHANNEL_TERMINAL_OUTCOME_COMMITMENT_V1_SCHEMA;
 
 mod admission;
+#[cfg(test)]
+mod admission_terminal_tests;
 pub use admission::{
     evaluate_for_receipt, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
     ReceiptOperation,
 };
+
+const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";
 
 /// A signer bound to the `Receipt` role.
 ///
@@ -71,6 +80,58 @@ impl<'a> ReceiptSigner<'a> {
             .map_err(|error| ReceiptSigningError::SigningFailed(error.to_string()))
     }
 
+    /// Sign a host-validated terminal projection under its fixed Receipt schema.
+    ///
+    /// Before calling, the host must validate the typed projection, the fresh
+    /// operation authority and this signer's identity against the operation's
+    /// original Receipt key. It must also check the returned key against that
+    /// independent pin. Canonical bytes alone establish none of those bindings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReceiptSigningError::SignerKeyMismatch`] if the selected key
+    /// changes during signing, or [`ReceiptSigningError::SigningFailed`] if
+    /// role validation, key selection, signing or signature verification fails.
+    pub fn sign_admission_terminal_projection(
+        &self,
+        body: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, ReceiptSigningError> {
+        self.sign_terminal_statement(ADMISSION_TERMINAL_PROJECTION_SCHEMA, body)
+    }
+
+    /// Sign a host-validated channel terminal outcome commitment. The host
+    /// checks the operation's fresh authority and original Receipt key before
+    /// signing and checks the outcome against that same key before use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReceiptSigningError::SignerKeyMismatch`] on a key change, or
+    /// [`ReceiptSigningError::SigningFailed`] on role, key, signing or
+    /// verification failure.
+    pub fn sign_channel_terminal_outcome_commitment(
+        &self,
+        body: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, ReceiptSigningError> {
+        self.sign_terminal_statement(CHIO_CHANNEL_TERMINAL_OUTCOME_COMMITMENT_V1_SCHEMA, body)
+    }
+
+    fn sign_terminal_statement(
+        &self,
+        schema: &'static str,
+        body: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, ReceiptSigningError> {
+        ensure_schema_role(schema, AuthorityRole::Receipt).map_err(signing_error)?;
+        let selected = self.public_key()?;
+        let outcome = sign_wrapped_bytes(self.as_signer(), schema, body).map_err(signing_error)?;
+        // The backend can rotate and return a valid signature under its new
+        // key. Keep the identity selected before the signing call.
+        if outcome.public_key != selected {
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        verify_wrapped_bytes(&selected, schema, body, &outcome.signature).map_err(signing_error)?;
+        Ok(outcome)
+    }
+
     fn as_signer(&self) -> &'a dyn Signer {
         self.signer
     }
@@ -91,9 +152,8 @@ pub enum ReceiptSigningError {
         /// The role the signer is bound to.
         role: AuthorityRole,
     },
-    /// The receipt body names a signer key id other than the signer's. The
-    /// check runs before signing, and the core signing path repeats it
-    /// against the key the signature was made with.
+    /// The receipt body or signing outcome names a different key from the
+    /// one selected for signing.
     SignerKeyMismatch,
     /// Missing or inconsistent operation, tenant or verified capability
     /// evidence for a subject-bearing receipt.
@@ -111,6 +171,13 @@ pub enum ReceiptSigningError {
     /// The canonical-JSON signing pipeline raised an error (bubbled up
     /// from `chio-core-types::crypto::sign_wrapped`).
     SigningFailed(alloc::string::String),
+}
+
+fn signing_error(error: chio_core_types::Error) -> ReceiptSigningError {
+    match error {
+        chio_core_types::Error::SignerKeyMismatch => ReceiptSigningError::SignerKeyMismatch,
+        other => ReceiptSigningError::SigningFailed(other.to_string()),
+    }
 }
 
 /// Sign evaluated content without a presentation subject. Use
@@ -315,10 +382,7 @@ fn sign_checked_body(
     }
 
     #[cfg(not(kani))]
-    ChioReceipt::sign(body, signer.as_signer()).map_err(|error| match error {
-        chio_core_types::Error::SignerKeyMismatch => ReceiptSigningError::SignerKeyMismatch,
-        other => ReceiptSigningError::SigningFailed(other.to_string()),
-    })
+    ChioReceipt::sign(body, signer.as_signer()).map_err(signing_error)
 }
 
 /// Sign a subjectless receipt for a specific artifact via a one-time

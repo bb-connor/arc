@@ -15,6 +15,7 @@ pub fn verified_outcome_unknown_after_dispatch_projection(
     operation: &AdmissionOperationV1,
     context: AdmissionProjectionContext,
     receipt: VerifiedAdmissionReceipt,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     if !matches!(
         operation.binding().kind(),
@@ -26,9 +27,13 @@ pub fn verified_outcome_unknown_after_dispatch_projection(
     receipt.validate_against(
         operation,
         &context,
-        AdmissionOperationState::OutcomeUnknownAfterDispatch,
-        AdmissionCompensationStatus::NotCompensated,
+        (
+            AdmissionOperationState::OutcomeUnknownAfterDispatch,
+            AdmissionCompensationStatus::NotCompensated,
+        ),
         None,
+        authority,
+        AdmissionAuthorityUse::Fresh,
     )?;
     let dispatch_commit = operation
         .dispatch_commit()

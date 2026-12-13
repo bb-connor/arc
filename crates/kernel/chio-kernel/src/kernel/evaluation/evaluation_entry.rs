@@ -3,6 +3,7 @@ use super::*;
 impl ChioKernel {
     pub(super) async fn evaluate_tool_call_async_with_session_context(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
         session_filesystem_roots: Option<&[String]>,
         extra_metadata: Option<serde_json::Value>,
@@ -15,6 +16,7 @@ impl ChioKernel {
         // copy through bounded native-history verification on the caller stack.
         scope_async_receipt_context(Box::pin(
             self.evaluate_tool_call_async_with_session_context_scoped(
+                authority,
                 request,
                 session_filesystem_roots,
                 extra_metadata,
@@ -110,9 +112,12 @@ impl ChioKernel {
     /// receipt.
     pub async fn evaluate_tool_call(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             None,
@@ -125,11 +130,14 @@ impl ChioKernel {
 
     pub async fn evaluate_tool_call_with_metadata(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             extra_metadata,
@@ -143,10 +151,13 @@ impl ChioKernel {
     /// Evaluate a tool call with identity and isolation state from a trusted host.
     pub async fn evaluate_tool_call_with_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             None,
@@ -160,12 +171,15 @@ impl ChioKernel {
     /// Evaluate a trusted-host tool call with caller-supplied receipt metadata.
     pub async fn evaluate_tool_call_with_metadata_and_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         extra_metadata: Option<serde_json::Value>,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         validate_caller_receipt_metadata(extra_metadata.as_ref())?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             extra_metadata,
@@ -196,11 +210,13 @@ impl ChioKernel {
     /// Evaluate a bridge request only after exact live-registry sidecar validation.
     pub async fn evaluate_tool_call_with_manifest_security(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -209,6 +225,7 @@ impl ChioKernel {
             extra_metadata,
         )?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             Some(metadata),
@@ -223,12 +240,14 @@ impl ChioKernel {
     /// authoritative identity and isolation state from a trusted runtime.
     pub async fn evaluate_tool_call_with_manifest_security_and_security_context(
         &self,
+        original: super::OriginalEvaluationAuthority<'_>,
         request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security: &chio_manifest::BridgeSecurityMetadata,
         extra_metadata: Option<serde_json::Value>,
         security_context: &SecurityInvocationContext,
     ) -> Result<ToolCallResponse, KernelError> {
+        let authority = original.for_request(self, request, super::EvaluationPurpose::Evaluate)?;
         self.require_manifest_flow_runtime(registry)?;
         let metadata = registry_validated_manifest_security_metadata(
             request,
@@ -237,6 +256,7 @@ impl ChioKernel {
             extra_metadata,
         )?;
         self.evaluate_tool_call_async_with_session_context(
+            authority,
             request,
             None,
             Some(metadata),

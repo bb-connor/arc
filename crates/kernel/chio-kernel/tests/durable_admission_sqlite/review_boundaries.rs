@@ -1,14 +1,20 @@
 //! Public caller routes use exact original custody across namespace collisions
 //! and approval waits, with the same library identity as physical SQLite.
 use super::*;
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, ThresholdApprovalProposal,
 };
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
+use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::admission_operation::AdmissionIdentifier;
-use chio_kernel::caller_delivery::CallerExecutorIdentityV1;
-use chio_kernel::{CallerExecutionReport, CallerStartResponse};
+use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, CallerInvocationBindingV1};
+use chio_kernel::{
+    AuthorityProfile, CallerExecutionReport, CallerStartResponse, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+};
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
 use chio_store_sqlite::caller_execution_ledger::SqliteCallerExecutionLedger;
 
@@ -34,10 +40,11 @@ struct Fixture {
     kernel: ChioKernel,
     authority: SqliteAuthorityStore,
     executor: CallerExecutorIdentityV1,
-    executor_key: Keypair,
+    executor_signer: RoleSigner,
+    original: KernelAuthoritySnapshot,
 }
 impl Fixture {
-    fn new() -> TestResult<Self> {
+    fn new(grant_scope: &ChioScope) -> TestResult<Self> {
         let directory = chio_test_support::private_tempdir()?;
         let locks = directory.path().join("locks");
         create_private_directory(&locks)?;
@@ -50,8 +57,33 @@ impl Fixture {
         });
         let authority =
             SqliteAuthorityStore::open_serving_with_clock(&database, &locks, clock.clone())?;
-        let mut kernel =
-            ChioKernel::new_with_clock(kernel_config(Keypair::generate()), clock.clone());
+        let slot = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: slot(AuthorityRole::Receipt),
+                dispatch: slot(AuthorityRole::Dispatch),
+                capability: slot(AuthorityRole::Capability),
+                checkpoint: Some(slot(AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )?;
+        let issuer = authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or("configured capability slot")?;
+        let mut config = crate::caller_kernel_config(Arc::new(authorities));
+        config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(grant_scope)?);
+        // Freeze the ledger's pins from the same installation as the kernel.
+        let original = KernelAuthoritySnapshot::new_with_roots(
+            Arc::clone(&config.authorities),
+            &config.verify_only_keys,
+            &config.capability_issuers,
+            &config.capability_trust_roots,
+        )?;
+        let mut kernel = ChioKernel::new_with_clock(config, clock.clone())?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
@@ -74,8 +106,24 @@ impl Fixture {
             kernel,
             authority,
             executor,
-            executor_key,
+            executor_signer: RoleSigner::new(AuthorityRole::Subject, Arc::new(executor_key)),
+            original,
         })
+    }
+    fn assert_original_receipt(&self, receipt: &ChioReceipt) -> TestResult {
+        let id = self
+            .original
+            .authorities()
+            .key_id(AuthorityRole::Receipt)
+            .ok_or("original receipt slot")?;
+        let key = self
+            .original
+            .resolve(AuthorityRole::Receipt, &id)
+            .ok_or("original receipt key")?;
+        assert_eq!(key.id(), id);
+        assert_eq!(receipt.signer, id);
+        assert!(receipt.verify_signature(&key)?);
+        Ok(())
     }
     fn strict_nonces(&mut self) {
         let config = chio_kernel::execution_nonce::ExecutionNonceConfig {
@@ -93,6 +141,7 @@ impl Fixture {
     fn finish(
         &self,
         authorization: &chio_kernel::caller_delivery::SignedCallerDispatchAuthorizationV1,
+        expected: &CallerInvocationBindingV1,
     ) -> TestResult<ToolCallResponse> {
         let ledger = SqliteCallerExecutionLedger::provision_with_clock(
             &self.directory.path().join("executor.db"),
@@ -102,9 +151,9 @@ impl Fixture {
         )?;
         let report = ledger.execute_once(
             authorization,
-            &self.kernel.public_key(),
-            &authorization.authorization.invocation,
-            &self.executor_key,
+            &self.original,
+            expected,
+            &self.executor_signer,
             || {
                 Ok(CallerExecutionReport {
                     output: serde_json::json!({"external": true}),
@@ -126,10 +175,10 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
         OAuthBearerSessionAuthInput, OperationContext, RequestId, SessionAuthContext,
         SessionOperation, ToolCallOperation,
     };
-    let mut fixture = Fixture::new()?;
-    let agent = Keypair::generate();
     let mut grant_scope = scope();
     grant_scope.grants[0].max_invocations = Some(4);
+    let mut fixture = Fixture::new(&grant_scope)?;
+    let agent = Keypair::generate();
     let capability = fixture
         .kernel
         .issue_capability(&agent.public_key(), grant_scope, 300)?;
@@ -209,6 +258,12 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
     let reserved = fixture.kernel.reserve_caller_execution_blocking(&request)?;
     assert_eq!(reserved.verdict, Verdict::Allow, "{:?}", reserved.reason);
     let nonce = reserved.execution_nonce.ok_or("original caller nonce")?;
+    let expected = crate::reserved_caller_invocation(
+        &fixture.authority,
+        &request,
+        &nonce,
+        fixture.clock.now_ms.load(Ordering::SeqCst),
+    )?;
     let authorization = match fixture
         .kernel
         .start_caller_execution_blocking(&nonce, &request.arguments)?
@@ -218,14 +273,14 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
             return Err(format!("{:?}", response.reason).into())
         }
     };
-    let completed = fixture.finish(&authorization)?;
+    let completed = fixture.finish(&authorization, &expected)?;
     assert_eq!(completed.verdict, Verdict::Allow, "{:?}", completed.reason);
-    assert!(completed.receipt.verify_integrity_embedded_key()?);
+    fixture.assert_original_receipt(&completed.receipt)?;
     assert_eq!(
         fixture
             .authority
             .admission_operation_store()
-            .load_by_operation_id(&authorization.authorization.invocation.operation_id)?
+            .load_by_operation_id(&expected.operation_id)?
             .ok_or("original caller")?
             .state(),
         AdmissionOperationState::Completed
@@ -236,7 +291,8 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
 #[cfg(unix)]
 #[test]
 fn reserve_for_caller_nonce_refusal_replays_one_canonical_compensation() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let grant_scope = scope();
+    let mut fixture = Fixture::new(&grant_scope)?;
     fixture.strict_nonces();
     let invocations = Arc::new(AtomicU64::new(0));
     fixture
@@ -247,7 +303,7 @@ fn reserve_for_caller_nonce_refusal_replays_one_canonical_compensation() -> Test
     let agent = Keypair::generate();
     let capability = fixture
         .kernel
-        .issue_capability(&agent.public_key(), scope(), 300)?;
+        .issue_capability(&agent.public_key(), grant_scope, 300)?;
     let mut request = request(&capability);
     request.request_id = "reserve-for-caller-terminal-refusal".into();
     let initial = fixture
@@ -260,7 +316,7 @@ fn reserve_for_caller_nonce_refusal_replays_one_canonical_compensation() -> Test
     );
     assert!(initial.output.is_none());
     assert!(initial.execution_nonce.is_none());
-    assert!(initial.receipt.verify_integrity_embedded_key()?);
+    fixture.assert_original_receipt(&initial.receipt)?;
     let metadata: AdmissionReceiptMetadataV1 = serde_json::from_value(
         initial
             .receipt
@@ -325,7 +381,20 @@ impl chio_kernel::threshold_approval::ThresholdApprovalRequirementResolver for R
 #[cfg(unix)]
 #[test]
 fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> TestResult {
-    let mut fixture = Fixture::new()?;
+    let mut grant_scope = scope();
+    grant_scope.grants[0].max_invocations = Some(4);
+    grant_scope.grants[0]
+        .constraints
+        .push(Constraint::RequireCumulativeApprovalAbove {
+            threshold: MonetaryAmount {
+                units: 100,
+                currency: "USD".into(),
+            },
+            approval_budget_id: "bound-nonce-budget".into(),
+            approval_budget_epoch: 1,
+            cumulative_approval_root_binding: None,
+        });
+    let mut fixture = Fixture::new(&grant_scope)?;
     fixture.strict_nonces();
     let approver = Keypair::generate();
     fixture
@@ -344,23 +413,11 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
                 120,
             )?,
         )));
-    let mut grant_scope = scope();
-    grant_scope.grants[0].max_invocations = Some(4);
-    grant_scope.grants[0]
-        .constraints
-        .push(Constraint::RequireCumulativeApprovalAbove {
-            threshold: MonetaryAmount {
-                units: 100,
-                currency: "USD".into(),
-            },
-            approval_budget_id: "bound-nonce-budget".into(),
-            approval_budget_epoch: 1,
-            cumulative_approval_root_binding: None,
-        });
-    let capability =
-        fixture
-            .kernel
-            .issue_capability(&Keypair::generate().public_key(), grant_scope, 300)?;
+    let subject = Keypair::generate().public_key();
+    let capability = fixture
+        .kernel
+        .issue_capability(&subject, grant_scope, 300)?;
+    assert_eq!(capability.subject, subject.id());
     let mut request = request(&capability);
     request.request_id = "approval-after-nonce-ttl".into();
     let mut intent = GovernedTransactionIntent {
@@ -421,7 +478,7 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
         GovernedApprovalTokenBody {
             id: "original-approved-vote".into(),
             approver: approver.public_key(),
-            subject: capability.subject.clone(),
+            subject,
             governed_intent_hash: proposal.body.governed_intent_hash.clone(),
             request_id: request.request_id.clone(),
             threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -438,13 +495,21 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
         .store(fixture.clock.epoch_ms + 31_000, Ordering::SeqCst);
     let reserved = fixture.kernel.reserve_caller_execution_blocking(&request)?;
     assert_eq!(reserved.verdict, Verdict::Allow, "{:?}", reserved.reason);
+    let nonce = request
+        .execution_nonce
+        .as_ref()
+        .ok_or("presented original")?;
+    let expected = crate::reserved_caller_invocation(
+        &fixture.authority,
+        &request,
+        nonce,
+        fixture.clock.now_ms.load(Ordering::SeqCst),
+    )?;
+    assert_eq!(&expected.operation_id, original.binding().operation_id());
     let authorization = match fixture
         .kernel
         .start_caller_execution_with_credentials_blocking(
-            request
-                .execution_nonce
-                .as_ref()
-                .ok_or("presented original")?,
+            nonce,
             &request.arguments,
             chio_kernel::CallerStartCredentials {
                 approval_tokens: request.approval_tokens.clone(),
@@ -459,6 +524,9 @@ fn caller_approval_wait_past_nonce_ttl_keeps_only_original_bound_authority() -> 
     };
     assert!(authorization.authorization.expires_at_unix_ms > fixture.clock.epoch_ms + 31_000);
     assert!(authorization.authorization.expires_at_unix_ms <= fixture.clock.epoch_ms + 120_000);
-    assert_eq!(fixture.finish(&authorization)?.verdict, Verdict::Allow);
+    assert_eq!(
+        fixture.finish(&authorization, &expected)?.verdict,
+        Verdict::Allow
+    );
     Ok(())
 }

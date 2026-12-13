@@ -28,6 +28,7 @@ pub fn verified_pre_dispatch_compensation_projection(
     operation: &AdmissionOperationV1,
     context: AdmissionProjectionContext,
     receipt: VerifiedAdmissionReceipt,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     if !matches!(
         operation.binding().kind(),
@@ -37,7 +38,7 @@ pub fn verified_pre_dispatch_compensation_projection(
     }
     let proof = VerifiedPreDispatchNoEffect::from_qualified_operation_snapshot(operation, &context)
         .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
-    pre_dispatch_compensation_projection(operation, context, proof, receipt)
+    pre_dispatch_compensation_projection(operation, context, proof, receipt, authority)
 }
 
 pub(crate) fn verified_released_pre_dispatch_compensation_projection(
@@ -45,6 +46,7 @@ pub(crate) fn verified_released_pre_dispatch_compensation_projection(
     context: AdmissionProjectionContext,
     verifier_policy: serde_json::Value,
     receipt: VerifiedAdmissionReceipt,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     if !matches!(
         operation.binding().kind(),
@@ -58,7 +60,7 @@ pub(crate) fn verified_released_pre_dispatch_compensation_projection(
         verifier_policy,
     )
     .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
-    pre_dispatch_compensation_projection(operation, context, proof, receipt)
+    pre_dispatch_compensation_projection(operation, context, proof, receipt, authority)
 }
 
 #[cfg(any(test, feature = "admission-test-support"))]
@@ -67,12 +69,14 @@ pub fn verified_released_pre_dispatch_compensation_projection_for_test(
     context: AdmissionProjectionContext,
     verifier_policy: serde_json::Value,
     receipt: VerifiedAdmissionReceipt,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     verified_released_pre_dispatch_compensation_projection(
         operation,
         context,
         verifier_policy,
         receipt,
+        authority,
     )
 }
 
@@ -81,13 +85,18 @@ fn pre_dispatch_compensation_projection(
     context: AdmissionProjectionContext,
     proof: VerifiedPreDispatchNoEffect,
     receipt: VerifiedAdmissionReceipt,
+    authority: &OriginalAdmissionAuthority,
 ) -> Result<AdmissionTerminalProjection, AdmissionOperationError> {
     receipt.validate_against(
         operation,
         &context,
-        AdmissionOperationState::CompensatedBeforeDispatch,
-        AdmissionCompensationStatus::CompensatedBeforeDispatch,
+        (
+            AdmissionOperationState::CompensatedBeforeDispatch,
+            AdmissionCompensationStatus::CompensatedBeforeDispatch,
+        ),
         None,
+        authority,
+        AdmissionAuthorityUse::Fresh,
     )?;
     Ok(AdmissionTerminalProjection::CompensatedBeforeDispatch {
         context,

@@ -6,12 +6,12 @@
 //! Advisory remote budget views must not implement the marker trait.
 
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_core_types::receipt::body::ChioReceipt;
-use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::session::{OperationContext, OperationKind};
 use chio_swarm_authority::finding_pool::{
-    verify_finding_pool_allocation, SignedFindingPoolAllocation,
+    verify_finding_pool_allocation, SignedFindingPoolAllocation, VerifiedFindingPoolAllocation,
 };
 use chio_swarm_authority::SwarmBudgetPool;
 use serde_json::Value;
@@ -46,6 +46,7 @@ const FINDING_POOL_OUTBOX_BATCH_LIMIT: usize = 200;
 pub struct FindingPoolDebitAuthorization {
     pub schema: String,
     pub purchase_id: String,
+    /// Exact canonical signed allocation presented for this authorization.
     pub allocation_envelope_sha256: String,
     pub purchaser_id: String,
     pub purchase_context_sha256: String,
@@ -65,14 +66,14 @@ impl SignedExportPayload for FindingPoolDebitAuthorization {
 }
 
 /// Stable subset of a debit authorization that must remain identical across
-/// response-loss retries. The trusted-time expiry may be renewed, but no
-/// request, capability, allocation, or purchaser binding may change.
+/// response-loss retries. The deadline and signatures may change. The
+/// independently verified allocation body, signer and request must agree.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 struct FindingPoolDebitReplayBinding<'a> {
     schema: &'a str,
     purchase_id: &'a str,
-    allocation_envelope_sha256: &'a str,
+    allocation_body_ref: SignedBodyRef,
     purchaser_id: &'a str,
     purchase_context_sha256: &'a str,
     capability_id: &'a str,
@@ -96,6 +97,7 @@ pub struct FindingPoolMutation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
     pub allocation_id: String,
+    /// Digest of the exact signed allocation originally presented for this debit.
     pub allocation_envelope_sha256: String,
     pub amount_units: String,
     pub currency: String,
@@ -125,7 +127,7 @@ pub type FindingPoolMutationAttestor<'a> =
 pub struct FindingPoolDebitReceipt {
     pub purchase_id: String,
     pub allocation_id: String,
-    pub allocation_envelope_sha256: String,
+    pub allocation_body_ref: SignedBodyRef,
     pub amount_units: u64,
     pub currency: String,
     pub state: FindingPoolDebitState,
@@ -182,6 +184,7 @@ pub struct FindingPoolDebitRequest<'a> {
     pub operation_context: &'a OperationContext,
     pub allocation: &'a SignedFindingPoolAllocation,
     pub pool: &'a SwarmBudgetPool,
+    /// SHA-256 of the exact canonical signed envelope presented in this request.
     pub expected_allocation_envelope_sha256: &'a str,
     pub purchaser_id: &'a str,
     /// Purchaser proof of possession over this exact debit request.
@@ -203,6 +206,7 @@ pub struct AuthorizedFindingPoolDebit {
     purchase_id: String,
     tenant_id: Option<String>,
     allocation_id: String,
+    allocation_body_ref: SignedBodyRef,
     allocation_envelope_sha256: String,
     debit_request_binding_sha256: String,
     ledger_domain: String,
@@ -230,11 +234,13 @@ pub struct AuthorizedFindingPoolDebit {
 ///
 /// Fields are private so only the kernel can construct this after verifying
 /// the retained allocation signer and purchaser authorization. The ledger
-/// compares the allocation envelope and stable signed-request digest with the
-/// durable reservation before it returns a prior receipt.
+/// compares the verified allocation body reference and stable request digest
+/// with the durable reservation before it returns a prior receipt.
 pub struct AuthorizedFindingPoolDebitReplay {
     purchase_id: String,
     tenant_id: Option<String>,
+    allocation_id: String,
+    allocation_body_ref: SignedBodyRef,
     allocation_envelope_sha256: String,
     debit_request_binding_sha256: String,
 }
@@ -452,6 +458,13 @@ impl AuthorizedFindingPoolDebit {
         &self.allocation_id
     }
 
+    /// Ledger identity across independent signatures of this allocation.
+    #[must_use]
+    pub fn allocation_body_ref(&self) -> SignedBodyRef {
+        self.allocation_body_ref
+    }
+
+    /// Evidence for this specific presentation. Never key a debit or replay by it.
     #[must_use]
     pub fn allocation_envelope_sha256(&self) -> &str {
         &self.allocation_envelope_sha256
@@ -564,6 +577,13 @@ impl AuthorizedFindingPoolDebitReplay {
         self.tenant_id.as_deref()
     }
 
+    /// Ledger identity across independent signatures of this allocation.
+    #[must_use]
+    pub fn allocation_body_ref(&self) -> SignedBodyRef {
+        self.allocation_body_ref
+    }
+
+    /// Evidence for this specific presentation. Never key a debit or replay by it.
     #[must_use]
     pub fn allocation_envelope_sha256(&self) -> &str {
         &self.allocation_envelope_sha256
@@ -577,12 +597,13 @@ impl AuthorizedFindingPoolDebitReplay {
 
 pub trait FindingPoolLedger: Send + Sync {
     /// Whether `purchase_id` already has a durable reservation. A `true`
-    /// result only selects the replay path; [`Self::debit`] must still compare every
-    /// authenticated field before returning the prior receipt.
+    /// result only selects the replay path. [`Self::replay_debit`] must still
+    /// compare the authenticated bindings before returning the prior receipt.
     fn contains_purchase(&self, purchase_id: &str) -> Result<bool, FindingPoolLedgerError>;
 
-    /// Return an exact committed debit only when the immutable allocation and
-    /// signed purchase context match the durable reservation.
+    /// Return the committed debit only for the same tenant, purchase, allocation
+    /// body reference and request binding. Preserve the original signed evidence
+    /// when a later presentation carries a different valid signature.
     fn replay_debit(
         &self,
         replay: &AuthorizedFindingPoolDebitReplay,
@@ -597,6 +618,8 @@ pub trait FindingPoolLedger: Send + Sync {
         limit: usize,
     ) -> Result<Vec<String>, FindingPoolLedgerError>;
 
+    /// Account by allocation body reference, including on a concurrent retry.
+    /// Retain the originally committed envelope digest as physical evidence.
     fn debit(
         &self,
         debit: &AuthorizedFindingPoolDebit,
@@ -673,11 +696,61 @@ pub trait FindingPoolLedger: Send + Sync {
     fn has_pending_mutation_receipts(&self) -> Result<bool, FindingPoolLedgerError>;
 }
 
+/// A historical selection may only authenticate a committed reservation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindingPoolDebitUse {
+    Fresh,
+    Historical,
+}
+
+/// The independently enrolled allocation and purchaser keys for one purchase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingPoolDebitAuthorities {
+    pub allocation: PublicKey,
+    pub purchaser: PublicKey,
+}
+
+impl FindingPoolDebitAuthorities {
+    fn role_pins(&self) -> Result<DisjointRoleKeys, FindingPoolDebitError> {
+        DisjointRoleKeys::from_pins([
+            (AuthorityRole::FindingPool, self.allocation.clone()),
+            (AuthorityRole::Subject, self.purchaser.clone()),
+        ])
+        .map_err(|_| FindingPoolDebitError::PurchaserMismatch)
+    }
+}
+
+/// Host trust source installed with the qualified ledger. Scope each decision
+/// to the concrete ledger, authenticated tenant, purchase and requested use.
+/// Require independent enrollment for both roles. Recover the original pins
+/// for historical lookups even across rotation. Reject absent or ambiguous
+/// evidence. Never derive pins from a presented artifact, reservation row or
+/// the current policy at replay time.
+pub trait FindingPoolDebitAuthorityResolver: Send + Sync {
+    fn resolve_debit_authorities(
+        &self,
+        purchase_id: &str,
+        tenant_id: Option<&str>,
+        usage: FindingPoolDebitUse,
+    ) -> Result<FindingPoolDebitAuthorities, FindingPoolLedgerError>;
+}
+
+struct VerifiedDebitRequest {
+    allocation: VerifiedFindingPoolAllocation,
+    allocation_envelope_sha256: String,
+    purchaser_key: PublicKey,
+    authorization_expires_at: u64,
+    debit_request_binding_sha256: String,
+}
+
 /// Marker for an audited atomic or linearizable durable backend.
 ///
 /// Advisory or eventually consistent remote budget views must not implement
 /// this trait and therefore cannot use the hard-ceiling entry point.
 pub trait QualifiedFindingPoolLedger: FindingPoolLedger {
+    /// Resolve pins through the deployment's independent trust source.
+    fn debit_authority_resolver(&self) -> &dyn FindingPoolDebitAuthorityResolver;
+
     /// Stable authority-selected namespace for the one ledger deployment that
     /// may account for a signed allocation.
     fn ledger_domain(&self) -> &str;
@@ -772,7 +845,7 @@ impl ChioKernel {
         tenant_id: Option<String>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolDebitError> {
         if request.operation_context.agent_id
-            != request.purchase_context.capability.subject.id().to_hex()
+            != request.purchase_context.capability.subject.to_hex()
         {
             return Err(FindingPoolDebitError::PurchaserMismatch);
         }
@@ -802,62 +875,50 @@ impl ChioKernel {
         } else {
             trusted_now_unix_ms
         };
-        // A committed replay is authenticated again under the exact signer
-        // carried by its immutable envelope, then compared field-for-field by
-        // the durable ledger. A new debit must use the deployment's current
-        // allocation authority. This preserves response-loss recovery across
-        // key rotation without authorizing new spend under a retired key.
-        let allocation_authority = if committed_purchase {
-            &request.allocation.signer_key
-        } else {
-            self.finding_pool_allocation_authority()
-                .ok_or(FindingPoolDebitError::AllocationAuthorityMissing)?
-        };
-        let verified = verify_finding_pool_allocation(
-            request.allocation,
-            request.pool,
-            allocation_authority,
-            ledger.ledger_domain(),
-            ledger.ledger_store_binding_sha256(),
-            structural_time,
-        )
-        .map_err(|error| {
-            FindingPoolDebitError::Allocation(
-                crate::finding_denial::FindingDenial::authority_invalid(error.runtime_detail()),
-            )
-        })?;
-        if verified.envelope_sha256 != request.expected_allocation_envelope_sha256 {
-            return Err(FindingPoolDebitError::EnvelopeDigestMismatch);
-        }
-        if verified.purchaser_id != request.purchaser_id
-            || verified.purchaser_key != request.purchase_context.capability.subject
-        {
-            return Err(FindingPoolDebitError::PurchaserMismatch);
-        }
-        let (authorization_expires_at, debit_request_binding_sha256) =
-            verify_purchaser_authorization(
+        // A concurrent commit can also turn an admission refusal into a
+        // replay. In either case resolve the original pins before replaying.
+        let replay = |tenant_id: Option<String>| {
+            let verified = self.verify_finding_pool_debit_request(
                 request,
-                candidate_purchase_id,
-                &verified.purchaser_key,
+                ledger,
+                tenant_id.as_deref(),
+                FindingPoolDebitUse::Historical,
+                structural_time,
             )?;
-        if committed_purchase {
             let replay = AuthorizedFindingPoolDebitReplay {
                 purchase_id: candidate_purchase_id.clone(),
                 tenant_id,
-                allocation_envelope_sha256: verified.envelope_sha256,
-                debit_request_binding_sha256,
+                allocation_id: verified.allocation.allocation_id,
+                allocation_body_ref: verified.allocation.body_ref,
+                allocation_envelope_sha256: verified.allocation_envelope_sha256,
+                debit_request_binding_sha256: verified.debit_request_binding_sha256,
             };
-            return self
-                .replay_finding_pool_debit(ledger, &replay)
-                .map_err(FindingPoolDebitError::Ledger);
+            self.replay_finding_pool_debit(ledger, &replay)
+                .map_err(FindingPoolDebitError::Ledger)
+        };
+        if committed_purchase {
+            return replay(tenant_id);
         }
+        let VerifiedDebitRequest {
+            allocation: verified,
+            allocation_envelope_sha256,
+            purchaser_key,
+            authorization_expires_at,
+            debit_request_binding_sha256,
+        } = self.verify_finding_pool_debit_request(
+            request,
+            ledger,
+            tenant_id.as_deref(),
+            FindingPoolDebitUse::Fresh,
+            structural_time,
+        )?;
         if trusted_now_unix_ms >= authorization_expires_at {
             return Err(FindingPoolDebitError::PurchaserAuthorization(
                 "authorization expired before reservation".to_owned(),
             ));
         }
         let purchase = self
-            .verify_purchase_context_for_pool(&request.purchase_context)
+            .verify_purchase_context_for_pool(&request.purchase_context, &purchaser_key)
             .map_err(FindingPoolDebitError::Allocation)?;
         require_identifier(&purchase.purchase_intent_id, "purchase_intent_id")?;
         require_identifier(&purchase.reservation_id, "reservation_id")?;
@@ -881,7 +942,7 @@ impl ChioKernel {
         let payer_key = PublicKey::from_text(&purchase.payer_key_hex)
             .map_err(|_| FindingPoolDebitError::InvalidField("payer_key_hex"))?;
         if purchase.purchase_intent_id != *candidate_purchase_id
-            || payer_key != verified.purchaser_key
+            || payer_key.as_bytes() != purchaser_key.as_bytes()
         {
             return Err(FindingPoolDebitError::PurchaserMismatch);
         }
@@ -892,13 +953,14 @@ impl ChioKernel {
             purchase_id: purchase.purchase_intent_id.clone(),
             tenant_id,
             allocation_id: verified.allocation_id,
-            allocation_envelope_sha256: verified.envelope_sha256,
+            allocation_body_ref: verified.body_ref,
+            allocation_envelope_sha256,
             debit_request_binding_sha256,
             ledger_domain: verified.ledger_domain,
             pool_id: verified.pool_id,
             pool_sha256: verified.pool_sha256,
             purchaser_id: verified.purchaser_id,
-            purchaser_key: verified.purchaser_key,
+            purchaser_key,
             finding_id: purchase.finding_id.clone(),
             listing_id: purchase.listing_id.clone(),
             reservation_id: purchase.reservation_id.clone(),
@@ -928,9 +990,7 @@ impl ChioKernel {
                 .contains_purchase(debit.purchase_id())
                 .map_err(FindingPoolDebitError::Ledger)?
             {
-                return self
-                    .commit_finding_pool_debit(ledger, &debit)
-                    .map_err(FindingPoolDebitError::Ledger);
+                return replay(debit.tenant_id);
             }
             return Err(FindingPoolDebitError::Allocation(reason));
         }
@@ -944,14 +1004,85 @@ impl ChioKernel {
                 .contains_purchase(debit.purchase_id())
                 .map_err(FindingPoolDebitError::Ledger)?
             {
-                return self
-                    .commit_finding_pool_debit(ledger, &debit)
-                    .map_err(FindingPoolDebitError::Ledger);
+                return replay(debit.tenant_id);
             }
             return Err(FindingPoolDebitError::Allocation(reason));
         }
         self.commit_finding_pool_debit(ledger, &debit)
             .map_err(FindingPoolDebitError::Ledger)
+    }
+
+    fn verify_finding_pool_debit_request(
+        &self,
+        request: &FindingPoolDebitRequest<'_>,
+        ledger: &dyn QualifiedFindingPoolLedger,
+        tenant_id: Option<&str>,
+        usage: FindingPoolDebitUse,
+        structural_time: u64,
+    ) -> Result<VerifiedDebitRequest, FindingPoolDebitError> {
+        let purchase_id = &request.purchaser_authorization.body.purchase_id;
+        let pins = ledger
+            .debit_authority_resolver()
+            .resolve_debit_authorities(purchase_id, tenant_id, usage)?;
+        if usage == FindingPoolDebitUse::Fresh {
+            // The active deployment restriction can only deny a new debit.
+            let configured = self
+                .finding_pool_allocation_authority()
+                .ok_or(FindingPoolDebitError::AllocationAuthorityMissing)?;
+            if configured.as_bytes() != pins.allocation.as_bytes() {
+                return Err(FindingPoolDebitError::Allocation(
+                    crate::finding_denial::FindingDenial::authority_invalid(
+                        "finding pool allocation authority differs from the configured key",
+                    ),
+                ));
+            }
+        }
+        let keys = pins.role_pins()?;
+        if request.allocation.signer != pins.allocation.id() {
+            return Err(FindingPoolDebitError::Allocation(
+                crate::finding_denial::FindingDenial::authority_invalid(
+                    "finding pool allocation signer differs from the pinned key",
+                ),
+            ));
+        }
+        let allocation = verify_finding_pool_allocation(
+            request.allocation,
+            request.pool,
+            &keys,
+            ledger.ledger_domain(),
+            ledger.ledger_store_binding_sha256(),
+            structural_time,
+        )
+        .map_err(|error| {
+            FindingPoolDebitError::Allocation(
+                crate::finding_denial::FindingDenial::authority_invalid(error.runtime_detail()),
+            )
+        })?;
+        let allocation_envelope_sha256 = allocation_evidence_digest(request.allocation)?;
+        if allocation_envelope_sha256 != request.expected_allocation_envelope_sha256 {
+            return Err(FindingPoolDebitError::EnvelopeDigestMismatch);
+        }
+        if allocation.purchaser_id != request.purchaser_id
+            || allocation.purchaser_key != request.purchase_context.capability.subject
+            || allocation.purchaser_key != pins.purchaser.id()
+        {
+            return Err(FindingPoolDebitError::PurchaserMismatch);
+        }
+        let (authorization_expires_at, debit_request_binding_sha256) =
+            verify_purchaser_authorization(
+                request,
+                purchase_id,
+                &pins.purchaser,
+                &keys,
+                allocation.body_ref,
+            )?;
+        Ok(VerifiedDebitRequest {
+            allocation,
+            allocation_envelope_sha256,
+            purchaser_key: pins.purchaser,
+            authorization_expires_at,
+            debit_request_binding_sha256,
+        })
     }
 
     fn replay_finding_pool_debit(
@@ -962,7 +1093,15 @@ impl ChioKernel {
         self.flush_finding_pool_mutation_receipts(ledger)?;
         let result = ledger.replay_debit(replay);
         self.flush_finding_pool_mutation_receipts(ledger)?;
-        result
+        let receipt = result?;
+        if !receipt.replayed
+            || receipt.purchase_id != replay.purchase_id
+            || receipt.allocation_id != replay.allocation_id
+            || receipt.allocation_body_ref != replay.allocation_body_ref
+        {
+            return Err(FindingPoolLedgerError::ReplayConflict);
+        }
+        Ok(receipt)
     }
 
     fn commit_finding_pool_debit(
@@ -977,7 +1116,14 @@ impl ChioKernel {
         };
         let result = ledger.debit(debit, &attestor);
         self.flush_finding_pool_mutation_receipts(ledger)?;
-        result
+        let receipt = result?;
+        if receipt.purchase_id != debit.purchase_id
+            || receipt.allocation_id != debit.allocation_id
+            || receipt.allocation_body_ref != debit.allocation_body_ref
+        {
+            return Err(FindingPoolLedgerError::ReplayConflict);
+        }
+        Ok(receipt)
     }
 
     fn flush_finding_pool_mutation_receipts(
@@ -1295,10 +1441,22 @@ impl ChioKernel {
     }
 }
 
+// The purchaser signs a commitment to this exact presentation. A new
+// signature can change this digest without creating another allocation.
+fn allocation_evidence_digest(
+    allocation: &SignedFindingPoolAllocation,
+) -> Result<String, FindingPoolDebitError> {
+    let bytes = canonical_json_bytes(allocation)
+        .map_err(|_| FindingPoolDebitError::EnvelopeDigestMismatch)?;
+    Ok(sha256_hex(&bytes))
+}
+
 fn verify_purchaser_authorization(
     request: &FindingPoolDebitRequest<'_>,
     expected_purchase_id: &str,
-    payer_key: &PublicKey,
+    purchaser: &PublicKey,
+    keys: &DisjointRoleKeys,
+    allocation_body_ref: SignedBodyRef,
 ) -> Result<(u64, String), FindingPoolDebitError> {
     let authorization = request.purchaser_authorization;
     let body = &authorization.body;
@@ -1335,14 +1493,13 @@ fn verify_purchaser_authorization(
             "expires_at_unix_ms is not canonical u64 decimal".to_owned(),
         ));
     }
-    if authorization.signer_key != *payer_key {
+    if authorization.signer != purchaser.id() {
         return Err(FindingPoolDebitError::PurchaserMismatch);
     }
-    if !matches!(authorization.verify_signature(payer_key), Ok(true)) {
-        return Err(FindingPoolDebitError::PurchaserAuthorization(
-            "signature is invalid".to_owned(),
-        ));
-    }
+    let verified = authorization.clone().verify(keys).map_err(|_| {
+        FindingPoolDebitError::PurchaserAuthorization("signature is invalid".to_owned())
+    })?;
+    let body = verified.body();
     validate_purchase_arguments(request.purchase_context.arguments)?;
     let canonical_arguments =
         canonical_json_bytes(request.purchase_context.arguments).map_err(|_| {
@@ -1371,10 +1528,18 @@ fn verify_purchaser_authorization(
             "authorization does not bind the debit request".to_owned(),
         ));
     }
+    let replay_binding_sha256 = debit_replay_binding(body, allocation_body_ref)?;
+    Ok((expires_at_unix_ms, replay_binding_sha256))
+}
+
+fn debit_replay_binding(
+    body: &FindingPoolDebitAuthorization,
+    allocation_body_ref: SignedBodyRef,
+) -> Result<String, FindingPoolDebitError> {
     let replay_binding = FindingPoolDebitReplayBinding {
         schema: &body.schema,
         purchase_id: &body.purchase_id,
-        allocation_envelope_sha256: &body.allocation_envelope_sha256,
+        allocation_body_ref,
         purchaser_id: &body.purchaser_id,
         purchase_context_sha256: &body.purchase_context_sha256,
         capability_id: &body.capability_id,
@@ -1383,13 +1548,12 @@ fn verify_purchaser_authorization(
         arguments_sha256: &body.arguments_sha256,
         expected_output_digest: &body.expected_output_digest,
     };
-    let replay_binding_sha256 =
-        sha256_hex(&canonical_json_bytes(&replay_binding).map_err(|_| {
-            FindingPoolDebitError::PurchaserAuthorization(
-                "replay binding is not canonicalizable".to_owned(),
-            )
-        })?);
-    Ok((expires_at_unix_ms, replay_binding_sha256))
+    let bytes = canonical_json_bytes(&replay_binding).map_err(|_| {
+        FindingPoolDebitError::PurchaserAuthorization(
+            "replay binding is not canonicalizable".to_owned(),
+        )
+    })?;
+    Ok(sha256_hex(&bytes))
 }
 
 fn bounded_purchase_context_sha256(context_b64: &str) -> Result<String, FindingPoolDebitError> {

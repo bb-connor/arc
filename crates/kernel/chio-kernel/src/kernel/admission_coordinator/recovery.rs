@@ -40,6 +40,7 @@ impl ChioKernel {
             .ok_or_else(|| {
                 KernelError::DurableAdmission("recovery lease expiration overflowed".to_owned())
             })?;
+        runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         Ok(RecoveryClaimRequest {
             operation_id: operation.binding().operation_id(),
             expected_version: operation.version(),
@@ -55,20 +56,16 @@ impl ChioKernel {
         trusted_now_unix_ms: u64,
     ) -> Result<crate::admission_operation::AdmissionRecoveryLease, KernelError> {
         let runtime = self.durable_runtime()?;
-        let expires_at_unix_ms = trusted_now_unix_ms
-            .checked_add(RECOVERY_LEASE_DURATION_MS)
-            .ok_or_else(|| {
-                KernelError::DurableAdmission("recovery lease expiration overflowed".to_owned())
-            })?;
+        let claim = Self::recovery_claim_request(runtime, operation, trusted_now_unix_ms)?;
         runtime
             .store
             .claim_recovery(
-                operation.binding().operation_id(),
-                operation.version(),
-                &runtime.claimant_id,
+                claim.operation_id,
+                claim.expected_version,
+                claim.claimant_id,
                 trusted_now_unix_ms,
-                expires_at_unix_ms,
-                &runtime.fence,
+                claim.expires_at_unix_ms,
+                claim.fence,
             )
             .map_err(durable_store_error)
     }
@@ -107,7 +104,9 @@ impl ChioKernel {
         if !snapshot.disposition.is_open() {
             return Ok(());
         }
-        let authority = self.durable_runtime()?.authority();
+        let runtime = self.durable_runtime()?;
+        runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        let authority = runtime.authority();
         let request = BudgetReverseHoldRequest {
             capability_id: snapshot.capability_id.clone(),
             grant_index: snapshot.grant_index,
@@ -208,6 +207,10 @@ impl ChioKernel {
         &self,
         operation: &AdmissionOperationV1,
         trusted_now_unix_ms: u64,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
     ) -> Result<bool, KernelError> {
         let deadline_unix_ms = operation
             .parked_approval_deadline_unix_ms()
@@ -217,6 +220,8 @@ impl ChioKernel {
         else {
             return Ok(false);
         };
+        self.durable_runtime()?
+            .original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         self.compensate_durable_admission_before_dispatch(
             operation,
             serde_json::json!({
@@ -227,6 +232,7 @@ impl ChioKernel {
             trusted_now_unix_ms,
             None,
             DurableRefusalResponse {
+                original_signing,
                 denial: &Denial::new(
                     ClientDenialCode::GovernedTransactionDenied,
                     "approval proposal deadline elapsed before dispatch",
@@ -281,6 +287,12 @@ impl ChioKernel {
                 "dispatch-committed admission already has a durable tool outcome".to_owned(),
             ));
         }
+        let authority =
+            runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        if authority.receipt_key() != original.frozen_receipt_signing_identity().public_key() {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        self.require_refusal_signing(operation, &original, &response, &authority)?;
         let lease = self.claim_admission_recovery(operation, trusted_now_unix_ms)?;
         let mut mutation_lock =
             ExternalCallLock::new(runtime, mutation_guard, operation, trusted_now_unix_ms)?;
@@ -300,10 +312,25 @@ impl ChioKernel {
                 &context,
                 AdmissionOperationState::OutcomeUnknownAfterDispatch,
                 response,
+                &authority,
             )
         })??;
-        let projection =
-            verified_outcome_unknown_after_dispatch_projection(operation, context, receipt)?;
+        let projection = verified_outcome_unknown_after_dispatch_projection(
+            operation, context, receipt, &authority,
+        )?;
+        // Signing ran outside the mutation lock. Each subsequent effect
+        // needs a fresh check against the same two original role keys.
+        let require_original_pins = || -> Result<(), KernelError> {
+            let fresh =
+                runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+            if fresh.receipt_key() != authority.receipt_key()
+                || fresh.dispatch_key() != authority.dispatch_key()
+            {
+                return Err(DurableAdmissionRuntime::authority_mismatch());
+            }
+            Ok(())
+        };
+        require_original_pins()?;
         self.finalize_finding_pool_claim_after_unknown_dispatch(
             operation.binding().operation_id().as_str(),
             trusted_now_unix_ms,
@@ -313,6 +340,7 @@ impl ChioKernel {
                 "outcome-unknown finding pool finalization failed: {error}"
             ))
         })?;
+        require_original_pins()?;
         let terminal = runtime
             .store
             .commit_admission_projection(&projection)
@@ -325,6 +353,7 @@ impl ChioKernel {
             ));
         }
         drop(mutation_lock);
+        require_original_pins()?;
         self.deliver_durable_refusal(
             original.request_for_revalidation(),
             response,

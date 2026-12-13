@@ -20,6 +20,21 @@ use chio_core_types::capability::attenuation::ScopeHash;
 use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "construction/claimant_tests.rs"]
+mod claimant_tests;
+
+// Freeze the runtime claimant at installation. It cannot establish the
+// original signing authority for a retained operation after a restart.
+pub(super) fn durable_admission_claimant(
+    original: &KernelAuthoritySnapshot,
+) -> Result<
+    crate::admission_operation::AdmissionIdentifier,
+    crate::admission_operation::AdmissionOperationError,
+> {
+    crate::admission_operation::execution_nonce_coordinator_id(original.dispatch_key())
+}
+
 fn receipt_evaluation_map_key(request_id: &str) -> String {
     current_receipt_evaluation_scope_key().map_or_else(
         || format!("request:{request_id}"),
@@ -915,6 +930,7 @@ impl ChioKernel {
         store: Arc<dyn crate::receipt_store::QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn crate::tool_outcome::QualifiedToolOutcomeStore>,
         fence: crate::admission_operation::StoreMutationFence,
+        original_authorities: Arc<dyn crate::admission_operation::OriginalAdmissionAuthorities>,
     ) -> Result<(), crate::admission_operation::AdmissionOperationError> {
         #[cfg(feature = "finding-market")]
         if self.finding_pool_ledger.is_some() && self.durable_admission_runtime.is_some() {
@@ -922,18 +938,15 @@ impl ChioKernel {
                 crate::admission_operation::AdmissionOperationError::FindingPoolLedgerAlreadyConfigured,
             );
         }
-        let signing_identity = self.freeze_receipt_signing_identity().map_err(|_| {
-            crate::admission_operation::AdmissionOperationError::ReceiptSigningIdentityUnavailable
-        })?;
+        let original = self.authority_snapshot();
         self.durable_admission_runtime = Some(DurableAdmissionRuntime::new(
             store,
             outcome_store,
             fence,
-            crate::admission_operation::execution_nonce_coordinator_id(
-                signing_identity.public_key(),
-            )?,
+            &original,
             self.clock.clone(),
             self.clock_fence.clone(),
+            original_authorities,
         )?);
         Ok(())
     }

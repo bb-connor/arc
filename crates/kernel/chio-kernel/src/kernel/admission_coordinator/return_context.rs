@@ -6,6 +6,7 @@ use crate::kernel::delivery_contract;
 
 #[path = "return_context/caller.rs"]
 mod caller;
+pub use caller::OriginalCallerReconciliation;
 
 #[path = "return_context/participants.rs"]
 mod participants;
