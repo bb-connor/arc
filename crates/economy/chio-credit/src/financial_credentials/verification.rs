@@ -1,5 +1,70 @@
 use super::*;
 
+const MAX_AUDIT_PATH_DEPTH: usize = 64;
+
+// Bound every variable-length proof component before the signed envelope is
+// cloned and canonicalized. Inclusion and adjacency still require full checks.
+fn preflight_leaf(
+    committed: &FinancialSourceCommittedLeafProofV1,
+) -> Result<(), FinancialCredentialProjectionError> {
+    let path = &committed.index_proof.audit_path;
+    if path.len() > MAX_AUDIT_PATH_DEPTH
+        || !valid_identifier(&committed.leaf.query_key.subject)
+        || !valid_identifier(&committed.leaf.query_key.artifact_id)
+        || path
+            .iter()
+            .any(|hash| hash.strip_prefix("0x").unwrap_or(hash).len() != 64)
+    {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_boundaries(
+    lower: &FinancialSourceCompletenessBoundaryV1,
+    upper: &FinancialSourceCompletenessBoundaryV1,
+) -> Result<(), FinancialCredentialProjectionError> {
+    for boundary in [lower, upper] {
+        if let FinancialSourceCompletenessBoundaryV1::Adjacent { leaf_proof } = boundary {
+            preflight_leaf(leaf_proof)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_attestation(
+    proof: &SignedFinancialSourceCompletenessAttestationV1,
+    member_count: usize,
+) -> Result<(), FinancialCredentialProjectionError> {
+    let body = &proof.body;
+    let claims = match body.source_family {
+        FinancialCredentialFamilyV1::CreditScorecard => 2,
+        FinancialCredentialFamilyV1::ExposureHistory => 1,
+        FinancialCredentialFamilyV1::PremiumHistory | FinancialCredentialFamilyV1::LossHistory => 0,
+        FinancialCredentialFamilyV1::SettlementReliability => {
+            return Err(FinancialCredentialProjectionError::ReliabilityProofSubstrateUnavailable);
+        }
+    };
+    if body.committed_leaves.is_empty()
+        || body.committed_leaves.len() > MAX_SOURCE_ARTIFACTS
+        || body.committed_leaves.len() != member_count
+        || member_count.checked_add(claims) != Some(body.source_artifact_digests.len())
+        || body.source_artifact_digests.len() > MAX_SOURCE_ARTIFACTS
+        || body.schema != FINANCIAL_SOURCE_COMPLETENESS_ATTESTATION_SCHEMA_V1
+        || !valid_identifier(&body.source_id)
+        || !valid_identifier(&body.subject)
+        || !valid_identifier(&body.attestation_reference)
+        || !valid_digest(&body.checkpoint_digest)
+        || !valid_digest(&body.range_root)
+        || !valid_digest(&body.index_root)
+        || !valid_digest(&body.disclosure_digest)
+    {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
+    }
+    preflight_boundaries(&body.lower_boundary, &body.upper_boundary)?;
+    body.committed_leaves.iter().try_for_each(preflight_leaf)
+}
+
 pub(super) fn verify_issuance_input(
     subject: FinancialCredentialSubjectV1,
     request: FinancialSourceCompletenessAttestationRequestV1,
@@ -35,7 +100,18 @@ pub(super) fn verify_source_completeness_attestation(
 ) -> Result<ProvenanceEvidenceClass, FinancialCredentialProjectionError> {
     let body = &proof.body;
     let checkpoint_body = &checkpoint.body;
-    if body.schema != FINANCIAL_SOURCE_COMPLETENESS_ATTESTATION_SCHEMA_V1
+    preflight_attestation(proof, request.expected_members.len())?;
+    let artifacts = disclosure::preflight_disclosure(&request.disclosure)?;
+    // Standalone disclosure validation normalizes a set. Issuance instead
+    // commits to exactly the ordered, unique references from preparation.
+    if artifacts
+        .windows(2)
+        .any(|pair| matches!(pair, [a, b] if a.artifact_digest >= b.artifact_digest))
+        || artifacts
+            .iter()
+            .map(|artifact| artifact.artifact_digest)
+            .ne(request.source_artifact_digests.iter().copied())
+        || body.source_artifact_digests != request.source_artifact_digests
         || body.source_id != checkpoint_body.source_id
         || body.source_family != request.source_family
         || body.subject != request.subject
@@ -56,11 +132,6 @@ pub(super) fn verify_source_completeness_attestation(
         || body.lower_boundary != checkpoint_body.lower_boundary
         || body.upper_boundary != checkpoint_body.upper_boundary
         || body.disclosure_digest != request.disclosure_digest
-        || body.committed_leaves.is_empty()
-        || body.committed_leaves.len() > MAX_SOURCE_ARTIFACTS
-        || body.committed_leaves.len() != request.expected_members.len()
-        || body.source_artifact_digests.is_empty()
-        || body.source_artifact_digests.len() > MAX_SOURCE_ARTIFACTS
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
@@ -106,15 +177,6 @@ pub(super) fn verify_source_completeness_attestation(
         || body.expires_at > checkpoint_body.expires_at
     {
         return Err(FinancialCredentialProjectionError::StaleSourceAttestation);
-    }
-    if !valid_identifier(&body.source_id)
-        || !valid_identifier(&body.attestation_reference)
-        || !valid_digest(&body.checkpoint_digest)
-        || !valid_digest(&body.range_root)
-        || !valid_digest(&body.index_root)
-        || !valid_digest(&body.disclosure_digest)
-    {
-        return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
     let index_root = Hash::from_hex(&body.index_root)
         .map_err(|_| FinancialCredentialProjectionError::InvalidSourceAttestationBinding)?;
@@ -200,7 +262,6 @@ pub(super) fn verify_source_completeness_attestation(
         .map(|member| member.source_artifact_digest)
         .collect::<BTreeSet<_>>();
     if disclosed_artifacts != expected_artifacts
-        || body.source_artifact_digests != request.source_artifact_digests
         || source_evidence_class != validated_disclosure.source_evidence_class
         || body.source_evidence_class != source_evidence_class
     {
@@ -258,11 +319,9 @@ fn verify_committed_leaf_proof(
     ensure_i_json(committed.index_proof.tree_size)?;
     ensure_i_json(committed.index_proof.leaf_index)?;
     ensure_i_json(committed.leaf.query_key.occurred_at)?;
-    if !valid_identifier(&committed.leaf.query_key.subject)
-        || !valid_identifier(&committed.leaf.query_key.artifact_id)
-        || committed.index_proof.tree_size != index_size
+    preflight_leaf(committed)?;
+    if committed.index_proof.tree_size != index_size
         || committed.index_proof.leaf_index != committed.leaf.index
-        || committed.index_proof.audit_path.len() > 64
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAttestationBinding);
     }
@@ -360,9 +419,7 @@ pub(super) fn prepare_request(
     mut expected_members: Vec<FinancialSourceExpectedMemberV1>,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
     let cutoff = window.ends_at;
-    if artifacts.is_empty() || artifacts.len() > MAX_SOURCE_ARTIFACTS {
-        return Err(FinancialCredentialProjectionError::IncompleteSource);
-    }
+    disclosure::preflight_artifacts(&artifacts)?;
     ensure_i_json(cutoff)?;
     ensure_i_json(window.starts_at)?;
     ensure_i_json(window.ends_at)?;

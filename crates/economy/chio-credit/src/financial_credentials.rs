@@ -40,6 +40,7 @@ const EXPOSURE_RECEIPT_MEMBER_SCHEMA_V1: &str = "chio.fincred.exposure-receipt-m
 const EXPOSURE_DECISION_MEMBER_SCHEMA_V1: &str = "chio.fincred.exposure-decision-member.v1";
 const MAX_SOURCE_ARTIFACTS: usize = 256;
 const MAX_SOURCE_ARTIFACT_BYTES: usize = 512 * 1024;
+const MAX_SOURCE_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FinancialCredentialProjectionError {
@@ -246,6 +247,10 @@ pub fn qualify_financial_source_checkpoint(
     {
         return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
     }
+    verification::preflight_boundaries(&body.lower_boundary, &body.upper_boundary)?;
+    if !valid_digest(&body.range_root) || !valid_digest(&body.index_root) {
+        return Err(FinancialCredentialProjectionError::InvalidSourceAuthority);
+    }
     verify_checkpoint_signature(checkpoint, &authority_pin.checkpoint_authority_key)?;
     validate_source_checkpoint_body(body, now)?;
     let checkpoint_digest = domain_digest(
@@ -369,6 +374,7 @@ pub fn prepare_credit_scorecard_financial_source(
     members: &[SignedFinancialSourceMemberV1],
     trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
+    disclosure::preflight_report(Some(report), exposure_report, members)?;
     trust.verify_source(report)?;
     if report.body.schema != CREDIT_SCORECARD_SCHEMA {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
@@ -424,6 +430,7 @@ pub fn verify_credit_scorecard_financial_credential_input(
     now: u64,
     trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
+    verification::preflight_attestation(proof, members.len())?;
     let request =
         prepare_credit_scorecard_financial_source(report, exposure_report, members, trust)?;
     let subject =
@@ -436,6 +443,7 @@ pub fn prepare_exposure_history_financial_source(
     members: &[SignedFinancialSourceMemberV1],
     trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
+    disclosure::preflight_report(None, report, members)?;
     trust.verify_source(report)?;
     if report.body.schema != EXPOSURE_LEDGER_SCHEMA {
         return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
@@ -487,6 +495,7 @@ pub fn verify_exposure_history_financial_credential_input(
     now: u64,
     trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
+    verification::preflight_attestation(proof, members.len())?;
     let request = prepare_exposure_history_financial_source(report, members, trust)?;
     let subject =
         FinancialCredentialSubjectV1::ExposureHistory(project_exposure_history_subject(report)?);
@@ -498,6 +507,7 @@ pub fn prepare_premium_history_financial_source(
     window: FinancialCredentialWindowV1,
     trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
+    disclosure::preflight_native_sources(decisions)?;
     let subject = project_premium_history_subject(decisions, trust)?;
     let ordered = ordered_underwriting_decisions(decisions, trust)?;
     let mut artifacts = Vec::with_capacity(ordered.len());
@@ -534,6 +544,7 @@ pub fn verify_premium_history_financial_credential_input(
     now: u64,
     trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
+    verification::preflight_attestation(proof, decisions.len())?;
     let request = prepare_premium_history_financial_source(decisions, window, trust)?;
     let subject = FinancialCredentialSubjectV1::PremiumHistory(project_premium_history_subject(
         decisions, trust,
@@ -546,6 +557,7 @@ pub fn prepare_loss_history_financial_source(
     window: FinancialCredentialWindowV1,
     trust: &FinancialSourceTrustV1,
 ) -> Result<FinancialSourceCompletenessAttestationRequestV1, FinancialCredentialProjectionError> {
+    disclosure::preflight_native_sources(events)?;
     let ordered = ordered_loss_events(events, trust)?;
     validate_loss_lifecycle_continuity(&ordered)?;
     let subject = project_loss_history_subject(&ordered)?;
@@ -583,11 +595,12 @@ pub fn verify_loss_history_financial_credential_input(
     now: u64,
     trust: &FinancialSourceTrustV1,
 ) -> Result<VerifiedFinancialCredentialIssuanceV1, FinancialCredentialProjectionError> {
+    verification::preflight_attestation(proof, events.len())?;
+    let request = prepare_loss_history_financial_source(events, window, trust)?;
     let ordered = ordered_loss_events(events, trust)?;
     validate_loss_lifecycle_continuity(&ordered)?;
     let subject =
         FinancialCredentialSubjectV1::LossHistory(project_loss_history_subject(&ordered)?);
-    let request = prepare_loss_history_financial_source(events, window, trust)?;
     verify_issuance_input(subject, request, proof, checkpoint, now, trust)
 }
 
@@ -891,8 +904,9 @@ fn expected_native_member<T: SignedExportPayload + Clone>(
         artifact_schema,
         artifact,
     )?;
+    let source_artifact_digest = bundled.artifact_digest;
     Ok((
-        bundled.clone(),
+        bundled,
         FinancialSourceExpectedMemberV1 {
             query_key: FinancialSourceQueryKeyV1 {
                 source_family,
@@ -900,7 +914,7 @@ fn expected_native_member<T: SignedExportPayload + Clone>(
                 occurred_at,
                 artifact_id,
             },
-            source_artifact_digest: bundled.artifact_digest,
+            source_artifact_digest,
             evidence_class,
         },
     ))

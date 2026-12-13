@@ -999,5 +999,222 @@ fn loss_history_resigning_preserves_the_disclosure_and_requires_the_capability_p
     Ok(())
 }
 
+fn sized_loss_event(
+    subject: &str,
+    source: &RoleSigner,
+    issued_at: u64,
+    bytes: usize,
+) -> TestResult<SignedCreditLossLifecycle> {
+    let mut event = signed_loss_event_fixture(subject, source, issued_at)?;
+    let padding = bytes
+        .checked_sub(canonical_json_bytes(&event)?.len())
+        .ok_or("loss fixture exceeds requested length")?;
+    event
+        .body
+        .description
+        .as_mut()
+        .ok_or("missing description")?
+        .push_str(&"x".repeat(padding));
+    let event = SignedCreditLossLifecycle::sign(event.body, source)?;
+    assert_eq!(canonical_json_bytes(&event)?.len(), bytes);
+    Ok(event)
+}
+
+#[test]
+fn loss_history_accepts_two_mib_of_signed_sources_and_refuses_one_more_byte() -> TestResult {
+    let source = role_signer(AuthorityRole::Capability);
+    let subject = source_subject();
+    let trust = FinancialSourceTrustV1::new(source.public_key()?, None)?;
+    let event = |time, size| sized_loss_event(&subject, &source, time, size);
+    let limit = 512 * 1024;
+    let mut events = [
+        event(150, limit)?,
+        event(151, limit)?,
+        event(152, limit)?,
+        event(153, limit / 2)?,
+        event(154, limit / 2)?,
+    ];
+    let prepare = |events: &[SignedCreditLossLifecycle]| {
+        super::prepare_loss_history_financial_source(events, source_window(), &trust)
+    };
+    let request = prepare(&events)?;
+    let validate = |disclosure: &FinancialSourceDisclosureV1| {
+        validate_financial_source_disclosure(request.source_family, &subject, &trust, disclosure)
+    };
+    assert_eq!(validate(&request.disclosure)?.expected_members().len(), 5);
+    let FinancialSourceDisclosureV1::Bundled { mut artifacts } = request.disclosure else {
+        return Err("expected a bundled disclosure".into());
+    };
+    let total = |items: &[super::FinancialSourceBundleArtifactV1]| {
+        items
+            .iter()
+            .map(|item| item.canonical_artifact.len())
+            .sum::<usize>()
+    };
+    assert_eq!(total(&artifacts), 2 * 1024 * 1024);
+    let final_event = events.last_mut().ok_or("missing loss event")?;
+    let prior = final_event.body_ref()?;
+    *final_event = event(154, limit / 2 + 1)?;
+    let replacement = super::source_bundle_artifact(
+        FinancialSourceArtifactRoleV1::Member,
+        CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA,
+        final_event,
+    )?;
+    *artifacts
+        .iter_mut()
+        .find(|item| item.artifact_digest == prior)
+        .ok_or("missing final carrier")? = replacement;
+    assert_eq!(total(&artifacts), 2 * 1024 * 1024 + 1);
+    let too_large = || {
+        FinancialCredentialProjectionError::InvalidSource(
+            "source bundle exceeds the combined byte limit".into(),
+        )
+    };
+    assert_eq!(prepare(&events), Err(too_large()));
+    // A bad signature on the first item must not hide the final byte excess.
+    events
+        .first_mut()
+        .ok_or("missing first event")?
+        .body
+        .issued_at = 140;
+    assert_eq!(prepare(&events), Err(too_large()));
+    assert_eq!(
+        validate(&FinancialSourceDisclosureV1::Bundled { artifacts }),
+        Err(too_large())
+    );
+    Ok(())
+}
+
+#[test]
+fn source_byte_preflight_precedes_any_signature_or_json_check() -> TestResult {
+    let source = role_signer(AuthorityRole::Capability);
+    let subject = source_subject();
+    let trust = FinancialSourceTrustV1::new(source.public_key()?, None)?;
+    let mut first = signed_loss_event_fixture(&subject, &source, 150)?;
+    first.body.issued_at = 140;
+    let last = sized_loss_event(&subject, &source, 151, 512 * 1024 + 1)?;
+    assert!(matches!(
+        super::prepare_loss_history_financial_source(&[first, last], source_window(), &trust),
+        Err(FinancialCredentialProjectionError::InvalidSource(message))
+            if message.contains("source artifact exceeds")
+    ));
+    let mut artifact = super::FinancialSourceBundleArtifactV1 {
+        role: FinancialSourceArtifactRoleV1::Member,
+        artifact_schema: CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA.into(),
+        artifact_digest: signed_loss_event_fixture(&subject, &source, 152)?.body_ref()?,
+        canonical_artifact: "x".repeat(512 * 1024),
+    };
+    let mut artifacts = vec![artifact.clone(); 4];
+    artifact.canonical_artifact = "x".into();
+    artifacts.push(artifact);
+    assert!(matches!(
+        validate_financial_source_disclosure(
+            FinancialCredentialFamilyV1::LossHistory,
+            &subject,
+            &trust,
+            &FinancialSourceDisclosureV1::Bundled { artifacts },
+        ),
+        Err(FinancialCredentialProjectionError::InvalidSource(message))
+            if message.contains("combined byte limit")
+    ));
+    Ok(())
+}
+
+#[test]
+fn bounded_proof_shape_precedes_source_and_attestation_verification() -> TestResult {
+    use FinancialCredentialProjectionError::InvalidSourceAttestationBinding;
+    let source = role_signer(AuthorityRole::Capability);
+    let trust = FinancialSourceTrustV1::new(source.public_key()?, None)?;
+    let mut event = signed_loss_event_fixture(&source_subject(), &source, 150)?;
+    let request = super::prepare_loss_history_financial_source(
+        std::slice::from_ref(&event),
+        source_window(),
+        &trust,
+    )?;
+    let (proof, checkpoint) = signed_proof(&request)?;
+    let mut candidate = proof.clone();
+    let first = proof.body.committed_leaves.first().ok_or("missing proof")?;
+    // Exact preflight limits do not establish Merkle inclusion or coverage.
+    candidate.body.committed_leaves = vec![first.clone(); 256];
+    candidate.body.source_artifact_digests = vec![first.leaf.source_artifact_digest; 256];
+    super::verification::preflight_attestation(&candidate, 256)?;
+    candidate
+        .body
+        .source_artifact_digests
+        .push(first.leaf.source_artifact_digest);
+    assert_eq!(
+        super::verification::preflight_attestation(&candidate, 256),
+        Err(InvalidSourceAttestationBinding)
+    );
+    candidate.body.committed_leaves.push(first.clone());
+    assert_eq!(
+        super::verification::preflight_attestation(&candidate, 257),
+        Err(InvalidSourceAttestationBinding)
+    );
+
+    let mut leaf = first.clone();
+    leaf.index_proof.audit_path = vec!["ab".repeat(32); 64];
+    let mut candidate = proof.clone();
+    candidate.body.committed_leaves = vec![leaf.clone()];
+    super::verification::preflight_attestation(&candidate, 1)?;
+    assert_eq!(
+        verify_source_completeness_attestation(&request, &candidate, &checkpoint, 210, &trust),
+        Err(FinancialCredentialProjectionError::InvalidSourceAttestationSignature)
+    );
+    leaf.index_proof.audit_path.push("cd".repeat(32));
+    candidate.body.committed_leaves = vec![leaf.clone()];
+    assert_eq!(
+        verify_source_completeness_attestation(&request, &candidate, &checkpoint, 210, &trust),
+        Err(InvalidSourceAttestationBinding)
+    );
+    event.body.issued_at = 140;
+    let verify = |candidate: &SignedFinancialSourceCompletenessAttestationV1| {
+        super::verify_loss_history_financial_credential_input(
+            std::slice::from_ref(&event),
+            source_window(),
+            candidate,
+            &checkpoint,
+            210,
+            &trust,
+        )
+    };
+    assert!(matches!(
+        verify(&proof),
+        Err(FinancialCredentialProjectionError::InvalidSourceSignature)
+    ));
+    assert!(matches!(
+        verify(&candidate),
+        Err(InvalidSourceAttestationBinding)
+    ));
+    for lower in [true, false] {
+        let mut adjacent = proof.clone();
+        let boundary = FinancialSourceCompletenessBoundaryV1::Adjacent {
+            leaf_proof: leaf.clone(),
+        };
+        let mut body = checkpoint.body().clone();
+        if lower {
+            adjacent.body.lower_boundary = boundary.clone();
+            body.lower_boundary = boundary;
+        } else {
+            adjacent.body.upper_boundary = boundary.clone();
+            body.upper_boundary = boundary;
+        }
+        assert!(matches!(
+            verify(&adjacent),
+            Err(InvalidSourceAttestationBinding)
+        ));
+        let authority = role_signer(AuthorityRole::Subject);
+        let key = authority.public_key()?;
+        body.checkpoint_authority_key = key.id();
+        let pin = exact_checkpoint_pin(&body, &key)?;
+        let signed = SignedFinancialSourceCheckpointV1::sign(body, &authority)?;
+        assert!(matches!(
+            super::qualify_financial_source_checkpoint(&signed, &pin, 210),
+            Err(InvalidSourceAttestationBinding)
+        ));
+    }
+    Ok(())
+}
+
 #[path = "subject_tests.rs"]
 mod subject_tests;

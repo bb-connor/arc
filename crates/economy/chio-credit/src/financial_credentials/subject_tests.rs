@@ -419,6 +419,186 @@ fn renewed_member_signatures_keep_body_refs_and_require_verification() -> TestRe
 }
 
 #[test]
+fn report_preflight_includes_claims_in_the_256_artifact_limit() -> TestResult {
+    let (source, member, trust) = report_authorities()?;
+    let (mut ledger, card) = reports(&source, &did(22))?;
+    let row = ledger
+        .body
+        .decisions
+        .first()
+        .ok_or("missing decision")?
+        .clone();
+    for (scorecard, count, family) in [
+        (Some(&card), 254, CreditScorecard),
+        (None, 255, ExposureHistory),
+    ] {
+        let signed =
+            financial::sign_exposure_decision_financial_source_member(family, &row, &member)?;
+        // Repetition isolates the resource check. It cannot pass authentication.
+        let mut rows = vec![signed.clone(); count];
+        ledger.body.decisions = vec![row.clone(); count];
+        financial::disclosure::preflight_report(scorecard, &ledger, &rows)?;
+        let prepare = |report: &SignedExposureLedgerReport,
+                       members: &[SignedFinancialSourceMemberV1]| {
+            if let Some(card) = scorecard {
+                financial::prepare_credit_scorecard_financial_source(card, report, members, &trust)
+            } else {
+                financial::prepare_exposure_history_financial_source(report, members, &trust)
+            }
+        };
+        assert_eq!(prepare(&ledger, &rows), Err(InvalidSourceSignature));
+        ledger.body.decisions.push(row.clone());
+        rows.push(signed);
+        assert_eq!(
+            prepare(&ledger, &rows),
+            Err(FinancialCredentialProjectionError::IncompleteSource)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn distinct_members_normalize_before_issuance_but_attested_order_is_binding() -> TestResult {
+    let (source, member, trust) = report_authorities()?;
+    let subject = did(22);
+    let (report, _) = reports(&source, &subject)?;
+    let mut rows = members(&report, ExposureHistory, &member)?;
+    let request = financial::prepare_exposure_history_financial_source(&report, &rows, &trust)?;
+    let [first, second] = request.expected_members.as_slice() else {
+        return Err("expected two signed decision members".into());
+    };
+    assert!(first.query_key < second.query_key);
+    assert_ne!(first.source_artifact_digest, second.source_artifact_digest);
+    let authority = role_signer(AuthorityRole::Subject);
+    let (proof, checkpoint) = signed_proof_with_authority(&request, &authority)?;
+    rows.reverse();
+    let issued = financial::verify_exposure_history_financial_credential_input(
+        &report,
+        &rows,
+        &proof,
+        &checkpoint,
+        210,
+        &trust,
+    )?;
+    let (_, evidence, _, _, _) = issued.into_validated_parts();
+    assert_eq!(
+        evidence.source_disclosure.statement_digest()?,
+        request.disclosure_digest
+    );
+
+    // Swap just the two carried members. Set validation normalizes them, but
+    // even a freshly signed statement must use the canonical carrier order.
+    let mut permuted = request.clone();
+    let FinancialSourceDisclosureV1::Bundled { artifacts } = &mut permuted.disclosure else {
+        return Err("missing carrier bytes".into());
+    };
+    let member_indices = artifacts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            (item.role == FinancialSourceArtifactRoleV1::Member).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let &[left, right] = member_indices.as_slice() else {
+        return Err("expected two member carriers".into());
+    };
+    artifacts.swap(left, right);
+    let normalized = validate_financial_source_disclosure(
+        ExposureHistory,
+        &subject,
+        &trust,
+        &permuted.disclosure,
+    )?;
+    assert_eq!(
+        normalized.expected_members(),
+        request.expected_members.as_slice()
+    );
+    assert_eq!(
+        normalized.source_artifact_digests(),
+        request.source_artifact_digests.as_slice()
+    );
+    permuted.disclosure_digest = permuted.disclosure.statement_digest()?;
+    assert_ne!(permuted.disclosure_digest, request.disclosure_digest);
+    for swap_references in [false, true] {
+        if swap_references {
+            permuted.source_artifact_digests.swap(left, right);
+        }
+        let (reordered, bound) = signed_proof_with_authority(&permuted, &authority)?;
+        bound.verify_attestation(&reordered)?;
+        assert_eq!(
+            verify_source_completeness_attestation(&permuted, &reordered, &bound, 210, &trust),
+            Err(InvalidSourceAttestationBinding)
+        );
+    }
+
+    // Keep each inclusion proof with its own leaf and re-sign the permutation.
+    // The signer is valid, but the range must follow the expected query keys.
+    let mut body = proof.body;
+    body.committed_leaves.reverse();
+    let reversed = SignedFinancialSourceCompletenessAttestationV1::sign(body, &authority)?;
+    checkpoint.verify_attestation(&reversed)?;
+    assert!(matches!(
+        financial::verify_exposure_history_financial_credential_input(
+            &report,
+            &rows,
+            &reversed,
+            &checkpoint,
+            210,
+            &trust,
+        ),
+        Err(InvalidSourceAttestationBinding)
+    ));
+    // Rebuild the entire tree and checkpoint in reverse query order too.
+    // Every proof now fits its index and both roots, yet order is still wrong.
+    let mut wrong_order = request.clone();
+    wrong_order.expected_members.reverse();
+    let (reindexed, rebound) = signed_proof_with_authority(&wrong_order, &authority)?;
+    rebound.verify_attestation(&reindexed)?;
+    assert_eq!(
+        verify_source_completeness_attestation(&request, &reindexed, &rebound, 210, &trust),
+        Err(InvalidSourceAttestationBinding)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_resigned_duplicate_cannot_replace_a_distinct_member_at_the_same_count() -> TestResult {
+    let (source, member, trust) = report_authorities()?;
+    let subject = did(22);
+    let (report, _) = reports(&source, &subject)?;
+    let rows = members(&report, ExposureHistory, &member)?;
+    let request = financial::prepare_exposure_history_financial_source(&report, &rows, &trust)?;
+    let [first, second] = rows.as_slice() else {
+        return Err("expected two signed decision members".into());
+    };
+    let renewed = SignedFinancialSourceMemberV1::sign(first.body.clone(), &member)?;
+    assert_eq!(renewed.body_ref()?, first.body_ref()?);
+    let replaced = second.body_ref()?;
+    assert_ne!(replaced, renewed.body_ref()?);
+    let FinancialSourceDisclosureV1::Bundled { mut artifacts } = request.disclosure else {
+        return Err("missing carrier bytes".into());
+    };
+    *artifacts
+        .iter_mut()
+        .find(|item| item.artifact_digest == replaced)
+        .ok_or("missing second member")? = financial::source_bundle_artifact(
+        FinancialSourceArtifactRoleV1::Member,
+        FINANCIAL_SOURCE_MEMBER_SCHEMA_V1,
+        &renewed,
+    )?;
+    assert_eq!(
+        validate_financial_source_disclosure(
+            ExposureHistory,
+            &subject,
+            &trust,
+            &FinancialSourceDisclosureV1::Bundled { artifacts },
+        ),
+        Err(FinancialCredentialProjectionError::IncompleteSource)
+    );
+    Ok(())
+}
+
+#[test]
 fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -> TestResult {
     let (signer, member_signer, trust) = report_authorities()?;
     let subject = did(22);

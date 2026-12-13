@@ -1,22 +1,179 @@
 use super::*;
 use chio_core_types::crypto::registered_wrapper_schema_role;
+use std::io::{self, Write};
 
+// Charge the UTF-8 bytes of the signed envelopes, including signatures, exactly
+// once per carrier. The surrounding disclosure and JSON string escaping of an
+// envelope inside that disclosure are outside the buyer's source byte limit.
+#[derive(Default)]
+struct BundleBytes(usize);
+
+impl BundleBytes {
+    fn charge(&mut self, bytes: usize) -> Result<(), FinancialCredentialProjectionError> {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_SOURCE_BUNDLE_BYTES)
+            .ok_or_else(|| {
+                FinancialCredentialProjectionError::InvalidSource(
+                    "source bundle exceeds the combined byte limit".into(),
+                )
+            })?;
+        Ok(())
+    }
+
+    fn charge_envelope(
+        &mut self,
+        envelope: &impl Serialize,
+    ) -> Result<(), FinancialCredentialProjectionError> {
+        let mut size = ArtifactSize(0);
+        envelope
+            .serialize(&mut serde_json::Serializer::with_formatter(
+                &mut size,
+                CanonicalLengthFormatter,
+            ))
+            .map_err(|error| {
+                FinancialCredentialProjectionError::InvalidSource(error.to_string())
+            })?;
+        self.charge(size.0)
+    }
+}
+
+// Typed sources have no wire slice to measure. Stream into a bounded counter
+// before cloning a body or constructing a canonical JSON value tree. Sorting
+// object keys does not affect length. Float spelling does, so use the shared
+// canonical writer for each scalar instead of serde_json's float formatting.
+struct ArtifactSize(usize);
+
+impl Write for ArtifactSize {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(data.len())
+            .filter(|size| *size <= MAX_SOURCE_ARTIFACT_BYTES)
+            .ok_or_else(|| io::Error::other("source artifact exceeds the bounded bundle limit"))?;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct CanonicalLengthFormatter;
+
+impl serde_json::ser::Formatter for CanonicalLengthFormatter {
+    fn write_f32<W: ?Sized + Write>(&mut self, writer: &mut W, value: f32) -> io::Result<()> {
+        self.write_f64(writer, f64::from(value))
+    }
+
+    fn write_f64<W: ?Sized + Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        writer.write_all(&canonical_json_bytes(&value).map_err(io::Error::other)?)
+    }
+}
+
+fn preflight_report_count(
+    exposure: &SignedExposureLedgerReport,
+    member_count: usize,
+    claim_count: usize,
+) -> Result<(), FinancialCredentialProjectionError> {
+    if member_count == 0
+        || member_count
+            .checked_add(claim_count)
+            .is_none_or(|count| count > MAX_SOURCE_ARTIFACTS)
+        || exposure
+            .body
+            .receipts
+            .len()
+            .checked_add(exposure.body.decisions.len())
+            != Some(member_count)
+    {
+        return Err(FinancialCredentialProjectionError::IncompleteSource);
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_report(
+    scorecard: Option<&SignedCreditScorecardReport>,
+    exposure: &SignedExposureLedgerReport,
+    members: &[SignedFinancialSourceMemberV1],
+) -> Result<(), FinancialCredentialProjectionError> {
+    preflight_report_count(
+        exposure,
+        members.len(),
+        if scorecard.is_some() { 2 } else { 1 },
+    )?;
+    let mut total = BundleBytes::default();
+    if let Some(card) = scorecard {
+        total.charge_envelope(card)?;
+    }
+    total.charge_envelope(exposure)?;
+    for member in members {
+        total.charge_envelope(member)?;
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_native_sources(
+    envelopes: &[impl Serialize],
+) -> Result<(), FinancialCredentialProjectionError> {
+    if envelopes.is_empty() || envelopes.len() > MAX_SOURCE_ARTIFACTS {
+        return Err(FinancialCredentialProjectionError::IncompleteSource);
+    }
+    let mut total = BundleBytes::default();
+    for envelope in envelopes {
+        total.charge_envelope(envelope)?;
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_artifacts(
+    artifacts: &[FinancialSourceBundleArtifactV1],
+) -> Result<(), FinancialCredentialProjectionError> {
+    if artifacts.is_empty() || artifacts.len() > MAX_SOURCE_ARTIFACTS {
+        return Err(FinancialCredentialProjectionError::IncompleteSource);
+    }
+    let mut total = BundleBytes::default();
+    for artifact in artifacts {
+        let bytes = artifact.canonical_artifact.len();
+        if bytes == 0
+            || bytes > MAX_SOURCE_ARTIFACT_BYTES
+            || !valid_identifier(&artifact.artifact_schema)
+        {
+            return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
+        }
+        total.charge(bytes)?;
+    }
+    Ok(())
+}
+
+pub(super) fn preflight_disclosure(
+    disclosure: &FinancialSourceDisclosureV1,
+) -> Result<&[FinancialSourceBundleArtifactV1], FinancialCredentialProjectionError> {
+    let FinancialSourceDisclosureV1::Bundled { artifacts } = disclosure else {
+        return Err(FinancialCredentialProjectionError::ResolverProofSubstrateUnavailable);
+    };
+    preflight_artifacts(artifacts)?;
+    Ok(artifacts)
+}
+
+/// Authenticate a set of carried statements. Input order is immaterial here.
+/// The result orders unique references by body reference and members by query
+/// key. An attested disclosure must separately preserve its signed order.
 pub fn validate_financial_source_disclosure(
     source_family: FinancialCredentialFamilyV1,
     subject: &str,
     trust: &FinancialSourceTrustV1,
     disclosure: &FinancialSourceDisclosureV1,
 ) -> Result<ValidatedFinancialSourceDisclosureV1, FinancialCredentialProjectionError> {
-    let artifacts = match disclosure {
-        FinancialSourceDisclosureV1::Bundled { artifacts } => artifacts,
-        FinancialSourceDisclosureV1::Resolver { .. } => {
-            return Err(FinancialCredentialProjectionError::ResolverProofSubstrateUnavailable);
-        }
-    };
-    if artifacts.is_empty() || artifacts.len() > MAX_SOURCE_ARTIFACTS {
-        return Err(FinancialCredentialProjectionError::IncompleteSource);
-    }
+    let artifacts = preflight_disclosure(disclosure)?;
     let mut references = BTreeSet::new();
+    let member_count = || {
+        artifacts
+            .iter()
+            .filter(|artifact| artifact.role == FinancialSourceArtifactRoleV1::Member)
+            .count()
+    };
 
     let (mut expected_members, maximum_source_evidence_class) = match source_family {
         FinancialCredentialFamilyV1::CreditScorecard => {
@@ -39,6 +196,7 @@ pub fn validate_financial_source_disclosure(
             {
                 return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
             }
+            preflight_report_count(&exposure, member_count(), 2)?;
             trust.verify_source(&scorecard)?;
             if project_credit_scorecard_subject(&scorecard)?.id != subject {
                 return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
@@ -68,6 +226,7 @@ pub fn validate_financial_source_disclosure(
             if exposure.body.schema != EXPOSURE_LEDGER_SCHEMA {
                 return Err(FinancialCredentialProjectionError::InvalidSourceSchema);
             }
+            preflight_report_count(&exposure, member_count(), 1)?;
             trust.verify_source(&exposure)?;
             if project_exposure_history_subject(&exposure)?.id != subject {
                 return Err(FinancialCredentialProjectionError::InvalidSourceSubject);
@@ -368,6 +527,20 @@ mod tests {
                 &FinancialSourceDisclosureV1::Bundled { artifacts },
             )
         }
+    }
+
+    #[test]
+    fn typed_source_preflight_counts_canonical_floats_and_utf8_and_refuses_overflow() -> TestResult
+    {
+        let value = serde_json::json!({
+            "z": [0.0, -0.0, 1.0, 1.0e-6, 1.0e-7, 1.0e20, 1.0e21],
+            "a": "é\n\u{0001}\"\\",
+        });
+        let mut budget = BundleBytes::default();
+        budget.charge_envelope(&value)?;
+        assert_eq!(budget.0, canonical_json_bytes(&value)?.len());
+        assert!(budget.charge(usize::MAX).is_err());
+        Ok(())
     }
 
     #[test]
