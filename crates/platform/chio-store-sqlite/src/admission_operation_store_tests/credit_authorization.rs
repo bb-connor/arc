@@ -1,6 +1,7 @@
 use chio_core::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, PublicKey, RoleSigner};
 use chio_credit::obligation::{
     verify_credit_facility_bind, ConfiguredCreditAuthorityArtifactV1,
     ConfiguredCreditAuthorityResolverV1, CreditAuthorityKindV1, CreditAuthorityResolutionRequestV1,
@@ -39,19 +40,38 @@ const SOURCE_VERSION: u64 = 7;
 const EXPOSURE_UNITS: u64 = 1_000;
 
 struct CreditAuthorityFixture {
-    bind_authority: Keypair,
-    debtor: Keypair,
-    creditor: Keypair,
+    bind_authority: RoleSigner,
+    debtor: RoleSigner,
+    creditor: RoleSigner,
+    debtor_key: PublicKey,
+    bind_trust: CreditFacilityBindTrustV1,
     resolver: ConfiguredCreditAuthorityResolverV1,
 }
 
 impl CreditAuthorityFixture {
     fn new() -> CreditAuthorizationTestResult<Self> {
-        let facility_authority = Keypair::from_seed(&[71; 32]);
-        let capability_authority = Keypair::from_seed(&[72; 32]);
-        let bind_authority = Keypair::from_seed(&[73; 32]);
-        let debtor = Keypair::from_seed(&[74; 32]);
-        let creditor = Keypair::from_seed(&[75; 32]);
+        // Select each role and retain its public pin before issuing any artifacts.
+        let select = |role| {
+            let key = Keypair::generate();
+            (key.public_key(), RoleSigner::new(role, Arc::new(key)))
+        };
+        let (facility_key, facility_authority) = select(AuthorityRole::TrustServiceAttestation);
+        let (capability_key, capability_authority) = select(AuthorityRole::Capability);
+        let (bind_key, bind_authority) = select(AuthorityRole::Subject);
+        let (debtor_key, debtor) = select(AuthorityRole::Subject);
+        let (creditor_key, creditor) = select(AuthorityRole::Subject);
+        let bind_trust = CreditFacilityBindTrustV1::new(CreditFacilityBindTrustInputV1 {
+            authority_id: BIND_AUTHORITY_ID.to_owned(),
+            authority_key: bind_key,
+            authority_key_epoch: 13,
+            debtor_id: DEBTOR_ID.to_owned(),
+            debtor_key: debtor_key.clone(),
+            debtor_key_epoch: 17,
+            creditor_id: CREDITOR_ID.to_owned(),
+            creditor_key,
+            creditor_key_epoch: 19,
+            max_lifetime_ms: (AUTHORITY_EXPIRES_AT - AUTHORITY_ISSUED_AT) * 1_000,
+        })?;
         let facility = SignedCreditFacility::sign(
             CreditFacilityArtifact {
                 schema: CREDIT_FACILITY_ARTIFACT_SCHEMA.to_owned(),
@@ -111,8 +131,8 @@ impl CreditAuthorityFixture {
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: CAPABILITY_ID.to_owned(),
-                issuer: capability_authority.public_key(),
-                subject: debtor.public_key(),
+                issuer: capability_key.id(),
+                subject: debtor_key.id(),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: TOOL_SERVER.to_owned(),
@@ -140,13 +160,13 @@ impl CreditAuthorityFixture {
                     CreditAuthoritySourceV1 {
                         kind: CreditAuthorityKindV1::Facility,
                         authority_id: FACILITY_AUTHORITY_ID.to_owned(),
-                        authority_key: facility_authority.public_key(),
+                        authority_key: facility_key,
                         authority_epoch: 7,
                     },
                     CreditAuthoritySourceV1 {
                         kind: CreditAuthorityKindV1::Capability,
                         authority_id: CAPABILITY_AUTHORITY_ID.to_owned(),
-                        authority_key: capability_authority.public_key(),
+                        authority_key: capability_key,
                         authority_epoch: 11,
                     },
                 ],
@@ -167,6 +187,8 @@ impl CreditAuthorityFixture {
             bind_authority,
             debtor,
             creditor,
+            debtor_key,
+            bind_trust,
             resolver,
         })
     }
@@ -181,7 +203,7 @@ impl CreditAuthorityFixture {
     ) -> CreditAuthorizationTestResult<CreditExposureReservationRequest> {
         let authorities = self.resolver.resolve(&CreditAuthorityResolutionRequestV1 {
             debtor_id: DEBTOR_ID.to_owned(),
-            debtor_key: self.debtor.public_key(),
+            debtor_key: self.debtor_key.clone(),
             capability_id: CAPABILITY_ID.to_owned(),
             tool_server: TOOL_SERVER.to_owned(),
             tool_name: TOOL_NAME.to_owned(),
@@ -193,18 +215,6 @@ impl CreditAuthorityFixture {
             .iter()
             .find(|evidence| evidence.kind() == CreditAuthorityKindV1::Facility)
             .ok_or("credit authority set omitted its facility")?;
-        let trust = CreditFacilityBindTrustV1::new(CreditFacilityBindTrustInputV1 {
-            authority_id: BIND_AUTHORITY_ID.to_owned(),
-            authority_key: self.bind_authority.public_key(),
-            authority_key_epoch: 13,
-            debtor_id: DEBTOR_ID.to_owned(),
-            debtor_key: self.debtor.public_key(),
-            debtor_key_epoch: 17,
-            creditor_id: CREDITOR_ID.to_owned(),
-            creditor_key: self.creditor.public_key(),
-            creditor_key_epoch: 19,
-            max_lifetime_ms: (AUTHORITY_EXPIRES_AT - AUTHORITY_ISSUED_AT) * 1_000,
-        })?;
         let economic_intent_digest = sha256_hex(b"sqlite-credit-economic-intent");
         let signed = SignedCreditFacilityBindV1::sign(
             CreditFacilityBindBodyV1::new(CreditFacilityBindInputV1 {
@@ -241,7 +251,7 @@ impl CreditAuthorityFixture {
         let credit_facility_bind = verify_credit_facility_bind(
             &canonical,
             &CreditFacilityBindVerificationContextV1 {
-                trust: &trust,
+                trust: &self.bind_trust,
                 trusted_at_unix_ms: trusted_now_unix_ms,
             },
         )?;
