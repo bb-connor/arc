@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
+use crate::kernel::admission_coordinator::original_tool_recovery::same_key;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -309,8 +310,8 @@ impl ChioKernel {
         let require_fresh = || {
             let fresh =
                 runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
-            if fresh.receipt_key() != receipt_key
-                || fresh.dispatch_key() != authority.dispatch_key()
+            if !same_key(fresh.receipt_key(), receipt_key)
+                || !same_key(fresh.dispatch_key(), authority.dispatch_key())
             {
                 return Err(KernelError::DurableAdmission(
                     "compacted replay release authority changed since admission".into(),

@@ -64,7 +64,7 @@ struct OriginalToolAttempt {
 }
 
 // PublicKey equality compares IDs. Custody also requires the enrolled bytes.
-fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
+pub(super) fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
     left.id() == right.id() && left.as_bytes() == right.as_bytes()
 }
 

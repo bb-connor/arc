@@ -5,6 +5,7 @@ use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthori
 use crate::caller_delivery::{
     SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1, VerifiedCallerDelivery,
 };
+use crate::kernel::admission_coordinator::original_tool_recovery::same_key;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
 use crate::kernel::receipt_identity::ReceiptTenant;
@@ -90,15 +91,14 @@ impl ChioKernel {
             ));
         }
         if !verified.matches_verified_token_body(&original.request_for_revalidation().capability)
-            || authority.dispatch_key() != snapshot.dispatch_key()
+            || !same_key(authority.dispatch_key(), snapshot.dispatch_key())
             || !original
                 .frozen_receipt_signing_identity()
                 .matches_receipt_key(authority.receipt_key())
             || authority.receipt_key().id() == authority.dispatch_key().id()
-            || !snapshot
-                .authorities()
-                .slot_keys()
-                .any(|(role, key)| role == AuthorityRole::Receipt && key == authority.receipt_key())
+            || !snapshot.authorities().slot_keys().any(|(role, key)| {
+                role == AuthorityRole::Receipt && same_key(key, authority.receipt_key())
+            })
         {
             return Err(invalid(
                 "caller report differs from original Receipt or Dispatch authority",

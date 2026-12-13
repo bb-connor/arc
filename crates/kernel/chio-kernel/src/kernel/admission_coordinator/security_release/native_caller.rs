@@ -3,6 +3,7 @@
 //! remain non-reconstructible. Nothing here creates dispatch authority.
 use super::super::native_acquisition::store_call;
 use super::*;
+use crate::kernel::admission_coordinator::original_tool_recovery::same_key;
 use crate::tool_outcome::DurableSecurityReleaseContext;
 
 struct NativeCallerReleaseOwner {
@@ -118,7 +119,7 @@ impl ChioKernel {
             raw,
             AdmissionAuthorityUse::Historical,
         )?;
-        if history.dispatch_key() != nonce.issuer() {
+        if !same_key(history.dispatch_key(), nonce.issuer()) {
             return Err(recovery_required(
                 "native caller nonce differs from the original Dispatch selection",
             ));
@@ -168,8 +169,8 @@ impl ChioKernel {
         // Require fresh authority before that step, and retain it through release.
         let fresh =
             runtime.release_authority(snapshot, admission, raw, AdmissionAuthorityUse::Fresh)?;
-        if fresh.receipt_key() != history.receipt_key()
-            || fresh.dispatch_key() != history.dispatch_key()
+        if !same_key(fresh.receipt_key(), history.receipt_key())
+            || !same_key(fresh.dispatch_key(), history.dispatch_key())
         {
             return Err(recovery_required(
                 "native caller release authority changed since admission",
