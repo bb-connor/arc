@@ -1,6 +1,6 @@
 //! Wire and data types for runtime attestation appraisal artifacts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,6 +10,7 @@ use crate::capability::{
     trust_policy::AttestationTrustError,
     workload_identity::{WorkloadIdentity, WorkloadIdentityError},
 };
+use crate::crypto::{AuthorityRole, KeyId};
 use crate::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::runtime_attestation::AttestationVerifierFamily;
 
@@ -39,12 +40,6 @@ pub const RUNTIME_ATTESTATION_APPRAISAL_RESULT_SCHEMA: &str =
     "chio.runtime-attestation.appraisal-result.v1";
 pub const RUNTIME_ATTESTATION_APPRAISAL_IMPORT_REPORT_SCHEMA: &str =
     "chio.runtime-attestation.appraisal-import-report.v1";
-pub const RUNTIME_ATTESTATION_VERIFIER_DESCRIPTOR_SCHEMA: &str =
-    "chio.runtime-attestation.verifier-descriptor.v1";
-pub const RUNTIME_ATTESTATION_REFERENCE_VALUE_SET_SCHEMA: &str =
-    "chio.runtime-attestation.reference-values.v1";
-pub const RUNTIME_ATTESTATION_TRUST_BUNDLE_SCHEMA: &str =
-    "chio.runtime-attestation.trust-bundle.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -213,7 +208,6 @@ pub enum RuntimeAttestationImportDisposition {
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeAttestationImportReasonCode {
     NoLocalPolicy,
-    InvalidSignature,
     UnsupportedAppraisalSchema,
     ResultStale,
     EvidenceStale,
@@ -238,8 +232,8 @@ pub struct RuntimeAttestationImportReason {
 pub struct RuntimeAttestationImportedAppraisalPolicy {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_issuers: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trusted_signer_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub trusted_signer_ids: BTreeSet<KeyId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_verifier_families: Vec<AttestationVerifierFamily>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,96 +269,9 @@ pub struct RuntimeAttestationAppraisalImportRequest {
 pub struct RuntimeAttestationAppraisalImportReport {
     pub schema: String,
     pub evaluated_at: u64,
-    pub signer_key_hex: String,
+    pub signer_id: KeyId,
     pub result: RuntimeAttestationAppraisalResult,
     pub local_policy_outcome: RuntimeAttestationAppraisalImportOutcome,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeAttestationVerifierDescriptorDocument {
-    pub schema: String,
-    pub descriptor_id: String,
-    pub verifier: String,
-    pub verifier_family: AttestationVerifierFamily,
-    pub adapter: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attestation_schemas: Vec<String>,
-    pub appraisal_artifact_schema: String,
-    pub appraisal_result_schema: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signing_key_fingerprints: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_values_uri: Option<String>,
-    pub issued_at: u64,
-    pub expires_at: u64,
-}
-
-pub type SignedRuntimeAttestationVerifierDescriptor =
-    SignedExportEnvelope<RuntimeAttestationVerifierDescriptorDocument>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeAttestationReferenceValueState {
-    Active,
-    Superseded,
-    Revoked,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeAttestationReferenceValueSet {
-    pub schema: String,
-    pub reference_value_id: String,
-    pub descriptor_id: String,
-    pub verifier_family: AttestationVerifierFamily,
-    pub attestation_schema: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_uri: Option<String>,
-    pub issued_at: u64,
-    pub expires_at: u64,
-    pub state: RuntimeAttestationReferenceValueState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub superseded_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub measurements: BTreeMap<String, Value>,
-}
-
-pub type SignedRuntimeAttestationReferenceValueSet =
-    SignedExportEnvelope<RuntimeAttestationReferenceValueSet>;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeAttestationTrustBundleDocument {
-    pub schema: String,
-    pub bundle_id: String,
-    pub publisher: String,
-    pub version: u64,
-    pub issued_at: u64,
-    pub expires_at: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub descriptors: Vec<SignedRuntimeAttestationVerifierDescriptor>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reference_values: Vec<SignedRuntimeAttestationReferenceValueSet>,
-}
-
-pub type SignedRuntimeAttestationTrustBundle =
-    SignedExportEnvelope<RuntimeAttestationTrustBundleDocument>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeAttestationTrustBundleVerification {
-    pub schema: String,
-    pub bundle_id: String,
-    pub publisher: String,
-    pub version: u64,
-    pub descriptor_count: usize,
-    pub reference_value_count: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verifier_families: Vec<AttestationVerifierFamily>,
-    pub verified_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -379,6 +286,8 @@ pub enum RuntimeAttestationVerificationError {
     UnauthenticatedEvidence,
     #[error("runtime attestation signer does not match the pinned authority")]
     UntrustedSigner,
+    #[error("runtime attestation signer is not enrolled for {role}")]
+    UnresolvedSigner { role: AuthorityRole },
     #[error("runtime attestation authority signature is invalid")]
     InvalidSignature,
     #[error("runtime attestation authority signature verification failed: {0}")]
@@ -573,22 +482,4 @@ impl chio_core_types::receipt::lineage::SignedExportPayload for RuntimeAttestati
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for RuntimeAttestationAppraisalResult {
     const SCHEMA_ID: &'static str = RUNTIME_ATTESTATION_APPRAISAL_RESULT_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for RuntimeAttestationReferenceValueSet
-{
-    const SCHEMA_ID: &'static str = RUNTIME_ATTESTATION_REFERENCE_VALUE_SET_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for RuntimeAttestationTrustBundleDocument
-{
-    const SCHEMA_ID: &'static str = RUNTIME_ATTESTATION_TRUST_BUNDLE_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for RuntimeAttestationVerifierDescriptorDocument
-{
-    const SCHEMA_ID: &'static str = RUNTIME_ATTESTATION_VERIFIER_DESCRIPTOR_SCHEMA;
 }

@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::authority::{
-    ensure_open_market_evaluation_authority_signers, verify_signed_activation, verify_signed_case,
-    verify_signed_charter, verify_signed_fee_schedule, verify_signed_listing,
-    verify_signed_penalty,
+    verify_signed_activation, verify_signed_case, verify_signed_charter,
+    verify_signed_fee_schedule, verify_signed_listing, verify_signed_penalty,
+    verify_signed_prior_penalty, AuthorityError, OpenMarketAuthority,
 };
 use crate::capability::scope::MonetaryAmount;
-use crate::crypto::PublicKey;
+
 use crate::evidence::{OpenMarketFinding, OpenMarketFindingCode};
 use crate::fee_schedule::{
     OpenMarketBondRequirement, OpenMarketFeeScheduleArtifact, SignedOpenMarketFeeSchedule,
@@ -79,111 +79,87 @@ pub struct OpenMarketPenaltyEvaluation {
 pub fn evaluate_open_market_penalty(
     request: &OpenMarketPenaltyEvaluationRequest,
     now: u64,
-    trusted_local_operator_signer: &PublicKey,
-) -> Result<OpenMarketPenaltyEvaluation, String> {
-    evaluate_open_market_penalty_with_trusted_signers(
-        request,
-        now,
-        std::slice::from_ref(trusted_local_operator_signer),
-    )
-}
-
-pub fn evaluate_open_market_penalty_with_trusted_signers(
-    request: &OpenMarketPenaltyEvaluationRequest,
-    now: u64,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<OpenMarketPenaltyEvaluation, String> {
     request.validate()?;
     let evaluated_at = request.evaluated_at.unwrap_or(now);
 
-    if let Err(error) = verify_signed_listing(&request.listing, "penalty listing") {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::ListingUnverifiable,
-            &error,
-            None,
-        ));
+    // A finding is diagnostic only. Admission rejects any result with findings
+    // before interpreting the effective state or blocks_admission flag.
+    macro_rules! verified {
+        ($result:expr, $code:ident, $schedule:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(error) => {
+                    let code = match &error {
+                        AuthorityError::UnexpectedSigner(_) => {
+                            OpenMarketFindingCode::GovernanceCaseAuthorityInvalid
+                        }
+                        _ => OpenMarketFindingCode::$code,
+                    };
+                    return Ok(open_market_failure(
+                        request,
+                        evaluated_at,
+                        code,
+                        &error.to_string(),
+                        $schedule,
+                    ));
+                }
+            }
+        };
     }
-    if let Err(error) = verify_signed_fee_schedule(&request.fee_schedule) {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::FeeScheduleUnverifiable,
-            &error,
-            None,
-        ));
-    }
-    if let Some(activation) = request.activation.as_ref() {
-        if let Err(error) = verify_signed_activation(activation) {
-            return Ok(open_market_failure(
-                request,
-                evaluated_at,
-                OpenMarketFindingCode::ActivationUnverifiable,
-                &error,
-                Some(&request.fee_schedule.body),
-            ));
-        }
-    }
-    if let Err(error) = verify_signed_charter(&request.charter) {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::GovernanceCaseAuthorityInvalid,
-            &error,
-            Some(&request.fee_schedule.body),
-        ));
-    }
-    if let Err(error) = verify_signed_case(&request.case) {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::GovernanceCaseAuthorityInvalid,
-            &error,
-            Some(&request.fee_schedule.body),
-        ));
-    }
-    if let Err(error) = verify_signed_penalty(&request.penalty) {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::PenaltyUnverifiable,
-            &error,
-            Some(&request.fee_schedule.body),
-        ));
-    }
-    if let Some(prior_penalty) = request.prior_penalty.as_ref() {
-        if let Err(error) = verify_signed_penalty(prior_penalty) {
-            return Ok(open_market_failure(
-                request,
-                evaluated_at,
-                OpenMarketFindingCode::PriorPenaltyInvalid,
-                &error,
-                Some(&request.fee_schedule.body),
-            ));
-        }
-    }
-    if let Err(error) =
-        ensure_open_market_evaluation_authority_signers(request, trusted_local_operator_signers)
-    {
-        return Ok(open_market_failure(
-            request,
-            evaluated_at,
-            OpenMarketFindingCode::GovernanceCaseAuthorityInvalid,
-            &error,
-            Some(&request.fee_schedule.body),
-        ));
-    }
-
-    let listing = &request.listing.body;
-    let fee_schedule = &request.fee_schedule.body;
-    let charter = &request.charter.body;
-    let governance_case = &request.case.body;
-    let penalty = &request.penalty.body;
+    let listing = verified!(
+        verify_signed_listing(&request.listing, authority),
+        ListingUnverifiable,
+        None
+    );
+    let listing = listing.body();
+    let fee_schedule = verified!(
+        verify_signed_fee_schedule(&request.fee_schedule, authority),
+        FeeScheduleUnverifiable,
+        None
+    );
+    let fee_schedule = fee_schedule.body();
+    let activation = verified!(
+        request
+            .activation
+            .as_ref()
+            .map(|value| verify_signed_activation(value, authority))
+            .transpose(),
+        ActivationUnverifiable,
+        Some(fee_schedule)
+    );
+    let charter = verified!(
+        verify_signed_charter(&request.charter, authority),
+        GovernanceCaseAuthorityInvalid,
+        Some(fee_schedule)
+    );
+    let charter = charter.body();
+    let governance_case = verified!(
+        verify_signed_case(&request.case, authority),
+        GovernanceCaseAuthorityInvalid,
+        Some(fee_schedule)
+    );
+    let governance_case = governance_case.body();
+    let penalty = verified!(
+        verify_signed_penalty(&request.penalty, authority),
+        PenaltyUnverifiable,
+        Some(fee_schedule)
+    );
+    let penalty = penalty.body();
+    let prior_penalty = verified!(
+        request
+            .prior_penalty
+            .as_ref()
+            .map(|value| verify_signed_prior_penalty(value, authority))
+            .transpose(),
+        PriorPenaltyInvalid,
+        Some(fee_schedule)
+    );
     let namespace = normalize_namespace(&listing.namespace);
 
-    if let Some(activation) = request.activation.as_ref() {
-        if activation.body.local_operator_id != fee_schedule.governing_operator_id {
+    if let Some(activation) = activation.as_ref() {
+        if activation.body().local_operator_id != fee_schedule.governing_operator_id {
             return Ok(open_market_failure(
                 request,
                 evaluated_at,
@@ -303,7 +279,7 @@ pub fn evaluate_open_market_penalty_with_trusted_signers(
         ));
     }
     if !fee_schedule.scope.allowed_admission_classes.is_empty() {
-        let Some(activation) = request.activation.as_ref() else {
+        let Some(activation) = activation.as_ref() else {
             return Ok(open_market_failure(
                 request,
                 evaluated_at,
@@ -312,8 +288,9 @@ pub fn evaluate_open_market_penalty_with_trusted_signers(
                 Some(fee_schedule),
             ));
         };
-        if governance_case.activation_id.as_deref() != Some(activation.body.activation_id.as_str())
-            || penalty.activation_id.as_deref() != Some(activation.body.activation_id.as_str())
+        if governance_case.activation_id.as_deref()
+            != Some(activation.body().activation_id.as_str())
+            || penalty.activation_id.as_deref() != Some(activation.body().activation_id.as_str())
         {
             return Ok(open_market_failure(
                 request,
@@ -326,7 +303,7 @@ pub fn evaluate_open_market_penalty_with_trusted_signers(
         if !fee_schedule
             .scope
             .allowed_admission_classes
-            .contains(&activation.body.admission_class)
+            .contains(&activation.body().admission_class)
         {
             return Ok(open_market_failure(
                 request,
@@ -392,7 +369,7 @@ pub fn evaluate_open_market_penalty_with_trusted_signers(
                     Some(fee_schedule),
                 ));
             }
-            let Some(prior_penalty) = request.prior_penalty.as_ref() else {
+            let Some(prior_penalty) = prior_penalty.as_ref() else {
                 return Ok(open_market_failure(
                     request,
                     evaluated_at,
@@ -410,15 +387,15 @@ pub fn evaluate_open_market_penalty_with_trusted_signers(
                     Some(fee_schedule),
                 ));
             };
-            if prior_penalty.body.penalty_id != supersedes_penalty_id
-                || prior_penalty.body.listing_id != listing.listing_id
-                || prior_penalty.body.fee_schedule_id != fee_schedule.fee_schedule_id
-                || prior_penalty.body.bond_class != penalty.bond_class
+            if prior_penalty.body().penalty_id != supersedes_penalty_id
+                || prior_penalty.body().listing_id != listing.listing_id
+                || prior_penalty.body().fee_schedule_id != fee_schedule.fee_schedule_id
+                || prior_penalty.body().bond_class != penalty.bond_class
                 || !matches!(
-                    prior_penalty.body.action,
+                    prior_penalty.body().action,
                     OpenMarketPenaltyAction::HoldBond | OpenMarketPenaltyAction::SlashBond
                 )
-                || !matches!(prior_penalty.body.state, OpenMarketPenaltyState::Enforced)
+                || !matches!(prior_penalty.body().state, OpenMarketPenaltyState::Enforced)
             {
                 return Ok(open_market_failure(
                     request,

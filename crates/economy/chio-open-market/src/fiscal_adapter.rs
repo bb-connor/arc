@@ -3,12 +3,10 @@ use chio_fiscal::{
     FiscalResolver,
 };
 
-use crate::authority::verify_signed_fee_schedule;
+use crate::authority::{verify_signed_fee_schedule, OpenMarketAuthority};
 use crate::capability::scope::MonetaryAmount;
-use crate::crypto::{Keypair, PublicKey};
 use crate::evaluation::{
-    evaluate_open_market_penalty_with_trusted_signers, OpenMarketPenaltyEvaluation,
-    OpenMarketPenaltyEvaluationRequest,
+    evaluate_open_market_penalty, OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
 };
 use crate::fee_schedule::{
     build_open_market_fee_schedule_artifact, OpenMarketBondClass, OpenMarketBondRequirement,
@@ -17,8 +15,7 @@ use crate::fee_schedule::{
 };
 use crate::listing::{GenericListingActorKind, GenericTrustAdmissionClass};
 use crate::penalty::{
-    build_open_market_penalty_artifact_with_trusted_signers, OpenMarketPenaltyArtifact,
-    OpenMarketPenaltyIssueRequest,
+    build_open_market_penalty_artifact, OpenMarketPenaltyArtifact, OpenMarketPenaltyIssueRequest,
 };
 use crate::{canonical_json_bytes, crypto::sha256_hex};
 
@@ -98,14 +95,12 @@ pub fn authorize_fiscal_open_market_fee_schedule(
     schedule: &SignedOpenMarketFeeSchedule,
     binding: Option<&FiscalFeeScheduleBinding>,
     resolver: &FiscalResolver<'_>,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<(), FiscalOpenMarketError> {
     match resolver
         .resolve::<FiscalOpenMarketSchedule>(FiscalDomain::OpenMarketFeeAndBondSchedule, None)
     {
-        FiscalResolution::Fallback(_) => {
-            verify_trusted_fee_schedule(schedule, trusted_local_operator_signers)
-        }
+        FiscalResolution::Fallback(_) => verify_trusted_fee_schedule(schedule, authority),
         FiscalResolution::Governed {
             schedule_id,
             params,
@@ -117,7 +112,7 @@ pub fn authorize_fiscal_open_market_fee_schedule(
                 binding,
                 &schedule_id,
                 &params.fee_schedule,
-                trusted_local_operator_signers,
+                authority,
             )
         }
         FiscalResolution::Denied(reason) => Err(FiscalOpenMarketError::Denied(reason)),
@@ -130,21 +125,11 @@ pub fn build_fiscal_open_market_penalty_artifact(
     issued_at: u64,
     binding: Option<&FiscalFeeScheduleBinding>,
     resolver: &FiscalResolver<'_>,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<OpenMarketPenaltyArtifact, FiscalOpenMarketError> {
-    authorize_fiscal_open_market_fee_schedule(
-        &request.fee_schedule,
-        binding,
-        resolver,
-        trusted_local_operator_signers,
-    )?;
-    build_open_market_penalty_artifact_with_trusted_signers(
-        local_operator_id,
-        request,
-        issued_at,
-        trusted_local_operator_signers,
-    )
-    .map_err(FiscalOpenMarketError::InvalidFeeSchedule)
+    authorize_fiscal_open_market_fee_schedule(&request.fee_schedule, binding, resolver, authority)?;
+    build_open_market_penalty_artifact(local_operator_id, request, issued_at, authority)
+        .map_err(FiscalOpenMarketError::InvalidFeeSchedule)
 }
 
 pub fn evaluate_fiscal_open_market_penalty(
@@ -152,15 +137,10 @@ pub fn evaluate_fiscal_open_market_penalty(
     now: u64,
     binding: Option<&FiscalFeeScheduleBinding>,
     resolver: &FiscalResolver<'_>,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<OpenMarketPenaltyEvaluation, FiscalOpenMarketError> {
-    authorize_fiscal_open_market_fee_schedule(
-        &request.fee_schedule,
-        binding,
-        resolver,
-        trusted_local_operator_signers,
-    )?;
-    evaluate_open_market_penalty_with_trusted_signers(request, now, trusted_local_operator_signers)
+    authorize_fiscal_open_market_fee_schedule(&request.fee_schedule, binding, resolver, authority)?;
+    evaluate_open_market_penalty(request, now, authority)
         .map_err(FiscalOpenMarketError::InvalidFeeSchedule)
 }
 
@@ -177,91 +157,103 @@ pub fn verify_fiscal_fee_schedule_binding(
     binding: &FiscalFeeScheduleBinding,
     fiscal_schedule_id: &str,
     fiscal_fee_schedule: &OpenMarketFeeScheduleArtifact,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<(), FiscalOpenMarketError> {
-    verify_trusted_fee_schedule(schedule, trusted_local_operator_signers)?;
+    let verified = verify_signed_fee_schedule(schedule, authority)
+        .map_err(|error| FiscalOpenMarketError::InvalidFeeSchedule(error.to_string()))?;
     let envelope_digest = signed_fee_schedule_digest(schedule)?;
-    if binding.fiscal_schedule_id != fiscal_schedule_id
-        || binding.envelope_digest != envelope_digest
-        || &schedule.body != fiscal_fee_schedule
-    {
+    if !fee_schedule_binding_matches(
+        verified.body(),
+        binding,
+        fiscal_schedule_id,
+        fiscal_fee_schedule,
+        &envelope_digest,
+    ) {
         return Err(FiscalOpenMarketError::BindingMismatch);
     }
     Ok(())
 }
 
+/// Compare public values only. The production caller authenticates the
+/// schedule and computes the digest from the same envelope before comparison.
+fn fee_schedule_binding_matches(
+    body: &OpenMarketFeeScheduleArtifact,
+    binding: &FiscalFeeScheduleBinding,
+    fiscal_schedule_id: &str,
+    fiscal_fee_schedule: &OpenMarketFeeScheduleArtifact,
+    envelope_digest: &str,
+) -> bool {
+    binding.fiscal_schedule_id == fiscal_schedule_id
+        && binding.envelope_digest == envelope_digest
+        && body == fiscal_fee_schedule
+}
+
 pub(crate) fn verify_trusted_fee_schedule(
     schedule: &SignedOpenMarketFeeSchedule,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<(), FiscalOpenMarketError> {
-    verify_signed_fee_schedule(schedule).map_err(FiscalOpenMarketError::InvalidFeeSchedule)?;
-    if !trusted_local_operator_signers
-        .iter()
-        .any(|trusted| trusted == &schedule.signer_key)
-    {
-        return Err(FiscalOpenMarketError::InvalidFeeSchedule(
-            "fee schedule signer does not match a trusted open-market governing authority signer"
-                .to_owned(),
-        ));
-    }
-    Ok(())
+    verify_signed_fee_schedule(schedule, authority)
+        .map(|_| ())
+        .map_err(|error| FiscalOpenMarketError::InvalidFeeSchedule(error.to_string()))
 }
 
 pub fn self_test_fiscal_open_market_schedule_adapter() -> Result<(), String> {
-    let (schedule, _) = readiness_fee_schedule()?;
+    let schedule = readiness_fee_schedule()?;
     let params = FiscalParams::OpenMarketFeeAndBondSchedule {
-        fee_schedule: Box::new(schedule.body.clone()),
+        fee_schedule: Box::new(schedule.clone()),
     };
     let installed = FiscalOpenMarketSchedule::from_fiscal_params(&params)
         .ok_or_else(|| "open-market fiscal parameter conversion failed".to_owned())?;
-    if installed.fee_schedule != schedule.body {
+    if installed.fee_schedule != schedule {
         return Err("open-market schedule adapter parity failed".to_owned());
     }
     Ok(())
 }
 
+const READINESS_SCHEDULE_ID: &str = "fiscal-readiness-schedule";
+
+// Readiness exercises equality with an opaque fixture digest. There is no
+// signed envelope or signing authority in this probe.
+fn readiness_binding() -> FiscalFeeScheduleBinding {
+    FiscalFeeScheduleBinding {
+        fiscal_schedule_id: READINESS_SCHEDULE_ID.to_owned(),
+        envelope_digest: sha256_hex(b"fiscal-readiness-binding-fixture"),
+    }
+}
+
 pub fn self_test_fiscal_open_market_fee_gate() -> Result<(), String> {
-    let (schedule, keypair) = readiness_fee_schedule()?;
-    let binding = FiscalFeeScheduleBinding {
-        fiscal_schedule_id: "fiscal-readiness-schedule".to_owned(),
-        envelope_digest: signed_fee_schedule_digest(&schedule)
-            .map_err(|error| error.to_string())?,
-    };
-    verify_fiscal_fee_schedule_binding(
+    let schedule = readiness_fee_schedule()?;
+    let binding = readiness_binding();
+    if !fee_schedule_binding_matches(
         &schedule,
         &binding,
-        "fiscal-readiness-schedule",
-        &schedule.body,
-        &[keypair.public_key()],
-    )
-    .map_err(|error| error.to_string())
+        READINESS_SCHEDULE_ID,
+        &schedule,
+        &binding.envelope_digest,
+    ) {
+        return Err("open-market fee gate rejected matching economics".to_owned());
+    }
+    Ok(())
 }
 
 pub fn self_test_fiscal_open_market_penalty_gate() -> Result<(), String> {
-    let (schedule, keypair) = readiness_fee_schedule()?;
-    let binding = FiscalFeeScheduleBinding {
-        fiscal_schedule_id: "fiscal-readiness-schedule".to_owned(),
-        envelope_digest: signed_fee_schedule_digest(&schedule)
-            .map_err(|error| error.to_string())?,
-    };
-    let mut mismatched = schedule.body.clone();
+    let schedule = readiness_fee_schedule()?;
+    let binding = readiness_binding();
+    let mut mismatched = schedule.clone();
     mismatched.publication_fee.units = mismatched.publication_fee.units.saturating_add(1);
-    if !matches!(
-        verify_fiscal_fee_schedule_binding(
-            &schedule,
-            &binding,
-            "fiscal-readiness-schedule",
-            &mismatched,
-            &[keypair.public_key()],
-        ),
-        Err(FiscalOpenMarketError::BindingMismatch)
+    if fee_schedule_binding_matches(
+        &schedule,
+        &binding,
+        READINESS_SCHEDULE_ID,
+        &mismatched,
+        &binding.envelope_digest,
     ) {
         return Err("open-market penalty gate accepted mismatched economics".to_owned());
     }
     Ok(())
 }
 
-fn readiness_fee_schedule() -> Result<(SignedOpenMarketFeeSchedule, Keypair), String> {
+fn readiness_fee_schedule() -> Result<OpenMarketFeeScheduleArtifact, String> {
     let operator_id = "https://fiscal-readiness.chio.example";
     let request = OpenMarketFeeScheduleIssueRequest {
         scope: OpenMarketEconomicsScope {
@@ -297,9 +289,38 @@ fn readiness_fee_schedule() -> Result<(SignedOpenMarketFeeSchedule, Keypair), St
         expires_at: Some(200),
         note: None,
     };
-    let artifact = build_open_market_fee_schedule_artifact(operator_id, None, &request, 100)?;
-    let keypair = Keypair::from_seed(&[41; 32]);
-    let signed =
-        SignedOpenMarketFeeSchedule::sign(artifact, &keypair).map_err(|error| error.to_string())?;
-    Ok((signed, keypair))
+    build_open_market_fee_schedule_artifact(operator_id, None, &request, 100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fee_schedule_binding_self_test_signs_nothing() -> Result<(), String> {
+        self_test_fiscal_open_market_schedule_adapter()?;
+        self_test_fiscal_open_market_fee_gate()?;
+        self_test_fiscal_open_market_penalty_gate()
+    }
+
+    #[test]
+    fn binding_requires_schedule_id_digest_and_body_together() -> Result<(), String> {
+        let body = readiness_fee_schedule()?;
+        let binding = readiness_binding();
+        let matches = |id: &str, digest: &str, installed: &OpenMarketFeeScheduleArtifact| {
+            fee_schedule_binding_matches(&body, &binding, id, installed, digest)
+        };
+        let digest = &binding.envelope_digest;
+        let mut installed = body.clone();
+        assert!(matches(READINESS_SCHEDULE_ID, digest, &installed));
+        assert!(!matches("other-schedule", digest, &installed));
+        assert!(!matches(
+            READINESS_SCHEDULE_ID,
+            &sha256_hex(b"other"),
+            &installed
+        ));
+        installed.dispute_fee.units += 1;
+        assert!(!matches(READINESS_SCHEDULE_ID, digest, &installed));
+        Ok(())
+    }
 }

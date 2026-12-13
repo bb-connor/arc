@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+pub use crate::authority::OpenMarketAuthority;
 use crate::authority::{
-    ensure_open_market_issue_authority_signers, verify_signed_activation, verify_signed_case,
-    verify_signed_charter, verify_signed_fee_schedule, verify_signed_listing,
+    verify_signed_activation, verify_signed_case, verify_signed_charter,
+    verify_signed_fee_schedule, verify_signed_listing,
 };
 use crate::canonical_json_bytes;
 use crate::capability::scope::MonetaryAmount;
-use crate::crypto::{sha256_hex, PublicKey};
+use crate::crypto::sha256_hex;
 use crate::evidence::OpenMarketEvidenceReference;
 use crate::fee_schedule::{OpenMarketBondClass, SignedOpenMarketFeeSchedule};
 use crate::governance::generic::{SignedGenericGovernanceCase, SignedGenericGovernanceCharter};
@@ -159,15 +160,40 @@ pub struct OpenMarketPenaltyIssueRequest {
     pub note: Option<String>,
 }
 
+struct VerifiedIssue {
+    listing: crate::listing::GenericListingArtifact,
+    fee_schedule: crate::fee_schedule::OpenMarketFeeScheduleArtifact,
+    charter: crate::governance::generic::GenericGovernanceCharterArtifact,
+    case: crate::governance::generic::GenericGovernanceCaseArtifact,
+    activation: Option<crate::listing::GenericTrustActivationArtifact>,
+}
+
 impl OpenMarketPenaltyIssueRequest {
-    pub fn validate(&self) -> Result<(), String> {
-        verify_signed_listing(&self.listing, "penalty listing")?;
-        verify_signed_fee_schedule(&self.fee_schedule)?;
-        verify_signed_charter(&self.charter)?;
-        verify_signed_case(&self.case)?;
-        if let Some(activation) = self.activation.as_ref() {
-            verify_signed_activation(activation)?;
-        }
+    pub fn validate(&self, authority: &OpenMarketAuthority<'_>) -> Result<(), String> {
+        self.verify(authority).map(|_| ())
+    }
+
+    fn verify(&self, authority: &OpenMarketAuthority<'_>) -> Result<VerifiedIssue, String> {
+        let listing = verify_signed_listing(&self.listing, authority)
+            .map_err(|e| e.to_string())?
+            .into_body();
+        let fee_schedule = verify_signed_fee_schedule(&self.fee_schedule, authority)
+            .map_err(|e| e.to_string())?
+            .into_body();
+        let charter = verify_signed_charter(&self.charter, authority)
+            .map_err(|e| e.to_string())?
+            .into_body();
+        let case = verify_signed_case(&self.case, authority)
+            .map_err(|e| e.to_string())?
+            .into_body();
+        let activation = self
+            .activation
+            .as_ref()
+            .map(|value| {
+                verify_signed_activation(value, authority).map(|verified| verified.into_body())
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
         validate_non_empty(&self.issued_by, "issued_by")?;
         validate_monetary_amount(&self.penalty_amount, "penalty_amount")?;
         if self.evidence_refs.is_empty() {
@@ -176,7 +202,13 @@ impl OpenMarketPenaltyIssueRequest {
         for (index, evidence_ref) in self.evidence_refs.iter().enumerate() {
             evidence_ref.validate(&format!("evidence_refs[{index}]"))?;
         }
-        Ok(())
+        Ok(VerifiedIssue {
+            listing,
+            fee_schedule,
+            charter,
+            case,
+            activation,
+        })
     }
 }
 
@@ -184,38 +216,23 @@ pub fn build_open_market_penalty_artifact(
     local_operator_id: &str,
     request: &OpenMarketPenaltyIssueRequest,
     issued_at: u64,
-    trusted_local_operator_signer: &PublicKey,
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<OpenMarketPenaltyArtifact, String> {
-    build_open_market_penalty_artifact_with_trusted_signers(
-        local_operator_id,
-        request,
-        issued_at,
-        std::slice::from_ref(trusted_local_operator_signer),
-    )
-}
-
-pub fn build_open_market_penalty_artifact_with_trusted_signers(
-    local_operator_id: &str,
-    request: &OpenMarketPenaltyIssueRequest,
-    issued_at: u64,
-    trusted_local_operator_signers: &[PublicKey],
-) -> Result<OpenMarketPenaltyArtifact, String> {
-    request.validate()?;
-    ensure_open_market_issue_authority_signers(request, trusted_local_operator_signers)?;
+    let verified = request.verify(authority)?;
     validate_non_empty(local_operator_id, "local_operator_id")?;
-    if request.fee_schedule.body.governing_operator_id != local_operator_id
-        || request.charter.body.governing_operator_id != local_operator_id
-        || request.case.body.governing_operator_id != local_operator_id
+    if verified.fee_schedule.governing_operator_id != local_operator_id
+        || verified.charter.governing_operator_id != local_operator_id
+        || verified.case.governing_operator_id != local_operator_id
     {
         return Err(
             "open-market penalty must be issued by the fee schedule and governance authority operator"
                 .to_string(),
         );
     }
-    if request
+    if verified
         .activation
         .as_ref()
-        .is_some_and(|activation| activation.body.local_operator_id != local_operator_id)
+        .is_some_and(|activation| activation.local_operator_id != local_operator_id)
     {
         return Err(
             "open-market penalties must use a trust activation issued by the governing operator"
@@ -229,9 +246,9 @@ pub fn build_open_market_penalty_artifact_with_trusted_signers(
         sha256_hex(
             &canonical_json_bytes(&(
                 local_operator_id,
-                &request.fee_schedule.body.fee_schedule_id,
-                &request.case.body.case_id,
-                &request.listing.body.listing_id,
+                &verified.fee_schedule.fee_schedule_id,
+                &verified.case.case_id,
+                &verified.listing.listing_id,
                 request.bond_class,
                 request.action,
                 request.state,
@@ -244,16 +261,16 @@ pub fn build_open_market_penalty_artifact_with_trusted_signers(
     let artifact = OpenMarketPenaltyArtifact {
         schema: OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA.to_string(),
         penalty_id,
-        fee_schedule_id: request.fee_schedule.body.fee_schedule_id.clone(),
-        charter_id: request.charter.body.charter_id.clone(),
-        case_id: request.case.body.case_id.clone(),
+        fee_schedule_id: verified.fee_schedule.fee_schedule_id.clone(),
+        charter_id: verified.charter.charter_id.clone(),
+        case_id: verified.case.case_id.clone(),
         governing_operator_id: local_operator_id.to_string(),
-        namespace: request.listing.body.namespace.clone(),
-        listing_id: request.listing.body.listing_id.clone(),
-        activation_id: request
+        namespace: verified.listing.namespace.clone(),
+        listing_id: verified.listing.listing_id.clone(),
+        activation_id: verified
             .activation
             .as_ref()
-            .map(|activation| activation.body.activation_id.clone()),
+            .map(|activation| activation.activation_id.clone()),
         subject_operator_id: request.subject_operator_id.clone(),
         abuse_class: request.abuse_class,
         bond_class: request.bond_class,

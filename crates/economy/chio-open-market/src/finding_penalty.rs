@@ -16,10 +16,9 @@
 
 use chio_core_types::capability::scope::MonetaryAmount;
 
-use crate::crypto::PublicKey;
+use crate::authority::OpenMarketAuthority;
 use crate::evaluation::{
-    evaluate_open_market_penalty_with_trusted_signers, OpenMarketPenaltyEvaluation,
-    OpenMarketPenaltyEvaluationRequest,
+    evaluate_open_market_penalty, OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
 };
 use crate::evidence::OpenMarketEvidenceKind;
 use crate::penalty::{
@@ -108,14 +107,10 @@ pub fn evaluate_finding_penalty(
     branch: FindingPenaltyBranch,
     context: &FindingPenaltyContext<'_>,
     now: u64,
-    trusted_local_operator_signers: &[PublicKey],
+    authority: &OpenMarketAuthority<'_>,
 ) -> Result<OpenMarketPenaltyEvaluation, FindingPenaltyError> {
-    let evaluation = evaluate_open_market_penalty_with_trusted_signers(
-        request,
-        now,
-        trusted_local_operator_signers,
-    )
-    .map_err(FindingPenaltyError::Generic)?;
+    let evaluation = evaluate_open_market_penalty(request, now, authority)
+        .map_err(FindingPenaltyError::Generic)?;
     if !evaluation.findings.is_empty() {
         return Err(FindingPenaltyError::GenericFindings);
     }

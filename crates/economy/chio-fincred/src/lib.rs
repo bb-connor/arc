@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chio_core_types::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
-    crypto::PublicKey,
+    crypto::KeyId,
     receipt::lineage::SignedExportEnvelope,
 };
 use serde::{Deserialize, Serialize};
@@ -355,7 +355,7 @@ pub struct FinancialSourceCheckpointBodyV1 {
     pub schema: String,
     pub source_id: String,
     pub checkpoint_authority_epoch: u64,
-    pub checkpoint_authority_key: PublicKey,
+    pub checkpoint_authority_key: KeyId,
     pub store_generation: u64,
     pub checkpoint_sequence: u64,
     pub cutoff: u64,
@@ -378,9 +378,9 @@ pub struct FinancialSourceCompletenessAttestationBodyV1 {
     pub source_id: String,
     pub source_family: FinancialCredentialFamilyV1,
     pub subject: String,
-    pub source_signer_key: PublicKey,
+    pub source_signer_key: KeyId,
     pub checkpoint_authority_epoch: u64,
-    pub checkpoint_authority_key: PublicKey,
+    pub checkpoint_authority_key: KeyId,
     pub store_generation: u64,
     pub checkpoint_sequence: u64,
     pub checkpoint_digest: String,

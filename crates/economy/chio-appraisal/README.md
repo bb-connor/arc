@@ -34,13 +34,15 @@ were validated. Neither helper determines a tenant's reputation tier.
 ## Guarantees
 
 `verify_signed_runtime_attestation_record` requires an independently pinned
-attestation authority key, validates its canonical envelope signature, and
-applies local policy and evidence validity checks. Authority authorization,
+attestation authority ID, resolves it under `AttestationAuthority`, and
+checks the signature before applying policy and evidence validity checks. Authority authorization,
 revocation, hardware-quote verification, and fresh nonce binding belong to the
 caller. `verify_runtime_attestation_record` rejects unsigned evidence that
 would otherwise gain accepted assurance from local policy.
 
-`evaluate_imported_runtime_attestation_appraisal` evaluates signature, schema,
+`evaluate_imported_runtime_attestation_appraisal` requires a local resolver
+for `TrustServiceAttestation`. Authentication failure returns an error without
+a report. Verified results are checked against `trusted_signer_ids`, schema,
 family, age, exporter acceptance, and configured issuer/key/claim restrictions.
 Its output carries `Allow`, `Attenuate`, or `Reject` and explicit reason codes.
 `derive_runtime_attestation_appraisal` only projects carried evidence fields.
@@ -50,8 +52,7 @@ Its output carries `Allow`, `Attenuate`, or `Reject` and explicit reason codes.
 The crate implements in-memory artifact derivation, signed-envelope helpers,
 local import evaluation, and pricing. It has no network client or persistent
 store. Azure MAA, AWS Nitro, Google attestation, and enterprise verifier schemas
-have explicit claim projections. Signed descriptor verification authenticates
-the carried envelope key; applications must establish that key's trust.
+have explicit claim projections.
 No Cargo features are declared.
 
 ## Related
