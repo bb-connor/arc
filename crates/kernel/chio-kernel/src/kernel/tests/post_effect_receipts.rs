@@ -620,7 +620,26 @@ impl NestedFlowClient for PanickingRootsClient {
 
 #[test]
 fn a_panicking_child_client_retains_its_original_attempt() {
-    let kernel = make_kernel(make_config());
+    exercise_child_client(None);
+}
+
+#[test]
+fn a_child_rejects_an_unsigned_only_budget_before_entering_the_client() {
+    // Enough for the worst escaped unsigned diagnostic and its bookkeeping,
+    // too small once the signature is reserved.
+    exercise_child_client(std::num::NonZeroUsize::new(12 * 1024));
+}
+
+fn exercise_child_client(limit: Option<std::num::NonZeroUsize>) {
+    let mut kernel = make_kernel(make_config());
+    if let Some(bytes) = limit {
+        kernel
+            .set_post_effect_evidence_budget(Arc::new(
+                PostEffectEvidenceBudget::with_byte_limit(std::num::NonZeroUsize::MIN, bytes)
+                    .unwrap(),
+            ))
+            .unwrap();
+    }
     let agent = make_keypair();
     let session_id = kernel
         .open_session(agent.public_key().id().to_hex(), Vec::new())
@@ -663,6 +682,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     let mut slot = None;
     let observed = AtomicBool::new(false);
     {
+        let snapshot = kernel.authority_snapshot();
         let mut bridge = SessionNestedFlowBridge {
             clock: kernel.authority_clock(),
             sessions: &kernel.sessions,
@@ -677,9 +697,22 @@ fn a_panicking_child_client_retains_its_original_attempt() {
             allow_sampling_tool_use: false,
             allow_elicitation: false,
             policy_hash: &kernel.config.policy_hash,
-            kernel_keypair: &kernel.config.keypair,
+            snapshot: &snapshot,
+            started_at_ms: kernel.read_authority_time().unwrap().get(),
             client: &mut client,
         };
+        if limit.is_some() {
+            assert!(matches!(
+                bridge.list_roots(),
+                Err(KernelError::PostEffectEvidenceCapacity)
+            ));
+            assert_eq!(bridge.started_children, 0);
+            assert!(bridge.child_receipts.is_empty());
+            assert!(bridge.evidence_slot.is_none());
+            assert!(!observed.load(Ordering::SeqCst));
+            assert_eq!(actions.load(Ordering::SeqCst), 0);
+            return;
+        }
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bridge.list_roots()))
             .expect_err("child client must panic after its observable action");
         assert_eq!(
@@ -698,6 +731,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     else {
         panic!("unknown child outcome must await supervised signing");
     };
+    let body = body.body();
     assert_eq!(body.parent_request_id, parent.request_id);
     assert_eq!(
         body.terminal_state,

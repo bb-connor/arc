@@ -381,6 +381,15 @@ impl CancellationAuthorities {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    pub(super) fn sign_child(
+        &self,
+        pending: &mut super::PendingChildReceipt,
+        now_ms: u64,
+    ) -> Result<(), KernelError> {
+        let current = self.0.load_full();
+        pending.sign_reserved(&current, now_ms)
+    }
+
     pub(super) fn sign(
         &self,
         original: &RecoveryBinding,

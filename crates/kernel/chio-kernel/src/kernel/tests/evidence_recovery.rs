@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 #[path = "evidence_recovery/body_identity.rs"]
 mod body_identity;
+#[path = "evidence_recovery/child_signing.rs"]
+mod child_signing;
 
 type CommitmentRead = Box<dyn FnOnce(&str, bool) + Send>;
 
@@ -1307,12 +1309,22 @@ fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
         .unwrap()
         .len();
     let slot = kernel
-        .acquire_post_effect_evidence_slot(NonZeroUsize::new(encoded + 256).unwrap())
+        .acquire_post_effect_evidence_slot(
+            NonZeroUsize::new(
+                crate::kernel::nested_flow_bridge::child_evidence_bytes(encoded + 16).unwrap(),
+            )
+            .unwrap(),
+        )
         .unwrap();
     slot.buffer(PendingPostEffectRecord {
         original,
         evidence: PendingPostEffectEvidence::ChildrenOnly,
-        child_receipts: vec![PendingChildReceipt::Unsigned(body.clone())],
+        child_receipts: vec![PendingChildReceipt::for_test(
+            &kernel.authority_snapshot(),
+            body.clone(),
+            0,
+        )
+        .unwrap()],
         unknown_child: None,
     });
     wait_until(|| clock.reads.load(Ordering::SeqCst) > 0);

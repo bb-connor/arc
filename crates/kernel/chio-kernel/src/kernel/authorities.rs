@@ -274,6 +274,17 @@ impl KernelAuthorities {
         )
     }
 
+    /// Only a reserved child can reach the nested receipt schema. Keep
+    /// the underlying role signer inside the installed authority set.
+    pub(in crate::kernel) fn sign_child_receipt(
+        &self,
+        attempt: super::nested_flow_bridge::child::ChildAttempt<'_>,
+    ) -> Result<crate::ChildRequestReceipt, crate::KernelError> {
+        let body = attempt.project(&self.receipt.key)?;
+        crate::ChildRequestReceipt::sign(body, &self.receipt.signer)
+            .map_err(|error| crate::KernelError::ReceiptSigningFailed(error.to_string()))
+    }
+
     /// Borrow the portable checkpoint signer when this slot is installed.
     pub fn checkpoint(&self) -> Result<Option<CheckpointSigner<'_>>, KernelAuthoritiesError> {
         self.checkpoint

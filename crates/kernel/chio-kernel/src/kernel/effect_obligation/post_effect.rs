@@ -49,8 +49,8 @@ fn flush_children(obligation: &mut PostEffectObligation<'_>) -> Result<(), PostE
     })?;
     while let Some(child) = parts.children.first() {
         let PendingChildReceipt::Signed(receipt) = child else {
-            // Retain the unsigned body until the original Receipt slot has a
-            // typed child signer for this schema.
+            // An interrupted child stays with the obligation. Recovery must
+            // check the parent, clock and active original key before signing.
             return Err(failure(
                 "child_receipt_flush",
                 KernelError::ReceiptSigningFailed(

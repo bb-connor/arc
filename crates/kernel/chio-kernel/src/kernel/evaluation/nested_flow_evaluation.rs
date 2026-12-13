@@ -1766,7 +1766,8 @@ impl ChioKernel {
                 allow_sampling_tool_use: self.config.allow_sampling_tool_use,
                 allow_elicitation: self.config.allow_elicitation,
                 policy_hash: &self.config.policy_hash,
-                kernel_keypair: &self.config.keypair,
+                snapshot,
+                started_at_ms: now_unix_ms,
                 client,
             };
 

@@ -13,6 +13,7 @@ use chio_security_types::clock::Clock;
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::evidence::{EvidencePool, EvidenceSlot};
+use crate::kernel::nested_flow_bridge::child::ReservedChild;
 use crate::kernel::{ChildReceiptLog, ReceiptLog, RuntimeTraceEvent, RuntimeTraceObserver};
 use crate::receipt_store::{PendingSettlementObservation, ReceiptStore};
 use crate::{
@@ -50,7 +51,7 @@ pub(in crate::kernel) struct UnknownChildAppend {
 }
 
 pub(in crate::kernel) enum PendingChildReceipt {
-    Unsigned(ChildRequestReceiptBody),
+    Unsigned(ReservedChild),
     Signed(ChildRequestReceipt),
 }
 
@@ -198,16 +199,26 @@ impl RecoveryBinding {
         chio_core::receipt::receipt_body_ref(receipt).map_err(|_| Self::mismatch())
     }
 
+    fn require_child(&self, child: &ChildRequestReceiptBody) -> Result<(), KernelError> {
+        if !self.parent.as_ref().is_some_and(|(session, parent)| {
+            session == &child.session_id && parent == &child.parent_request_id
+        }) || !self.matches_key(&child.kernel_key)
+            || child.policy_hash != self.admission.policy_hash
+            || child.parent_request_id == child.request_id
+        {
+            return Err(Self::mismatch());
+        }
+        Ok(())
+    }
+
     pub(in crate::kernel) fn verify_child(
         &self,
         child: &ChildRequestReceipt,
     ) -> Result<chio_core::Hash, KernelError> {
-        if !self.parent.as_ref().is_some_and(|(session, parent)| {
-            session == &child.session_id && parent == &child.parent_request_id
-        }) || !self.matches_key(&child.kernel_key)
-            || !child
-                .verify_signature(&self.key)
-                .map_err(|_| Self::mismatch())?
+        self.require_child(&child.body())?;
+        if !child
+            .verify_signature(&self.key)
+            .map_err(|_| Self::mismatch())?
         {
             return Err(Self::mismatch());
         }
@@ -728,22 +739,21 @@ impl EvidenceRecoveryResources {
         children: &mut VecDeque<PendingChildReceipt>,
         unknown_child: &mut Option<UnknownChildAppend>,
     ) -> Result<(), KernelError> {
-        while let Some(pending) = children.front() {
-            let child = match pending {
-                PendingChildReceipt::Signed(child) => child,
-                PendingChildReceipt::Unsigned(body) => {
-                    if unknown_child.is_some() {
-                        return Err(KernelError::Internal(
-                            "unknown child append lacks its signed evidence".into(),
-                        ));
-                    }
-                    if !original.matches_key(&body.kernel_key) {
-                        return Err(RecoveryBinding::mismatch());
-                    }
-                    return Err(KernelError::ReceiptSigningFailed(
-                        "post-effect child requires the original Receipt signer".into(),
+        while let Some(pending) = children.front_mut() {
+            if let PendingChildReceipt::Unsigned(reserved) = pending {
+                if unknown_child.is_some() {
+                    return Err(KernelError::Internal(
+                        "unknown child append lacks its signed evidence".into(),
                     ));
                 }
+                original.require_child(reserved.body())?;
+                let now_ms = self.clock.read()?.unix_millis().get();
+                // Retain signed evidence before any store or mirror callback.
+                // A lost acknowledgement can never authorize another signature.
+                self.cancellations.sign_child(pending, now_ms)?;
+            }
+            let PendingChildReceipt::Signed(child) = pending else {
+                return Err(RecoveryBinding::mismatch());
             };
             let body_ref = original.verify_child(child)?;
             if let Some(unknown) = unknown_child.as_ref() {

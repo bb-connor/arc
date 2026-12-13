@@ -357,6 +357,7 @@ fn nested_bridge_cancellation_blocks_next_child_and_drop_clears_dispatch_scope(
     let mut client = NoopNestedFlowClient;
     let nested_interaction_observed = AtomicBool::new(false);
     {
+        let snapshot = kernel.authority_snapshot();
         let mut bridge = SessionNestedFlowBridge {
             clock: kernel.authority_clock(),
             sessions: &kernel.sessions,
@@ -371,7 +372,8 @@ fn nested_bridge_cancellation_blocks_next_child_and_drop_clears_dispatch_scope(
             allow_sampling_tool_use: false,
             allow_elicitation: false,
             policy_hash: &kernel.config.policy_hash,
-            kernel_keypair: &kernel.config.keypair,
+            snapshot: &snapshot,
+            started_at_ms: kernel.read_authority_time().unwrap().get(),
             client: &mut client,
         };
         let cancellation: Result<(), KernelError> = Err(KernelError::RequestCancelled {

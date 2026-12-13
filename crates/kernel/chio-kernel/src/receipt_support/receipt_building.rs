@@ -3,6 +3,7 @@ use crate::*;
 use uuid::Uuid;
 
 pub(crate) fn prepare_child_request_receipt(
+    reserved_id: &str,
     policy_hash: &str,
     kernel_key: chio_core::PublicKey,
     context: &OperationContext,
@@ -21,7 +22,7 @@ pub(crate) fn prepare_child_request_receipt(
     })?;
 
     Ok(ChildRequestReceiptBody {
-        id: next_receipt_id("child-rcpt")?,
+        id: reserved_id.to_owned(),
         timestamp: 0,
         session_id: context.session_id.clone(),
         parent_request_id,
