@@ -79,10 +79,12 @@ impl Fixture {
         )?;
         let mut raw = RawInvocationOutcomeV1::from_canonical_bytes(raw.bytes())?.to_persisted();
         raw.request_canonical_json = String::from_utf8(canonical(&request)?)?;
-        assert!(raw.receipt_signing_identity.public_key().as_bytes() == receipt_pin.as_bytes());
+        assert!(raw
+            .receipt_signing_identity
+            .matches_receipt_key(&receipt_pin));
         raw.security_invocation_context = Some(context.clone());
         raw.security_release_required = true;
-        raw.receipt_signing_identity = FrozenReceiptSigningIdentityV1::new(receipt_pin);
+        raw.receipt_signing_identity = FrozenSignerIdentityV1::receipt_for_test(&receipt_pin);
         raw.original_security_dispatch_binding =
             Some(Box::new(OriginalSecurityDispatchBindingV1::new(&original)?));
         let raw = RawInvocationOutcomeV1::from_persisted(raw)?;

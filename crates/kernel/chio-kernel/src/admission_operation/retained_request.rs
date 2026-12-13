@@ -10,7 +10,8 @@ use super::{
     AdmissionOperationStoreError, NativeSecurityAuthorityBindingV1,
 };
 use crate::kernel::MatchingGrant;
-use crate::tool_outcome::{FrozenEvaluationStepV1, FrozenReceiptSigningIdentityV1};
+use crate::tool_outcome::FrozenEvaluationStepV1;
+use crate::FrozenSignerIdentityV1;
 use crate::ToolCallRequest;
 
 /// Caller-supplied receipt metadata admitted with the original request.
@@ -101,7 +102,8 @@ struct RetainedRequestWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     security_binding: Option<AdmissionSecurityBindingV1>,
     authority_profile: AdmissionAuthorityProfileV1,
-    frozen_receipt_signing_identity: FrozenReceiptSigningIdentityV1,
+    #[serde(deserialize_with = "crate::FrozenSignerIdentityV1::deserialize_receipt")]
+    frozen_receipt_signing_identity: FrozenSignerIdentityV1,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     admitted_receipt_metadata: Option<AdmittedReceiptMetadata>,
 }
@@ -120,7 +122,7 @@ struct ImmutableToolAdmissionRequest<'a> {
     post_return_steps: &'a [FrozenEvaluationStepV1],
     security_binding: Option<&'a AdmissionSecurityBindingV1>,
     authority_profile: &'a AdmissionAuthorityProfileV1,
-    frozen_receipt_signing_identity: &'a FrozenReceiptSigningIdentityV1,
+    frozen_receipt_signing_identity: &'a FrozenSignerIdentityV1,
     #[serde(skip_serializing_if = "Option::is_none")]
     admitted_receipt_metadata: Option<&'a AdmittedReceiptMetadata>,
 }
@@ -137,9 +139,12 @@ pub(crate) fn immutable_tool_request_hash(
     post_return_steps: &[FrozenEvaluationStepV1],
     security_binding: Option<&AdmissionSecurityBindingV1>,
     authority_profile: &AdmissionAuthorityProfileV1,
-    frozen_receipt_signing_identity: &FrozenReceiptSigningIdentityV1,
+    frozen_receipt_signing_identity: &FrozenSignerIdentityV1,
     admitted_receipt_metadata: Option<&AdmittedReceiptMetadata>,
 ) -> Result<AdmissionDigest, AdmissionOperationStoreError> {
+    if !frozen_receipt_signing_identity.is_receipt() {
+        return Err(invalid("expected Receipt signer role"));
+    }
     if admitted_receipt_metadata.is_some_and(serde_json::Map::is_empty) {
         return Err(invalid("admitted receipt metadata must not be empty"));
     }
@@ -223,7 +228,7 @@ impl RetainedToolAdmissionRequestV1 {
         post_return_steps: &[FrozenEvaluationStepV1],
         security_binding: Option<&AdmissionSecurityBindingV1>,
         authority_profile: &AdmissionAuthorityProfileV1,
-        frozen_receipt_signing_identity: &FrozenReceiptSigningIdentityV1,
+        frozen_receipt_signing_identity: &FrozenSignerIdentityV1,
         admitted_receipt_metadata: Option<&AdmittedReceiptMetadata>,
     ) -> Result<Self, AdmissionOperationStoreError> {
         let request = Self::request_without_transient_credentials(request);
@@ -234,7 +239,7 @@ impl RetainedToolAdmissionRequestV1 {
             post_return_steps: post_return_steps.to_vec(),
             security_binding: security_binding.cloned(),
             authority_profile: authority_profile.clone(),
-            frozen_receipt_signing_identity: frozen_receipt_signing_identity.clone(),
+            frozen_receipt_signing_identity: *frozen_receipt_signing_identity,
             admitted_receipt_metadata: admitted_receipt_metadata.cloned(),
         };
         let canonical = canonical_json_bytes(&wire).map_err(invalid)?;
@@ -329,7 +334,7 @@ impl RetainedToolAdmissionRequestV1 {
         &self.wire.authority_profile
     }
 
-    pub(crate) fn frozen_receipt_signing_identity(&self) -> &FrozenReceiptSigningIdentityV1 {
+    pub(crate) fn frozen_receipt_signing_identity(&self) -> &FrozenSignerIdentityV1 {
         &self.wire.frozen_receipt_signing_identity
     }
 

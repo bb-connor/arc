@@ -53,7 +53,9 @@ impl ChioKernel {
         })?;
         let receipt_key = authority.receipt_key();
         if receipt_key.id() == authority.dispatch_key().id()
-            || original.frozen_receipt_signing_identity().public_key() != receipt_key
+            || !original
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(receipt_key)
             || !verified.matches_verified_token_body(&request.capability)
         {
             return Err(KernelError::DurableAdmission(

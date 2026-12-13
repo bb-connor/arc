@@ -1,7 +1,7 @@
 //! Proof of the original delivery only. Neither a dispatch nor a release permit.
 
 use super::*;
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
+use crate::FrozenSignerIdentityV1;
 use std::sync::Arc;
 
 /// Copies of a checked return share immutable signed bytes. Deserializing the
@@ -9,7 +9,7 @@ use std::sync::Arc;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct VerifiedCallerDelivery {
     evidence: Arc<CallerDeliveryEvidenceV1>,
-    receipt: FrozenReceiptSigningIdentityV1,
+    receipt: FrozenSignerIdentityV1,
 }
 
 impl std::fmt::Debug for VerifiedCallerDelivery {
@@ -30,9 +30,8 @@ impl VerifiedCallerDelivery {
         self.evidence.as_ref()
     }
 
-    pub(crate) fn matches_receipt(&self, receipt: &FrozenReceiptSigningIdentityV1) -> bool {
-        self.receipt == *receipt
-            && self.receipt.public_key().as_bytes() == receipt.public_key().as_bytes()
+    pub(crate) fn matches_receipt(&self, receipt: &FrozenSignerIdentityV1) -> bool {
+        self.receipt.is_receipt() && self.receipt == *receipt
     }
 
     /// The coordinator reconstructs the expected authorization from the
@@ -47,12 +46,10 @@ impl VerifiedCallerDelivery {
         let receipt = original.frozen_receipt_signing_identity();
         if &authorization.authorization != expected
             || original.authority_profile().caller_executor() != Some(&expected.executor)
-            || receipt.public_key().id() == expected.signer
-            || !snapshot.authorities().slot_keys().any(|(role, key)| {
-                role == AuthorityRole::Receipt
-                    && key == receipt.public_key()
-                    && key.as_bytes() == receipt.public_key().as_bytes()
-            })
+            || receipt.key_id() == expected.signer
+            || receipt
+                .original_receipt_key(snapshot.authorities())
+                .is_none()
         {
             return Err(CallerDeliveryError::Binding);
         }
@@ -67,7 +64,7 @@ impl VerifiedCallerDelivery {
                 authorization: authorization.clone(),
                 report: report.clone(),
             }),
-            receipt: receipt.clone(),
+            receipt: *receipt,
         })
     }
 
@@ -89,7 +86,7 @@ impl VerifiedCallerDelivery {
         }
         Ok(Self {
             evidence: Arc::from(evidence),
-            receipt: history.original.frozen_receipt_signing_identity().clone(),
+            receipt: *history.original.frozen_receipt_signing_identity(),
         })
     }
 }

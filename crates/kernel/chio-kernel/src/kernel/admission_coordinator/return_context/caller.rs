@@ -56,7 +56,8 @@ struct CallerReturnWire {
     security_invocation_context: Option<SecurityInvocationContext>,
     federation_context_json: Option<String>,
     runtime_participant_ledger_digest: Option<AdmissionDigest>,
-    receipt_signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
+    #[serde(deserialize_with = "crate::FrozenSignerIdentityV1::deserialize_receipt")]
+    receipt_signing_identity: crate::FrozenSignerIdentityV1,
     participants: Box<FrozenDispatchParticipants>,
     participant_custody: CallerParticipantCustody,
     native_custody: Option<NativeCallerReleaseCustodyV1>,
@@ -96,10 +97,11 @@ fn require_caller_selection(
             "caller nonce differs from the original Dispatch selection",
         ));
     }
-    let receipt = original.frozen_receipt_signing_identity().public_key();
-    if !snapshot.authorities().slot_keys().any(|(role, key)| {
-        role == AuthorityRole::Receipt && key == receipt && key.as_bytes() == receipt.as_bytes()
-    }) {
+    if original
+        .frozen_receipt_signing_identity()
+        .original_receipt_key(snapshot.authorities())
+        .is_none()
+    {
         return Err(invalid(
             "caller receipt identity differs from the original Receipt selection",
         ));
@@ -512,7 +514,10 @@ impl ChioKernel {
             _ => return Err(invalid("caller start has incomplete approval evidence")),
         }
         let authority = runtime.original_authority(operation.binding(), usage)?;
-        let receipt = original.frozen_receipt_signing_identity().public_key();
+        let receipt = original
+            .frozen_receipt_signing_identity()
+            .original_receipt_key(snapshot.authorities())
+            .ok_or_else(|| invalid("caller start lacks the original Receipt selection"))?;
         if authority.dispatch_key() != snapshot.dispatch_key()
             || authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
             || authority.receipt_key() != receipt
@@ -663,7 +668,7 @@ impl ChioKernel {
             schema: CALLER_RETURN_CONTEXT_SCHEMA.into(),
             native_custody,
             signer: snapshot.dispatch_id(),
-            receipt_signing_identity: context.receipt_signing_identity.clone(),
+            receipt_signing_identity: context.receipt_signing_identity,
             participants: context.participants.clone(),
             participant_custody: context
                 .caller_participant_custody

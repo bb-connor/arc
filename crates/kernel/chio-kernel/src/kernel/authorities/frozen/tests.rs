@@ -80,6 +80,33 @@ impl Installed {
 }
 
 #[test]
+fn frozen_wire_keeps_only_role_and_id() -> Result<(), Box<dyn std::error::Error>> {
+    let installed = Installed::new(ORIGINAL, AuthorityProfile::All)?;
+    for role in SLOTS {
+        let frozen = installed.authorities.freeze(role)?;
+        let expected = serde_json::json!({"role": role, "key_id": frozen.key_id().to_hex()});
+        assert_eq!(serde_json::to_value(frozen)?, expected);
+        let receipt = super::FrozenSignerIdentityV1::deserialize_receipt(expected.clone());
+        if role == Role::Receipt {
+            assert_eq!(receipt?, frozen);
+        } else {
+            assert!(receipt.is_err());
+        }
+        let restored: super::FrozenSignerIdentityV1 = serde_json::from_value(expected)?;
+        assert_eq!(restored, frozen);
+        installed.authorities.require_frozen(&restored)?;
+        assert_eq!(
+            restored
+                .original_receipt_key(&installed.authorities)
+                .is_some(),
+            role == Role::Receipt
+        );
+    }
+    installed.assert_no_backend_use_after_install(AuthorityProfile::All);
+    Ok(())
+}
+
+#[test]
 fn frozen_identity_tracks_only_the_selected_role_and_key() -> Result<(), KernelAuthoritiesError> {
     let installed = Installed::new(ORIGINAL, AuthorityProfile::All)?;
     let mut changed = ORIGINAL;

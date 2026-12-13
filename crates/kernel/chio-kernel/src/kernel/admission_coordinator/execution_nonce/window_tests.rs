@@ -16,7 +16,6 @@ use crate::kernel::authorities::{
 use crate::request_matching::resolve_required_matching_grants;
 use crate::runtime::ToolCallRequest;
 use crate::threshold_approval::authorization_capability_hash;
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
 use crate::KernelError;
 use chio_core_types::capability::governance::{
     GovernedTransactionIntent, GovernedTransactionIntentBody, ThresholdApprovalProposal,
@@ -154,7 +153,7 @@ fn fixture() -> TestResult<(
         None,
     )?;
     let profile = AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let receipt = FrozenReceiptSigningIdentityV1::new(key(14).public_key());
+    let receipt = snapshot.authorities().freeze(AuthorityRole::Receipt)?;
     let original = RetainedToolAdmissionRequestV1::from_admission(
         request,
         &grants,

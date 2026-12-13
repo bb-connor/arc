@@ -19,7 +19,7 @@ use crate::admission_operation::{
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::post_invocation::PostInvocationHookIdentity;
 use crate::request_matching::resolve_required_matching_grants;
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
+use crate::FrozenSignerIdentityV1;
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::crypto::{AuthorityRole, PublicKey};
@@ -230,7 +230,10 @@ impl TestAdmissionEnrollment {
         {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
-        let receipt = FrozenReceiptSigningIdentityV1::new(active_key(AuthorityRole::Receipt)?);
+        let receipt = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
         let (binding, retained) = prepare_local(
             kernel,
             &snapshot,
@@ -305,7 +308,7 @@ fn prepare_local(
     kernel: &ChioKernel,
     snapshot: &KernelAuthoritySnapshot,
     request: &ToolCallRequest,
-    receipt: &FrozenReceiptSigningIdentityV1,
+    receipt: &FrozenSignerIdentityV1,
     expected_hook: Option<&PostInvocationHookIdentity>,
     selection: LocalProfile,
     security: Option<&AdmissionSecurityBindingV1>,
@@ -670,7 +673,7 @@ impl TestAdmissionEnrollment {
             .recovery(AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?
             .require_original_fresh(&entry.binding, request, &authority)?;
-        let receipt = FrozenReceiptSigningIdentityV1::new(authority.receipt_key().clone());
+        let receipt = authority.frozen_receipt().map_err(durable_store_error)?;
         let (binding, _) = prepare_local(
             kernel,
             snapshot,

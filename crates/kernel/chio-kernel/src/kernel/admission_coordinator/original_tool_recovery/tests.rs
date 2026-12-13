@@ -12,7 +12,6 @@ use crate::kernel::{
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use crate::request_matching::resolve_required_matching_grants;
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
 use crate::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_core_types::capability::features::CapabilityNegotiation;
@@ -83,13 +82,15 @@ fn snapshot_for_policy(
 }
 
 fn enroll(
+    original: &KernelAuthoritySnapshot,
     request: &ToolCallRequest,
     tenant: &str,
 ) -> TestResult<(AdmissionOperationBindingV1, RetainedToolAdmissionRequestV1)> {
-    enroll_with_validation(request, tenant, None)
+    enroll_with_validation(original, request, tenant, None)
 }
 
 fn enroll_with_validation(
+    original: &KernelAuthoritySnapshot,
     request: &ToolCallRequest,
     tenant: &str,
     governed: Option<&ValidatedGovernedAdmission>,
@@ -104,7 +105,7 @@ fn enroll_with_validation(
         None,
     )?;
     let profile = AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let receipt = FrozenReceiptSigningIdentityV1::new(key(11).public_key());
+    let receipt = original.authorities().freeze(AuthorityRole::Receipt)?;
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         request,
         &matching,
@@ -202,7 +203,7 @@ impl Fixture {
             federated_origin_kernel_id: None,
             declassification_grant: None,
         };
-        let (binding, retained) = enroll(&request, "tenant-a")?;
+        let (binding, retained) = enroll(&original, &request, "tenant-a")?;
         Ok(Self {
             original,
             request,
@@ -287,7 +288,7 @@ fn tool_recovery_refuses_crossed_namespace_request_and_authority_slots() -> Test
     let fresh = fixture.recover(Fresh)?;
     let historical = fixture.recover(Historical)?;
     let request = &fixture.request;
-    let (other, _) = enroll(request, "tenant-b")?;
+    let (other, _) = enroll(&fixture.original, request, "tenant-b")?;
     assert_ne!(other.operation_id(), fixture.binding.operation_id());
     let other_authority =
         OriginalAdmissionAuthority::for_test(&other, fixture.original.clone(), Fresh)?;
@@ -365,7 +366,7 @@ fn tool_recovery_checks_the_signature_even_with_a_matching_body_and_row() -> Tes
     assert!(fixture
         .admission
         .matches_verified_token_body(&changed.capability));
-    let (binding, retained) = enroll(&changed, "tenant-a")?;
+    let (binding, retained) = enroll(&fixture.original, &changed, "tenant-a")?;
     retained.validate_binding(&binding)?;
     assert!(OriginalToolRecovery::for_test(
         &binding,
@@ -471,7 +472,7 @@ fn approve_attempt(
         )?
         .ok_or("missing governed admission")?;
     (fixture.binding, fixture.retained) =
-        enroll_with_validation(request, "tenant-a", Some(&validated))?;
+        enroll_with_validation(&fixture.original, request, "tenant-a", Some(&validated))?;
     Ok(validated)
 }
 
@@ -505,7 +506,7 @@ fn fresh_attempt_requires_independent_original_even_without_governance() -> Test
 
     let mut crossed = fixture.with_attempt(Fresh, None)?;
     crossed.attempt.as_mut().ok_or("missing attempt")?.binding =
-        enroll(&fixture.request, "tenant-b")?.0;
+        enroll(&fixture.original, &fixture.request, "tenant-b")?.0;
     assert!(crossed
         .require_original_attempt_fresh(binding, &authority)
         .is_err());
@@ -581,8 +582,12 @@ fn fresh_attempt_refuses_a_signed_vote_bound_to_another_tenant() -> TestResult {
     let kernel = approval_kernel(sha256_hex(b"tool-policy"))?;
     let mut fixture = Fixture::with_snapshot(kernel.authority_snapshot())?;
     let validated = approve_attempt(&kernel, &mut fixture, "tenant-a-vote")?;
-    (fixture.binding, fixture.retained) =
-        enroll_with_validation(&fixture.request, "tenant-b", Some(&validated))?;
+    (fixture.binding, fixture.retained) = enroll_with_validation(
+        &fixture.original,
+        &fixture.request,
+        "tenant-b",
+        Some(&validated),
+    )?;
     let authority = fixture.authority(Fresh)?;
     let recovery = fixture.with_attempt(Fresh, Some(validated))?;
     recovery.require_original_fresh(&fixture.binding, &fixture.request, &authority)?;

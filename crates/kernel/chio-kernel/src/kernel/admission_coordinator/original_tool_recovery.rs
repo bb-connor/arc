@@ -143,7 +143,11 @@ impl OriginalToolRecovery {
         binding.validate()?;
         self.retained.validate_binding(binding)?;
 
-        let receipt = self.retained.frozen_receipt_signing_identity().public_key();
+        let receipt = self
+            .retained
+            .frozen_receipt_signing_identity()
+            .original_receipt_key(self.original.authorities())
+            .ok_or(AdmissionOperationStoreError::Fenced)?;
         let dispatch = self.original.dispatch_key();
         let selected = |role, key: &PublicKey| {
             self.original
@@ -208,7 +212,10 @@ impl OriginalToolRecovery {
         if !same_key(authority.dispatch_key(), self.original.dispatch_key())
             || !same_key(
                 authority.receipt_key(),
-                self.retained.frozen_receipt_signing_identity().public_key(),
+                self.retained
+                    .frozen_receipt_signing_identity()
+                    .original_receipt_key(self.original.authorities())
+                    .ok_or(AdmissionOperationStoreError::Fenced)?,
             )
             || !self
                 .admission

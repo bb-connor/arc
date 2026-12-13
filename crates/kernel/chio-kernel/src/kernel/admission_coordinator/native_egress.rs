@@ -193,9 +193,9 @@ impl ChioKernel {
             .resolve(binding, AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?;
         let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
-        let frozen = retained.frozen_receipt_signing_identity().public_key();
-        if authority.receipt_key().id() != frozen.id()
-            || authority.receipt_key().as_bytes() != frozen.as_bytes()
+        if !retained
+            .frozen_receipt_signing_identity()
+            .matches_receipt_key(authority.receipt_key())
         {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }

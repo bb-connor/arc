@@ -455,9 +455,9 @@ impl ChioKernel {
         retained
             .validate_request_material(request)
             .map_err(durable_store_error)?;
-        let receipt = retained.frozen_receipt_signing_identity().public_key();
-        if receipt.id() != original.receipt_key().id()
-            || receipt.as_bytes() != original.receipt_key().as_bytes()
+        if !retained
+            .frozen_receipt_signing_identity()
+            .matches_receipt_key(original.receipt_key())
             || operation.state().is_terminal()
             || operation.dispatch_commit().is_some()
         {

@@ -13,22 +13,6 @@ use chio_core::receipt::{
 };
 use chio_core::PublicKey;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FrozenReceiptSigningIdentityV1 {
-    public_key: PublicKey,
-}
-
-impl FrozenReceiptSigningIdentityV1 {
-    pub(crate) fn new(public_key: PublicKey) -> Self {
-        Self { public_key }
-    }
-
-    pub(crate) fn public_key(&self) -> &PublicKey {
-        &self.public_key
-    }
-}
-
 impl RawInvocationOutcomeV1 {
     /// Request equality only. A false result holds raw custody;
     /// the enclosing store must separately verify the retained begin commit.
@@ -49,7 +33,8 @@ impl RawInvocationOutcomeV1 {
     }
 
     fn compactable_request(&self, request: &ToolCallRequest) -> bool {
-        self.receipt_signing_identity.public_key.id() != request.capability.issuer
+        self.receipt_signing_identity.is_receipt()
+            && self.receipt_signing_identity.key_id() != request.capability.issuer
             && request.federated_origin_kernel_id.is_none()
             && matches!(self.output, InvocationOutputV1::Value { .. })
             && self.security_invocation_context.is_none()
@@ -112,12 +97,10 @@ impl RawInvocationOutcomeV1 {
             return false;
         }
         let pin = authority.receipt_key();
-        let matches_pin = |identity: &FrozenReceiptSigningIdentityV1| {
-            identity.public_key().id() == pin.id()
-                && identity.public_key().as_bytes() == pin.as_bytes()
-        };
-        if !matches_pin(&self.receipt_signing_identity)
-            || !matches_pin(retained.frozen_receipt_signing_identity())
+        if !self.receipt_signing_identity.matches_receipt_key(pin)
+            || !retained
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(pin)
             || !exact_signed_receipt(receipt, sealed_bytes, pin, &request.capability.subject)
         {
             return false;
@@ -154,7 +137,7 @@ impl RawInvocationOutcomeV1 {
             && matches_terminal_metadata(receipt, operation, outcome)
     }
 
-    pub(crate) fn receipt_signing_identity(&self) -> &FrozenReceiptSigningIdentityV1 {
+    pub(crate) fn receipt_signing_identity(&self) -> &FrozenSignerIdentityV1 {
         &self.receipt_signing_identity
     }
 }

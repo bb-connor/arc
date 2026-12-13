@@ -1,6 +1,7 @@
-//! In-memory signer selection for work that must resume under its original key.
+//! Public signer selection for work that must resume under its original key.
 
-use chio_core_types::crypto::{AuthorityRole, KeyId};
+use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey};
+use serde::{Deserialize, Serialize};
 
 use super::{KernelAuthorities, KernelAuthoritiesError};
 
@@ -8,13 +9,50 @@ use super::{KernelAuthorities, KernelAuthoritiesError};
 mod tests;
 
 /// A selected role and key ID. This carries no signing capability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FrozenSignerIdentityV1 {
     role: AuthorityRole,
     key_id: KeyId,
 }
 
 impl FrozenSignerIdentityV1 {
+    // Persisted role and ID are a constraint on an independently selected
+    // original. They never supply a key or authorize a new signature.
+    pub(crate) fn is_receipt(&self) -> bool {
+        self.role == AuthorityRole::Receipt
+    }
+
+    pub(crate) fn matches_receipt_key(&self, key: &PublicKey) -> bool {
+        self.is_receipt() && self.key_id == key.id()
+    }
+
+    pub(crate) fn original_receipt_key<'a>(
+        &self,
+        original: &'a KernelAuthorities,
+    ) -> Option<&'a PublicKey> {
+        let key = &original.receipt.key;
+        self.matches_receipt_key(key).then_some(key)
+    }
+
+    pub(crate) fn deserialize_receipt<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let identity = Self::deserialize(deserializer)?;
+        if !identity.is_receipt() {
+            return Err(serde::de::Error::custom("expected Receipt signer role"));
+        }
+        Ok(identity)
+    }
+
+    #[cfg(any(test, feature = "admission-test-support"))]
+    pub(crate) fn receipt_for_test(key: &PublicKey) -> Self {
+        Self {
+            role: AuthorityRole::Receipt,
+            key_id: key.id(),
+        }
+    }
+
     #[must_use]
     pub fn role(&self) -> AuthorityRole {
         self.role

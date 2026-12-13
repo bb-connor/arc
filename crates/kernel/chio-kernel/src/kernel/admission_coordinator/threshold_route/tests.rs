@@ -14,6 +14,9 @@ use crate::admission_operation::{
     SideEffectClass,
 };
 use crate::approval::ToolApprovalContext;
+use crate::kernel::authorities::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+};
 use crate::kernel::key_resolver::KernelKeyResolver;
 use crate::receipt_store::ThresholdApprovalReplayReservationV1;
 use crate::request_matching::resolve_required_matching_grants;
@@ -22,7 +25,7 @@ use crate::threshold_approval::{
     authorization_capability_hash, verify_threshold_approval_proposal,
     ThresholdApprovalProposalVerificationInput,
 };
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
+use crate::FrozenSignerIdentityV1;
 use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, GovernedTransactionIntentBody, ThresholdApprovalProposal,
@@ -35,9 +38,7 @@ use chio_core_types::capability::threshold_approval::{
     ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::{
-    canonical_json_bytes, AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner,
-};
+use chio_core_types::crypto::{canonical_json_bytes, AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_core_types::sha256_hex;
 use std::sync::Arc;
 
@@ -146,7 +147,7 @@ fn request(
 fn operation(
     request: &ToolCallRequest,
     policy: &str,
-    receipt: PublicKey,
+    receipt: &FrozenSignerIdentityV1,
 ) -> TestResult<AdmissionOperationBindingV1> {
     let grants = resolve_required_matching_grants(
         &request.capability,
@@ -161,7 +162,7 @@ fn operation(
         &[],
         None,
         &AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-        &FrozenReceiptSigningIdentityV1::new(receipt),
+        receipt,
         None,
     )?;
     let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
@@ -237,8 +238,28 @@ impl Fixture {
             "directory-1".into(),
             60,
         )?;
+        let slots = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, key(14)),
+                dispatch: RoleSigner::new(AuthorityRole::Dispatch, key(16)),
+                capability: RoleSigner::new(AuthorityRole::Capability, key(11)),
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Local,
+        )?;
+        let snapshot = KernelAuthoritySnapshot::new(
+            Arc::new(slots),
+            &Default::default(),
+            &Default::default(),
+        )?;
+        let frozen = snapshot.authorities().freeze(AuthorityRole::Receipt)?;
+        if frozen.key_id() != receipt.id() {
+            return Err("fixture Receipt slot differs from the pinned key".into());
+        }
         let request = request(route, requirement.policy_hash(), subject.id())?;
-        let binding = operation(&request, requirement.policy_hash(), receipt)?;
+        let binding = operation(&request, requirement.policy_hash(), &frozen)?;
         let intent = request
             .governed_intent
             .as_ref()

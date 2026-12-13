@@ -401,7 +401,7 @@ impl TestAdmissionEnrollment {
             .recovery(AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?
             .require_original_fresh(&entry.binding, request, &authority)?;
-        let receipt = FrozenReceiptSigningIdentityV1::new(authority.receipt_key().clone());
+        let receipt = authority.frozen_receipt().map_err(durable_store_error)?;
         let (binding, _) = prepare_local(
             kernel,
             snapshot,

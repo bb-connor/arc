@@ -46,7 +46,7 @@ pub(crate) struct DurableToolReturnContext {
     // pre-dispatch evidence or serialized into the caller admission snapshot.
     pub(super) caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     pub(super) federation_context: Option<FrozenFederationContext>,
-    pub(super) receipt_signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
+    pub(super) receipt_signing_identity: crate::FrozenSignerIdentityV1,
     participants: Box<FrozenDispatchParticipants>,
     caller_participant_custody: Option<caller::CallerParticipantCustody>,
 }
@@ -272,7 +272,7 @@ impl ChioKernel {
             input.request,
             input.governed_admission,
         )?;
-        let receipt_signing_identity = original.frozen_receipt_signing_identity().clone();
+        let receipt_signing_identity = *original.frozen_receipt_signing_identity();
         if input.security_release_required {
             self.durable_runtime()?
                 .outcome_store

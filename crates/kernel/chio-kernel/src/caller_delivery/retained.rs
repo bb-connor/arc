@@ -75,12 +75,9 @@ impl CallerDeliveryEvidenceV1 {
         let receipt = authority.receipt_key();
         let dispatch = authority.dispatch_key();
         if receipt.id() == dispatch.id()
-            || original.frozen_receipt_signing_identity().public_key() != receipt
-            || original
+            || !original
                 .frozen_receipt_signing_identity()
-                .public_key()
-                .as_bytes()
-                != receipt.as_bytes()
+                .matches_receipt_key(receipt)
             || nonce.issuer() != dispatch
             || nonce.issuer().as_bytes() != dispatch.as_bytes()
             || operation

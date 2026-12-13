@@ -28,7 +28,7 @@ mod raw_decode;
 pub use original_security_dispatch::OriginalSecurityDispatchBindingV1;
 mod receipt_signing;
 mod record_binding;
-pub use receipt_signing::FrozenReceiptSigningIdentityV1;
+use crate::FrozenSignerIdentityV1;
 pub const TOOL_OUTCOME_SCHEMA: &str = "chio.tool-outcome.v1";
 pub const POST_RETURN_EVALUATION_SCHEMA: &str = "chio.post-return-evaluation.v1";
 pub const POST_RETURN_EXACT_INPUTS_SCHEMA: &str = "chio.post-return-exact-inputs.v1";
@@ -378,7 +378,7 @@ pub struct RawInvocationOutcomeV1 {
     security_invocation_context: Option<crate::kernel::SecurityInvocationContext>,
     federation_context_json: Option<String>,
     security_release_required: bool,
-    receipt_signing_identity: FrozenReceiptSigningIdentityV1,
+    receipt_signing_identity: FrozenSignerIdentityV1,
     caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     original_security_dispatch_binding: Option<Box<OriginalSecurityDispatchBindingV1>>,
 }
@@ -413,7 +413,8 @@ pub struct PersistedRawInvocationOutcomeV1 {
     /// Frozen before dispatch; release authority requires a live lifecycle disposition.
     pub security_release_required: bool,
     /// Public selection frozen before dispatch, not live signing authority.
-    pub receipt_signing_identity: FrozenReceiptSigningIdentityV1,
+    #[serde(deserialize_with = "crate::FrozenSignerIdentityV1::deserialize_receipt")]
+    pub receipt_signing_identity: FrozenSignerIdentityV1,
     /// Private signed evidence, authenticated again against original pins when
     /// qualifying durable native caller release. This is not public metadata.
     #[serde(deserialize_with = "required_option")]
@@ -436,7 +437,7 @@ pub(crate) struct RawInvocationContext<'a> {
     pub(crate) security_invocation_context: Option<crate::kernel::SecurityInvocationContext>,
     pub(crate) federation_context_json: Option<String>,
     pub(crate) security_release_required: bool,
-    pub(crate) receipt_signing_identity: FrozenReceiptSigningIdentityV1,
+    pub(crate) receipt_signing_identity: FrozenSignerIdentityV1,
     pub(crate) caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     pub(crate) original_security_dispatch_binding: Option<Box<OriginalSecurityDispatchBindingV1>>,
 }
@@ -546,7 +547,7 @@ impl RawInvocationOutcomeV1 {
             security_invocation_context: self.security_invocation_context.clone(),
             federation_context_json: self.federation_context_json.clone(),
             security_release_required: self.security_release_required,
-            receipt_signing_identity: self.receipt_signing_identity.clone(),
+            receipt_signing_identity: self.receipt_signing_identity,
             caller_delivery_evidence: self
                 .caller_delivery_evidence
                 .as_ref()
@@ -559,6 +560,11 @@ impl RawInvocationOutcomeV1 {
         &self,
         maximum: usize,
     ) -> Result<CanonicalInvocationBlobV1, ToolOutcomeError> {
+        if !self.receipt_signing_identity.is_receipt() {
+            return Err(ToolOutcomeError::Invalid(
+                "raw.receipt_signing_identity.role",
+            ));
+        }
         if self.schema != RAW_INVOCATION_OUTCOME_SCHEMA {
             return Err(ToolOutcomeError::Invalid("raw.schema"));
         }

@@ -141,6 +141,11 @@ impl RawInvocationOutcomeV1 {
         if value.schema != RAW_INVOCATION_OUTCOME_SCHEMA {
             return Err(ToolOutcomeError::Invalid("raw.schema"));
         }
+        if !value.receipt_signing_identity.is_receipt() {
+            return Err(ToolOutcomeError::Invalid(
+                "raw.receipt_signing_identity.role",
+            ));
+        }
         let caller_delivery_evidence = source.check(&mut value)?;
         let raw = Self {
             schema: RAW_INVOCATION_OUTCOME_SCHEMA,

@@ -779,16 +779,14 @@ impl ChioKernel {
             .validate_binding(binding)
             .map_err(durable_store_error)?;
         let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
-        let receipt = retained.frozen_receipt_signing_identity().public_key();
+        let receipt = retained
+            .frozen_receipt_signing_identity()
+            .original_receipt_key(snapshot.authorities())
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
         if authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
             || authority.dispatch_key().id() != snapshot.dispatch_id()
             || authority.receipt_key().id() != receipt.id()
             || authority.receipt_key().as_bytes() != receipt.as_bytes()
-            || !snapshot.authorities().slot_keys().any(|(role, key)| {
-                role == AuthorityRole::Receipt
-                    && key.id() == receipt.id()
-                    && key.as_bytes() == receipt.as_bytes()
-            })
         {
             return Err(KernelError::DurableAdmission(
                 "caller reservation changed original role selection".into(),

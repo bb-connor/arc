@@ -83,8 +83,8 @@ pub fn returned_value(
             security_invocation_context: None,
             federation_context_json: None,
             security_release_required: false,
-            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-                Keypair::from_seed(&[0x72; 32]).public_key(),
+            receipt_signing_identity: FrozenSignerIdentityV1::receipt_for_test(
+                &Keypair::from_seed(&[0x72; 32]).public_key(),
             ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: None,
@@ -186,8 +186,8 @@ pub fn native_returned_value(
             security_invocation_context: Some(context.clone()),
             federation_context_json: None,
             security_release_required: true,
-            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-                receipt_signing_public_key,
+            receipt_signing_identity: FrozenSignerIdentityV1::receipt_for_test(
+                &receipt_signing_public_key,
             ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: Some(Box::new(original)),

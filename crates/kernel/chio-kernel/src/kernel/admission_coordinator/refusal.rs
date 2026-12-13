@@ -363,12 +363,7 @@ impl ChioKernel {
             .authorities()
             .freeze(AuthorityRole::Receipt)
             .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
-        if original.frozen_receipt_signing_identity().public_key() != pinned
-            || original
-                .frozen_receipt_signing_identity()
-                .public_key()
-                .as_bytes()
-                != pinned.as_bytes()
+        if original.frozen_receipt_signing_identity() != &frozen
             || frozen.key_id() != pinned.id()
             || snapshot
                 .resolve(AuthorityRole::Receipt, &frozen.key_id())
@@ -765,7 +760,9 @@ impl ChioKernel {
                 AdmissionCompensationStatus::NotCompensated
             };
         if receipt.id != receipt_id.as_str()
-            || original.frozen_receipt_signing_identity().public_key() != pinned
+            || !original
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(pinned)
             || receipt.signer != pinned.id()
             || receipt.subject != Some(verified.subject())
             || receipt.capability_id != request.capability.id

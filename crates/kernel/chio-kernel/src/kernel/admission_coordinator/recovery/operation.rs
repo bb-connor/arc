@@ -107,9 +107,9 @@ impl ChioKernel {
             .load_original_request_for_finalization(operation, now)?
             .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
         let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
-        let frozen = retained.frozen_receipt_signing_identity().public_key();
-        if frozen.id() != authority.receipt_key().id()
-            || frozen.as_bytes() != authority.receipt_key().as_bytes()
+        if !retained
+            .frozen_receipt_signing_identity()
+            .matches_receipt_key(authority.receipt_key())
         {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }

@@ -162,12 +162,9 @@ impl DurableAdmissionRuntime {
             .map_err(durable_store_error)?;
         if !verified.matches_verified_token_body(&retained.request_for_revalidation().capability)
             || !verified.matches_verified_token_body(&request.capability)
-            || original.receipt_key() != retained.frozen_receipt_signing_identity().public_key()
-            || original.receipt_key().as_bytes()
-                != retained
-                    .frozen_receipt_signing_identity()
-                    .public_key()
-                    .as_bytes()
+            || !retained
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(original.receipt_key())
             || original.dispatch_key() != snapshot.dispatch_key()
             || original.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
             || !snapshot.authorities().slot_keys().any(|(role, key)| {
@@ -490,7 +487,11 @@ impl ChioKernel {
                 );
             }
         };
-        if original.receipt_key() != tool_return.raw.receipt_signing_identity().public_key() {
+        if !tool_return
+            .raw
+            .receipt_signing_identity()
+            .matches_receipt_key(original.receipt_key())
+        {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
         self.require_caller_output_release(&tool_return, request)?;
@@ -1099,7 +1100,8 @@ impl ChioKernel {
                 .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
         if frozen.key_id() != original.receipt_key().id()
             || &selected != original.receipt_key()
-            || tool_return.raw.receipt_signing_identity().public_key() != original.receipt_key()
+            || selected.as_bytes() != original.receipt_key().as_bytes()
+            || tool_return.raw.receipt_signing_identity() != &frozen
         {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }

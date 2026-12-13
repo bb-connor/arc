@@ -129,7 +129,8 @@ fn enroll() -> TestResult<Enrollment> {
     assert!(verified.matches_verified_token_body(&request.capability));
     let profile = AdmissionAuthorityProfileV1::unconfigured_for_test()?
         .with_caller_executor(executor.clone())?;
-    let frozen_receipt = FrozenReceiptSigningIdentityV1::new(receipt.public_key());
+    let frozen_receipt = snapshot.authorities().freeze(AuthorityRole::Receipt)?;
+    assert!(frozen_receipt.matches_receipt_key(&receipt.public_key()));
     let (original, binding) = bind_request(&request, &profile, &frozen_receipt)?;
     let admitted_metadata = merge_metadata_objects(
         request_receipt_metadata(
@@ -154,7 +155,7 @@ fn enroll() -> TestResult<Enrollment> {
 fn bind_request(
     request: &ToolCallRequest,
     profile: &AdmissionAuthorityProfileV1,
-    receipt: &FrozenReceiptSigningIdentityV1,
+    receipt: &FrozenSignerIdentityV1,
 ) -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBindingV1)> {
     let grants = crate::resolve_required_matching_grants(
         &request.capability,
@@ -560,7 +561,7 @@ impl CommittedCaller {
                 security_invocation_context: None,
                 federation_context_json: None,
                 security_release_required: false,
-                receipt_signing_identity: original.frozen_receipt_signing_identity().clone(),
+                receipt_signing_identity: *original.frozen_receipt_signing_identity(),
                 caller_delivery_evidence: Some(delivery),
                 original_security_dispatch_binding: None,
             },

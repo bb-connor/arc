@@ -48,12 +48,15 @@ impl DurableAdmissionRuntime {
             .original_authority(admission.operation.binding(), usage)
             .map_err(recovery_required)?;
         if authority.receipt_key().id() == authority.dispatch_key().id()
-            || authority.receipt_key() != raw.receipt_signing_identity().public_key()
+            || !raw
+                .receipt_signing_identity()
+                .matches_receipt_key(authority.receipt_key())
             || admission
                 .original_retained_request()
                 .is_some_and(|original| {
-                    authority.receipt_key()
-                        != original.frozen_receipt_signing_identity().public_key()
+                    !original
+                        .frozen_receipt_signing_identity()
+                        .matches_receipt_key(authority.receipt_key())
                 })
             || authority.dispatch_key() != snapshot.dispatch_key()
             || !snapshot

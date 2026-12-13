@@ -91,7 +91,9 @@ impl ChioKernel {
         }
         if !verified.matches_verified_token_body(&original.request_for_revalidation().capability)
             || authority.dispatch_key() != snapshot.dispatch_key()
-            || authority.receipt_key() != original.frozen_receipt_signing_identity().public_key()
+            || !original
+                .frozen_receipt_signing_identity()
+                .matches_receipt_key(authority.receipt_key())
             || authority.receipt_key().id() == authority.dispatch_key().id()
             || !snapshot
                 .authorities()

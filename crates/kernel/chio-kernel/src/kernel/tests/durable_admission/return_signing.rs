@@ -192,7 +192,11 @@ fn raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema() -> Tes
     let blob = raw.canonical_blob()?;
     let decoded = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())?;
     let identity = decoded.receipt_signing_identity();
-    assert_eq!(identity.public_key(), &evidence.receipt);
+    assert_eq!(
+        identity.role(),
+        chio_core_types::crypto::AuthorityRole::Receipt
+    );
+    assert_eq!(identity.key_id(), evidence.receipt.id());
     assert_eq!(decoded, raw);
     let original = serde_json::to_value(raw.to_persisted())?;
     for mutation in 0..4 {

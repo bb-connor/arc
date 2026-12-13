@@ -316,7 +316,10 @@ impl ChioKernel {
         }
         let authority =
             runtime.original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
-        if authority.receipt_key() != original.frozen_receipt_signing_identity().public_key() {
+        if !original
+            .frozen_receipt_signing_identity()
+            .matches_receipt_key(authority.receipt_key())
+        {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
         let mut signing =

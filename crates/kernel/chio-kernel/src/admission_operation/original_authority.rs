@@ -162,6 +162,17 @@ impl OriginalAdmissionAuthority {
         &self.receipt
     }
 
+    /// Capture a public receipt selection only from this enrolled operation.
+    pub(crate) fn frozen_receipt(
+        &self,
+    ) -> Result<crate::FrozenSignerIdentityV1, AdmissionOperationStoreError> {
+        self.require_binding(&self.binding, self.usage)?;
+        self.original
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|_| AdmissionOperationStoreError::Fenced)
+    }
+
     /// Recheck an exact reservation using the original private selection.
     /// This does not grant permission to execute a historical reservation.
     ///

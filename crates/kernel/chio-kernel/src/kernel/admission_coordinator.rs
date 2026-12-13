@@ -590,7 +590,7 @@ fn immutable_tool_admission_request_hash(
     post_return_plan: &DurablePostReturnPlan,
     security_binding: Option<&crate::admission_operation::AdmissionSecurityBindingV1>,
     authority_profile: &crate::admission_operation::AdmissionAuthorityProfileV1,
-    signing_identity: &crate::tool_outcome::FrozenReceiptSigningIdentityV1,
+    signing_identity: &crate::FrozenSignerIdentityV1,
     admitted_receipt_metadata: Option<&crate::admission_operation::AdmittedReceiptMetadata>,
 ) -> Result<AdmissionDigest, KernelError> {
     crate::admission_operation::immutable_tool_request_hash(
@@ -887,14 +887,13 @@ impl ChioKernel {
                     )
                 });
             receipt_disposition = None;
-            let receipt_key = snapshot
+            let signing_identity = snapshot
                 .authorities()
-                .slot_keys()
-                .find(|(role, _)| *role == chio_core_types::crypto::AuthorityRole::Receipt)
-                .map(|(_, key)| key)
+                .freeze(chio_core_types::crypto::AuthorityRole::Receipt)
+                .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
+            let receipt_key = signing_identity
+                .original_receipt_key(snapshot.authorities())
                 .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
-            let signing_identity =
-                crate::tool_outcome::FrozenReceiptSigningIdentityV1::new(receipt_key.clone());
             let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
             let replay_key = crate::admission_operation::AdmissionReplayKey {
                 request_namespace_digest: namespace.digest().clone(),
@@ -922,7 +921,7 @@ impl ChioKernel {
                             let original =
                                 self.terminal_refusal_original(&operation, trusted_now_unix_ms)?;
                             (
-                                original.frozen_receipt_signing_identity().clone(),
+                                *original.frozen_receipt_signing_identity(),
                                 original.authority_profile().clone(),
                             )
                         } else {
@@ -1031,7 +1030,8 @@ impl ChioKernel {
                 runtime.original_authority(prepared.binding(), AdmissionAuthorityUse::Fresh)?;
             if authority.dispatch_key() != snapshot.dispatch_key()
                 || authority.receipt_key() != receipt_key
-                || authority.receipt_key() != signing_identity.public_key()
+                || authority.receipt_key().as_bytes() != receipt_key.as_bytes()
+                || authority.frozen_receipt().map_err(durable_store_error)? != signing_identity
             {
                 return Err(DurableAdmissionRuntime::authority_mismatch());
             }
@@ -1109,7 +1109,9 @@ impl ChioKernel {
                 stored
                     .validate_binding(operation.binding())
                     .map_err(durable_store_error)?;
-                if stored.frozen_receipt_signing_identity().public_key() != authority.receipt_key()
+                if !stored
+                    .frozen_receipt_signing_identity()
+                    .matches_receipt_key(authority.receipt_key())
                 {
                     return Err(DurableAdmissionRuntime::authority_mismatch());
                 }
