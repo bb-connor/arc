@@ -17,34 +17,45 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 use std::time::Instant;
 
+use chio_core_types::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_federation::{
     revocation_gossip::RevocationGossipBatch, revocation_gossip::RevocationGossipPushQueue,
     revocation_gossip::RevocationRootGossip,
 };
 use chio_kernel_core::{RevocationSnapshot, RevocationView, RevocationViewSubject};
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochNonce, InMemoryRevocationOracle, RevocationKey, RevocationOracle,
-    SignedEpochRoot, SubjectId,
+    verify_epoch_root, EpochNonce, EpochRootAuthority, InMemoryRevocationOracle, RevocationFeedPin,
+    RevocationKey, RevocationOracle, SignedEpochRoot, SubjectId,
 };
 
 const NUM_PEERS: usize = 3;
 const NUM_TRIALS: usize = 100;
 const LATENCY_BUDGET_MEDIAN_MS: u128 = 500;
 
+fn feed() -> (EpochRootAuthority, PublicKey) {
+    let pair = Keypair::from_seed(&[51; 32]);
+    let enrolled = pair.public_key();
+    let signer =
+        EpochRootAuthority::new(RoleSigner::new(AuthorityRole::Revocation, Arc::new(pair)))
+            .expect("enroll Revocation signer");
+    (signer, enrolled)
+}
+
 struct Verifier {
     kernel_id: String,
     view: RevocationView,
-    revoked_set: std::cell::RefCell<std::collections::BTreeSet<RevocationViewSubject>>,
+    pin: RevocationFeedPin,
 }
 
 impl Verifier {
-    fn new(kernel_id: &str) -> Self {
+    fn new(kernel_id: &str, enrolled: &PublicKey) -> Self {
         Self {
             kernel_id: kernel_id.to_string(),
             view: RevocationView::new(),
-            revoked_set: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            pin: RevocationFeedPin::new(enrolled.clone()),
         }
     }
 
@@ -53,26 +64,22 @@ impl Verifier {
     /// revocation set, and atomically install the resulting snapshot. The
     /// monotone-only contract of `RevocationView::install_if_newer` keeps
     /// the verifier fail-closed against replayed or stale frames.
-    fn apply_frame(
-        &self,
-        frame: &RevocationRootGossip,
-        signer: &Ed25519RootSigner,
-        subject: &RevocationViewSubject,
-    ) {
+    fn apply_frame(&self, frame: &RevocationRootGossip, subject: &RevocationViewSubject) {
         frame
             .validate_envelope()
             .expect("envelope structurally valid");
-        frame
-            .signed_root
-            .verify(&signer.verifier())
-            .expect("frame signed by pinned oracle signer");
-        let mut set = self.revoked_set.borrow_mut();
-        set.insert(subject.clone());
+        let verified = verify_epoch_root(&frame.signed_root, &self.pin)
+            .expect("frame signed by pinned Revocation signer");
+        let root = verified.root();
+        // This in-process harness supplies the subject from the original
+        // insertion. Gossip carries the root, not a subject membership proof.
+        let mut revoked = self.view.load().revoked.clone();
+        revoked.insert(subject.clone());
         let snapshot = RevocationSnapshot {
-            epoch: frame.signed_root.root.epoch,
-            root_hash: frame.signed_root.root.root_hash,
-            issued_at_unix_ms: frame.signed_root.root.issued_at_unix_ms,
-            revoked: set.clone(),
+            epoch: root.epoch,
+            root_hash: root.root_hash,
+            issued_at_unix_ms: root.issued_at_unix_ms,
+            revoked,
         };
         // The push path coalesces same-epoch frames so we never call
         // install_if_newer twice for the same epoch; the first insert
@@ -86,7 +93,6 @@ impl Verifier {
 fn deliver_batch(
     verifiers: &[&Verifier],
     batch: &RevocationGossipBatch,
-    signer: &Ed25519RootSigner,
     subject: &RevocationViewSubject,
 ) {
     batch
@@ -97,7 +103,7 @@ fn deliver_batch(
         .find(|v| v.kernel_id == batch.recipient_kernel_id)
         .expect("batch addressed to known verifier");
     for frame in &batch.frames {
-        target.apply_frame(frame, signer, subject);
+        target.apply_frame(frame, subject);
     }
 }
 
@@ -110,12 +116,12 @@ fn percentile_ns(samples: &mut [u128], pct: f64) -> u128 {
 
 #[test]
 fn oracle_insert_visible_at_verifier_within_budget() {
-    let signer = Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("e2e signer");
+    let (signer, enrolled) = feed();
     let mut oracle = InMemoryRevocationOracle::new();
     let push_queue = RevocationGossipPushQueue::new(64).expect("push queue");
 
     let verifiers: Vec<Verifier> = (0..NUM_PEERS)
-        .map(|i| Verifier::new(&format!("verifier-{}", i)))
+        .map(|i| Verifier::new(&format!("verifier-{}", i), &enrolled))
         .collect();
     for v in &verifiers {
         push_queue.subscribe(&v.kernel_id).expect("subscribe");
@@ -155,7 +161,7 @@ fn oracle_insert_visible_at_verifier_within_budget() {
         assert_eq!(batches.len(), NUM_PEERS);
         let subject_view = RevocationViewSubject::from(subject_label.as_str());
         for batch in &batches {
-            deliver_batch(&verifier_refs, batch, &signer, &subject_view);
+            deliver_batch(&verifier_refs, batch, &subject_view);
         }
 
         let elapsed = start.elapsed().as_nanos();
@@ -206,11 +212,11 @@ fn verifier_view_is_monotonically_advancing_after_burst() {
     // subscriber ring contents so the eventual flush emits a single
     // frame per peer carrying the latest signed root, and every verifier
     // observes the final epoch (not a stale midpoint).
-    let signer = Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("burst signer");
+    let (signer, enrolled) = feed();
     let mut oracle = InMemoryRevocationOracle::new();
     let push_queue = RevocationGossipPushQueue::new(8).expect("push queue");
     let verifiers: Vec<Verifier> = (0..NUM_PEERS)
-        .map(|i| Verifier::new(&format!("v-{}", i)))
+        .map(|i| Verifier::new(&format!("v-{}", i), &enrolled))
         .collect();
     for v in &verifiers {
         push_queue.subscribe(&v.kernel_id).expect("subscribe");
@@ -240,7 +246,7 @@ fn verifier_view_is_monotonically_advancing_after_burst() {
         assert_eq!(batch.frames.len(), 1, "coalescing should fold burst");
     }
     for batch in &batches {
-        deliver_batch(&verifier_refs, batch, &signer, &last_subject);
+        deliver_batch(&verifier_refs, batch, &last_subject);
     }
     for v in &verifiers {
         assert_eq!(v.view.current_epoch(), NUM_TRIALS as u64);
@@ -254,8 +260,8 @@ fn verifier_rejects_replayed_root_after_advance() {
     // verifier has already advanced past it. The kernel-core view's
     // monotone install_if_newer MUST refuse the replay and leave the
     // current snapshot intact.
-    let signer =
-        Ed25519RootSigner::from_signing_key("oracle-a", "generate").expect("replay signer");
+    let (signer, enrolled) = feed();
+    let pin = RevocationFeedPin::new(enrolled);
     let mut oracle = InMemoryRevocationOracle::new();
 
     oracle
@@ -274,6 +280,12 @@ fn verifier_rejects_replayed_root_after_advance() {
         .expect("second insert");
     let signed_new = oracle.signed_epoch_root(&signer).expect("sign second");
 
+    let newer = verify_epoch_root(&signed_new, &pin).expect("authenticate the newer root");
+    let older = verify_epoch_root(&signed_old, &pin).expect("authenticate the older root");
+    assert_eq!(
+        newer.root().epoch.cmp(&older.root().epoch),
+        Ordering::Greater
+    );
     let view = RevocationView::new();
     // Install the newer root first.
     let mut set: std::collections::BTreeSet<RevocationViewSubject> =
@@ -281,9 +293,9 @@ fn verifier_rejects_replayed_root_after_advance() {
     set.insert(RevocationViewSubject::from("a"));
     set.insert(RevocationViewSubject::from("b"));
     view.install_if_newer(RevocationSnapshot {
-        epoch: signed_new.root.epoch,
-        root_hash: signed_new.root.root_hash,
-        issued_at_unix_ms: signed_new.root.issued_at_unix_ms,
+        epoch: newer.root().epoch,
+        root_hash: newer.root().root_hash,
+        issued_at_unix_ms: newer.root().issued_at_unix_ms,
         revoked: set,
     })
     .expect("first install");
@@ -294,9 +306,9 @@ fn verifier_rejects_replayed_root_after_advance() {
     stale_set.insert(RevocationViewSubject::from("a"));
     let err = view
         .install_if_newer(RevocationSnapshot {
-            epoch: signed_old.root.epoch,
-            root_hash: signed_old.root.root_hash,
-            issued_at_unix_ms: signed_old.root.issued_at_unix_ms,
+            epoch: older.root().epoch,
+            root_hash: older.root().root_hash,
+            issued_at_unix_ms: older.root().issued_at_unix_ms,
             revoked: stale_set,
         })
         .expect_err("replayed older root must fail closed");
@@ -306,10 +318,5 @@ fn verifier_rejects_replayed_root_after_advance() {
     ));
     // Active snapshot still carries the newer epoch with both subjects.
     assert!(view.is_revoked(&RevocationViewSubject::from("b")));
-    assert_eq!(view.current_epoch(), signed_new.root.epoch);
-    // Help the type-checker keep the unused-import lint quiet on
-    // imported `Ordering` (we reach for it implicitly through sort_unstable
-    // in the latency test, but rustc still flags the explicit import as
-    // unused on this test binary unless we touch it).
-    assert_eq!(2_u8.cmp(&1), Ordering::Greater);
+    assert_eq!(view.current_epoch(), newer.root().epoch);
 }
