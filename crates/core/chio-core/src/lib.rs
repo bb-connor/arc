@@ -168,10 +168,11 @@ pub use credit::{
     MAX_EXPOSURE_LEDGER_DECISION_LIMIT, MAX_EXPOSURE_LEDGER_RECEIPT_LIMIT,
 };
 pub use crypto::{
-    canonical_json_shared_bytes, sha256_hex, sign_shared_wrapped, sign_wrapped,
-    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes, Ed25519Backend,
-    ExemptFormat, Keypair, PublicKey, SharedCanonicalBytes, Signature, SignedCanonicalPayload,
-    SigningAlgorithm, SigningBackend, SigningMessage, SigningWrapper,
+    canonical_json_shared_bytes, sha256_hex, sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes,
+    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes, AuthorityRole,
+    ExemptFormat, KeyId, KeyResolver, KeySet, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    SharedCanonicalBytes, Signature, SignedCanonicalPayload, Signer, SigningMessage,
+    SigningWrapper,
 };
 pub use error::Error;
 pub use extension::{
