@@ -12,6 +12,8 @@ use crate::kernel::delivery_contract;
 #[path = "terminal/publication_release.rs"]
 mod publication_release;
 use publication_release::TerminalPublicationInput;
+#[path = "terminal/memory_write.rs"]
+mod memory_write;
 #[path = "terminal/record_return.rs"]
 mod record_return;
 
@@ -841,15 +843,7 @@ impl ChioKernel {
                     &receipt,
                 )?;
             }
-            if let Some(crate::memory_provenance::MemoryActionKind::Write { store, key }) =
-                crate::memory_provenance::classify_memory_action(
-                    &request.tool_name,
-                    &request.arguments,
-                )
-                .as_ref()
-            {
-                self.append_memory_provenance_for_write(store, key, request, &receipt)?;
-            }
+            self.append_terminal_memory_write(admission, &original, verified, request, &receipt)?;
         } else if request.federated_origin_kernel_id.is_some() {
             // Exact settlement and a concurrent winner never authorize another
             // co-sign. A cache hit or a statement naming this receipt cannot
@@ -1723,10 +1717,6 @@ impl ChioKernel {
                 Some(terminal_outcome.version())
             },
         };
-        let memory_action_kind = crate::memory_provenance::classify_memory_action(
-            &request.tool_name,
-            &request.arguments,
-        );
         let timestamp = trusted_now_unix_ms / 1_000;
         let financial_metadata = payment_terminal.as_ref().map(|payment| -> Result<_, KernelError> {
             let budget_total = request
@@ -2216,11 +2206,13 @@ impl ChioKernel {
                 &projected_receipt,
             )?;
         }
-        if let Some(crate::memory_provenance::MemoryActionKind::Write { store, key }) =
-            memory_action_kind.as_ref()
-        {
-            self.append_memory_provenance_for_write(store, key, request, &projected_receipt)?;
-        }
+        self.append_terminal_memory_write(
+            admission,
+            &original,
+            verified,
+            request,
+            &projected_receipt,
+        )?;
         self.require_caller_output_release(tool_return, request)?;
         let (verdict, reason, terminal_state, execution_nonce) =
             if let Some(denial) = delivery_evaluation.denial.as_ref() {

@@ -56,8 +56,9 @@ pub use checkpoints::{
 };
 pub use chio_finding_market_port::{HostedAggregateKind, HostedMarketDomainEventKind};
 pub use domain::{
-    HostedCommerceSettlementPacket, HostedCommerceSettlementStatus, HostedMarketDomainArtifact,
-    HostedMarketDomainEvent, HostedMarketDomainProjection,
+    HostedCommerceSettlementPacket, HostedCommerceSettlementStatus, HostedDomainAuthority,
+    HostedDomainContext, HostedDomainIdentity, HostedDomainPin, HostedDomainScope, HostedDomainUse,
+    HostedMarketDomainArtifact, HostedMarketDomainEvent, HostedMarketDomainProjection,
 };
 pub use import::{
     HostedSqliteImportBatchBody, HostedSqliteImportEntry, HostedSqliteImportOutcome,
@@ -257,6 +258,7 @@ impl Drop for HostedPostgresConfig {
 pub struct PostgresFindingMarketStore {
     pool: PgPool,
     max_jobs_per_tenant: i64,
+    domain_authority: Option<std::sync::Arc<dyn HostedDomainAuthority>>,
 }
 
 /// Schema-only connection holder for the separately credentialed migrator.
@@ -350,6 +352,7 @@ impl PostgresFindingMarketStore {
         Ok(Self {
             pool,
             max_jobs_per_tenant: config.max_jobs_per_tenant,
+            domain_authority: None,
         })
     }
 
@@ -368,6 +371,7 @@ impl PostgresFindingMarketStore {
         Ok(Self {
             pool,
             max_jobs_per_tenant: config.max_jobs_per_tenant,
+            domain_authority: None,
         })
     }
 
@@ -378,6 +382,7 @@ impl PostgresFindingMarketStore {
         Self {
             pool,
             max_jobs_per_tenant,
+            domain_authority: None,
         }
     }
 

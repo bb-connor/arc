@@ -90,7 +90,15 @@ impl PreparedResponse {
             crate::kernel::security_dispatch::receipt_delivery(
                 &receipt.id,
                 ReceiptDeliveryStep::Provenance,
-                || kernel.append_memory_provenance_for_write(store, key, request, receipt),
+                || {
+                    kernel.append_memory_provenance_for_write(
+                        Some(FindingWriteAuthority::Live(authority)),
+                        store,
+                        key,
+                        request,
+                        receipt,
+                    )
+                },
             )?;
         }
         self.response.execution_nonce = match tail.nonce {

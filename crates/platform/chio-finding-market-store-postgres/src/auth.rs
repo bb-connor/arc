@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, PublicKey};
 use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 use super::*;
+
+#[cfg(test)]
+mod capability_key_tests;
 
 const MAX_PRINCIPAL_ID_BYTES: usize = 256;
 const MAX_KEY_ID_BYTES: usize = 128;
@@ -140,7 +143,7 @@ impl PostgresFindingMarketStore {
             .map_err(|_| HostedMarketStoreError::Invalid("principal_id"))?;
         let mut transaction = self.begin_tenant(tenant).await?;
         let row = sqlx::query(
-            "SELECT principal_id, role, capability_public_key_hex, enabled, created_at, updated_at FROM chio_finding_market_principals WHERE tenant_id = $1 AND principal_id = $2",
+            "SELECT principal_id, role, capability_key_id, enabled, created_at, updated_at FROM chio_finding_market_principals WHERE tenant_id = $1 AND principal_id = $2",
         )
         .bind(tenant.as_str())
         .bind(principal_id)
@@ -154,41 +157,40 @@ impl PostgresFindingMarketStore {
     pub async fn get_principal_by_capability_key(
         &self,
         tenant: &HostedTenantId,
-        public_key_hex: &str,
+        key: &KeyId,
         now: u64,
     ) -> Result<Option<HostedPrincipal>, HostedMarketStoreError> {
-        let parsed = chio_core_types::PublicKey::from_hex(public_key_hex)
-            .map_err(|_| HostedMarketStoreError::Invalid("capability_public_key"))?;
-        if parsed.is_weak_ed25519() {
-            return Err(HostedMarketStoreError::Invalid("capability_public_key"));
-        }
-        let normalized = parsed.to_hex();
         let now = checked_i64(now, "principal lookup time")?;
         let mut transaction = self.begin_tenant(tenant).await?;
-        let row = sqlx::query(
-            r#"SELECT principal_id, role, capability_public_key_hex, enabled,
+        // One key can match a current enrollment and a different principal's
+        // rotation window. Two rows suffice to detect that ambiguity.
+        let rows = sqlx::query(
+            r#"SELECT principal_id, role, capability_key_id, enabled,
                       created_at, updated_at
                FROM chio_finding_market_principals AS principal
-               WHERE tenant_id = $1 AND (
-                   capability_public_key_hex = $2
-                   OR EXISTS (
-                       SELECT 1
-                       FROM chio_finding_market_principal_key_overlaps AS overlap
-                       WHERE overlap.tenant_id = principal.tenant_id
-                         AND overlap.principal_id = principal.principal_id
-                         AND overlap.capability_public_key_hex = $2
-                         AND overlap.valid_through >= $3
-                   )
-               )"#,
+               WHERE principal.tenant_id = $1
+                 AND principal.capability_key_id IS NOT NULL
+                 AND (
+                     principal.capability_key_id = $2
+                     OR EXISTS (
+                         SELECT 1
+                         FROM chio_finding_market_principal_key_id_overlaps AS overlap
+                         WHERE overlap.tenant_id = principal.tenant_id
+                           AND overlap.principal_id = principal.principal_id
+                           AND overlap.capability_key_id = $2
+                           AND overlap.valid_through >= $3
+                     )
+                 )
+               LIMIT 2"#,
         )
         .bind(tenant.as_str())
-        .bind(normalized)
+        .bind(key.to_hex())
         .bind(now)
-        .fetch_optional(&mut *transaction)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(unavailable)?;
         transaction.commit().await.map_err(unavailable)?;
-        row.map(|row| principal_from_row(tenant, &row)).transpose()
+        unique_capability_owner(rows.iter().map(|row| principal_from_row(tenant, row)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -936,6 +938,26 @@ fn validate_security_event(
     Ok(())
 }
 
+fn unique_capability_owner(
+    mut candidates: impl Iterator<Item = Result<HostedPrincipal, HostedMarketStoreError>>,
+) -> Result<Option<HostedPrincipal>, HostedMarketStoreError> {
+    let Some(owner) = candidates.next().transpose()? else {
+        return Ok(None);
+    };
+    // A disabled second owner still makes the enrollment ambiguous.
+    if candidates.next().is_some() || owner.capability_key.is_none() {
+        return Err(HostedMarketStoreError::DigestMismatch);
+    }
+    Ok(owner.enabled.then_some(owner))
+}
+
+fn stored_capability_key(value: Option<&str>) -> Result<Option<KeyId>, HostedMarketStoreError> {
+    value
+        .map(KeyId::from_hex)
+        .transpose()
+        .map_err(|_| HostedMarketStoreError::DigestMismatch)
+}
+
 fn principal_from_row(
     tenant: &HostedTenantId,
     row: &sqlx::postgres::PgRow,
@@ -948,19 +970,12 @@ fn principal_from_row(
         .map_err(unavailable)?
         .parse::<HostedPrincipalRole>()
         .map_err(|_| HostedMarketStoreError::DigestMismatch)?;
-    let capability_public_key_hex: Option<String> = row.try_get(2).map_err(unavailable)?;
-    if let Some(key) = capability_public_key_hex.as_deref() {
-        let parsed = chio_core_types::PublicKey::from_hex(key)
-            .map_err(|_| HostedMarketStoreError::DigestMismatch)?;
-        if parsed.is_weak_ed25519() {
-            return Err(HostedMarketStoreError::DigestMismatch);
-        }
-    }
+    let capability_key = stored_capability_key(row.try_get(2).map_err(unavailable)?)?;
     Ok(HostedPrincipal {
         tenant_id: tenant.clone(),
         principal_id,
         role,
-        capability_public_key_hex,
+        capability_key,
         enabled: row.try_get(3).map_err(unavailable)?,
         created_at: stored_u64(row.try_get(4).map_err(unavailable)?)?,
         updated_at: stored_u64(row.try_get(5).map_err(unavailable)?)?,

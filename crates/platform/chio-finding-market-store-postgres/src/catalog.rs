@@ -9,9 +9,9 @@ use chio_finding::{
 use sqlx::Row as _;
 
 use crate::{
-    aggregates::aggregate_event_digest, domain::validate_persisted_domain_payload, stored_u64,
-    unavailable, validate_digest, validate_identifier, HostedJobWriteOutcome,
-    HostedMarketDomainArtifact, HostedMarketDomainEvent, HostedMarketDomainEventKind,
+    aggregates::aggregate_event_digest, domain::validate_persisted_domain_payload,
+    domain::DomainInput, stored_u64, unavailable, validate_digest, validate_identifier,
+    HostedJobWriteOutcome, HostedMarketDomainArtifact, HostedMarketDomainEventKind,
     HostedMarketDomainProjection, HostedMarketStoreError, HostedTenantId,
     PostgresFindingMarketStore,
 };
@@ -253,7 +253,7 @@ impl PostgresFindingMarketStore {
                     )
                 })
                 .ok_or(HostedMarketStoreError::DigestMismatch)?;
-            let projection = projection_from_catalog_row(tenant, event_kind, row)?;
+            let projection = projection_from_catalog_row(self, tenant, event_kind, row)?;
             if projection.revision != 1 || projection.previous_event_sha256.is_some() {
                 return Err(HostedMarketStoreError::DigestMismatch);
             }
@@ -335,7 +335,7 @@ impl PostgresFindingMarketStore {
         let mut items = rows
             .iter()
             .take(limit as usize)
-            .map(|row| projection_from_catalog_row(tenant, event_kind, row))
+            .map(|row| projection_from_catalog_row(self, tenant, event_kind, row))
             .collect::<Result<Vec<_>, _>>()?;
         let next_cursor = if has_more {
             items.last().map(|item| item.aggregate_id.clone())
@@ -443,9 +443,8 @@ impl PostgresFindingMarketStore {
         artifact: &HostedMarketDomainArtifact,
         write: &HostedDomainWrite,
     ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        let event =
-            HostedMarketDomainEvent::from_artifact(aggregate_id, &write.event_id, artifact)?;
-        self.append_domain_event(
+        let event = DomainInput::from_artifact(tenant, aggregate_id, &write.event_id, artifact)?;
+        self.append_domain_input(
             tenant,
             &event,
             write.expected_revision,
@@ -457,6 +456,7 @@ impl PostgresFindingMarketStore {
 }
 
 fn projection_from_catalog_row(
+    store: &PostgresFindingMarketStore,
     tenant: &HostedTenantId,
     event_kind: HostedMarketDomainEventKind,
     row: &sqlx::postgres::PgRow,
@@ -504,7 +504,13 @@ fn projection_from_catalog_row(
     if expected_event_sha256 != event_sha256 {
         return Err(HostedMarketStoreError::DigestMismatch);
     }
-    validate_persisted_domain_payload(event_kind, &aggregate_id, &payload_json)?;
+    validate_persisted_domain_payload(
+        store.domain_context(tenant, crate::HostedDomainUse::Retained),
+        event_kind,
+        &aggregate_id,
+        &event_id,
+        &payload_json,
+    )?;
     Ok(HostedMarketDomainProjection {
         tenant_id: tenant.clone(),
         event_kind,

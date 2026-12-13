@@ -18,7 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, PublicKey};
 use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_finding_market_port::{
     HostedDomainMutation, HostedHttpProjection, HostedMarketBackend, HostedMarketBackendError,
@@ -31,7 +31,8 @@ use tokio::sync::Semaphore;
 use crate::{
     HostedAuthCredential, HostedAuthRequest, HostedAuthenticator, HostedEdgeError,
     HostedHttpMethod, HostedMetricEvent, HostedMutationOutcome, HostedMutationResponse,
-    HostedPrincipalRole, HostedRequestContract, HostedTenantBinding, HOSTED_TENANT_HEADER,
+    HostedPrincipalRole, HostedRequestContract, HostedTenantBinding, HostedTenantId,
+    HOSTED_TENANT_HEADER,
 };
 
 const REQUEST_ID_HEADER: &str = "Chio-Request-ID";
@@ -118,8 +119,7 @@ impl HostedHttpServerConfig {
             || self.penalty_authority_id.len() > 256
             || self.penalty_authority_id.trim() != self.penalty_authority_id
             || self.penalty_authority_id.chars().any(char::is_control)
-            || self.penalty_authority_key.is_weak_ed25519()
-            || self.kernel_receipt_key.is_weak_ed25519()
+            || self.penalty_authority_key.id() == self.kernel_receipt_key.id()
         {
             return Err(HostedEdgeError::Configuration);
         }
@@ -127,6 +127,8 @@ impl HostedHttpServerConfig {
         Ok(())
     }
 }
+
+type FindingIssuerLookup = dyn Fn(&HostedTenantId, &str) -> Option<KeyId> + Send + Sync;
 
 /// Shared router state: configuration, authenticator, storage
 /// backend, and the trusted proxy.
@@ -136,6 +138,7 @@ pub struct HostedHttpServerState {
     clock_fence: Arc<std::sync::Mutex<ClockFence>>,
     config: HostedHttpServerConfig,
     authenticator: Arc<HostedAuthenticator>,
+    finding_issuer: Option<Arc<FindingIssuerLookup>>,
     backend: Arc<dyn HostedMarketBackend>,
     trusted_proxy: Arc<crate::HostedTrustedProxy>,
     /// Counters the operational endpoints publish.
@@ -157,10 +160,25 @@ impl HostedHttpServerState {
             clock_fence: Arc::new(std::sync::Mutex::new(ClockFence::default())),
             config,
             authenticator,
+            finding_issuer: None,
             backend,
             trusted_proxy,
             metrics,
         })
+    }
+
+    /// Install the original seller binding for catalog reads before serving.
+    /// The host looks up the issuer independently by tenant and exact finding
+    /// ID. The buyer credential and the stored payload cannot supply this pin.
+    pub fn with_finding_issuer_lookup(
+        mut self,
+        lookup: impl Fn(&HostedTenantId, &str) -> Option<KeyId> + Send + Sync + 'static,
+    ) -> Result<Self, HostedEdgeError> {
+        if self.finding_issuer.is_some() {
+            return Err(HostedEdgeError::Configuration);
+        }
+        self.finding_issuer = Some(Arc::new(lookup));
+        Ok(self)
     }
 
     /// Install the authority clock before serving requests. Clones share its fence.
@@ -258,27 +276,55 @@ impl HostedOperation {
 fn authenticated_artifact_signer(
     operation: HostedOperation,
     principal: &crate::HostedAuthenticatedPrincipal,
-    requested_signer: Option<&PublicKey>,
-    penalty_authority_key: &PublicKey,
-) -> Result<Option<PublicKey>, HostedEdgeError> {
+    requested_signer: Option<KeyId>,
+    config: &HostedHttpServerConfig,
+) -> Result<KeyId, HostedEdgeError> {
     if !operation.requires_principal_artifact_signer() {
-        return if requested_signer.is_none() {
-            Ok(None)
+        return if operation.event_kind == "delivery.accepted" && requested_signer.is_none() {
+            Ok(config.kernel_receipt_key.id())
         } else {
             Err(HostedEdgeError::InvalidRequest)
         };
     }
+    // The wire ID can corroborate the authenticated identity, never select it.
     let trusted_signer = principal
-        .artifact_signer_key
-        .as_ref()
+        .artifact_signer
         .ok_or(HostedEdgeError::AuthorizationFailed)?;
     if requested_signer != Some(trusted_signer) {
         return Err(HostedEdgeError::AuthorizationFailed);
     }
-    if operation.event_kind == "penalty.assessed" && trusted_signer != penalty_authority_key {
+    if operation.event_kind == "penalty.assessed" {
+        if trusted_signer != config.penalty_authority_key.id() {
+            return Err(HostedEdgeError::AuthorizationFailed);
+        }
+    } else if trusted_signer == config.penalty_authority_key.id()
+        || trusted_signer == config.kernel_receipt_key.id()
+    {
         return Err(HostedEdgeError::AuthorizationFailed);
     }
-    Ok(Some(trusted_signer.clone()))
+    Ok(trusted_signer)
+}
+
+// Publication validates the finding's structure and content ID before
+// authentication. The signature requires the tenant-bound seller identity.
+fn verify_publication_signature(
+    state: &HostedHttpServerState,
+    principal: &crate::HostedAuthenticatedPrincipal,
+    finding: &chio_finding::Finding,
+) -> Result<KeyId, HostedEdgeError> {
+    let issuer = authenticated_artifact_signer(
+        PUBLISH_OPERATION,
+        principal,
+        Some(finding.issuer),
+        &state.config,
+    )?;
+    let subjects = state
+        .authenticator
+        .subject_resolver(&principal.tenant_id)
+        .ok_or(HostedEdgeError::Configuration)?;
+    chio_finding::verify_finding_signature(finding, &issuer, subjects)
+        .map_err(|_| HostedEdgeError::InvalidRequest)?;
+    Ok(issuer)
 }
 
 fn authenticated_artifact_authority(
@@ -678,7 +724,9 @@ async fn publish_inner(
         let canonical_body = strict_canonical_body(&body)?;
         let finding: chio_finding::Finding = crate::input::decode(&canonical_body, MAX_BODY_BYTES)
             .map_err(HostedEdgeError::InvalidInput)?;
-        chio_finding::verify_finding(&finding).map_err(|_| HostedEdgeError::InvalidRequest)?;
+        finding
+            .validate()
+            .map_err(|_| HostedEdgeError::InvalidRequest)?;
         let received_at = state.unix_now()?;
         let operation = PUBLISH_OPERATION;
         let event_id = required_header(&headers, IDEMPOTENCY_KEY_HEADER)?.to_owned();
@@ -694,9 +742,6 @@ async fn publish_inner(
             received_at,
         )
         .await?;
-        if principal.artifact_signer_key.as_ref() != Some(&finding.issuer) {
-            return Err(HostedEdgeError::AuthorizationFailed);
-        }
         let binding = tenant_binding(&headers)?;
         let contract = HostedRequestContract::new(
             &binding,
@@ -709,6 +754,7 @@ async fn publish_inner(
             Some(event_id.clone()),
             received_at,
         )?;
+        let issuer = verify_publication_signature(&state, &principal, &finding)?;
         let payload = crate::input::decode(&canonical_body, MAX_BODY_BYTES)
             .map_err(HostedEdgeError::InvalidInput)?;
         let mutation = HostedDomainMutation {
@@ -716,7 +762,7 @@ async fn publish_inner(
             event_id,
             expected_revision: 0,
             expected_event_sha256: None,
-            artifact_signer_key: principal.artifact_signer_key,
+            artifact_signer: Some(issuer),
             artifact_authority_id: None,
             payload,
         };
@@ -807,18 +853,13 @@ async fn mutate_inner(
         if mutation.event_id != contract.idempotency_key().unwrap_or_default() {
             return Err(HostedEdgeError::InvalidRequest);
         }
-        let trusted_signer = authenticated_artifact_signer(
+        let mut mutation = mutation;
+        mutation.artifact_signer = Some(authenticated_artifact_signer(
             operation,
             &principal,
-            mutation.artifact_signer_key.as_ref(),
-            &state.config.penalty_authority_key,
-        )?;
-        let mut mutation = mutation;
-        mutation.artifact_signer_key = if operation.event_kind == "delivery.accepted" {
-            Some(state.config.kernel_receipt_key.clone())
-        } else {
-            trusted_signer
-        };
+            mutation.artifact_signer,
+            &state.config,
+        )?);
         mutation.artifact_authority_id = authenticated_artifact_authority(
             operation,
             &principal,
@@ -855,7 +896,7 @@ async fn get_finding(
     let result = async {
         let binding = tenant_binding(&headers)?;
         let requested_at = state.unix_now()?;
-        authenticate(
+        let principal = authenticate(
             &state,
             &headers,
             &uri,
@@ -867,14 +908,18 @@ async fn get_finding(
             requested_at,
         )
         .await?;
+        binding.bind_principal(&principal)?;
         let projection = state
             .backend
             .finding(binding.tenant_id(), &finding_id)
             .await
             .map_err(map_backend)?
             .ok_or(HostedEdgeError::NotFound)?;
-        let payload =
-            live_finding_payload(&projection, requested_at)?.ok_or(HostedEdgeError::NotFound)?;
+        if projection.aggregate_id != finding_id {
+            return Err(HostedEdgeError::IntegrityFailure);
+        }
+        let payload = live_finding_payload(&state, binding.tenant_id(), &projection, requested_at)?
+            .ok_or(HostedEdgeError::NotFound)?;
         let non_live = state
             .backend
             .non_live_findings(binding.tenant_id(), std::slice::from_ref(&finding_id))
@@ -903,7 +948,7 @@ async fn list_findings(
         let binding = tenant_binding(&headers)?;
         let query = parse_finding_query(uri.query())?;
         let requested_at = state.unix_now()?;
-        authenticate(
+        let principal = authenticate(
             &state,
             &headers,
             &uri,
@@ -915,6 +960,7 @@ async fn list_findings(
             requested_at,
         )
         .await?;
+        binding.bind_principal(&principal)?;
         let mut page = state
             .backend
             .findings(
@@ -928,7 +974,7 @@ async fn list_findings(
             .items
             .into_iter()
             .map(|projection| {
-                live_finding_payload(&projection, requested_at)
+                live_finding_payload(&state, binding.tenant_id(), &projection, requested_at)
                     .map(|payload| payload.map(|_| projection))
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -1050,6 +1096,8 @@ async fn authenticate(
 }
 
 fn live_finding_payload(
+    state: &HostedHttpServerState,
+    tenant: &HostedTenantId,
     projection: &HostedHttpProjection,
     now_unix_secs: u64,
 ) -> Result<Option<serde_json::Value>, HostedEdgeError> {
@@ -1066,10 +1114,26 @@ fn live_finding_payload(
     }
     let finding: chio_finding::Finding =
         crate::input::decode(&canonical, MAX_BODY_BYTES).map_err(HostedEdgeError::CorruptInput)?;
-    chio_finding::verify_finding(&finding).map_err(|_| HostedEdgeError::IntegrityFailure)?;
     if finding.finding_id != projection.aggregate_id || finding.issued_at > now_unix_secs {
         return Err(HostedEdgeError::IntegrityFailure);
     }
+    let lookup = state
+        .finding_issuer
+        .as_ref()
+        .ok_or(HostedEdgeError::Configuration)?;
+    let issuer =
+        lookup(tenant, &projection.aggregate_id).ok_or(HostedEdgeError::IntegrityFailure)?;
+    if issuer == state.config.penalty_authority_key.id()
+        || issuer == state.config.kernel_receipt_key.id()
+    {
+        return Err(HostedEdgeError::IntegrityFailure);
+    }
+    let subjects = state
+        .authenticator
+        .subject_resolver(tenant)
+        .ok_or(HostedEdgeError::Configuration)?;
+    chio_finding::verify_finding(&finding, &issuer, subjects)
+        .map_err(|_| HostedEdgeError::IntegrityFailure)?;
     if finding.expires_at <= now_unix_secs {
         return Ok(None);
     }
@@ -1155,6 +1219,10 @@ mod operator_diagnostics;
 #[path = "server/durable_classification_tests.rs"]
 mod durable_classification_tests;
 
+#[cfg(test)]
+#[path = "server/finding_authority_tests.rs"]
+mod finding_authority_tests;
+
 fn error_response(error: HostedEdgeError, request_id: &str) -> Response {
     operator_diagnostics::record(&error);
     let status =
@@ -1186,7 +1254,7 @@ mod tests {
         async fn principal_by_capability_key(
             &self,
             _tenant: &HostedTenantId,
-            _public_key_hex: &str,
+            _key: &KeyId,
             _now: u64,
         ) -> Result<Option<HostedPrincipal>, HostedMarketPortError> {
             Ok(None)
@@ -1349,8 +1417,8 @@ mod tests {
                 maximum_body_bytes: 1024 * 1024,
                 maximum_concurrent_requests: 64,
                 penalty_authority_id: "market-penalty".to_owned(),
-                penalty_authority_key: authority.public_key(),
-                kernel_receipt_key: authority.public_key(),
+                penalty_authority_key: Keypair::from_seed(&[48; 32]).public_key(),
+                kernel_receipt_key: Keypair::from_seed(&[49; 32]).public_key(),
                 release_identity: HostedReleaseIdentity {
                     schema: HOSTED_RELEASE_IDENTITY_SCHEMA.to_owned(),
                     deployment_id: "deployment:test".to_owned(),
@@ -1638,7 +1706,7 @@ mod tests {
             role: HostedPrincipalRole::Operator,
             method: HostedAuthMethod::ApiKey,
             credential_id: "key:test".to_owned(),
-            artifact_signer_key: Some(Keypair::from_seed(&[49_u8; 32]).public_key()),
+            artifact_signer: Some(Keypair::from_seed(&[48; 32]).public_key().id()),
         };
         let operation = HostedOperation::parse("penalty")
             .unwrap_or_else(|| panic!("test penalty operation missing"));
@@ -1674,7 +1742,7 @@ mod tests {
             role: HostedPrincipalRole::Buyer,
             method: HostedAuthMethod::ApiKey,
             credential_id: "key:test".to_owned(),
-            artifact_signer_key: Some(Keypair::from_seed(&[49_u8; 32]).public_key()),
+            artifact_signer: Some(Keypair::from_seed(&[50; 32]).public_key().id()),
         };
         let operation = HostedOperation::parse("challenge")
             .unwrap_or_else(|| panic!("test challenge operation missing"));
@@ -1746,53 +1814,29 @@ mod tests {
     }
 
     #[test]
-    fn artifact_signer_is_pinned_to_the_authenticated_principal() {
-        let pinned = Keypair::from_seed(&[48_u8; 32]).public_key();
-        let untrusted = Keypair::from_seed(&[49_u8; 32]).public_key();
-        let principal = crate::HostedAuthenticatedPrincipal {
-            tenant_id: HostedTenantId::new("tenant:test")
-                .unwrap_or_else(|error| panic!("test tenant failed: {error}")),
-            principal_id: "seller:test".to_owned(),
-            role: HostedPrincipalRole::Seller,
-            method: HostedAuthMethod::ApiKey,
-            credential_id: "key:test".to_owned(),
-            artifact_signer_key: Some(pinned.clone()),
-        };
-        let Some(signed) = HostedOperation::parse("listing") else {
-            panic!("test signed operation missing");
-        };
+    fn artifact_signer_is_pinned_to_the_authenticated_principal(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let config = server_state()?.config;
+        let pinned = Keypair::from_seed(&[50; 32]).public_key().id();
+        let untrusted = Keypair::from_seed(&[51; 32]).public_key().id();
+        let mut principal = finding_authority_tests::seller(pinned)?;
+        let signed = HostedOperation::parse("listing").ok_or("listing")?;
         assert_eq!(
-            authenticated_artifact_signer(signed, &principal, Some(&pinned), &pinned),
-            Ok(Some(pinned.clone()))
+            authenticated_artifact_signer(signed, &principal, Some(pinned), &config),
+            Ok(pinned)
         );
+        for substituted in [Some(untrusted), None] {
+            assert_eq!(
+                authenticated_artifact_signer(signed, &principal, substituted, &config),
+                Err(HostedEdgeError::AuthorizationFailed)
+            );
+        }
+        principal.artifact_signer = None;
         assert_eq!(
-            authenticated_artifact_signer(signed, &principal, Some(&untrusted), &pinned),
+            authenticated_artifact_signer(signed, &principal, Some(pinned), &config),
             Err(HostedEdgeError::AuthorizationFailed)
         );
-        let Some(penalty) = HostedOperation::parse("penalty") else {
-            panic!("test penalty operation missing");
-        };
-        assert_eq!(
-            authenticated_artifact_signer(penalty, &principal, Some(&pinned), &untrusted),
-            Err(HostedEdgeError::AuthorizationFailed)
-        );
-        let mut unpinned = principal.clone();
-        unpinned.artifact_signer_key = None;
-        assert_eq!(
-            authenticated_artifact_signer(signed, &unpinned, Some(&pinned), &pinned),
-            Err(HostedEdgeError::AuthorizationFailed)
-        );
-        let Some(unsigned) = HostedOperation::parse("delivery") else {
-            panic!("test unsigned operation missing");
-        };
-        assert_eq!(
-            authenticated_artifact_signer(unsigned, &principal, None, &pinned),
-            Ok(None)
-        );
-        assert_eq!(
-            authenticated_artifact_signer(unsigned, &principal, Some(&pinned), &pinned),
-            Err(HostedEdgeError::InvalidRequest)
-        );
+        Ok(())
     }
 
     #[test]
@@ -1841,47 +1885,22 @@ mod tests {
         assert!(config.validate().is_err());
         config.public_endpoint = "https://market.example".to_owned();
         assert!(config.validate().is_ok());
+        let mut overlapping = config.clone();
+        overlapping.kernel_receipt_key = config.penalty_authority_key.clone();
+        assert_eq!(overlapping.validate(), Err(HostedEdgeError::Configuration));
         config.release_identity.candidate_sha = "a".repeat(39);
         assert!(config.validate().is_err());
     }
 
     #[test]
-    fn catalog_projection_expires_and_corruption_fails_closed() {
-        let raw = include_str!(
-            "../../../../fixtures/proof-room/finding/cognition-market-qualified-profile/finding.json"
-        );
-        let payload: serde_json::Value = serde_json::from_str(raw)
-            .unwrap_or_else(|error| panic!("test finding fixture failed: {error}"));
-        let finding: chio_finding::Finding = serde_json::from_value(payload.clone())
-            .unwrap_or_else(|error| panic!("test finding decode failed: {error}"));
-        let canonical = canonical_json_bytes(&payload)
-            .unwrap_or_else(|error| panic!("test finding canonicalization failed: {error}"));
-        let mut projection = HostedHttpProjection {
-            event_kind: "finding.published".to_owned(),
-            aggregate_kind: "finding".to_owned(),
-            aggregate_id: finding.finding_id.clone(),
-            event_id: "event:test".to_owned(),
-            revision: 1,
-            previous_event_sha256: None,
-            event_sha256: "c".repeat(64),
-            artifact_schema: "chio.finding.v1".to_owned(),
-            artifact_sha256: sha256_hex(&canonical),
-            payload,
-            committed_at: finding.issued_at,
-        };
-        assert!(matches!(
-            live_finding_payload(&projection, finding.expires_at.saturating_sub(1)),
-            Ok(Some(_))
-        ));
-        assert_eq!(
-            live_finding_payload(&projection, finding.expires_at),
-            Ok(None)
-        );
-        projection.artifact_sha256 = "d".repeat(64);
-        assert_eq!(
-            live_finding_payload(&projection, finding.issued_at),
-            Err(HostedEdgeError::IntegrityFailure)
-        );
+    fn catalog_projection_expires_and_corruption_fails_closed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut catalog = finding_authority_tests::Catalog::new()?;
+        assert!(matches!(catalog.live(199), Ok(Some(_))));
+        assert_eq!(catalog.live(200), Ok(None));
+        catalog.projection.artifact_sha256 = "d".repeat(64);
+        assert_eq!(catalog.live(100), Err(HostedEdgeError::IntegrityFailure));
+        Ok(())
     }
 
     #[tokio::test]

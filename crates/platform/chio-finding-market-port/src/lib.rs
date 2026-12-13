@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use async_trait::async_trait;
+use chio_core_types::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 
 pub const HOSTED_API_KEY_ISSUED_EVENT_KIND: &str = "hosted.api_key.issued";
@@ -121,7 +122,9 @@ pub struct HostedPrincipal {
     pub tenant_id: HostedTenantId,
     pub principal_id: String,
     pub role: HostedPrincipalRole,
-    pub capability_public_key_hex: Option<String>,
+    /// Current enrolled identity, including when a retiring key matched.
+    /// A principal with no enrollment can still use an eligible API key.
+    pub capability_key: Option<KeyId>,
     pub enabled: bool,
     pub created_at: u64,
     pub updated_at: u64,
@@ -161,10 +164,12 @@ pub enum HostedCapabilityAdmissionOutcome {
 
 #[async_trait]
 pub trait HostedAuthPort: Send + Sync {
+    /// Return the unique enabled owner of an active or unexpired overlapping
+    /// key in this tenant. The caller must independently verify the proof.
     async fn principal_by_capability_key(
         &self,
         tenant: &HostedTenantId,
-        public_key_hex: &str,
+        key: &KeyId,
         now: u64,
     ) -> Result<Option<HostedPrincipal>, HostedMarketPortError>;
 

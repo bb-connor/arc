@@ -5,6 +5,96 @@ use std::sync::Arc;
 mod original;
 pub use original::OriginalActiveResponseAuthority;
 
+#[cfg(test)]
+mod original_operator_tests;
+
+// Identity equality alone compares key IDs. Corroborate every original
+// approver's bytes as well as the complete policy and ordered roster.
+pub(super) fn same_threshold(
+    original: &ThresholdApprovalRequirement,
+    current: &ThresholdApprovalRequirement,
+) -> bool {
+    original == current
+        && original
+            .eligible_approvers
+            .iter()
+            .zip(&current.eligible_approvers)
+            .all(|(original, current)| {
+                original.public_key.as_bytes() == current.public_key.as_bytes()
+            })
+}
+
+fn require_original_operator(
+    operator: &VerifiedCapability,
+    token: &chio_core::capability::token::CapabilityToken,
+    operation: &AdmissionOperation,
+) -> Result<(), KernelError> {
+    if !operator.matches_verified_token_body(token)
+        || operator.id() != operation.capability_id()
+        || operator.subject() != token.subject
+        || operator.issuer() != token.issuer
+        || crate::threshold_approval::authorization_capability_hash(token)
+            .map_err(|error| active_response_denied(error.to_string()))?
+            != operation.authorization_capability_hash()
+    {
+        return Err(active_response_denied("original response operator changed"));
+    }
+    Ok(())
+}
+
+impl OriginalThreshold<'_> {
+    pub(super) fn require_request(
+        &self,
+        kernel: &ChioKernel,
+        request: &ActiveResponseAdmissionRequest,
+    ) -> Result<(), KernelError> {
+        if !std::ptr::eq(self.owner, kernel) || !std::ptr::eq(self.request, request) {
+            return Err(active_response_denied(
+                "fresh active-response kernel or request changed",
+            ));
+        }
+        require_original_operator(
+            &self.verified.operator,
+            request.authorization().operator_capability(),
+            &self.verified.operation,
+        )
+    }
+
+    pub(super) fn require_live_installation(
+        &self,
+        live: &KernelAuthoritySnapshot,
+    ) -> Result<(), KernelError> {
+        if !std::ptr::eq(self.snapshot, live) {
+            return Err(active_response_denied(
+                "active-response installation changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+// The immutable projection omits version, lease and last error. Accept only
+// the exact row reached by the classified governed transitions. A recovery
+// lease or a same-ID replacement is never evidence for the live selection.
+pub(super) fn require_original_operation(
+    prepared: &AdmissionOperation,
+    observed: &AdmissionOperation,
+) -> Result<(), KernelError> {
+    if prepared.kind() == AdmissionOperationKind::GovernedActiveResponse
+        && prepared.state() == AdmissionOperationState::Prepared
+        && observed.has_same_prepared_binding(prepared)
+        && observed.coordinator_lease_epoch() == prepared.coordinator_lease_epoch()
+        && observed.last_error() == prepared.last_error()
+        && active_response_dispatch_operation_version(observed)?
+            == active_response_dispatch_operation_version(prepared)?
+    {
+        return Ok(());
+    }
+    Err(active_response_denied(
+        "original response operation changed",
+    ))
+}
+
 impl ChioKernel {
     /// Authenticate the exact prepared request before using a live denial to
     /// mutate its durable operation or dispatch fence. Historical verification
@@ -16,6 +106,7 @@ impl ChioKernel {
         binding: &PreparedActiveResponseDispatchBinding,
         now_unix_ms: u64,
     ) -> Result<u64, KernelError> {
+        original.require_request(self, request)?;
         validate_executable_response_plan(request)?;
         let expected_fingerprint = binding.admission_artifact_fingerprint;
         if expected_fingerprint.is_zero() {
@@ -172,6 +263,8 @@ impl ChioKernel {
                 binding,
                 now_unix_ms,
             )?;
+        // A replaced installation is not a definitive operator denial.
+        original.require_live_installation(live)?;
         let denial = match self.verify_active_response_admission_with_authorized_at(
             live,
             request,
@@ -256,8 +349,10 @@ pub(super) struct FreshActiveResponseCommit<'a> {
 impl FreshSelection<'_> {
     fn original_threshold(&self) -> OriginalThreshold<'_> {
         OriginalThreshold {
+            owner: self.kernel,
+            request: self.request,
             snapshot: &self.original,
-            requirement: &self.verified.threshold_requirement,
+            verified: &self.verified,
         }
     }
 
@@ -266,12 +361,7 @@ impl FreshSelection<'_> {
         kernel: &ChioKernel,
         request: &ActiveResponseAdmissionRequest,
     ) -> Result<(), KernelError> {
-        if !std::ptr::eq(self.kernel, kernel) || !std::ptr::eq(self.request, request) {
-            return Err(active_response_denied(
-                "fresh active-response kernel or request changed",
-            ));
-        }
-        Ok(())
+        self.original_threshold().require_request(kernel, request)
     }
 
     fn check_state(
@@ -280,14 +370,13 @@ impl FreshSelection<'_> {
         approval: &ApprovalReservation,
         expected: ReplayReservationState,
     ) -> Result<(), KernelError> {
+        require_original_operation(&self.verified.operation, operation)?;
         let kernel = self.kernel;
         let id = operation.operation_id();
         if !self.approvals.supports_classified_approval_reservations()
             || approval.operation_id() != id
             || approval.approval_set() != self.verified.approval_set.as_ref()
             || approval.state() != expected
-            || active_response_dispatch_operation_version(operation)?
-                != active_response_dispatch_operation_version(&self.verified.operation)?
             || kernel.load_active_response_operation(id)? != *operation
             || kernel.active_response_executor_identity()? != *self.execution.executor_authority()
         {
@@ -540,6 +629,7 @@ impl ChioKernel {
             verified,
             execution,
         };
+        selection.require_owner(self, request)?;
         selection.binding()?;
         let expected = selection.verified.operation.as_ref();
         let store = self

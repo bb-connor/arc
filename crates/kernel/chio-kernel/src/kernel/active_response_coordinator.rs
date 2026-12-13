@@ -13,6 +13,7 @@ use chio_core::receipt::security::{
     validate_response_snapshot_lifecycle, ActiveDefenseReceiptBody,
 };
 use chio_core::{canonical_json_bytes, sha256, Hash};
+use chio_kernel_core::VerifiedCapability;
 use chio_security_types::ports::{
     AdmissionArtifactRef, Digest32, EffectId, PreparedActiveResponseDispatchBinding, RecordId,
     ResponseDispatchApproval, RESPONSE_AFFECTED_SET_DOMAIN, RESPONSE_EFFECT_ID_DOMAIN,
@@ -84,8 +85,10 @@ pub(crate) struct ActiveResponseDispatchPermit {
 // The original is borrowed only from a classified in-memory preparation.
 #[derive(Clone, Copy)]
 pub(super) struct OriginalThreshold<'a> {
+    owner: &'a ChioKernel,
+    request: &'a ActiveResponseAdmissionRequest,
     snapshot: &'a KernelAuthoritySnapshot,
-    requirement: &'a ThresholdApprovalRequirement,
+    verified: &'a VerifiedGovernedActiveResponse,
 }
 
 pub(super) enum LiveThresholdCheck<'a> {
@@ -103,6 +106,9 @@ pub(super) enum ActiveThresholdSource<'a> {
 }
 
 pub(super) struct VerifiedGovernedActiveResponse {
+    // Captured before creation. Never reconstructed from an approval, an
+    // executor receipt or a historical verification of the plan.
+    operator: Box<VerifiedCapability>,
     threshold_requirement: Box<ThresholdApprovalRequirement>,
     pub(super) operation: Box<AdmissionOperation>,
     pub(super) approval_set: Box<ApprovalSetReservationInput>,
@@ -533,6 +539,19 @@ impl ChioKernel {
                 "persisted active-response operation changed identity",
             ));
         }
+        // Check the classified row before reconciliation can mutate it.
+        // Compensation owns a separate state sequence and remains recoverable.
+        if matches!(
+            operation.state(),
+            AdmissionOperationState::ApprovalReserved
+                | AdmissionOperationState::DispatchCommitted
+                | AdmissionOperationState::Completed
+        ) {
+            prepared_binding::require_original_operation(
+                &historical.verified.operation,
+                &operation,
+            )?;
+        }
         // A committed approval is the dispatch commit point. Reconcile it
         // before live validation can classify this attempt as uncommitted.
         if operation.state() == AdmissionOperationState::ApprovalReserved {
@@ -883,11 +902,20 @@ impl ChioKernel {
             ));
         }
         validate_executable_response_plan(request)?;
-        let bindings = self.verify_active_response_authorization_at(
+        if let LiveThresholdCheck::Recheck(original) = &check {
+            original.require_request(self, request)?;
+            original.require_live_installation(live)?;
+        }
+        let (bindings, operator) = self.verify_live_active_response_operator_at(
             live,
             request.authorization(),
             validation_now_unix_ms,
         )?;
+        if let LiveThresholdCheck::Recheck(original) = &check {
+            if !original.verified.operator.same_verified_body(&operator) {
+                return Err(active_response_denied("active-response operator changed"));
+            }
+        }
         self.verify_active_response_artifact_authority_attestation(
             request,
             &bindings,
@@ -956,6 +984,7 @@ impl ChioKernel {
                 )?;
                 Ok(VerifiedActiveResponseAdmission::Governed(
                     VerifiedGovernedActiveResponse {
+                        operator: Box::new(operator),
                         threshold_requirement: Box::new(threshold_requirement),
                         operation: Box::new(operation),
                         approval_set: Box::new(approval_set),
@@ -993,7 +1022,7 @@ impl ChioKernel {
             ActiveThresholdSource::Historical(original) => (
                 original.snapshot,
                 self.threshold_proposal_signing_key(original.snapshot)?.id(),
-                original.requirement.clone(),
+                original.verified.threshold_requirement.as_ref().clone(),
             ),
             ActiveThresholdSource::Live { snapshot, check } => {
                 if matches!(check, LiveThresholdCheck::Automatic) {
@@ -1036,14 +1065,21 @@ impl ChioKernel {
                     let issuer = self.threshold_proposal_signing_key(original.snapshot)?;
                     if issuer.id() != current_key.id()
                         || issuer.as_bytes() != current_key.as_bytes()
-                        || original.requirement != &current
+                        || !prepared_binding::same_threshold(
+                            &original.verified.threshold_requirement,
+                            &current,
+                        )
                     {
                         return Err(active_response_denied(
                             "original response approval authority changed",
                         ));
                     }
                     super::governed_validation::check_threshold_roster_roles(snapshot, &current)?;
-                    (original.snapshot, issuer.id(), original.requirement.clone())
+                    (
+                        original.snapshot,
+                        issuer.id(),
+                        original.verified.threshold_requirement.as_ref().clone(),
+                    )
                 } else {
                     (snapshot, current_key.id(), current)
                 }

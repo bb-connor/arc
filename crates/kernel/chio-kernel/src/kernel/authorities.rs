@@ -21,6 +21,7 @@ use super::kernel_drop_guard::CleanupFault;
 mod federation;
 mod frozen;
 pub(crate) mod lease;
+mod lineage;
 pub(crate) mod publication;
 mod seeds;
 mod session_anchor;

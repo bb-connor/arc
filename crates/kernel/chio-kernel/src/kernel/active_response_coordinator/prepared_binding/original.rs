@@ -48,10 +48,8 @@ impl OriginalActiveResponseAuthority<'_> {
         let selected = self.selection;
         selected.require_owner(kernel, request)?;
         let verified = &selected.verified;
-        if !self
-            .operation
-            .has_same_prepared_binding(&verified.operation)
-            || self.approval.operation_id() != self.operation.operation_id()
+        require_original_operation(&verified.operation, self.operation)?;
+        if self.approval.operation_id() != self.operation.operation_id()
             || self.approval.approval_set() != verified.approval_set.as_ref()
             || !matches!(
                 (
@@ -114,10 +112,8 @@ impl OriginalActiveResponseAuthority<'_> {
                 "automatic preparation lacks original creation evidence",
             ));
         };
-        if !reservation
-            .operation
-            .has_same_prepared_binding(self.operation)
-            || reservation.approval_set.as_ref() != self.approval.approval_set()
+        require_original_operation(&self.selection.verified.operation, &reservation.operation)?;
+        if reservation.approval_set.as_ref() != self.approval.approval_set()
             || reservation.policy_decision_hash != self.selection.verified.policy_decision_hash
             || reservation.authorized_at_unix_ms != self.selection.verified.authorized_at_unix_ms
         {
@@ -156,14 +152,14 @@ impl OriginalActiveResponseAuthority<'_> {
         operation: &AdmissionOperation,
     ) -> Result<(), KernelError> {
         let selected = self.selection;
+        require_original_operation(&selected.verified.operation, operation)?;
         let id = operation.operation_id();
         let stored = selected
             .approvals
             .get_approval_reservation(id)
             .map_err(|error| active_response_internal(error.to_string()))?
             .ok_or_else(|| active_response_denied("committed active-response approval missing"))?;
-        if !operation.has_same_prepared_binding(self.operation)
-            || stored.operation_id() != id
+        if stored.operation_id() != id
             || stored.approval_set() != selected.verified.approval_set.as_ref()
             || stored.state() != ReplayReservationState::Committed
             || selected.kernel.load_active_response_operation(id)? != *operation
@@ -180,11 +176,7 @@ impl OriginalActiveResponseAuthority<'_> {
         permit: &ActiveResponseDispatchPermit,
     ) -> Result<(), KernelError> {
         let selected = self.selection;
-        if !permit.operation.has_same_prepared_binding(self.operation) {
-            return Err(active_response_denied(
-                "committed active-response operation changed",
-            ));
-        }
+        require_original_operation(&selected.verified.operation, &permit.operation)?;
         // No new authority arises here. For a fresh dispatch the exact
         // classified commit already succeeded under this executor gate.
         if permit.recovery {

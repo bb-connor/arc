@@ -499,50 +499,27 @@ impl PostgresFindingMarketReplicator {
         Ok(outcome)
     }
 
+    /// Verify against the tenant's configured checker before opening a
+    /// transaction. Storage remains unavailable under the v1 raw-key schema.
     pub async fn append_replication_check(
         &self,
         tenant: &HostedTenantId,
-        expected_signer: &PublicKey,
+        authorities: &ReplicationCheckAuthorities,
         check: &SignedHostedReplicationCheck,
     ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        validate_signed(
-            tenant,
-            expected_signer,
-            check,
-            HOSTED_REPLICATION_CHECK_SCHEMA,
-            &check.body.schema,
-        )?;
-        let body = &check.body;
-        for digest in [
-            body.source_projection_sha256.as_str(),
-            body.target_projection_sha256.as_str(),
-        ] {
-            validate_digest(digest, "replication projection")?;
-        }
-        if body.authority_epoch == 0 || body.checked_at == 0 {
-            return Err(HostedMarketStoreError::Invalid("replication check"));
-        }
-        let mut transaction = begin(&self.pool, tenant).await?;
-        let state = load_authority_state(&mut transaction, tenant).await?;
-        let expected_sequence = match body.source_authority {
-            HostedMarketAuthority::Sqlite => state.last_replication_sequence,
-            HostedMarketAuthority::Postgres => state.last_outbox_sequence,
-        };
-        if state.authority_epoch != body.authority_epoch
-            || expected_sequence != body.through_sequence
-        {
-            return Err(HostedMarketStoreError::Conflict);
-        }
-        let postgres_projection_sha256 = projection_sha256(&mut transaction, tenant).await?;
-        let recorded_postgres_sha256 = match body.source_authority {
-            HostedMarketAuthority::Sqlite => &body.target_projection_sha256,
-            HostedMarketAuthority::Postgres => &body.source_projection_sha256,
-        };
-        if recorded_postgres_sha256 != &postgres_projection_sha256 {
-            return Err(HostedMarketStoreError::DigestMismatch);
-        }
+        let verified = Self::verify_replication_check(tenant, authorities, check)?;
+        let body = verified.body();
         let envelope = signed_bytes(check, "replication check")?;
         let check_sha256 = sha256_hex(&envelope);
+        let signer_key_hex = replication_signer_hex_v1(verified.signer())?;
+
+        let mut transaction = begin(&self.pool, tenant).await?;
+        let state = load_authority_state(&mut transaction, tenant).await?;
+        let recorded = expected_postgres_projection(&verified, &state)?;
+        let actual = projection_sha256(&mut transaction, tenant).await?;
+        if recorded != actual {
+            return Err(HostedMarketStoreError::DigestMismatch);
+        }
         let outcome: i16 = sqlx::query_scalar(
             r#"SELECT chio_finding_market_append_replication_check(
                 $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
@@ -570,7 +547,7 @@ impl PostgresFindingMarketReplicator {
             body.security_counter_count,
             "security counters",
         )?)
-        .bind(check.signer_key.to_hex())
+        .bind(signer_key_hex)
         .bind(&envelope)
         .bind(checked_i64(body.checked_at, "replication check time")?)
         .fetch_one(&mut *transaction)
@@ -1140,4 +1117,352 @@ fn signed_bytes<T: Serialize + Clone>(
         return Err(HostedMarketStoreError::Invalid(field));
     }
     Ok(bytes)
+}
+
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::VerifiedExport;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+// Selected only by the host's tenant. The pin names the intended replication
+// checker even when the tenant also enrolls other attestation authorities.
+type ReplicationCheckAuthorities =
+    BTreeMap<HostedTenantId, (PublicKey, Arc<dyn RoleKeyResolver + Send + Sync>)>;
+
+impl PostgresFindingMarketReplicator {
+    /// Verify a check against the tenant's independently configured full pin
+    /// and active role membership. This does not confirm current database
+    /// state, authorize a promotion, or record a successful replication.
+    pub fn verify_replication_check(
+        tenant: &HostedTenantId,
+        authorities: &ReplicationCheckAuthorities,
+        check: &SignedHostedReplicationCheck,
+    ) -> Result<VerifiedExport<HostedReplicationCheckBody>, HostedMarketStoreError> {
+        let invalid = || HostedMarketStoreError::Invalid("signed replication artifact");
+        let body = &check.body;
+        if body.schema != HOSTED_REPLICATION_CHECK_SCHEMA {
+            return Err(invalid());
+        }
+        if body.tenant_id != tenant.as_str() {
+            return Err(HostedMarketStoreError::Tenant);
+        }
+        for digest in [
+            body.source_projection_sha256.as_str(),
+            body.target_projection_sha256.as_str(),
+        ] {
+            validate_digest(digest, "replication projection")?;
+        }
+        if body.authority_epoch == 0 || body.checked_at == 0 {
+            return Err(HostedMarketStoreError::Invalid("replication check"));
+        }
+        let (pinned, resolver) = authorities.get(tenant).ok_or_else(invalid)?;
+        if check.signer != pinned.id() {
+            return Err(invalid());
+        }
+        let role = AuthorityRole::AttestationAuthority;
+        let enrolled = resolver.resolve(role, &pinned.id()).ok_or_else(invalid)?;
+        if enrolled.id() != pinned.id() || enrolled.as_bytes() != pinned.as_bytes() {
+            return Err(invalid());
+        }
+        // Verify through the registry with exactly the key just corroborated.
+        // A resolver reload cannot change the key between those two steps.
+        let snapshot = DisjointRoleKeys::from_pins([(role, enrolled)]).map_err(|_| invalid())?;
+        check.clone().verify(&snapshot).map_err(|_| invalid())
+    }
+}
+
+fn expected_postgres_projection<'a>(
+    verified: &'a VerifiedExport<HostedReplicationCheckBody>,
+    state: &HostedAuthorityState,
+) -> Result<&'a str, HostedMarketStoreError> {
+    let body = verified.body();
+    if state.tenant_id.as_str() != body.tenant_id {
+        return Err(HostedMarketStoreError::Tenant);
+    }
+    let (sequence, digest) = match body.source_authority {
+        HostedMarketAuthority::Sqlite => (
+            state.last_replication_sequence,
+            &body.target_projection_sha256,
+        ),
+        HostedMarketAuthority::Postgres => {
+            (state.last_outbox_sequence, &body.source_projection_sha256)
+        }
+    };
+    if state.authority != body.source_authority
+        || state.authority_epoch != body.authority_epoch
+        || sequence != body.through_sequence
+    {
+        return Err(HostedMarketStoreError::Conflict);
+    }
+    Ok(digest)
+}
+
+// Migration 0001 and argument 11 of its append function require a legacy
+// raw public key. An ML-DSA KeyId is a digest, even if its text fits the
+// column. Only a separately reviewed typed storage contract can replace this
+// refusal. The v1 append must never receive a substitute key.
+fn replication_signer_hex_v1(_signer: &KeyId) -> Result<String, HostedMarketStoreError> {
+    Err(HostedMarketStoreError::Configuration)
+}
+
+#[cfg(test)]
+mod replication_identity_tests {
+    use super::*;
+    use chio_core_types::crypto::{
+        AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleKeyResolver, RoleSigner,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    const ROLE: AuthorityRole = AuthorityRole::AttestationAuthority;
+
+    pub(super) fn body(tenant: &HostedTenantId) -> HostedReplicationCheckBody {
+        HostedReplicationCheckBody {
+            schema: HOSTED_REPLICATION_CHECK_SCHEMA.into(),
+            tenant_id: tenant.as_str().into(),
+            source_authority: HostedMarketAuthority::Sqlite,
+            authority_epoch: 1,
+            through_sequence: 7,
+            source_projection_sha256: sha256_hex(b"projection"),
+            target_projection_sha256: sha256_hex(b"projection"),
+            lag_seconds: 0,
+            projection_difference_count: 0,
+            security_counter_count: 0,
+            checked_at: 1_800_000_000,
+        }
+    }
+
+    pub(super) fn fixture() -> TestResult<(HostedTenantId, ReplicationCheckAuthorities, RoleSigner)>
+    {
+        let tenant = HostedTenantId::new("tenant:a")?;
+        let key = Arc::new(Keypair::from_seed(&[71; 32]));
+        let policy = DisjointRoleKeys::from_pins([(ROLE, key.public_key())])?;
+        let mut authorities = ReplicationCheckAuthorities::new();
+        authorities.insert(tenant.clone(), (key.public_key(), Arc::new(policy)));
+        Ok((tenant, authorities, RoleSigner::new(ROLE, key)))
+    }
+
+    struct Lookup {
+        expected: KeyId,
+        reply: PublicKey,
+        calls: AtomicUsize,
+    }
+
+    impl RoleKeyResolver for Lookup {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            assert_eq!(role, ROLE);
+            assert_eq!(id, &self.expected);
+            assert_eq!(self.calls.fetch_add(1, Ordering::SeqCst), 0);
+            Some(self.reply.clone())
+        }
+    }
+
+    #[test]
+    fn resolves_the_attestation_pin_once_and_checks_the_returned_key() -> TestResult {
+        let (tenant, mut authorities, signer) = fixture()?;
+        let check = SignedHostedReplicationCheck::sign(body(&tenant), &signer)?;
+        let (pin, _) = authorities.remove(&tenant).ok_or("missing test pin")?;
+        let other = Keypair::from_seed(&[72; 32]).public_key();
+        for reply in [pin.clone(), other] {
+            let matches = reply == pin;
+            let lookup = Arc::new(Lookup {
+                expected: pin.id(),
+                reply,
+                calls: AtomicUsize::new(0),
+            });
+            authorities.insert(tenant.clone(), (pin.clone(), lookup.clone()));
+            let result = PostgresFindingMarketReplicator::verify_replication_check(
+                &tenant,
+                &authorities,
+                &check,
+            );
+            assert_eq!(lookup.calls.load(Ordering::SeqCst), 1);
+            if matches {
+                let verified = result?;
+                assert_eq!(verified.body(), &body(&tenant));
+                assert_eq!(verified.signer(), &pin.id());
+                assert_eq!(verified.body_ref(), check.body_ref()?);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tenant_pin_and_role_are_independent_requirements() -> TestResult {
+        let verify = PostgresFindingMarketReplicator::verify_replication_check;
+        let (tenant, mut authorities, signer) = fixture()?;
+        let check = SignedHostedReplicationCheck::sign(body(&tenant), &signer)?;
+        let foreign = HostedTenantId::new("tenant:b")?;
+        let (pin, policy) = authorities.remove(&tenant).ok_or("missing test pin")?;
+        authorities.insert(foreign.clone(), (pin.clone(), policy));
+        // Only the foreign tenant is enrolled. Its key verifies the signature.
+        assert!(verify(&tenant, &authorities, &check).is_err());
+        assert!(verify(&foreign, &authorities, &check).is_err());
+
+        let other = Arc::new(Keypair::from_seed(&[72; 32]));
+        let both = DisjointRoleKeys::from_pins([(ROLE, pin.clone()), (ROLE, other.public_key())])?;
+        authorities.insert(tenant.clone(), (pin.clone(), Arc::new(both)));
+        let unpinned = SignedHostedReplicationCheck::sign(
+            body(&tenant),
+            &RoleSigner::new(ROLE, other.clone()),
+        )?;
+        assert!(verify(&tenant, &authorities, &unpinned).is_err());
+        let mut relabeled = check.clone();
+        relabeled.signer = unpinned.signer;
+        assert!(verify(&tenant, &authorities, &relabeled).is_err());
+
+        let wrong = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())])?;
+        authorities.insert(tenant.clone(), (pin, Arc::new(wrong)));
+        assert!(verify(&tenant, &authorities, &check).is_err());
+        let receipt = RoleSigner::new(AuthorityRole::Receipt, other);
+        assert!(SignedHostedReplicationCheck::sign(body(&tenant), &receipt).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn checks_the_signed_schema_and_rejects_body_or_signature_substitution() -> TestResult {
+        let (tenant, authorities, signer) = fixture()?;
+        let verify = |check: &SignedHostedReplicationCheck| {
+            PostgresFindingMarketReplicator::verify_replication_check(&tenant, &authorities, check)
+        };
+        let mut wrong_schema = body(&tenant);
+        wrong_schema.schema = "chio.finding.hosted-replication-check.v2".into();
+        let signed = SignedHostedReplicationCheck::sign(wrong_schema, &signer)?;
+        assert!(verify(&signed).is_err());
+
+        let check = SignedHostedReplicationCheck::sign(body(&tenant), &signer)?;
+        let mut changed = check.clone();
+        changed.body.checked_at += 1;
+        let later = SignedHostedReplicationCheck::sign(changed.body.clone(), &signer)?;
+        verify(&check)?;
+        verify(&later)?;
+        assert!(verify(&changed).is_err());
+        let mut swapped = check;
+        swapped.signature = later.signature;
+        assert!(verify(&swapped).is_err());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod replication_projection_tests {
+    use super::replication_identity_tests::{body, fixture, TestResult};
+    use super::*;
+
+    #[test]
+    fn verified_check_selects_the_local_digest_and_exact_authority_position() -> TestResult {
+        let (tenant, authorities, signer) = fixture()?;
+        for source in [
+            HostedMarketAuthority::Sqlite,
+            HostedMarketAuthority::Postgres,
+        ] {
+            let mut input = body(&tenant);
+            input.source_authority = source;
+            input.source_projection_sha256 = sha256_hex(b"source");
+            input.target_projection_sha256 = sha256_hex(b"target");
+            input.lag_seconds = 3;
+            input.projection_difference_count = 1;
+            input.security_counter_count = 2;
+            let check = SignedHostedReplicationCheck::sign(input.clone(), &signer)?;
+            let verified = PostgresFindingMarketReplicator::verify_replication_check(
+                &tenant,
+                &authorities,
+                &check,
+            )?;
+            assert_eq!(verified.body(), &input);
+            let sqlite = source == HostedMarketAuthority::Sqlite;
+            let mut state = HostedAuthorityState {
+                tenant_id: tenant.clone(),
+                authority: source,
+                authority_epoch: input.authority_epoch,
+                mode: HostedAuthorityMode::Shadow,
+                mutations_enabled: false,
+                last_replication_sequence: if sqlite { input.through_sequence } else { 0 },
+                last_outbox_sequence: if sqlite { 0 } else { input.through_sequence },
+                rollback_window_ends_at: None,
+                configuration_revision: "revision".into(),
+                transition_sha256: None,
+                updated_at: input.checked_at,
+            };
+            let digest = expected_postgres_projection(&verified, &state)?;
+            assert_eq!(
+                digest,
+                if sqlite {
+                    &input.target_projection_sha256
+                } else {
+                    &input.source_projection_sha256
+                }
+            );
+            let reject = |state: &HostedAuthorityState| {
+                assert!(matches!(
+                    expected_postgres_projection(&verified, state),
+                    Err(HostedMarketStoreError::Conflict)
+                ));
+            };
+            let mut wrong = state.clone();
+            wrong.authority = if sqlite {
+                HostedMarketAuthority::Postgres
+            } else {
+                HostedMarketAuthority::Sqlite
+            };
+            reject(&wrong);
+            let mut wrong = state.clone();
+            wrong.authority_epoch += 1;
+            reject(&wrong);
+            let mut wrong = state.clone();
+            if sqlite {
+                wrong.last_replication_sequence += 1;
+            } else {
+                wrong.last_outbox_sequence += 1;
+            }
+            reject(&wrong);
+            state.tenant_id = HostedTenantId::new("unrelated-tenant")?;
+            assert!(matches!(
+                expected_postgres_projection(&verified, &state),
+                Err(HostedMarketStoreError::Tenant)
+            ));
+
+            // The replay commitment still includes the signature. The SQL
+            // boundary is closed independently of successful verification.
+            let envelope = signed_bytes(&check, "replication check")?;
+            assert_eq!(envelope, canonical_json_bytes(&check)?);
+            assert_ne!(
+                sha256_hex(&envelope),
+                sha256_hex(&canonical_json_bytes(&input)?)
+            );
+            assert!(matches!(
+                replication_signer_hex_v1(verified.signer()),
+                Err(HostedMarketStoreError::Configuration)
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signed_check_refuses_invalid_projection_fields_and_zero_epoch_or_time() -> TestResult {
+        let (tenant, authorities, signer) = fixture()?;
+        for alter in [
+            (|b: &mut HostedReplicationCheckBody| b.source_projection_sha256 = "A".repeat(64))
+                as fn(&mut HostedReplicationCheckBody),
+            |b| b.target_projection_sha256 = "0".repeat(63),
+            |b| b.authority_epoch = 0,
+            |b| b.checked_at = 0,
+        ] {
+            let mut input = body(&tenant);
+            alter(&mut input);
+            let check = SignedHostedReplicationCheck::sign(input, &signer)?;
+            assert!(matches!(
+                PostgresFindingMarketReplicator::verify_replication_check(
+                    &tenant,
+                    &authorities,
+                    &check
+                ),
+                Err(HostedMarketStoreError::Invalid(_))
+            ));
+        }
+        Ok(())
+    }
 }

@@ -476,6 +476,18 @@ impl ChioKernel {
         request: &ActiveResponseAuthorizationRequest,
         now_unix_ms: u64,
     ) -> Result<VerifiedActiveResponseBindings, KernelError> {
+        self.verify_live_active_response_operator_at(snapshot, request, now_unix_ms)
+            .map(|(bindings, _)| bindings)
+    }
+
+    /// Only the live path returns the operator verification. History can
+    /// authenticate a prior plan, but never supply this admission result.
+    pub(super) fn verify_live_active_response_operator_at(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        request: &ActiveResponseAuthorizationRequest,
+        now_unix_ms: u64,
+    ) -> Result<(VerifiedActiveResponseBindings, VerifiedCapability), KernelError> {
         let now = now_unix_ms / 1_000;
         let capability = request.operator_capability();
 
@@ -493,7 +505,12 @@ impl ChioKernel {
             ));
         }
         self.validate_delegation_admission(capability)?;
-        self.verify_active_response_plan_bindings_at(request, &verified, now_unix_ms)
+        let bindings =
+            self.verify_active_response_plan_bindings_at(request, &verified, now_unix_ms)?;
+        if !verified.matches_verified_token_body(capability) {
+            return Err(denied("missing full operator capability verification"));
+        }
+        Ok((bindings, verified))
     }
 
     /// Authenticate immutable evidence at a recorded authorization time.

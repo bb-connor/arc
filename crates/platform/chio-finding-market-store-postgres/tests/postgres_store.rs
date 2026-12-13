@@ -11,6 +11,7 @@ use chio_finding::{
     compute_finding_id, sign_finding, Finding, FindingDescriptor, FindingEvidenceClass,
     FindingGuaranteeClass, FindingOutcomeClass, FINDING_SCHEMA_V1,
 };
+use chio_finding_market_store_postgres::HostedDomainUse;
 use chio_finding_market_store_postgres::{
     HostedAggregateCheckpointBody, HostedAggregateKind, HostedArchiveManifestBody,
     HostedAuthorityTransitionBody, HostedAuthorityTransitionOperation,
@@ -30,6 +31,8 @@ use chio_finding_market_store_postgres::{
 };
 use sqlx::Row as _;
 
+#[path = "postgres_store/domain_fixtures.rs"]
+mod domain_fixtures;
 mod support;
 
 use support::{
@@ -41,7 +44,7 @@ use support::{
     assert_paged_aggregate_history, assert_prior_release_writes_keep_accumulators,
     assert_tenant_disablement_serializes, assert_terminal_job_retention_gc,
     assert_unauthenticated_delivery_rejected, assert_worker_job_boundary, migrate_fixture,
-    signed_domain_payload, signed_principal_replication_event, ReplicationCheckSpec,
+    signed_principal_replication_event, ReplicationCheckSpec,
 };
 
 #[tokio::test]
@@ -742,16 +745,15 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     );
 
     let domain_signer = Keypair::from_seed(&[90_u8; 32]);
-    let aggregate_payload = signed_domain_payload(
-        HostedMarketDomainEventKind::FindingPublished,
-        &domain_signer,
-        serde_json::json!({"challengeId": "challenge-a", "state": "submitted"}),
-    )?;
+    let fixtures = domain_fixtures::prepare(&tenant_a, &domain_signer)?;
+    let store = store.with_domain_authority(fixtures.authority);
+    let aggregate_payload = fixtures.aggregate;
     let market_finding: Finding = serde_json::from_slice(&aggregate_payload)?;
     let market_finding_id = market_finding.finding_id.clone();
     let market_artifact = HostedMarketDomainArtifact::Finding(market_finding.clone());
     assert!(matches!(
         HostedMarketDomainEvent::from_artifact(
+            store.domain_context(&tenant_a, HostedDomainUse::Fresh),
             "wrong-finding-id",
             "wrong-finding-identity",
             &market_artifact,
@@ -759,6 +761,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         Err(HostedMarketStoreError::Invalid("domain aggregate identity"))
     ));
     let submitted_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         market_finding_id.clone(),
         "challenge-a-submitted",
         &market_artifact,
@@ -940,6 +943,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         HostedJobWriteOutcome::ExactReplay
     );
     let advanced_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         market_finding_id.clone(),
         "challenge-a-evaluating",
         &market_artifact,
@@ -956,11 +960,17 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             .await?,
         HostedJobWriteOutcome::Inserted
     );
+    let retained_advanced_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Retained),
+        market_finding_id.clone(),
+        "challenge-a-evaluating",
+        &market_artifact,
+    )?;
     assert_eq!(
         store
             .append_domain_event(
                 &tenant_a,
-                &advanced_event,
+                &retained_advanced_event,
                 head.revision,
                 Some(&head.event_sha256),
                 authority_now,
@@ -973,7 +983,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         store
             .append_domain_event(
                 &tenant_a,
-                &advanced_event,
+                &retained_advanced_event,
                 head.revision,
                 Some(&head.event_sha256),
                 1_900_000_001,
@@ -982,14 +992,11 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         HostedJobWriteOutcome::ExactReplay,
         "server-owned retry time must not change the idempotent event identity"
     );
-    let expired_payload = signed_domain_payload(
-        HostedMarketDomainEventKind::FindingPublished,
-        &domain_signer,
-        serde_json::json!({"findingId": "expired-fresh-publication"}),
-    )?;
+    let expired_payload = fixtures.expired;
     let expired_finding: Finding = serde_json::from_slice(&expired_payload)?;
     let expired_finding_id = expired_finding.finding_id.clone();
     let expired_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         &expired_finding_id,
         "expired-fresh-publication",
         &HostedMarketDomainArtifact::Finding(expired_finding),
@@ -1024,14 +1031,11 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     assert_eq!(rollback_outbox.len(), 1);
     assert_eq!(rollback_outbox[0].sequence, 1);
     assert_eq!(rollback_outbox[0].event_id, "challenge-a-evaluating");
-    let unmirrored_payload = signed_domain_payload(
-        HostedMarketDomainEventKind::FindingPublished,
-        &domain_signer,
-        serde_json::json!({"challengeId": "challenge-unmirrored", "state": "submitted"}),
-    )?;
+    let unmirrored_payload = fixtures.unmirrored;
     let unmirrored_finding: Finding = serde_json::from_slice(&unmirrored_payload)?;
     let unmirrored_finding_id = unmirrored_finding.finding_id.clone();
     let unmirrored_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         unmirrored_finding_id,
         "challenge-unmirrored-submitted",
         &HostedMarketDomainArtifact::Finding(unmirrored_finding),
@@ -1160,6 +1164,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             .append_domain_event(
                 &tenant_a,
                 &HostedMarketDomainEvent::from_artifact(
+                    store.domain_context(&tenant_a, HostedDomainUse::Fresh),
                     market_finding_id.clone(),
                     "challenge-a-stale",
                     &market_artifact,
@@ -1236,14 +1241,11 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     .await;
     assert!(checkpoint_tamper.is_err());
 
-    let archive_payload = signed_domain_payload(
-        HostedMarketDomainEventKind::FindingPublished,
-        &domain_signer,
-        serde_json::json!({"findingId": "archive-finding-a"}),
-    )?;
+    let archive_payload = fixtures.archive;
     let archive_finding: Finding = serde_json::from_slice(&archive_payload)?;
     let archive_finding_id = archive_finding.finding_id.clone();
     let archive_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         archive_finding_id.clone(),
         "archive-finding-a-published",
         &HostedMarketDomainArtifact::Finding(archive_finding.clone()),
@@ -1396,6 +1398,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     ));
 
     let advanced_archive_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         archive_finding_id.clone(),
         "archive-finding-a-republished",
         &HostedMarketDomainArtifact::Finding(archive_finding),
@@ -1572,6 +1575,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     .await?;
     let resurrected_finding: Finding = serde_json::from_slice(&archive_payload)?;
     let resurrected_event = HostedMarketDomainEvent::from_artifact(
+        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
         archive_finding_id.clone(),
         "archive-finding-a-after-gc",
         &HostedMarketDomainArtifact::Finding(resurrected_finding),

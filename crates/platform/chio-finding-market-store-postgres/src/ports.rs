@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use chio_core_types::crypto::KeyId;
 use chio_finding_market_port::{
     HostedApiKeyLifecyclePort, HostedApiKeyRecord, HostedAuthPort, HostedCapabilityAdmission,
     HostedCapabilityAdmissionOutcome, HostedMarketPortError, HostedPortWriteOutcome,
@@ -13,10 +14,10 @@ impl HostedAuthPort for PostgresFindingMarketStore {
     async fn principal_by_capability_key(
         &self,
         tenant: &HostedTenantId,
-        public_key_hex: &str,
+        key: &KeyId,
         now: u64,
     ) -> Result<Option<HostedPrincipal>, HostedMarketPortError> {
-        self.get_principal_by_capability_key(tenant, public_key_hex, now)
+        self.get_principal_by_capability_key(tenant, key, now)
             .await
             .map_err(map_error)
     }
