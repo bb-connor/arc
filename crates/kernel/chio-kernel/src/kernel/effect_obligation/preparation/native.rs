@@ -67,6 +67,18 @@ impl PreparedPostEffect {
         Ok(())
     }
 
+    /// Ordinary evaluators may have already closed Allow at dispatch. Refuse
+    /// a cancellation if the signer has already taken the Allow permit.
+    pub(in crate::kernel::effect_obligation) fn close_allow_for_cancellation(
+        &mut self,
+    ) -> Result<(), KernelError> {
+        if matches!(self.native_allow, NativeAllowCustody::Transferred) {
+            return Err(refused());
+        }
+        self.hold_native_allow();
+        Ok(())
+    }
+
     /// Withhold verified non-Allow outcomes and retain their provenance with
     /// the live owner. A held owner can never be promoted to an Allow.
     pub(in crate::kernel) fn hold_native_allow(&mut self) {

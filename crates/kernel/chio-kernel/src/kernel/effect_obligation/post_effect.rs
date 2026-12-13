@@ -207,6 +207,19 @@ fn prepare_ordinary(
         .original_binding()
         .map_err(|error| failure("receipt_binding", error))?;
     let inputs = &mut parts.inputs;
+    if let Err(
+        error @ (KernelError::UrlElicitationsRequired { .. }
+        | KernelError::RequestCancelled { .. }
+        | KernelError::HotPathDeadlineExceeded { .. }),
+    ) = observed
+    {
+        let prepared = super::cancellation::live::prepare(kernel, inputs, &error)
+            .map_err(|error| failure("ordinary_finalization", error))?;
+        // An elicitation can leave only after the terminal receipt is committed.
+        let deferred =
+            matches!(&error, KernelError::UrlElicitationsRequired { .. }).then_some(error);
+        return Ok((prepared, deferred));
+    }
     // Ordinary value finalization keeps the admission-time receipt timestamp.
     let now = inputs.prepared.evaluation_timestamp;
     let metadata = merge_metadata_objects(
@@ -270,64 +283,6 @@ fn prepare_ordinary(
                 );
                 kernel.note_retained_ambiguous_hold(metadata.is_some() || inputs.payment.is_some());
                 match error {
-                    error @ KernelError::UrlElicitationsRequired { .. } => kernel
-                        .prepare_cancelled_response_with_metadata_and_payee_binding(
-                            inputs.request,
-                            &PostDispatchRefusal::classify(
-                                kernel,
-                                inputs.parent_context,
-                                "transport_return",
-                                &error,
-                            )
-                            .denial(),
-                            now,
-                            Some(inputs.matched_grant_index),
-                            RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.validated_governed_admission.as_ref(),
-                        )
-                        .map(|response| (response, Some(error))),
-                    KernelError::RequestCancelled { request_id, .. } => {
-                        let reason = kernel
-                            .cancellation_reason_after_dispatch(inputs.parent_context, &request_id);
-                        if let Some(parent) = inputs
-                            .parent_context
-                            .filter(|parent| parent.request_id == request_id)
-                        {
-                            kernel.with_session_mut(&parent.session_id, |session| {
-                                session.request_cancellation(&parent.request_id)?;
-                                Ok(())
-                            })?;
-                        }
-                        kernel
-                            .prepare_cancelled_response_with_metadata_and_payee_binding(
-                                inputs.request,
-                                &Denial::new(PostDispatchCancellation::Request.code(), reason),
-                                now,
-                                Some(inputs.matched_grant_index),
-                                RefusalReceiptMetadata::new(
-                                    metadata,
-                                    IdentityDisposition::Terminal,
-                                ),
-                                inputs.validated_governed_admission.as_ref(),
-                            )
-                            .map(|response| (response, None))
-                    }
-                    error @ KernelError::HotPathDeadlineExceeded { .. } => kernel
-                        .prepare_cancelled_response_with_metadata_and_payee_binding(
-                            inputs.request,
-                            &PostDispatchRefusal::classify(
-                                kernel,
-                                inputs.parent_context,
-                                "transport_return",
-                                &error,
-                            )
-                            .denial(),
-                            now,
-                            Some(inputs.matched_grant_index),
-                            RefusalReceiptMetadata::new(metadata, IdentityDisposition::Terminal),
-                            inputs.validated_governed_admission.as_ref(),
-                        )
-                        .map(|response| (response, None)),
                     KernelError::RequestIncomplete(reason) => kernel
                         .prepare_incomplete_response_with_output_metadata_and_payee_binding(
                             inputs.request,

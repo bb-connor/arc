@@ -14,7 +14,7 @@ use chio_kernel_core::{
     CheckpointSigner, NativeCleanupSigner, NativeReceiptSigner, ReceiptSigner, ReceiptSigningError,
 };
 
-use super::effect_obligation::cancellation::FaultAttempt;
+use super::effect_obligation::cancellation::{FaultAttempt, ReturnAttempt};
 use super::evaluation::receipt_permit::NativeAllowPermit;
 use super::kernel_drop_guard::CleanupFault;
 
@@ -259,6 +259,19 @@ impl KernelAuthorities {
         ReceiptSigningError,
     > {
         chio_kernel_core::NativeCancellationSigner::new(&self.receipt.signer, FaultAttempt::project)
+    }
+
+    /// A live return can only consume the dispatch owner's classified attempt.
+    pub(in crate::kernel) fn returned_cancellation_receipt<'a>(
+        &self,
+    ) -> Result<
+        chio_kernel_core::NativeCancellationReturnSigner<'_, 'a, ReturnAttempt<'a>>,
+        ReceiptSigningError,
+    > {
+        chio_kernel_core::NativeCancellationReturnSigner::new(
+            &self.receipt.signer,
+            ReturnAttempt::project,
+        )
     }
 
     /// Borrow the portable checkpoint signer when this slot is installed.

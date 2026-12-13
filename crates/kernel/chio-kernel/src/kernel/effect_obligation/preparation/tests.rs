@@ -984,6 +984,8 @@ fn post_effect_ownership_has_no_copy_or_plain_result_escape() {
 }
 
 mod dispatch_entry {
+    mod live_return;
+
     use super::*;
     use crate::kernel::effect_obligation::{PostEffectInputs, PostEffectObligation};
     use crate::kernel::validation::BudgetDecisionContext;

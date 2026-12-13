@@ -3,6 +3,9 @@
 //! evidence only. Recovery selects the installed slots once, after time and
 //! any ambiguous write have been resolved.
 
+pub(super) mod live;
+pub(in crate::kernel) use live::ReturnAttempt;
+
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -160,8 +163,44 @@ pub(super) struct Reservation {
     frozen: FrozenSignerIdentityV1,
     admission: NativeCancellationAdmission,
     holds: chio_core::Hash,
+    live: Option<live::ReturnSeal>,
     evaluation_id: String,
     started_at_ms: u64,
+}
+
+fn select_grant<'v>(
+    request: &crate::ToolCallRequest,
+    verified: &'v chio_kernel_core::VerifiedCapability,
+    grant_index: usize,
+) -> Result<MatchedGrant<'v>, KernelError> {
+    let mismatch = RecoveryBinding::mismatch;
+    let cap = &request.capability;
+    // Reproduce the pure native match, including model constraints.
+    // Never select the first grant in place of the one already chosen.
+    let selected = crate::resolve_required_matching_grants(
+        cap,
+        &request.tool_name,
+        &request.server_id,
+        &request.arguments,
+        request.model_metadata.as_ref(),
+    )
+    .map_err(|_| mismatch())?
+    .into_iter()
+    .find(|candidate| candidate.index == grant_index)
+    .ok_or_else(mismatch)?;
+    let raw = cap.scope.grants.get(selected.index).ok_or_else(mismatch)?;
+    if !std::ptr::eq(raw, selected.grant) {
+        return Err(mismatch());
+    }
+    Ok(MatchedGrant {
+        grant: verified
+            .scope()
+            .grants
+            .get(selected.index)
+            .ok_or_else(mismatch)?,
+        index: selected.index,
+        specificity: selected.specificity,
+    })
 }
 
 impl Reservation {
@@ -200,33 +239,7 @@ impl Reservation {
             return Err(mismatch());
         }
 
-        // Reproduce the pure native match, including model constraints.
-        // Never select the first grant in place of the one already chosen.
-        let selected = crate::resolve_required_matching_grants(
-            cap,
-            &request.tool_name,
-            &request.server_id,
-            &request.arguments,
-            request.model_metadata.as_ref(),
-        )
-        .map_err(|_| mismatch())?
-        .into_iter()
-        .find(|candidate| candidate.index == binding.grant_index)
-        .ok_or_else(mismatch)?;
-        let raw = cap.scope.grants.get(selected.index).ok_or_else(mismatch)?;
-        if !std::ptr::eq(raw, selected.grant) {
-            return Err(mismatch());
-        }
-        let matched = MatchedGrant {
-            grant: input
-                .verified
-                .scope()
-                .grants
-                .get(selected.index)
-                .ok_or_else(mismatch)?,
-            index: selected.index,
-            specificity: selected.specificity,
-        };
+        let matched = select_grant(request, input.verified, binding.grant_index)?;
         let holds = OriginalEconomics::capture(kernel, input.budget, input.payment)?;
         let admission = NativeCancellationAdmission::from_native_match(
             NativeCancellationBinding {
@@ -255,6 +268,12 @@ impl Reservation {
             frozen,
             admission,
             holds: holds.digest()?,
+            live: Some(live::ReturnSeal::capture(
+                input.metadata,
+                input.evidence,
+                governed_request,
+                template,
+            )?),
             evaluation_id: binding.evaluation_id.clone(),
             started_at_ms: input.evaluation_started_at,
         })
