@@ -124,8 +124,8 @@ fn payment_dispatch_failure(
         units: 100,
         currency: "USD".to_owned(),
     });
-    let (mut kernel, mut request, store, invocations) =
-        durable_admission_fixture_with_grants("payment-dispatch-commit-failure", vec![grant]);
+    let ((mut kernel, mut request, store, invocations), origin) =
+        durable_approval_fixture("payment-dispatch-commit-failure", vec![grant]);
     let authorizations = Arc::new(Mutex::new(Vec::new()));
     let settlements = Arc::new(Mutex::new(Vec::new()));
     let settlement_references = Arc::new(Mutex::new(Vec::new()));
@@ -155,7 +155,8 @@ fn payment_dispatch_failure(
             10,
             "USD",
         );
-        bind_test_tool_approval(
+        assert_eq!(request.capability.subject, origin.subject.id());
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &request.capability,
             &request.arguments,
@@ -163,8 +164,8 @@ fn payment_dispatch_failure(
             &mut intent,
         );
         request.approval_token = Some(make_governed_approval_token(
-            &kernel.config.keypair,
-            &request.capability.subject,
+            &reviewer,
+            &origin.subject,
             &intent,
             &request.request_id,
         ));

@@ -30,7 +30,7 @@ fn assert_receipt_authority(
     Ok(())
 }
 
-fn assert_nonce_authority(
+pub(super) fn assert_nonce_authority(
     nonce: &crate::execution_nonce::SignedExecutionNonce,
     snapshot: &KernelAuthoritySnapshot,
 ) {
@@ -535,7 +535,11 @@ struct RecordingDispatchFixture {
     reserve_calls: Arc<AtomicU64>,
 }
 
-fn recording_dispatch_fixture(request_id: &str) -> Result<RecordingDispatchFixture, KernelError> {
+// This setup has no nonce yet. Approval tests bind their original intent
+// before the one and only issuance under this captured Dispatch selection.
+fn recording_dispatch_inputs(
+    request_id: &str,
+) -> (RecordingDispatchFixture, PublicKey, ExecutionNonceConfig) {
     let server = "owned-execution-nonce-server";
     let tool = "execute";
     let mut kernel = make_kernel(make_config());
@@ -562,30 +566,57 @@ fn recording_dispatch_fixture(request_id: &str) -> Result<RecordingDispatchFixtu
     );
 
     let snapshot = kernel.authority_snapshot();
-    let mut request = make_request_with_arguments(
+    let request = make_request_with_arguments(
         request_id,
         &capability,
         tool,
         server,
         serde_json::json!({"operation": "owned"}),
     );
+    (
+        RecordingDispatchFixture {
+            kernel,
+            snapshot,
+            capability,
+            request,
+            reserve_calls,
+        },
+        agent.public_key(),
+        nonce_config,
+    )
+}
+
+pub(super) struct UnissuedApprovalDispatch {
+    pub(super) kernel: ChioKernel,
+    pub(super) snapshot: Arc<KernelAuthoritySnapshot>,
+    pub(super) subject: PublicKey,
+    pub(super) request: ToolCallRequest,
+    pub(super) reserve_calls: Arc<AtomicU64>,
+}
+
+pub(super) fn unissued_approval_dispatch(request_id: &str) -> UnissuedApprovalDispatch {
+    let (fixture, subject, _) = recording_dispatch_inputs(request_id);
+    UnissuedApprovalDispatch {
+        kernel: fixture.kernel,
+        snapshot: fixture.snapshot,
+        subject,
+        request: fixture.request,
+        reserve_calls: fixture.reserve_calls,
+    }
+}
+
+fn recording_dispatch_fixture(request_id: &str) -> Result<RecordingDispatchFixture, KernelError> {
+    let (mut fixture, _, nonce_config) = recording_dispatch_inputs(request_id);
     let nonce = mint_execution_nonce(
-        &snapshot,
-        binding_for_request(&capability, &request),
+        &fixture.snapshot,
+        binding_for_request(&fixture.capability, &fixture.request),
         &nonce_config,
         i64::try_from(current_unix_timestamp())
             .map_err(|_| chio_security_types::clock::ClockError::Overflow)?,
     )?;
-    assert_nonce_authority(&nonce, &snapshot);
-    request.execution_nonce = Some(nonce);
-
-    Ok(RecordingDispatchFixture {
-        kernel,
-        snapshot,
-        capability,
-        request,
-        reserve_calls,
-    })
+    assert_nonce_authority(&nonce, &fixture.snapshot);
+    fixture.request.execution_nonce = Some(nonce);
+    Ok(fixture)
 }
 
 #[test]

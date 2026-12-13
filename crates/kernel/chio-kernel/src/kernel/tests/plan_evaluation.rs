@@ -43,7 +43,7 @@ fn plan_evaluation_all_steps_allowed() {
         plan_id: "plan-happy".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.id().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         steps: vec![
             planned_call(
                 "step-1",

@@ -78,13 +78,10 @@ fn mustprepay_tool_call(
     mut intent: GovernedTransactionIntent,
     kernel: &mut ChioKernel,
 ) -> ToolCallRequest {
-    bind_test_tool_approval(kernel, cap, &serde_json::json!({}), request_id, &mut intent);
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let reviewer =
+        bind_test_tool_approval(kernel, cap, &serde_json::json!({}), request_id, &mut intent);
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
     ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap.clone(),
@@ -317,19 +314,15 @@ async fn sim_adapter_abort_after_dispatch_retains_authorization() {
         .unwrap();
 
     let mut intent = make_mustprepay_intent("intent-sim-abort", "cost-srv", "compute", 100, "USD");
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({}),
         "req-sim-abort",
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        "req-sim-abort",
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, "req-sim-abort");
     let request = ToolCallRequest {
         request_id: "req-sim-abort".to_string(),
         capability: cap.clone(),
@@ -670,7 +663,7 @@ fn governed_mustprepay_quote_above_threshold_requires_approval() {
     // Quote 100 > threshold 50, max_amount absent: the prepaid quote alone forces approval.
     let mut intent =
         make_no_ceiling_mustprepay_intent_over_threshold("intent-quote-gate", 100, "USD");
-    bind_test_tool_approval(
+    let _reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({}),

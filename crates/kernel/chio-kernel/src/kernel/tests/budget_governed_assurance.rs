@@ -22,19 +22,15 @@ fn governed_monetary_denial_without_required_runtime_assurance_consumes_no_budge
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
             request_id: request_id.to_string(),
@@ -98,19 +94,15 @@ fn governed_request_denies_unverified_attestation_when_runtime_assurance_is_requ
         "USD",
     );
     intent.runtime_attestation = Some(make_runtime_attestation(RuntimeAssuranceTier::Attested));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -164,19 +156,15 @@ fn governed_monetary_allow_omits_unverified_runtime_assurance_metadata_when_opti
         "USD",
     );
     intent.runtime_attestation = Some(make_runtime_attestation(RuntimeAssuranceTier::Attested));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1001" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -260,19 +248,15 @@ fn governed_request_denies_conflicting_workload_identity_binding() {
             })),
         },
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1002" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -339,19 +323,15 @@ fn governed_monetary_denies_unsigned_matching_attestation_without_effects() {
             "USD",
         );
         intent.runtime_attestation = Some(attestation);
-        bind_test_tool_approval(
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &cap,
             &serde_json::json!({ "invoice_id": "inv-1003" }),
             request_id,
             &mut intent,
         );
-        let approval_token = make_governed_approval_token(
-            &kernel.config.keypair,
-            &agent_kp.public_key(),
-            &intent,
-            request_id,
-        );
+        let approval_token =
+            make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
         let response = kernel
             .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -416,19 +396,15 @@ fn governed_request_denies_untrusted_attestation_when_trust_policy_is_configured
     let mut attestation = make_trusted_azure_runtime_attestation();
     attestation.verifier = "https://maa.untrusted.test".to_string();
     intent.runtime_attestation = Some(attestation);
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-1004" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -519,19 +495,15 @@ fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() 
         GovernedAutonomyTier::Delegated,
         None,
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-1" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
@@ -617,19 +589,15 @@ fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance()
         GovernedAutonomyTier::Autonomous,
         Some("bond-required"),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-2" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
@@ -730,19 +698,15 @@ fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
         GovernedAutonomyTier::Delegated,
         Some(&bond_id),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-3" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
@@ -844,19 +808,15 @@ fn bonded_autonomy_validation(
         GovernedAutonomyTier::Delegated,
         Some(&bond_id),
     ));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "invoice_id": "inv-bond-4" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let request = ToolCallRequest {
         request_id: request_id.to_string(),
@@ -1025,19 +985,15 @@ fn governed_monetary_incomplete_receipt_keeps_financial_and_governed_metadata() 
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "path": "/tmp/governed.txt" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1183,19 +1139,15 @@ fn governed_x402_without_a_presented_payment_denies_before_any_rail_call() {
         100,
         "USD",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "dataset-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1392,19 +1344,15 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
         units: 100,
         currency: "USD",
     });
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "merchant-result-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1574,19 +1522,15 @@ fn governed_acp_seller_mismatch_denies_before_payment_or_tool_execution() {
         units: 100,
         currency: "USD",
     });
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &cap,
         &serde_json::json!({ "sku": "merchant-result-pro" }),
         request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent_kp.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1696,7 +1640,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
             units: 100,
             currency: "USD",
         });
-        bind_test_tool_approval(
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &cap,
             &serde_json::json!({ "sku": "merchant-result-pro" }),
@@ -1704,12 +1648,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
             &mut intent,
         );
         let approval_token = include_approval.then(|| {
-            make_governed_approval_token(
-                &kernel.config.keypair,
-                &agent_kp.public_key(),
-                &intent,
-                request_id,
-            )
+            make_governed_approval_token(&reviewer, &agent_kp.public_key(), &intent, request_id)
         });
 
         let response = kernel

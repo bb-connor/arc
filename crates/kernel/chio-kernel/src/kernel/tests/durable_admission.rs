@@ -1743,6 +1743,40 @@ fn durable_admission_fixture_with_clock(
     std::sync::Arc<TestAdmissionOperationStore>,
     std::sync::Arc<AtomicU64>,
 ) {
+    issued_durable_fixture(request_id, grants, clock).0
+}
+
+type DurableFixtureParts = (
+    ChioKernel,
+    ToolCallRequest,
+    std::sync::Arc<TestAdmissionOperationStore>,
+    std::sync::Arc<AtomicU64>,
+);
+
+// Retain the public subject from issuance. The foreign-owner control also
+// needs the exact original slots and scope policy on its second kernel.
+struct DurableFixtureOrigin {
+    subject: PublicKey,
+    authorities: std::sync::Arc<crate::kernel::authorities::KernelAuthorities>,
+    roots: std::collections::BTreeMap<
+        chio_core_types::crypto::KeyId,
+        chio_core_types::capability::attenuation::ScopeHash,
+    >,
+    policy_hash: String,
+}
+
+fn durable_approval_fixture(
+    request_id: &str,
+    grants: Vec<ToolGrant>,
+) -> (DurableFixtureParts, DurableFixtureOrigin) {
+    issued_durable_fixture(request_id, grants, chio_test_support::clock::clock())
+}
+
+fn issued_durable_fixture(
+    request_id: &str,
+    grants: Vec<ToolGrant>,
+    clock: Arc<dyn chio_security_types::clock::Clock>,
+) -> (DurableFixtureParts, DurableFixtureOrigin) {
     use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
     use chio_core_types::crypto::AuthorityRole;
 
@@ -1779,6 +1813,9 @@ fn durable_admission_fixture_with_clock(
             scope_hash(&policy).expect("fixture issuance policy")
         )
         .is_none());
+    let authorities = config.authorities.clone();
+    let roots = config.capability_trust_roots.clone();
+    let policy_hash = config.policy_hash.clone();
     let mut kernel =
         ChioKernel::new_with_clock(config, clock).expect("configured durable admission fixture");
     let snapshot = kernel.authority_snapshot();
@@ -1835,7 +1872,15 @@ fn durable_admission_fixture_with_clock(
             .enroll_local(&kernel, snapshot, &policy, &request, &verified, &subject)
             .expect("exact local admission enrollment");
     }
-    (kernel, request, store, invocations)
+    (
+        (kernel, request, store, invocations),
+        DurableFixtureOrigin {
+            subject,
+            authorities,
+            roots,
+            policy_hash,
+        },
+    )
 }
 
 // Other durable fixtures change grants, hooks or requests after construction.

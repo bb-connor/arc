@@ -224,7 +224,7 @@ impl Fixture {
             "USD",
         );
         let mut request = make_request("outcome-request", &cap, "compute", "cost-srv");
-        bind_test_tool_approval(
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &cap,
             &request.arguments,
@@ -232,7 +232,7 @@ impl Fixture {
             &mut intent,
         );
         request.approval_token = Some(make_governed_approval_token(
-            &kernel.config.keypair,
+            &reviewer,
             &agent.public_key(),
             &intent,
             &request.request_id,

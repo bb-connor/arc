@@ -177,8 +177,8 @@ fn pre_dispatch_cleanup_runs_when_its_deny_timestamp_clock_sample_fails() -> Tes
             units: 100,
             currency: "USD".into(),
         });
-        let (mut kernel, mut request, store, invocations) =
-            durable_admission_fixture_with_grants("review-clock-cleanup", vec![grant]);
+        let ((mut kernel, mut request, store, invocations), origin) =
+            durable_approval_fixture("review-clock-cleanup", vec![grant]);
         let clock = Arc::new(FailOnceClock {
             inner: chio_test_support::clock::clock(),
             unavailable: std::sync::atomic::AtomicBool::new(false),
@@ -203,7 +203,8 @@ fn pre_dispatch_cleanup_runs_when_its_deny_timestamp_clock_sample_fails() -> Tes
             10,
             "USD",
         );
-        bind_test_tool_approval(
+        assert_eq!(request.capability.subject, origin.subject.id());
+        let reviewer = bind_test_tool_approval(
             &mut kernel,
             &request.capability,
             &request.arguments,
@@ -211,8 +212,8 @@ fn pre_dispatch_cleanup_runs_when_its_deny_timestamp_clock_sample_fails() -> Tes
             &mut intent,
         );
         request.approval_token = Some(make_governed_approval_token(
-            &kernel.config.keypair,
-            &request.capability.subject,
+            &reviewer,
+            &origin.subject,
             &intent,
             &request.request_id,
         ));

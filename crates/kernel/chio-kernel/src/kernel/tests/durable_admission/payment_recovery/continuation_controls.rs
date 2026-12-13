@@ -15,8 +15,8 @@ fn optional_nonce(kernel: &mut ChioKernel) {
 #[test]
 fn review_continuation_prepaid_quote_five_closes_exposure_ten_without_capture() -> TestResult {
     let grant = make_governed_monetary_grant("durable-server", "mutate", 10, 100, "USD", 4);
-    let (mut kernel, mut request, store, invocations) =
-        durable_admission_fixture_with_grants("review-normal-prepay-five", vec![grant]);
+    let ((mut kernel, mut request, store, invocations), origin) =
+        durable_approval_fixture("review-normal-prepay-five", vec![grant]);
     let calls = Arc::new(RailCalls::default());
     kernel.set_payment_adapter(Box::new(RecoveryRail {
         prepaid: true,
@@ -34,7 +34,8 @@ fn review_continuation_prepaid_quote_five_closes_exposure_ten_without_capture() 
         units: 10,
         currency: "USD".into(),
     });
-    bind_test_tool_approval(
+    assert_eq!(request.capability.subject, origin.subject.id());
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
@@ -42,8 +43,8 @@ fn review_continuation_prepaid_quote_five_closes_exposure_ten_without_capture() 
         &mut intent,
     );
     request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &request.capability.subject,
+        &reviewer,
+        &origin.subject,
         &intent,
         &request.request_id,
     ));

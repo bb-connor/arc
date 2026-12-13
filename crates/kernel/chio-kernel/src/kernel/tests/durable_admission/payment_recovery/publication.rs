@@ -73,7 +73,7 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         FINDING_PURCHASE_CONTEXT_KEY: base64::engine::general_purpose::STANDARD.encode(b"review-purchase-carrier"),
         FINDING_STATUS_PROOF_CONTEXT_KEY: base64::engine::general_purpose::STANDARD.encode(proof_bytes),
     }));
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
@@ -81,7 +81,7 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         &mut intent,
     );
     request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
+        &reviewer,
         &buyer.public_key(),
         &intent,
         &request.request_id,

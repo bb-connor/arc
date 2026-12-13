@@ -1025,8 +1025,8 @@ pub(super) fn make_governed_approval_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("approval-{request_id}"),
-            approver: approver.public_key(),
-            subject: subject.clone(),
+            approver: approver.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: intent.binding_hash().unwrap(),
             request_id: request_id.to_string(),
             threshold_proposal_hash: None,
@@ -1034,7 +1034,7 @@ pub(super) fn make_governed_approval_token(
             expires_at: now + 300,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
     )
     .unwrap()
 }

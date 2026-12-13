@@ -611,19 +611,15 @@ fn make_governed_payment_failure_fixture(
         "compute",
         "governed-payment-failure-server",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
         &request.request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent.public_key(), &intent, request_id);
     request.governed_intent = Some(intent);
     request.approval_token = Some(approval_token);
     PaymentAmbiguityFixture {
@@ -674,19 +670,15 @@ fn make_governed_dispatch_commit_failure_fixture(
         "compute",
         "governed-dispatch-failure-server",
     );
-    bind_test_tool_approval(
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
         &request.request_id,
         &mut intent,
     );
-    let approval_token = make_governed_approval_token(
-        &kernel.config.keypair,
-        &agent.public_key(),
-        &intent,
-        request_id,
-    );
+    let approval_token =
+        make_governed_approval_token(&reviewer, &agent.public_key(), &intent, request_id);
     request.governed_intent = Some(intent);
     request.approval_token = Some(approval_token);
     PaymentAmbiguityFixture {

@@ -164,8 +164,14 @@ fn fixture(
     Arc<TestAdmissionOperationStore>,
     Arc<AtomicU64>,
 ) {
-    let (mut kernel, mut request, store, calls) =
-        durable_admission_fixture("prepared-approval-owner");
+    reviewed_fixture(mode).0
+}
+
+fn reviewed_fixture(mode: Mode) -> (DurableFixtureParts, DurableFixtureOrigin, PublicKey) {
+    let ((mut kernel, mut request, store, calls), origin) = durable_approval_fixture(
+        "prepared-approval-owner",
+        vec![make_grant("durable-server", "mutate")],
+    );
     let binding = test_binding();
     let destination = store.fence.lock().expect("fence").store_uuid.clone();
     *store.approval_recovery.0.lock().expect("state") = State {
@@ -190,7 +196,8 @@ fn fixture(
         context: None,
         body: Default::default(),
     };
-    bind_test_tool_approval(
+    assert_eq!(request.capability.subject, origin.subject.id());
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
@@ -198,13 +205,17 @@ fn fixture(
         &mut intent,
     );
     request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &request.capability.subject,
+        &reviewer,
+        &origin.subject,
         &intent,
         &request.request_id,
     ));
     request.governed_intent = Some(intent);
-    (kernel, request, store, calls)
+    (
+        (kernel, request, store, calls),
+        origin,
+        reviewer.public_key(),
+    )
 }
 
 fn begin(kernel: &ChioKernel, request: &ToolCallRequest) -> DurableToolAdmission {
@@ -365,16 +376,20 @@ fn approval_cleanup_requires_a_confirmed_exact_release() {
 
 #[test]
 fn foreign_prepared_kernel_cannot_claim_another_kernels_operation() {
-    let (kernel, request, store, _) = fixture(Mode::Normal);
+    let ((kernel, request, store, _), origin, reviewer) = reviewed_fixture(Mode::Normal);
     let mut other_config = make_config();
-    other_config.keypair = kernel.config.keypair.clone();
-    other_config.policy_hash = kernel.config.policy_hash.clone();
-    let mut other = ChioKernel::new_with_clock(other_config, chio_test_support::clock::clock());
+    other_config.authorities = origin.authorities;
+    other_config.capability_trust_roots = origin.roots;
+    other_config.policy_hash = origin.policy_hash;
+    let mut other = ChioKernel::new_with_clock(other_config, chio_test_support::clock::clock())
+        .expect("second kernel with the original fixture authorities");
     assert!(other
-        .set_governed_approval_policy("dispatch-fixture-tenant".into(), vec![kernel.public_key()],)
+        .set_governed_approval_policy("dispatch-fixture-tenant".into(), vec![reviewer])
         .is_ok());
+    let other_snapshot = other.authority_snapshot();
     let prepared = other
         .prepare_dispatch_credentials(
+            &other_snapshot,
             &request,
             &request.capability,
             false,

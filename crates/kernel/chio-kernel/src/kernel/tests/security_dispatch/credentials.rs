@@ -95,8 +95,18 @@ pub(super) fn evaluate(
 }
 
 fn security_rejection(nested: bool, fault: Fault, rollback: Rollback) -> TestResult {
-    let (mut kernel, _, mut request, nonce_reserves) =
-        request_with_recording_execution_nonce_store("security-credential-rejection")?;
+    use crate::kernel::tests::dispatch_credentials::{
+        assert_nonce_authority, unissued_approval_dispatch, UnissuedApprovalDispatch,
+    };
+
+    let UnissuedApprovalDispatch {
+        mut kernel,
+        snapshot,
+        subject,
+        mut request,
+        reserve_calls: nonce_reserves,
+    } = unissued_approval_dispatch("security-credential-rejection");
+    assert!(request.execution_nonce.is_none());
     let invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(CountingDispatchServer {
         id: request.server_id.clone(),
@@ -117,7 +127,8 @@ fn security_rejection(nested: bool, fault: Fault, rollback: Rollback) -> TestRes
         1,
         "USD",
     );
-    bind_test_tool_approval(
+    assert_eq!(request.capability.subject, subject.id());
+    let reviewer = bind_test_tool_approval(
         &mut kernel,
         &request.capability,
         &request.arguments,
@@ -125,21 +136,23 @@ fn security_rejection(nested: bool, fault: Fault, rollback: Rollback) -> TestRes
         &mut intent,
     );
     request.approval_token = Some(make_governed_approval_token(
-        &kernel.config.keypair,
-        &request.capability.subject,
+        &reviewer,
+        &subject,
         &intent,
         &request.request_id,
     ));
     request.governed_intent = Some(intent);
-    request.execution_nonce = Some(mint_execution_nonce(
-        kernel.signing_authority.backend.as_ref(),
+    let nonce = mint_execution_nonce(
+        &snapshot,
         binding_for_request(&request.capability, &request),
         kernel
             .execution_nonce_config
             .as_ref()
             .ok_or("nonce configuration")?,
         i64::try_from(current_unix_timestamp())?,
-    )?);
+    )?;
+    assert_nonce_authority(&nonce, &snapshot);
+    request.execution_nonce = Some(nonce);
     kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
     kernel.set_security_pre_dispatch_hook(Arc::new(Hook(fault)));
     let response = evaluate(&kernel, &request, nested)?;
