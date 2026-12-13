@@ -468,7 +468,7 @@ impl PaymentAdapter for NonceCleanupPaymentAdapter {
 }
 
 fn signed_nonce_for_request(
-    kernel: &ChioKernel,
+    snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
     request: &ToolCallRequest,
     config: &crate::execution_nonce::ExecutionNonceConfig,
 ) -> Result<crate::execution_nonce::SignedExecutionNonce, Box<dyn std::error::Error>> {
@@ -476,7 +476,7 @@ fn signed_nonce_for_request(
         chio_core::receipt::decision::ToolCallAction::from_parameters(request.arguments.clone())?
             .parameter_hash;
     let binding = crate::execution_nonce::NonceBinding {
-        subject_id: request.capability.subject.id().to_hex(),
+        subject_id: request.capability.subject.to_hex(),
         request_id: request.request_id.clone(),
         capability_id: request.capability.id.clone(),
         tool_server: request.server_id.clone(),
@@ -489,20 +489,19 @@ fn signed_nonce_for_request(
             .as_secs(),
     )?;
     Ok(crate::execution_nonce::mint_execution_nonce(
-        kernel.signing_authority.backend.as_ref(),
-        binding,
-        config,
-        now,
+        snapshot, binding, config, now,
     )?)
 }
 
 fn consumed_nonce_for_request(
     kernel: &ChioKernel,
+    snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
     request: &ToolCallRequest,
     config: &crate::execution_nonce::ExecutionNonceConfig,
 ) -> Result<crate::execution_nonce::SignedExecutionNonce, Box<dyn std::error::Error>> {
-    let nonce = signed_nonce_for_request(kernel, request, config)?;
-    kernel.verify_presented_execution_nonce(&nonce, &nonce.nonce.bound_to)?;
+    let nonce = signed_nonce_for_request(snapshot, request, config)?;
+    let expected = binding_for_request(&request.capability, request);
+    kernel.verify_presented_execution_nonce_with_snapshot(snapshot, &nonce, &expected)?;
     Ok(nonce)
 }
 
@@ -1330,8 +1329,10 @@ async fn nonmonetary_nonce_cleanup_signs_post_commit_reverse_ambiguity(
         let agent_kp = Keypair::generate();
         let mut grant = make_grant("srv-a", "read_file");
         grant.max_invocations = Some(1);
-        let capability =
-            kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+        let scope = make_scope(vec![grant]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let snapshot = kernel.authority_snapshot();
+        let capability = kernel.issue_capability(&agent_kp.public_key(), scope, 3600)?;
         let original = make_request_with_arguments(
             "req-nonmonetary-cleanup-original",
             &capability,
@@ -1346,7 +1347,7 @@ async fn nonmonetary_nonce_cleanup_signs_post_commit_reverse_ambiguity(
             "req-nonmonetary-cleanup-top"
         }
         .to_string();
-        changed.execution_nonce = Some(signed_nonce_for_request(&kernel, &original, &config)?);
+        changed.execution_nonce = Some(signed_nonce_for_request(&snapshot, &original, &config)?);
 
         let response = evaluate_top_or_nested(&kernel, &capability, &changed, nested).await?;
         assert_eq!(response.verdict, Verdict::Deny);
@@ -1419,13 +1420,12 @@ async fn nonce_request_id_mismatch_precedes_payment_and_capture_top_and_nested(
             Box::new(crate::execution_nonce::InMemoryExecutionNonceStore::from_config(&config)),
         );
         let agent_kp = Keypair::generate();
-        let capability = kernel.issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_monetary_grant(
-                "cost-srv", "compute", 100, 1000, "USD",
-            )]),
-            3600,
-        )?;
+        let scope = make_scope(vec![make_monetary_grant(
+            "cost-srv", "compute", 100, 1000, "USD",
+        )]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let snapshot = kernel.authority_snapshot();
+        let capability = kernel.issue_capability(&agent_kp.public_key(), scope, 3600)?;
         let original = make_request_with_arguments(
             "req-nonce-id-bound-original",
             &capability,
@@ -1440,7 +1440,7 @@ async fn nonce_request_id_mismatch_precedes_payment_and_capture_top_and_nested(
             "req-nonce-id-bound-top"
         }
         .to_string();
-        changed.execution_nonce = Some(signed_nonce_for_request(&kernel, &original, &config)?);
+        changed.execution_nonce = Some(signed_nonce_for_request(&snapshot, &original, &config)?);
 
         let response = evaluate_top_or_nested(&kernel, &capability, &changed, nested).await?;
         assert_eq!(response.verdict, Verdict::Deny);
@@ -1503,13 +1503,12 @@ async fn nonce_replay_precedes_payment_and_capture_when_release_would_be_unconfi
                 Box::new(crate::execution_nonce::InMemoryExecutionNonceStore::from_config(&config)),
             );
             let agent_kp = Keypair::generate();
-            let capability = kernel.issue_capability(
-                &agent_kp.public_key(),
-                make_scope(vec![make_monetary_grant(
-                    "cost-srv", "compute", 100, 1000, "USD",
-                )]),
-                3600,
-            )?;
+            let scope = make_scope(vec![make_monetary_grant(
+                "cost-srv", "compute", 100, 1000, "USD",
+            )]);
+            set_capability_trust_root_for_scope(&kernel, &scope);
+            let snapshot = kernel.authority_snapshot();
+            let capability = kernel.issue_capability(&agent_kp.public_key(), scope, 3600)?;
             let mut request = make_request_with_arguments(
                 if nested {
                     "req-nonce-release-unconfirmed-nested"
@@ -1521,7 +1520,9 @@ async fn nonce_replay_precedes_payment_and_capture_when_release_would_be_unconfi
                 "cost-srv",
                 serde_json::json!({}),
             );
-            request.execution_nonce = Some(consumed_nonce_for_request(&kernel, &request, &config)?);
+            request.execution_nonce = Some(consumed_nonce_for_request(
+                &kernel, &snapshot, &request, &config,
+            )?);
 
             let response = evaluate_top_or_nested(&kernel, &capability, &request, nested).await?;
             assert_eq!(response.verdict, Verdict::Deny);
@@ -1576,13 +1577,12 @@ async fn nonce_replay_precedes_payment_and_captured_cancellation(
             Box::new(crate::execution_nonce::InMemoryExecutionNonceStore::from_config(&config)),
         );
         let agent_kp = Keypair::generate();
-        let capability = kernel.issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_monetary_grant(
-                "cost-srv", "compute", 100, 1000, "USD",
-            )]),
-            3600,
-        )?;
+        let scope = make_scope(vec![make_monetary_grant(
+            "cost-srv", "compute", 100, 1000, "USD",
+        )]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let snapshot = kernel.authority_snapshot();
+        let capability = kernel.issue_capability(&agent_kp.public_key(), scope, 3600)?;
         let mut request = make_request_with_arguments(
             if nested {
                 "req-nonce-cancel-unconfirmed-nested"
@@ -1594,7 +1594,9 @@ async fn nonce_replay_precedes_payment_and_captured_cancellation(
             "cost-srv",
             serde_json::json!({}),
         );
-        request.execution_nonce = Some(consumed_nonce_for_request(&kernel, &request, &config)?);
+        request.execution_nonce = Some(consumed_nonce_for_request(
+            &kernel, &snapshot, &request, &config,
+        )?);
 
         let response = evaluate_top_or_nested(&kernel, &capability, &request, nested).await?;
         assert_eq!(response.verdict, Verdict::Deny);
