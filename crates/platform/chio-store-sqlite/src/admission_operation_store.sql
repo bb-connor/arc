@@ -306,6 +306,7 @@ CREATE TABLE IF NOT EXISTS threshold_approval_proposals (
         AND approval_set_hash NOT GLOB '*[^0-9a-f]*'
     ),
     proposal_json BLOB NOT NULL CHECK (typeof(proposal_json) = 'blob' AND length(proposal_json) BETWEEN 1 AND 262144),
+    requirement_json BLOB NOT NULL CHECK (typeof(requirement_json) = 'blob' AND length(requirement_json) BETWEEN 1 AND 262144),
     state TEXT NOT NULL CHECK (state IN ('reserved', 'committed', 'cancelled')),
     reserved_at_unix_ms INTEGER NOT NULL CHECK (reserved_at_unix_ms > 0),
     updated_at_unix_ms INTEGER NOT NULL CHECK (updated_at_unix_ms >= reserved_at_unix_ms),
@@ -343,6 +344,7 @@ WHEN NEW.proposal_id <> OLD.proposal_id
      OR NEW.proposal_hash <> OLD.proposal_hash
      OR NEW.approval_set_hash <> OLD.approval_set_hash
      OR NEW.proposal_json <> OLD.proposal_json
+     OR NEW.requirement_json IS NOT OLD.requirement_json
      OR NEW.reserved_at_unix_ms <> OLD.reserved_at_unix_ms
 BEGIN
     SELECT RAISE(ABORT, 'threshold approval proposal is immutable');

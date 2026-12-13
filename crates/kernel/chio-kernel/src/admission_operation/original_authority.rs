@@ -11,7 +11,7 @@ use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 mod threshold;
-pub use threshold::OriginalThresholdAuthority;
+pub use threshold::{OriginalThresholdAuthority, OriginalThresholdRoute};
 
 use super::{
     AdmissionExecutionNonceReservationV1, AdmissionOperationBindingV1,

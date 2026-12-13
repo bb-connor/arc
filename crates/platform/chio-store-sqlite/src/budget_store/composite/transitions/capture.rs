@@ -181,7 +181,7 @@ impl SqliteBudgetStore {
         )? {
             let decision = BudgetInvocationCaptureDecision::AlreadyCaptured(decision);
             diagnostic.at(Stage::AdmissionAdvance);
-            let operation = match admission {
+            let capture = match admission {
                 Some(binding) => {
                     let participant_digest = budget_projection_digest(
                         &transaction,
@@ -225,15 +225,19 @@ impl SqliteBudgetStore {
                 }
                 None => None,
             };
-            if operation.is_some() {
+            if capture.is_some() {
+                let approval = native.map(
+                    crate::admission_operation_store::VerifiedNativeCapture::into_commit_witness,
+                );
                 diagnostic.at(Stage::Commit);
                 self.commit_joint_transaction(transaction)?;
+                drop(approval);
                 diagnostic.at(Stage::AnchorSync);
                 self.sync_joint_anchor(&connection)?;
             } else {
                 transaction.rollback()?;
             }
-            return Ok((decision, operation));
+            return Ok((decision, capture.map(|committed| committed.operation)));
         }
         diagnostic.at(Stage::BudgetCredentials);
         if let Some(binding) = admission.as_ref() {
@@ -532,7 +536,7 @@ impl SqliteBudgetStore {
             event_seq,
         )?;
         diagnostic.at(Stage::AdmissionAdvance);
-        let operation = match admission {
+        let capture = match admission {
             Some(binding) => {
                 let participant_digest =
                     budget_projection_digest(&transaction, &request.event_id, event_seq)?;
@@ -574,7 +578,7 @@ impl SqliteBudgetStore {
         };
         #[cfg(feature = "admission-test-support")]
         let native_capture = native.is_some();
-        if let Some(native) = native {
+        if let Some(native) = native.as_ref() {
             let owner = self.serving_owner.as_deref().ok_or_else(|| {
                 BudgetStoreError::Invariant("native capture requires a serving owner".to_owned())
             })?;
@@ -592,8 +596,11 @@ impl SqliteBudgetStore {
                 crate::admission_operation_store::NativeDispatchCaptureTransactionTestCutpoint::BeforeCommit,
             )?;
         }
+        let approval = native
+            .map(crate::admission_operation_store::VerifiedNativeCapture::into_commit_witness);
         diagnostic.at(Stage::Commit);
         self.commit_joint_transaction(transaction)?;
+        drop(approval);
         #[cfg(feature = "admission-test-support")]
         if native_capture {
             crate::admission_operation_store::reach_native_capture_transaction_cutpoint(
@@ -605,7 +612,7 @@ impl SqliteBudgetStore {
         self.sync_joint_anchor(&connection)?;
         Ok((
             BudgetInvocationCaptureDecision::Captured(decision),
-            operation,
+            capture.map(|committed| committed.operation),
         ))
     }
 }

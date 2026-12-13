@@ -1,11 +1,131 @@
 use super::*;
+use chio_kernel::admission_operation::OriginalThresholdRoute;
 
 mod nonce_capture;
 mod qualification;
 pub(super) use nonce_capture::{
     nonce_verification_time_unix_ms, reserved_nonce_capture_approval,
-    verify_nonce_capture_approval, ReservedThresholdApproval,
+    verify_nonce_capture_approval, verify_stored_operation, ReservedThresholdApproval,
 };
+
+/// Keep threshold reservations on the atomic writer. A parked request
+/// records the original rule and proposal before there are any votes.
+pub(super) fn qualify_generic(
+    operation: &AdmissionOperationV1,
+    command: &AdmissionOperationCommand,
+) -> Result<(), AdmissionOperationStoreError> {
+    use AdmissionAttachment::{
+        ApprovalSetHash, BudgetHoldId, ThresholdApprovalRequirement, ThresholdProposal,
+        ThresholdProposalHash,
+    };
+
+    let has_approval = command.attachments().iter().any(|a| {
+        matches!(
+            a,
+            ApprovalSetHash(_)
+                | ThresholdProposalHash(_)
+                | ThresholdProposal(_)
+                | ThresholdApprovalRequirement(_)
+        )
+    });
+    match (command.next_state(), command.attachments()) {
+        (
+            Some(AdmissionOperationState::ApprovalRequired),
+            [ThresholdProposalHash(_), BudgetHoldId(_), ThresholdProposal(_), ThresholdApprovalRequirement(_)],
+        ) if command.terminal_replay().is_none() && command.last_error().is_none() => Ok(()),
+        // The singular approval family uses the same digest in both slots.
+        (
+            Some(AdmissionOperationState::ApprovalReserved),
+            [ThresholdProposalHash(proposal), ApprovalSetHash(set)],
+        ) if proposal == set
+            && operation.threshold_proposal().is_none()
+            && operation.threshold_approval_requirement().is_none() =>
+        {
+            Ok(())
+        }
+        (
+            Some(
+                AdmissionOperationState::ApprovalRequired
+                | AdmissionOperationState::ApprovalReserved,
+            ),
+            _,
+        ) => Err(invariant(
+            "threshold reservation requires its atomic participant",
+        )),
+        _ if has_approval => Err(invariant(
+            "approval attachment outside its owning transition",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// An operation carrying threshold authority can cross a pre-dispatch
+/// boundary only with a currently enrolled policy, even on a non-nonce route.
+pub(super) fn authorize_advance(
+    transaction: &Transaction<'_>,
+    stored: &StoredOperation,
+    updated: &AdmissionOperationV1,
+    decision_time: u64,
+    owner: &SqliteServingOwner,
+) -> Result<
+    Option<chio_kernel::admission_operation::OriginalThresholdAuthority>,
+    AdmissionOperationStoreError,
+> {
+    use AdmissionOperationState::{
+        ApprovalRequired, BudgetAuthorized, CapturePending, DispatchCommitted, ReadyToDispatch,
+    };
+    let Some(proposal) = updated.threshold_proposal() else {
+        return Ok(None);
+    };
+    if !matches!(
+        updated.state(),
+        ApprovalRequired | BudgetAuthorized | ReadyToDispatch | CapturePending | DispatchCommitted
+    ) {
+        return Ok(None);
+    }
+    let binding = updated.binding();
+    let usage = AdmissionAuthorityUse::Fresh;
+    let authority = owner
+        .original_authorities()
+        .resolve_threshold(binding, usage)?;
+    let requirement = updated
+        .threshold_approval_requirement()
+        .ok_or_else(|| invariant("threshold approval lost its original requirement"))?;
+    if let Some(original) = &stored.threshold {
+        let verified = authority.verify_reservation(
+            binding,
+            usage,
+            proposal.clone(),
+            requirement,
+            original.tokens().to_vec(),
+        )?;
+        if !verified.same_verified_set(original) {
+            return Err(invariant(
+                "threshold dispatch changed its authenticated votes",
+            ));
+        }
+        qualification::verify_window(
+            &verified,
+            schema::authority_validation_time(transaction, decision_time, owner)?,
+        )?;
+    } else {
+        if authority.route() != OriginalThresholdRoute::CumulativeParked
+            || !matches!(updated.state(), ApprovalRequired | BudgetAuthorized)
+            || updated.approval_set_hash().is_some()
+        {
+            return Err(invariant(
+                "threshold dispatch requires its verified reservation",
+            ));
+        }
+        authority.verify_proposal(binding, usage, proposal, requirement)?;
+        proposal
+            .validate_at(
+                schema::authority_validation_time(transaction, decision_time, owner)? / 1000,
+            )
+            .map_err(|_| invariant("threshold proposal is outside its signed window"))?;
+    }
+    Ok(Some(authority))
+}
 
 impl SqliteAdmissionOperationStore {
     pub(crate) fn reserve_threshold_approval_and_commit_admission(
@@ -57,19 +177,59 @@ impl SqliteAdmissionOperationStore {
         let result = stored
             .operation
             .apply_command(command, trusted_now_unix_ms)?;
+        let binding = stored.operation.binding();
+        let usage = match &result {
+            AdmissionCommandResult::Applied(_) => AdmissionAuthorityUse::Fresh,
+            AdmissionCommandResult::Idempotent(_) => AdmissionAuthorityUse::Historical,
+        };
+        let authority = self
+            .original_authorities()
+            .resolve_threshold(binding, usage)?;
+        let incoming = authority.verify_reservation(
+            binding,
+            usage,
+            proposal.clone(),
+            reservation.requirement(),
+            reservation.tokens().to_vec(),
+        )?;
+        if &incoming != reservation {
+            return Err(invariant(
+                "threshold reservation does not match its authenticated votes",
+            ));
+        }
+
         let AdmissionCommandResult::Applied(updated) = result else {
-            qualification::verify_exact_replay(
-                &transaction,
-                &stored.operation,
-                reservation,
-                &proposal_hash,
-                &approval_set_hash,
-                trusted_now_unix_ms,
-            )?;
+            // Verify the incoming signatures independently, even on an exact
+            // identity retry. The checked row keeps its first signed bytes.
+            let original = stored.threshold.as_deref().ok_or_else(|| {
+                invariant("threshold replay lost its exact durable proposal reservation")
+            })?;
+            if original.proposal().body() != proposal.body()
+                || original.requirement() != reservation.requirement()
+                || !original.same_verified_set(&incoming)
+            {
+                return Err(invariant(
+                    "threshold replay changed the original approval set",
+                ));
+            }
             transaction.commit().map_err(sqlite_error)?;
             return Ok(result);
         };
-
+        let parked = authority.route() == OriginalThresholdRoute::CumulativeParked;
+        if parked != stored.operation.threshold_proposal().is_some()
+            || parked != (command.attachments().len() == 2)
+            || updated.threshold_proposal() != Some(proposal)
+            || updated.threshold_approval_requirement() != Some(reservation.requirement())
+            || stored.threshold.is_some()
+        {
+            return Err(invariant(
+                "threshold reservation requires the exact original proposal and requirement",
+            ));
+        }
+        let requirement_json =
+            canonical_json_bytes(reservation.requirement()).map_err(|error| {
+                invariant(format!("threshold requirement encoding failed: {error}"))
+            })?;
         let proposal_json = canonical_json_bytes(proposal)
             .map_err(|error| invariant(format!("threshold proposal encoding failed: {error}")))?;
         transaction
@@ -79,11 +239,11 @@ impl SqliteAdmissionOperationStore {
                     proposal_id, operation_id, request_id, governed_intent_hash,
                     subject_fingerprint, authorizing_capability_digest, policy_hash,
                     threshold, eligible_set_digest, proposal_created_at,
-                    proposal_deadline, proposal_hash, approval_set_hash, proposal_json,
+                    proposal_deadline, proposal_hash, approval_set_hash, proposal_json, requirement_json,
                     state, reserved_at_unix_ms, updated_at_unix_ms
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                    ?14, 'reserved', ?15, ?15
+                    ?14, ?15, 'reserved', ?16, ?16
                 )
                 "#,
                 params![
@@ -91,7 +251,7 @@ impl SqliteAdmissionOperationStore {
                     command.operation_id().as_str(),
                     &proposal.body.request_id,
                     &proposal.body.governed_intent_hash,
-                    proposal.body.subject.id().to_hex(),
+                    proposal.body.subject.to_hex(),
                     &proposal.body.authorizing_capability_digest,
                     &proposal.body.policy_hash,
                     i64::from(proposal.body.threshold),
@@ -101,6 +261,7 @@ impl SqliteAdmissionOperationStore {
                     proposal_hash,
                     approval_set_hash,
                     proposal_json,
+                    requirement_json,
                     sqlite_i64(trusted_now_unix_ms, "trusted_now_unix_ms")?,
                 ],
             )
@@ -123,7 +284,7 @@ impl SqliteAdmissionOperationStore {
                     params![
                         &token.id,
                         &proposal.body.proposal_id,
-                        token.approver.id().to_hex(),
+                        token.approver.to_hex(),
                         token_digest,
                         token_json,
                     ],
@@ -165,7 +326,16 @@ impl SqliteAdmissionOperationStore {
             &self.serving_owner,
             trusted_now_unix_ms,
         )?;
+        qualification::verify_window(
+            reservation,
+            schema::authority_validation_time(
+                &transaction,
+                trusted_now_unix_ms,
+                &self.serving_owner,
+            )?,
+        )?;
         self.commit_write(transaction)?;
+        drop(authority);
         self.sync_after_write(&connection)?;
         Ok(AdmissionCommandResult::Applied(updated))
     }

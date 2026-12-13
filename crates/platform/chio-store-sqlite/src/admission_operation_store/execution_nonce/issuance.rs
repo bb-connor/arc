@@ -74,6 +74,7 @@ impl SqliteAdmissionOperationStore {
                 &transaction,
                 &stored.operation,
                 schema::authority_validation_time(&transaction, now, &self.serving_owner)?,
+                authorities,
             )?;
         let checked = authority.verify_reservation(
             issuance.canonical_bytes(),

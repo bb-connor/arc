@@ -6,6 +6,7 @@ use crate::admission_operation_store::threshold_approval::{
 use crate::admission_operation_store::{NativeCaptureDiagnostic, NativeCaptureStage as Stage};
 use chio_kernel::admission_operation::{
     dpop_claim::DpopReplayCredentialV1, governed_approval_claim::GovernedApprovalCredentialV1,
+    AdmissionAuthorityUse,
 };
 
 #[cfg(feature = "admission-test-support")]
@@ -36,7 +37,19 @@ pub(crate) struct VerifiedNativeCapture<'tx> {
     threshold: Option<ReservedThresholdApproval>,
 }
 
+/// The transaction borrow must end before SQLite can consume the transaction.
+/// Keep its owned approval alive across that commit without granting new use.
+pub(crate) struct NativeCaptureCommit {
+    _threshold: Option<ReservedThresholdApproval>,
+}
+
 impl<'tx> VerifiedNativeCapture<'tx> {
+    pub(crate) fn into_commit_witness(self) -> NativeCaptureCommit {
+        NativeCaptureCommit {
+            _threshold: self.threshold,
+        }
+    }
+
     pub(crate) fn verify(
         tx: &'tx Transaction<'_>,
         owner: &SqliteServingOwner,
@@ -151,12 +164,14 @@ impl<'tx> VerifiedNativeCapture<'tx> {
         }
         governed_approval_claim::verify_fresh_approval_tx(tx, operation, now, owner)?;
         dpop_claim::verify_fresh_dpop_tx(tx, operation, now, owner)?;
-        let nonce = crate::admission_operation_store::execution_nonce::verify_reservation(
-            tx,
-            operation,
-            owner.original_authorities(),
-        )?;
-        if nonce.as_ref().map(|value| value.canonical_bytes())
+        let authorities = owner.original_authorities();
+        let nonce =
+            crate::admission_operation_store::execution_nonce::verify_reservation_with_authority(
+                tx,
+                operation,
+                authorities,
+            )?;
+        if nonce.as_ref().map(|(value, _)| value.canonical_bytes())
             != input
                 .credentials
                 .execution_nonce()
@@ -181,27 +196,26 @@ impl<'tx> VerifiedNativeCapture<'tx> {
                     operation,
                     now,
                     owner,
-                    nonce.as_ref().map(|value| value.nonce_id()),
+                    nonce.as_ref().map(|(value, _)| value.nonce_id()),
                 )?
                 .ok_or_else(|| invalid("native capture lost its reserved threshold approval"))
             })
             .transpose()?;
         let nonce_valid_until_unix_ms = nonce
             .as_ref()
-            .map(|value| {
+            .map(|(value, authority)| {
                 value.require_operation_bound_profile()?;
                 if let Some(bound_at) = input.credentials.execution_nonce_binding_time_unix_ms() {
                     if !operation.binding().participant_requirements().approval
                         || operation.threshold_proposal_hash().is_none()
                         || crate::admission_operation_store::threshold_approval::nonce_verification_time_unix_ms(
-                            tx, operation, now,
+                            tx, operation, now, authorities,
                         )? != bound_at
                     {
                         return Err(invalid("native capture nonce changed its original approval binding time"));
                     }
-                    chio_kernel::admission_operation::AdmissionExecutionNonceReservationV1::from_canonical_bytes(
-                        value.canonical_bytes(), operation, &original, value.issuer(), bound_at,
-                    )?;
+                    authority.require_binding(operation.binding(), AdmissionAuthorityUse::Historical)?;
+                    authority.verify_reservation(value.canonical_bytes(), operation, &original, bound_at)?;
                     return Ok(None);
                 }
                 u64::try_from(value.signed_nonce().expires_at())

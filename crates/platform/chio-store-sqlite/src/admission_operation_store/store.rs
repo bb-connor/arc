@@ -696,7 +696,8 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let result = self.apply_in_transaction(&transaction, command, trusted_now_unix_ms)?;
+        let (result, _approval_fence) =
+            self.apply_in_transaction(&transaction, command, trusted_now_unix_ms)?;
         if matches!(result, AdmissionCommandResult::Idempotent(_)) {
             transaction.commit().map_err(sqlite_error)?;
             return Ok(result);
@@ -773,7 +774,8 @@ impl AdmissionOperationStore for SqliteAdmissionOperationStore {
             self.claim_in_transaction(&transaction, &stored, request, trusted_now_unix_ms)?;
         let claim_written = matches!(claim, ClaimWrite::Written(_));
         let command = command(&stored.operation, claim.into_claim())?;
-        let result = self.apply_in_transaction(&transaction, &command, trusted_now_unix_ms)?;
+        let (result, _approval_fence) =
+            self.apply_in_transaction(&transaction, &command, trusted_now_unix_ms)?;
         if !claim_written && matches!(result, AdmissionCommandResult::Idempotent(_)) {
             transaction.commit().map_err(sqlite_error)?;
             return Ok(result);
@@ -1090,7 +1092,13 @@ impl SqliteAdmissionOperationStore {
         transaction: &Transaction<'_>,
         command: &AdmissionOperationCommand,
         trusted_now_unix_ms: u64,
-    ) -> Result<AdmissionCommandResult, AdmissionOperationStoreError> {
+    ) -> Result<
+        (
+            AdmissionCommandResult,
+            Option<chio_kernel::admission_operation::OriginalThresholdAuthority>,
+        ),
+        AdmissionOperationStoreError,
+    > {
         let fence = command.recovery_lease().store_fence();
         let stored = load_by_operation_id_tx(
             transaction,
@@ -1099,6 +1107,7 @@ impl SqliteAdmissionOperationStore {
         )?
         .ok_or(AdmissionOperationStoreError::NotFound)?;
         execution_nonce::qualify_generic_command(&stored.operation, command)?;
+        threshold_approval::qualify_generic(&stored.operation, command)?;
         if command.attachments().iter().any(|attachment| {
             matches!(
                 attachment,
@@ -1139,7 +1148,7 @@ impl SqliteAdmissionOperationStore {
             .operation
             .apply_command(command, trusted_now_unix_ms)?;
         let AdmissionCommandResult::Applied(updated) = result else {
-            return Ok(result);
+            return Ok((result, None));
         };
         if updated.dispatch_commit().is_some() {
             security_dispatch::verify_native_security_dispatch_tx(transaction, &updated)?;
@@ -1155,6 +1164,13 @@ impl SqliteAdmissionOperationStore {
         dpop_claim::verify_transition_tx(
             transaction,
             &stored.operation,
+            &updated,
+            trusted_now_unix_ms,
+            &self.serving_owner,
+        )?;
+        let approval_fence = threshold_approval::authorize_advance(
+            transaction,
+            &stored,
             &updated,
             trusted_now_unix_ms,
             &self.serving_owner,
@@ -1195,7 +1211,7 @@ impl SqliteAdmissionOperationStore {
         )?;
         governed_approval_claim::verify_stored_operation(transaction, &updated)?;
         dpop_claim::verify_stored_operation(transaction, &updated)?;
-        Ok(AdmissionCommandResult::Applied(updated))
+        Ok((AdmissionCommandResult::Applied(updated), approval_fence))
     }
 }
 

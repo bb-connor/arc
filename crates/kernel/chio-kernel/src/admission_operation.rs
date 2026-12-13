@@ -77,7 +77,7 @@ pub use nonce_preflight::{
 };
 pub use original_authority::{
     AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
-    OriginalThresholdAuthority, UnavailableOriginalAdmissionAuthorities,
+    OriginalThresholdAuthority, OriginalThresholdRoute, UnavailableOriginalAdmissionAuthorities,
 };
 pub use projection::*;
 pub use recovery::*;

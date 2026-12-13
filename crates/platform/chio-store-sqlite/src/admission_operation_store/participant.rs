@@ -1273,11 +1273,18 @@ pub(crate) struct BudgetCaptureAdvance<'a> {
     pub native: Option<&'a VerifiedNativeCapture<'a>>,
 }
 
+/// The joint budget transaction owns the physical commit. Keep its freshly
+/// qualified nonce authority alive until that caller releases the operation.
+pub(crate) struct PendingBudgetCapture {
+    pub(crate) operation: AdmissionOperationV1,
+    _fresh_nonce: Option<execution_nonce::FreshNonce>,
+}
+
 pub(crate) fn advance_budget_capture_tx(
     transaction: &Transaction<'_>,
     owner: &SqliteServingOwner,
     advance: BudgetCaptureAdvance<'_>,
-) -> Result<AdmissionOperationV1, AdmissionOperationStoreError> {
+) -> Result<PendingBudgetCapture, AdmissionOperationStoreError> {
     let BudgetCaptureAdvance {
         expected,
         recovery_lease,
@@ -1332,7 +1339,7 @@ pub(crate) fn advance_budget_capture_tx(
     let updated = expected
         .apply_command(&command, trusted_now_unix_ms)?
         .into_operation();
-    let nonce_capture_replay = execution_nonce::verify_capture(
+    let (nonce_capture_replay, fresh_nonce) = execution_nonce::verify_capture(
         transaction,
         expected,
         &updated,
@@ -1367,7 +1374,16 @@ pub(crate) fn advance_budget_capture_tx(
             owner.original_authorities(),
         )?;
     }
-    Ok(updated)
+    // The budget event alone cannot establish an exact admission replay.
+    // A fresh nonce still needs its window checked after the history lookups.
+    // Native policy checks have their own final sample in the caller.
+    if let Some(fresh) = &fresh_nonce {
+        fresh.check_before_commit(transaction, expected, trusted_now_unix_ms, owner)?;
+    }
+    Ok(PendingBudgetCapture {
+        operation: updated,
+        _fresh_nonce: fresh_nonce,
+    })
 }
 
 pub(crate) struct BudgetAuthorizationAdvance<'a> {

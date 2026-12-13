@@ -52,7 +52,7 @@ impl SqliteAdmissionOperationStore {
                 "nonce capture preparation has no ready nonce participant",
             ));
         }
-        let nonce = fresh_nonce(
+        let fresh = fresh_nonce(
             &transaction,
             &stored.operation,
             lease,
@@ -68,9 +68,10 @@ impl SqliteAdmissionOperationStore {
         let result = stored.operation.apply_command(command, now)?;
         let AdmissionCommandResult::Applied(updated) = result else {
             transaction.commit().map_err(sqlite_error)?;
+            drop(fresh);
             return Ok(result);
         };
-        let digest = history::preparation_digest(&nonce, &updated, now)?;
+        let digest = history::preparation_digest(&fresh.nonce, &updated, now)?;
         participant::advance_participant_bound_operation_tx(
             &transaction,
             &self.serving_owner,
@@ -88,9 +89,31 @@ impl SqliteAdmissionOperationStore {
             now,
         )?;
         verify_reservation(&transaction, &updated, self.original_authorities())?;
+        fresh.check_before_commit(&transaction, &stored.operation, now, &self.serving_owner)?;
         self.commit_write(transaction)?;
+        drop(fresh);
         self.sync_after_write(&connection)?;
         Ok(AdmissionCommandResult::Applied(updated))
+    }
+}
+
+/// Keep the original Dispatch grant and approval together until the physical
+/// transaction finishes. Exact historical replay never produces this guard.
+pub(in crate::admission_operation_store) struct FreshNonce {
+    nonce: AdmissionExecutionNonceReservationV1,
+    _dispatch: OriginalAdmissionAuthority,
+    threshold: Option<threshold_approval::ReservedThresholdApproval>,
+}
+
+impl FreshNonce {
+    pub(in crate::admission_operation_store) fn check_before_commit(
+        &self,
+        transaction: &Transaction<'_>,
+        operation: &AdmissionOperationV1,
+        now: u64,
+        owner: &SqliteServingOwner,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        check_approval_before_commit(transaction, operation, self.threshold.as_ref(), now, owner)
     }
 }
 
@@ -100,7 +123,7 @@ fn fresh_nonce(
     lease: &AdmissionRecoveryLease,
     now: u64,
     owner: &SqliteServingOwner,
-) -> Result<AdmissionExecutionNonceReservationV1, AdmissionOperationStoreError> {
+) -> Result<FreshNonce, AdmissionOperationStoreError> {
     let validation_time = schema::authority_validation_time(transaction, now, owner)?;
     let authorities = owner.original_authorities();
     let authority = checked_authority(operation, AdmissionAuthorityUse::Fresh, authorities)?;
@@ -114,7 +137,7 @@ fn fresh_nonce(
     super::super::nonce_preflight::verify_issued_cleanup(transaction, operation, None)?;
     let original = retained_request::load_retained_request_tx(transaction, operation)?
         .ok_or_else(|| invariant("nonce capture lost its original request"))?;
-    threshold_approval::verify_nonce_capture_approval(
+    let threshold = threshold_approval::verify_nonce_capture_approval(
         transaction,
         operation,
         validation_time,
@@ -125,13 +148,19 @@ fn fresh_nonce(
             transaction,
             operation,
             validation_time,
+            authorities,
         )?;
-    authority.verify_reservation(
+    let nonce = authority.verify_reservation(
         nonce.canonical_bytes(),
         operation,
         &original,
         verification_time,
-    )
+    )?;
+    Ok(FreshNonce {
+        nonce,
+        _dispatch: authority,
+        threshold,
+    })
 }
 
 pub(in crate::admission_operation_store) fn verify_capture(
@@ -141,7 +170,7 @@ pub(in crate::admission_operation_store) fn verify_capture(
     lease: &AdmissionRecoveryLease,
     now: u64,
     owner: &SqliteServingOwner,
-) -> Result<bool, AdmissionOperationStoreError> {
+) -> Result<(bool, Option<FreshNonce>), AdmissionOperationStoreError> {
     if operation
         .binding()
         .participant_requirements()
@@ -164,14 +193,15 @@ pub(in crate::admission_operation_store) fn verify_capture(
                 verify_reservation_with_authority(transaction, updated, authorities)?
                     .ok_or_else(|| invariant("nonce capture replay lost its reservation"))?;
             require_claimant(&authority, lease.claimant_id())?;
-            return Ok(true);
+            return Ok((true, None));
         }
         if stored.operation != *operation {
             return Err(AdmissionOperationStoreError::Fenced);
         }
-        fresh_nonce(transaction, operation, lease, now, owner)?;
+        let fresh = fresh_nonce(transaction, operation, lease, now, owner)?;
+        return Ok((false, Some(fresh)));
     }
-    Ok(false)
+    Ok((false, None))
 }
 
 pub(in crate::admission_operation_store) fn record_capture(
@@ -221,10 +251,12 @@ pub(in crate::admission_operation_store) fn prepare_terminal(
     if stored.operation != *source {
         return Err(AdmissionOperationStoreError::Fenced);
     }
-    let Some(nonce) = verify_reservation(transaction, source, authorities)? else {
+    let Some((_, historical)) =
+        verify_reservation_with_authority(transaction, source, authorities)?
+    else {
         return Ok(());
     };
-    if nonce.issuer() != authority.dispatch_key() {
+    if historical.dispatch_key() != authority.dispatch_key() {
         return Err(AdmissionOperationStoreError::Fenced);
     }
     if terminal.state() == AdmissionOperationState::CompensatedBeforeDispatch {

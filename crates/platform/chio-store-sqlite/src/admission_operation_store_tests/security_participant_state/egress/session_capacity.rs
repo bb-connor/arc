@@ -3,6 +3,10 @@
 //! sessions leave. Each identity class keeps a measured number of rows.
 use super::session_churn::{checkpoint, clock, finish, key, request, rows, session_rows, taint};
 use super::*;
+use crate::admission_operation_store::tests::{
+    retained_request, threshold_approval::enroll_parked_approvals,
+};
+use chio_kernel::ThresholdApprovalReplayReservationV1;
 use chio_security_types::InformationLabel;
 
 fn exhausted(error: &(dyn Error + 'static)) -> Option<String> {
@@ -203,63 +207,68 @@ fn every_parked_admitted_operation_finishes_after_admissions_are_refused() -> An
     })
 }
 
-/// A two-of-two threshold approval for `request_id`, valid from `created_at`.
+// setup_with_approval enrolled the final binding before begin. Authenticate
+// that binding and use the independently selected fixture subject before park.
 fn threshold_approval(
-    request_id: &str,
-    created_at: u64,
-) -> AnchoredTestResult<chio_kernel::ThresholdApprovalReplayReservationV1> {
-    use chio_core::capability::governance::{
-        ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
-        GovernedApprovalTokenBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
-        THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-    };
-    let authority = Keypair::generate();
-    let subject = Keypair::generate();
-    let proposal = ThresholdApprovalProposal::sign(
-        ThresholdApprovalProposalBody {
-            schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
-            proposal_id: format!("{request_id}-proposal"),
-            request_id: request_id.to_owned(),
-            governed_intent_hash: sha256_hex(b"parked-approval-intent"),
-            subject: subject.public_key(),
-            authorizing_capability_digest: sha256_hex(b"parked-approval-capability"),
-            policy_hash: sha256_hex(b"parked-approval-policy"),
-            threshold: 2,
-            eligible_set_digest: sha256_hex(b"parked-approval-eligible-set"),
-            proposal_created_at: created_at,
-            proposal_deadline: created_at + 300,
-            policy_authority: authority.public_key(),
-        },
-        &authority,
-    )?;
-    let proposal_hash = proposal.artifact_digest()?;
-    let tokens = (0..2)
-        .map(|index| {
-            let approver = Keypair::generate();
-            GovernedApprovalToken::sign(
-                GovernedApprovalTokenBody {
-                    id: format!("{request_id}-token-{index}"),
-                    approver: approver.public_key(),
-                    subject: subject.public_key(),
-                    governed_intent_hash: sha256_hex(b"parked-approval-intent"),
-                    request_id: request_id.to_owned(),
-                    threshold_proposal_hash: Some(proposal_hash.clone()),
-                    issued_at: created_at,
-                    expires_at: created_at + 300,
-                    decision: GovernedApprovalDecision::Approved,
-                },
-                &approver,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let digests = tokens
-        .iter()
-        .map(|token| token.artifact_digest())
-        .collect::<Result<Vec<_>, _>>()?;
-    let verified = ApprovalSetBody::new(digests, &proposal)?;
-    Ok(chio_kernel::ThresholdApprovalReplayReservationV1::new(
-        proposal, tokens, verified,
-    )?)
+    originals: &AnchoredOriginals,
+    operation: &AdmissionOperationV1,
+) -> AnchoredTestResult<ThresholdApprovalReplayReservationV1> {
+    let binding = operation.binding();
+    originals
+        .resolve(binding, AdmissionAuthorityUse::Fresh)?
+        .require_binding(binding, AdmissionAuthorityUse::Fresh)?;
+    let subject = retained_request::original_subject().public_key();
+    let approval = enroll_parked_approvals(originals, operation, &subject)?;
+    let body = approval.proposal().body();
+    assert_eq!(body.subject, subject.id());
+    assert_eq!(body.request_id, "parked-approval");
+    assert_eq!(
+        body.governed_intent_hash,
+        sha256_hex(b"parked-approval-intent")
+    );
+    assert_eq!(
+        body.authorizing_capability_digest,
+        binding.authorization_capability_hash().as_str()
+    );
+    assert_eq!(body.policy_hash, binding.policy_hash().as_str());
+    assert_eq!(body.threshold, 2);
+    assert_eq!(approval.tokens().len(), 2);
+    Ok(approval)
+}
+
+fn check_retained_approval(
+    fixture: &Fixture,
+    operation: &AdmissionOperationV1,
+    approval: &ThresholdApprovalReplayReservationV1,
+) -> AnchoredTestResult {
+    let stored = fixture
+        .store
+        .load_by_operation_id(operation.binding().operation_id())?
+        .ok_or("parked operation missing")?;
+    assert_eq!(&stored, operation);
+    assert_eq!(stored.threshold_proposal(), Some(approval.proposal()));
+    assert_eq!(
+        stored.threshold_approval_requirement(),
+        Some(approval.requirement())
+    );
+    assert_eq!(
+        stored
+            .threshold_proposal_hash()
+            .ok_or("missing proposal hash")?
+            .as_str(),
+        approval.proposal().proposal_hash()?
+    );
+    // Slot 21 follows the earlier attachment kinds even on a sparse operation.
+    assert!(matches!(
+        stored.attachments().last(),
+        Some(AdmissionAttachment::ThresholdApprovalRequirement(_))
+    ));
+    let encoded = chio_core::canonical_json_bytes(&stored.to_persisted())?;
+    assert!(
+        (1..=crate::admission_operation_store::MAX_PERSISTED_OPERATION_BYTES)
+            .contains(&encoded.len())
+    );
+    Ok(())
 }
 
 fn advance(
@@ -305,6 +314,7 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
     let (context, join) = request("parked-approval", &identity, &label, &label)?;
     let (operation, lease) =
         mutations::setup_with_approval(&fixture, &originals, "parked-approval", &context)?;
+    let approval = threshold_approval(&originals, &operation)?;
     let lease = renew(&fixture, &operation, &lease)?;
     let joined = fixture.store.join_security_participant_flow(
         &operation,
@@ -314,11 +324,10 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
         &join,
         now_ms(),
     )?;
-    // Park in the approval state with its proposal and budget hold.
-    let approval = threshold_approval(operation.binding().request_id().as_str(), now_ms() / 1_000)?;
+    // Park with the exact signed proposal and authenticated roster.
     let proposal_hash = AdmissionDigest::try_new(
         "threshold_proposal_hash",
-        approval.proposal().artifact_digest()?,
+        approval.proposal().proposal_hash()?,
     )?;
     let (parked, lease) = advance(
         &fixture,
@@ -326,12 +335,17 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
         lease,
         vec![
             AdmissionAttachment::ThresholdProposalHash(proposal_hash.clone()),
-            AdmissionAttachment::ThresholdProposal(Box::new(approval.proposal().clone())),
             AdmissionAttachment::BudgetHoldId(identifier("hold", "parked-approval-hold")),
+            AdmissionAttachment::ThresholdProposal(Box::new(approval.proposal().clone())),
+            AdmissionAttachment::ThresholdApprovalRequirement(Box::new(
+                approval.requirement().clone(),
+            )),
         ],
         AdmissionOperationState::ApprovalRequired,
     )?;
     assert_eq!(parked.state(), AdmissionOperationState::ApprovalRequired);
+    assert_eq!(parked.attachments().len(), 5);
+    check_retained_approval(&fixture, &parked, &approval)?;
     // An existing identity whose further operations each add one row.
     let bottom = InformationLabel::bottom();
     let topup = key("topup-principal", "topup-lineage", "topup-session")?;
@@ -388,6 +402,9 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
             vec![],
             AdmissionOperationState::BudgetAuthorized,
         )?;
+        // The two-hash reservation is valid only for the exact parked pair.
+        check_retained_approval(&fixture, &authorized, &approval)?;
+        assert!(authorized.approval_set_hash().is_none());
         let set_hash = AdmissionDigest::try_new(
             "approval_set_hash",
             approval.verified_set().approval_set_hash()?,
@@ -409,6 +426,30 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
                 now_ms(),
             )?
             .into_operation();
+        assert_eq!(reserved.attachments().len(), 6);
+        check_retained_approval(&fixture, &reserved, &approval)?;
+        assert_eq!(
+            reserved
+                .approval_set_hash()
+                .ok_or("missing approval set hash")?
+                .as_str(),
+            approval.verified_set().approval_set_hash()?
+        );
+        let (proposal_bytes, requirement_bytes): (Vec<u8>, Vec<u8>) =
+            fixture.store.connection()?.query_row(
+                "SELECT proposal_json, requirement_json FROM threshold_approval_proposals
+                 WHERE operation_id = ?1 AND state = 'reserved'",
+                [reserved.binding().operation_id().as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        assert_eq!(
+            proposal_bytes,
+            chio_core::canonical_json_bytes(approval.proposal())?
+        );
+        assert_eq!(
+            requirement_bytes,
+            chio_core::canonical_json_bytes(approval.requirement())?
+        );
         let lease = renew(
             &fixture,
             &reserved,
@@ -433,6 +474,7 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
             vec![],
             AdmissionOperationState::CapturePending,
         )?;
+        check_retained_approval(&fixture, &capture, &approval)?;
         let (_, retained) = fixture
             .store
             .load_retained_tool_request(capture.binding().operation_id(), &fixture.fence, now_ms())?

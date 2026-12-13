@@ -54,6 +54,7 @@ impl SqliteAdmissionOperationStore {
                             &transaction,
                             &stored.operation,
                             time,
+                            authorities,
                         )?,
                         None => u64::try_from(checked.signed_nonce().nonce.issued_at)
                             .ok()

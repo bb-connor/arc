@@ -12,7 +12,7 @@ mod history;
 pub(super) mod issuance;
 mod lifecycle;
 
-pub(super) use lifecycle::{prepare_terminal, record_capture, verify_capture};
+pub(super) use lifecycle::{prepare_terminal, record_capture, verify_capture, FreshNonce};
 
 pub(super) type CheckedNonce = (
     AdmissionExecutionNonceReservationV1,
@@ -55,6 +55,34 @@ fn require_issuer_index(
         ));
     }
     Ok(())
+}
+
+/// Approval verification precedes participant writes and original-authority
+/// lookups. Recheck the signed window after those callbacks, immediately before
+/// commit. The witness binds the operation version that entered the transition.
+fn check_approval_before_commit(
+    transaction: &Transaction<'_>,
+    operation: &AdmissionOperationV1,
+    threshold: Option<&threshold_approval::ReservedThresholdApproval>,
+    decision_time: u64,
+    owner: &SqliteServingOwner,
+) -> Result<(), AdmissionOperationStoreError> {
+    let Some(threshold) = threshold else {
+        if operation.threshold_proposal_hash().is_some() {
+            return Err(invariant(
+                "nonce transition lost its threshold approval witness",
+            ));
+        }
+        return Ok(());
+    };
+    if !threshold.binds(operation, owner) {
+        return Err(AdmissionOperationStoreError::Fenced);
+    }
+    threshold.validate_at(schema::authority_validation_time(
+        transaction,
+        decision_time,
+        owner,
+    )?)
 }
 
 impl SqliteAdmissionOperationStore {
@@ -108,6 +136,7 @@ impl SqliteAdmissionOperationStore {
                     trusted_now_unix_ms,
                     &self.serving_owner,
                 )?,
+                authorities,
             )?;
         let checked = authority.verify_reservation(
             reservation.canonical_bytes(),
@@ -138,14 +167,16 @@ impl SqliteAdmissionOperationStore {
         let single_owned_approval = stored.operation.governed_approval_ledger_digest().is_some()
             && stored.operation.threshold_proposal_hash().is_none()
             && stored.operation.approval_set_hash().is_none();
-        if requirements.approval {
+        let threshold = if requirements.approval {
             threshold_approval::verify_nonce_capture_approval(
                 &transaction,
                 &stored.operation,
                 trusted_now_unix_ms,
                 &self.serving_owner,
-            )?;
-        }
+            )?
+        } else {
+            None
+        };
         let required_state = if requirements.approval && !single_owned_approval {
             AdmissionOperationState::ApprovalReserved
         } else {
@@ -185,7 +216,15 @@ impl SqliteAdmissionOperationStore {
             )
             .map_err(sqlite_error)?;
         verify_reservation(&transaction, &updated, authorities)?;
+        check_approval_before_commit(
+            &transaction,
+            &stored.operation,
+            threshold.as_ref(),
+            trusted_now_unix_ms,
+            &self.serving_owner,
+        )?;
         self.commit_write(transaction)?;
+        drop(threshold);
         self.sync_after_write(&connection)?;
         Ok(AdmissionCommandResult::Applied(updated))
     }
@@ -350,13 +389,22 @@ pub(super) fn verify_reservation_with_authority(
             connection,
             operation,
             reserved_at,
+            authorities,
         )?;
     let checked =
         authority.verify_reservation(&reservation_json, &ready, &original, verification_time)?;
     if checked.nonce_id().as_str() != nonce_id {
         return Err(invariant("nonce reservation identifier was substituted"));
     }
-    history::verify(connection, operation, &ready, &checked, reserved_at)?;
+    history::verify(
+        connection,
+        operation,
+        &ready,
+        &checked,
+        reserved_at,
+        &authority,
+        authorities,
+    )?;
     Ok(Some((checked, authority)))
 }
 

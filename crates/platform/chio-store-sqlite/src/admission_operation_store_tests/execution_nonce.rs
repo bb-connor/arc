@@ -5,7 +5,7 @@ use chio_kernel::admission_operation::{
     AdmissionExecutionNonceReservationV1, RetainedToolAdmissionRequestV1,
 };
 use chio_kernel::execution_nonce::{mint_execution_nonce, ExecutionNonceConfig};
-use chio_kernel::KernelAuthoritySnapshot;
+use chio_kernel::{KernelAuthoritySnapshot, ThresholdApprovalReplayReservationV1};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -46,19 +46,7 @@ fn nonce_fixture() -> TestResult<NonceFixture> {
 }
 
 fn nonce_fixture_with_budget(real_budget: bool) -> TestResult<NonceFixture> {
-    nonce_fixture_with_approval_window(real_budget, None)
-}
-
-fn nonce_fixture_with_approval_window(
-    real_budget: bool,
-    approval_seconds: Option<u64>,
-) -> TestResult<NonceFixture> {
-    advance_nonce_fixture(
-        prepared_nonce_fixture(approval_seconds)?,
-        real_budget,
-        approval_seconds,
-        true,
-    )
+    advance_nonce_fixture(prepared_nonce_fixture(None)?, real_budget, None, true)
 }
 
 fn prepared_nonce_fixture(approval_seconds: Option<u64>) -> TestResult<NonceFixture> {
@@ -143,6 +131,16 @@ fn unowned_prepared_nonce_fixture_in(
 ) -> TestResult<NonceFixture> {
     original.validate_binding(operation.binding())?;
     originals.enroll(&operation)?;
+    begin_enrolled_nonce_fixture(fixture, originals, subject, operation, original)
+}
+
+fn begin_enrolled_nonce_fixture(
+    fixture: Fixture,
+    originals: Arc<AnchoredOriginals>,
+    subject: PublicKey,
+    operation: AdmissionOperationV1,
+    original: RetainedToolAdmissionRequestV1,
+) -> TestResult<NonceFixture> {
     fixture.store.begin_with_retained_tool_request(
         &operation,
         &original,
@@ -169,23 +167,23 @@ fn unowned_prepared_nonce_fixture_in(
 fn advance_nonce_fixture(
     fixture: NonceFixture,
     real_budget: bool,
-    approval_seconds: Option<u64>,
+    approval: Option<&ThresholdApprovalReplayReservationV1>,
     issue: bool,
 ) -> TestResult<NonceFixture> {
-    advance_nonce_fixture_with_transport(fixture, real_budget, approval_seconds, issue, None)
+    advance_nonce_fixture_with_transport(fixture, real_budget, approval, issue, None)
 }
 
 fn advance_nonce_fixture_with_transport(
     fixture: NonceFixture,
     real_budget: bool,
-    approval_seconds: Option<u64>,
+    approval: Option<&ThresholdApprovalReplayReservationV1>,
     issue: bool,
     transport_id: Option<&str>,
 ) -> TestResult<NonceFixture> {
     advance_nonce_fixture_with_budget_ids(
         fixture,
         real_budget,
-        approval_seconds,
+        approval,
         issue,
         transport_id,
         ("nonce-hold", "nonce-authorize"),
@@ -195,7 +193,7 @@ fn advance_nonce_fixture_with_transport(
 fn advance_nonce_fixture_with_budget_ids(
     fixture: NonceFixture,
     real_budget: bool,
-    approval_seconds: Option<u64>,
+    approval: Option<&ThresholdApprovalReplayReservationV1>,
     issue: bool,
     transport_id: Option<&str>,
     (hold_id, event_id): (&str, &str),
@@ -266,14 +264,14 @@ fn advance_nonce_fixture_with_budget_ids(
                 .into_operation()
         };
     }
-    if let Some(seconds) = approval_seconds {
+    if let Some(approval) = approval {
         operation = lifecycle::reserve_approvals(
             &fixture,
             &operation,
             &original,
             &originals.snapshot,
             &subject,
-            seconds,
+            approval,
         )?;
     }
     Ok(NonceFixture {

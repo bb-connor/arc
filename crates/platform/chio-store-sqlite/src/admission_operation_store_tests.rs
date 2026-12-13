@@ -121,6 +121,7 @@ struct Fixture {
 /// Enrol only independently prepared operations, before begin. The provider
 /// cannot learn an original selection by loading a database row or envelope.
 struct AnchoredOriginals {
+    thresholds: threshold_approval::ThresholdOriginals,
     signer: Keypair,
     dispatch: Arc<Keypair>,
     snapshot: Arc<chio_kernel::KernelAuthoritySnapshot>,
@@ -129,6 +130,18 @@ struct AnchoredOriginals {
 }
 
 impl OriginalAdmissionAuthorities for AnchoredOriginals {
+    fn resolve_threshold(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<
+        chio_kernel::admission_operation::OriginalThresholdAuthority,
+        AdmissionOperationStoreError,
+    > {
+        self.resolve(binding, usage)?;
+        self.thresholds.resolve(binding, usage)
+    }
+
     fn resolve(
         &self,
         binding: &AdmissionOperationBindingV1,
@@ -215,6 +228,7 @@ fn anchored_fixture() -> AnchoredTestResult<(Fixture, Arc<AnchoredOriginals>)> {
     let signer = Keypair::generate();
     let dispatch = Arc::new(Keypair::generate());
     let originals = Arc::new(AnchoredOriginals {
+        thresholds: Default::default(),
         snapshot: terminal_receipts::original_snapshot(&signer, dispatch.clone())?,
         signer,
         dispatch,

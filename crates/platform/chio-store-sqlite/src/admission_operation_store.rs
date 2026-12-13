@@ -1258,6 +1258,8 @@ pub(crate) fn verify_participant_recovery_lease_tx(
 
 struct StoredOperation {
     operation: AdmissionOperationV1,
+    // Reconstructed from independently verified evidence in this read transaction.
+    threshold: Option<Box<chio_kernel::ThresholdApprovalReplayReservationV1>>,
     recovery_claim: Option<UntrustedAdmissionRecoveryClaim>,
     updated_at_unix_ms: u64,
 }
@@ -1434,6 +1436,7 @@ fn decode_row(raw: RawOperationRow) -> Result<StoredOperation, AdmissionOperatio
     };
     Ok(StoredOperation {
         operation,
+        threshold: None,
         recovery_claim,
         updated_at_unix_ms: updated_at,
     })
@@ -1484,10 +1487,17 @@ fn load_by_operation_id_tx_with_history_and_terminal_receipt(
         .query_row([operation_id.as_str()], read_raw_row)
         .optional()
         .map_err(sqlite_error)?;
-    let stored = raw.map(decode_row).transpose()?;
+    let mut stored = raw.map(decode_row).transpose()?;
     let mut terminal_receipt = None;
-    if let Some(stored) = &stored {
+    if let Some(stored) = &mut stored {
         verify_latest_commit(transaction, stored)?;
+        stored.threshold = threshold_approval::verify_stored_operation(
+            transaction,
+            &stored.operation,
+            stored.updated_at_unix_ms,
+            history.original_authorities(),
+        )?
+        .map(Box::new);
         execution_nonce::verify_reservation(
             transaction,
             &stored.operation,
@@ -1634,9 +1644,16 @@ fn load_by_replay_key_tx(
         )
         .optional()
         .map_err(sqlite_error)?;
-    let stored = raw.map(decode_row).transpose()?;
-    if let Some(stored) = &stored {
+    let mut stored = raw.map(decode_row).transpose()?;
+    if let Some(stored) = &mut stored {
         verify_latest_commit(transaction, stored)?;
+        stored.threshold = threshold_approval::verify_stored_operation(
+            transaction,
+            &stored.operation,
+            stored.updated_at_unix_ms,
+            authorities,
+        )?
+        .map(Box::new);
         execution_nonce::verify_reservation(transaction, &stored.operation, authorities)?;
         caller_dispatch_context::load(transaction, &stored.operation)?;
         security_participant_state::dispatch_ledger::verify_capture_attachment(
