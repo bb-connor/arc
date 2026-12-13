@@ -2,13 +2,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::{
-    ChioKernel, Guard, HotPathDeadlineConfig, KernelConfig, KernelError, NestedFlowBridge,
-    ToolCallRequest, ToolServerConnection, Verdict, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, Guard, HotPathDeadlineConfig, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest,
+    ToolServerConnection, Verdict, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_store_sqlite::SqliteReceiptStore;
@@ -18,6 +20,7 @@ use crate::{LoadgenConfig, LoadgenError, StoreBacking};
 
 const LOADGEN_SERVER_ID: &str = "chio-loadgen-fixture";
 const LOADGEN_TOOL_NAME: &str = "loadgen_dispatch";
+const REQUEST_ID_PREFIX: &str = "chio-loadgen-";
 
 /// Seconds added on top of the run duration when minting the driving
 /// capability, so it cannot expire during a full-length run.
@@ -39,14 +42,20 @@ pub struct DispatchOutcome {
 /// driving capability, and the fixture tool server's shared latency control.
 pub struct StackHarness {
     kernel: ChioKernel,
+    receipt_key: PublicKey,
     runtime: Runtime,
     store: Option<Arc<SqliteReceiptStore>>,
+    subject: PublicKey,
     capability: CapabilityToken,
     tool_latency_nanos: Arc<AtomicU64>,
     request_counter: AtomicU64,
 }
 
 impl StackHarness {
+    /// Total attempts across both dispatch paths for this boot. The kernel
+    /// tracks each numbered request once, including denials and cancellations.
+    pub const MAX_REQUESTS: u64 = crate::sustained::MAX_SCHEDULED_DISPATCHES;
+
     /// Gating entry point: rejects [`StoreBacking::Memory`] (fail-closed).
     pub fn boot(config: &LoadgenConfig) -> Result<Self, LoadgenError> {
         Self::boot_inner(config, false, HotPathDeadlineConfig::default())
@@ -83,7 +92,8 @@ impl StackHarness {
                 LoadgenError::KernelBoot(format!("tokio runtime build failed: {error}"))
             })?;
 
-        let mut kernel = ChioKernel::new(kernel_config(Keypair::generate(), deadlines));
+        let scope = loadgen_scope();
+        let (mut kernel, receipt_key) = boot_kernel(deadlines, &scope)?;
 
         let tool_latency_nanos = Arc::new(AtomicU64::new(duration_as_nanos(config.tool_latency)));
         kernel.register_tool_server(Box::new(FixtureToolServer {
@@ -133,19 +143,30 @@ impl StackHarness {
             }
         };
 
-        let subject = Keypair::generate();
+        let subject = Keypair::generate().public_key();
         let ttl_seconds = config
             .duration
             .as_secs()
             .saturating_add(CAPABILITY_TTL_HEADROOM_SECONDS);
+        // Chaos rounds are independent of the pacer's rate and duration. Use
+        // one bounded bitmap per boot, allocated before latency/RSS sampling.
+        let capacity = usize::try_from(Self::MAX_REQUESTS)
+            .map_err(|_| LoadgenError::KernelBoot("request capacity exceeds usize".into()))?;
         let capability = kernel
-            .issue_capability(&subject.public_key(), loadgen_scope(), ttl_seconds)
+            .enroll_local_tool_calls(&subject, scope, ttl_seconds, REQUEST_ID_PREFIX, capacity)
             .map_err(|error| LoadgenError::KernelBoot(error.to_string()))?;
+        if capability.subject != subject.id() {
+            return Err(LoadgenError::KernelBoot(
+                "local capability differs from the enrolled subject".into(),
+            ));
+        }
 
         Ok(Self {
             kernel,
+            receipt_key,
             runtime,
             store,
+            subject,
             capability,
             tool_latency_nanos,
             request_counter: AtomicU64::new(0),
@@ -156,11 +177,11 @@ impl StackHarness {
     /// end-to-end latency. A non-allow verdict or a kernel error is a
     /// mid-run dispatch failure.
     pub fn dispatch_allow_once(&self) -> Result<Duration, LoadgenError> {
-        let request = self.build_request();
+        let request = self.build_request()?;
         let started = Instant::now();
         let response = self
             .runtime
-            .block_on(self.kernel.evaluate_tool_call(&request));
+            .block_on(self.kernel.evaluate_local_tool_call(&request));
         let elapsed = started.elapsed();
 
         match response {
@@ -186,11 +207,11 @@ impl StackHarness {
     /// deny/timeout rather than an allow. A kernel error is surfaced as a typed
     /// dispatch failure, not a hang.
     pub fn dispatch_once_verdict(&self) -> Result<DispatchOutcome, LoadgenError> {
-        let request = self.build_request();
+        let request = self.build_request()?;
         let started = Instant::now();
         let response = self
             .runtime
-            .block_on(self.kernel.evaluate_tool_call(&request))
+            .block_on(self.kernel.evaluate_local_tool_call(&request))
             .map_err(|error| LoadgenError::Dispatch(error.to_string()))?;
         Ok(DispatchOutcome {
             verdict: response.verdict,
@@ -200,12 +221,9 @@ impl StackHarness {
         })
     }
 
-    /// The public key the booted kernel signs its receipts with, for verifying
-    /// a dispatch receipt under a key the verifier trusts.
+    /// The Receipt public key pinned at boot for verifying this run's receipts.
     pub fn receipt_signing_key(&self) -> Result<PublicKey, LoadgenError> {
-        self.kernel
-            .receipt_signing_public_key()
-            .map_err(|error| LoadgenError::KernelBoot(format!("receipt signing key: {error}")))
+        Ok(self.receipt_key.clone())
     }
 
     /// Direct access to the durable store for chaos scenarios. `None` under a
@@ -237,14 +255,20 @@ impl StackHarness {
             .store(milliseconds.saturating_mul(1_000_000), Ordering::Relaxed);
     }
 
-    fn build_request(&self) -> ToolCallRequest {
-        let sequence = self.request_counter.fetch_add(1, Ordering::Relaxed);
-        ToolCallRequest {
-            request_id: format!("chio-loadgen-{sequence}"),
+    fn build_request(&self) -> Result<ToolCallRequest, LoadgenError> {
+        // Reserve before evaluation. A failed dispatch never returns its ID.
+        let sequence = self
+            .request_counter
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                (next < Self::MAX_REQUESTS).then(|| next + 1)
+            })
+            .map_err(|_| LoadgenError::Dispatch("local request capacity exhausted".into()))?;
+        Ok(ToolCallRequest {
+            request_id: format!("{REQUEST_ID_PREFIX}{sequence}"),
             capability: self.capability.clone(),
             tool_name: LOADGEN_TOOL_NAME.to_string(),
             server_id: LOADGEN_SERVER_ID.to_string(),
-            agent_id: self.capability.subject.to_hex(),
+            agent_id: self.subject.id().to_hex(),
             arguments: serde_json::json!({ "sequence": sequence }),
             dpop_proof: None,
             execution_nonce: None,
@@ -256,14 +280,36 @@ impl StackHarness {
             model_metadata: None,
             federated_origin_kernel_id: None,
             declassification_grant: None,
-        }
+        })
     }
 }
 
-fn kernel_config(keypair: Keypair, deadlines: HotPathDeadlineConfig) -> KernelConfig {
-    KernelConfig {
-        keypair,
-        ca_public_keys: vec![],
+fn boot_kernel(
+    deadlines: HotPathDeadlineConfig,
+    scope: &ChioScope,
+) -> Result<(ChioKernel, PublicKey), LoadgenError> {
+    let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt),
+            dispatch: signer(AuthorityRole::Dispatch),
+            capability: signer(AuthorityRole::Capability),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )
+    .map_err(|error| LoadgenError::KernelBoot(error.to_string()))?;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or_else(|| LoadgenError::KernelBoot("missing Capability slot".into()))?;
+    let root = scope_hash(scope).map_err(|error| LoadgenError::KernelBoot(error.to_string()))?;
+    let config = KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: "chio-loadgen-policy".to_string(),
         allow_sampling: false,
@@ -281,7 +327,21 @@ fn kernel_config(keypair: Keypair, deadlines: HotPathDeadlineConfig) -> KernelCo
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines,
+    };
+    let receipt_key = config
+        .authorities
+        .receipt()
+        .map_err(|error| LoadgenError::KernelBoot(error.to_string()))?
+        .public_key()
+        .map_err(|_| LoadgenError::KernelBoot("Receipt public key unavailable".to_string()))?;
+    let kernel =
+        ChioKernel::new(config).map_err(|error| LoadgenError::KernelBoot(error.to_string()))?;
+    if kernel.key_id(AuthorityRole::Receipt) != Some(receipt_key.id()) {
+        return Err(LoadgenError::KernelBoot(
+            "kernel Receipt identity differs from the boot pin".to_string(),
+        ));
     }
+    Ok((kernel, receipt_key))
 }
 
 fn loadgen_scope() -> ChioScope {
@@ -399,7 +459,92 @@ fn sqlite_file_uri_names_empty_main_db(raw: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::sqlite_file_uri_names_empty_main_db;
+    use super::{
+        sqlite_file_uri_names_empty_main_db, AuthorityRole, Duration, LoadgenConfig, LoadgenError,
+        Ordering, StackHarness, StoreBacking, Verdict,
+    };
+
+    fn smoke_harness() -> Result<StackHarness, LoadgenError> {
+        StackHarness::boot_smoke(&LoadgenConfig {
+            arrival_rate_hz: 1,
+            duration: Duration::from_secs(1),
+            tool_latency: Duration::ZERO,
+            store: StoreBacking::Memory,
+            p99_budget: Duration::from_secs(1),
+            rss_growth_budget_bytes: 0,
+        })
+    }
+
+    #[test]
+    fn smoke_boot_pins_the_receipt_role_independently_of_the_issuer_and_dispatch(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let harness = smoke_harness()?;
+        let receipt = harness.receipt_signing_key()?;
+        let dispatch = harness
+            .kernel
+            .key_id(AuthorityRole::Dispatch)
+            .ok_or("missing Dispatch slot")?;
+        assert_eq!(
+            harness.kernel.key_id(AuthorityRole::Receipt),
+            Some(receipt.id())
+        );
+        assert_eq!(
+            harness.kernel.key_id(AuthorityRole::Capability),
+            Some(harness.capability.issuer)
+        );
+        assert_ne!(receipt.id(), harness.capability.issuer);
+        assert_ne!(receipt.id(), dispatch);
+        assert_eq!(harness.kernel.key_id(AuthorityRole::Checkpoint), None);
+        Ok(())
+    }
+
+    #[test]
+    fn local_dispatches_share_one_enrollment_and_reject_replay(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let harness = smoke_harness()?;
+        let delayed = harness.build_request()?;
+        assert_eq!(delayed.request_id, "chio-loadgen-0");
+        assert_eq!(delayed.agent_id, harness.subject.id().to_hex());
+
+        // Workers can reach the kernel in a different order from reservation.
+        harness.dispatch_allow_once()?;
+        let outcome = harness.dispatch_once_verdict()?;
+        assert_eq!(outcome.verdict, Verdict::Allow);
+        assert_eq!(outcome.receipt.capability_id, delayed.capability.id);
+        assert!(outcome.receipt.verify_signature(&harness.receipt_key)?);
+        let evaluate = || {
+            harness
+                .runtime
+                .block_on(harness.kernel.evaluate_local_tool_call(&delayed))
+        };
+        assert_eq!(evaluate()?.verdict, Verdict::Allow);
+        assert!(evaluate().is_err());
+        assert_eq!(harness.request_counter.load(Ordering::Relaxed), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn both_dispatch_paths_stop_when_the_last_request_id_is_reserved(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let harness = smoke_harness()?;
+        let last = StackHarness::MAX_REQUESTS - 1;
+        harness.request_counter.store(last, Ordering::Relaxed);
+        let request = harness.build_request()?;
+        assert_eq!(request.request_id, format!("chio-loadgen-{last}"));
+        assert!(matches!(
+            harness.dispatch_allow_once(),
+            Err(LoadgenError::Dispatch(_))
+        ));
+        assert!(matches!(
+            harness.dispatch_once_verdict(),
+            Err(LoadgenError::Dispatch(_))
+        ));
+        assert_eq!(
+            harness.request_counter.load(Ordering::Relaxed),
+            StackHarness::MAX_REQUESTS
+        );
+        Ok(())
+    }
 
     #[test]
     fn empty_main_db_file_uris_are_transient() {

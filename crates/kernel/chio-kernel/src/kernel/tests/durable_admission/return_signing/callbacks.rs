@@ -1,9 +1,8 @@
-//! Backend fault injection, not qualification of a deployed rotating keyring.
+//! Exercise the installed Receipt slot across unlocked signing callbacks.
 
 use super::*;
 use crate::admission_operation::AdmissionMutationSequencer;
-use chio_core::crypto::{Keypair, Signer, SigningOutcome};
-use chio_core::PublicKey;
+use chio_core_types::crypto::{Signer, SigningMessage, SigningOutcome};
 use std::sync::{mpsc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -29,10 +28,7 @@ impl Signer for SigningProbe {
         Signer::public_key(&self.inner)
     }
 
-    fn sign(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<SigningOutcome, chio_core::Error> {
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome, chio_core::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let sequencer = self.sequencer.clone();
         let (send, receive) = mpsc::channel();
@@ -74,41 +70,37 @@ impl Signer for SigningProbe {
 }
 
 fn signing_callback(mode: Mode) -> TestResult {
-    let (mut kernel, request, store, invocations) = durable_admission_fixture("signing-callback");
-    let sequencer =
-        AdmissionMutationSequencer::for_fence(&*store.fence.lock().map_err(|_| "fence lock")?)?;
+    let sequencer = AdmissionMutationSequencer::for_fence(&admission_test_fence())?;
     let probe = Arc::new(SigningProbe {
-        inner: kernel.config.keypair.clone(),
-        replacement: Keypair::generate(),
+        inner: make_keypair(),
+        replacement: make_keypair(),
         sequencer: sequencer.clone(),
         mode,
         calls: AtomicUsize::new(0),
         entered: AtomicUsize::new(0),
         advanced_clock: Mutex::new(None),
     });
-    kernel.signing_authority.backend = probe.clone();
+    let (fixture, _) = replay::rotating_fixture_with_signer("signing-callback", probe.clone())?;
+    let RecoveryFixture {
+        kernel,
+        request,
+        store,
+        calls,
+        original,
+    } = &fixture;
+    assert_eq!(
+        original.receipt.as_bytes(),
+        probe.inner.public_key().as_bytes()
+    );
     // Finalize on this thread so the injected clock scope is restored here too.
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
-    let context = kernel.freeze_and_commit_durable_dispatch(
-        &mut admission,
-        &request.capability,
-        &mut mutation,
-        input(&request),
-    )?;
-    let returned = kernel.record_durable_tool_return(
-        &mut admission,
-        DurableToolReturnInput {
-            request: &request,
-            output: &ToolServerOutput::Value(serde_json::json!({"done": true})),
-            reported_cost: None,
-            context: &context,
-            elapsed: Duration::ZERO,
-            trusted_now_unix_ms: current_unix_timestamp_ms(),
-        },
-    )?;
+    let (mut admission, returned) = recorded_return(&fixture, || Ok(()))?;
+    assert_eq!(probe.calls.load(Ordering::SeqCst), 0);
+    let receipts = kernel.receipt_log().len();
     let result = kernel.finalize_durable_tool_return_with_security_release(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
-        &request,
+        request,
         &returned,
         None,
     );
@@ -122,21 +114,25 @@ fn signing_callback(mode: Mode) -> TestResult {
     assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
     assert_eq!(probe.entered.load(Ordering::SeqCst), 1);
     drop(sequencer.lock()?);
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     match mode {
         Mode::Reenter => {
             let response = result?;
             assert_eq!(response.verdict, Verdict::Allow);
-            assert!(response.receipt.verify_integrity_embedded_key()?);
+            assert_eq!(response.receipt.signer, original.receipt.id());
+            assert!(response
+                .receipt
+                .verify_signature_for_subject(&original.receipt, &original.subject.id())?);
             assert_eq!(
                 store.operation().state(),
                 AdmissionOperationState::Completed
             );
         }
         Mode::Panic | Mode::Replace | Mode::Expire => {
+            assert_eq!(kernel.receipt_log().len(), receipts);
             assert!(result.is_err(), "callback fault published a receipt");
             if matches!(mode, Mode::Expire) {
-                let error = result.as_ref().expect_err("expired finalization lease");
+                let error = result.as_ref().err().ok_or("expired finalization lease")?;
                 assert_eq!(error.report().code, "CHIO-KERNEL-DURABLE-ADMISSION");
                 let KernelError::AdmissionRecovery(retained) = error else {
                     return Err("expected the original typed expiry error".into());

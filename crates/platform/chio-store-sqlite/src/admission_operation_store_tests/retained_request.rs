@@ -125,7 +125,7 @@ pub(super) fn original_with_capability(
     let retained_wire = serde_json::json!({
         "schema": "chio.retained-tool-admission-request.v1", "request": request,
         "authority_profile": profile,
-        "frozen_receipt_signing_identity": { "public_key": receipt.public_key() },
+        "frozen_receipt_signing_identity": { "role": AuthorityRole::Receipt, "key_id": receipt_id },
         "matching_grant_indices": [0], "post_return_steps": [],
     });
     let immutable = immutable_request_hash(&retained_wire)?;

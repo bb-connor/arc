@@ -4,6 +4,8 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
     kernel: ChioKernel,
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    verified: chio_kernel_core::VerifiedCapability,
     admission: DurableToolAdmission,
     frame: AdmissionCallerDispatchContextV1,
     nonce: crate::execution_nonce::SignedExecutionNonce,
@@ -41,6 +43,7 @@ fn missing_frozen_signer_refuses_caller_decode_without_state_changes() -> TestRe
     let error = fixture
         .kernel
         .decode_caller_return_payload(
+            &fixture.snapshot,
             &fixture.admission,
             &canonical_json_bytes(&payload)?,
             current_unix_timestamp_ms(),
@@ -74,24 +77,34 @@ fn caller_observation_metadata_cannot_be_injected_before_dispatch() -> TestResul
         validate_caller_receipt_metadata(Some(&metadata)),
         Err(KernelError::InvalidReceiptMetadata(_))
     ));
-    let result = fixture.kernel.freeze_durable_tool_return_context(
-        &fixture.admission,
-        DurableToolReturnContextInput {
-            request,
-            matched_grant_index: 0,
-            extra_receipt_metadata: Some(metadata),
-            pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
-            governed_admission: None,
-            verified_purchase: None,
-            verified_recovery: None,
-            trusted_now_unix_ms: current_unix_timestamp_ms(),
-            security_invocation_context: None,
-            security_release_required: false,
-        },
-    );
+    let freeze = |extra_receipt_metadata| {
+        fixture.kernel.freeze_durable_tool_return_context(
+            &fixture.snapshot,
+            &fixture.verified,
+            &fixture.admission,
+            DurableToolReturnContextInput {
+                request,
+                matched_grant_index: 0,
+                extra_receipt_metadata,
+                pre_invocation_guard_output: &crate::kernel::PreInvocationGuardOutput::default(),
+                governed_admission: None,
+                verified_purchase: None,
+                verified_recovery: None,
+                trusted_now_unix_ms: current_unix_timestamp_ms(),
+                security_invocation_context: None,
+                security_release_required: false,
+            },
+        )
+    };
     assert!(matches!(
-        result,
+        freeze(Some(metadata)),
         Err(KernelError::InvalidReceiptMetadata(_))
+    ));
+    // The model can encode a frame but cannot supply live dispatch custody.
+    assert!(matches!(
+        freeze(None),
+        Err(KernelError::DurableAdmission(reason))
+            if reason == "qualified admission operation store is unavailable"
     ));
     Ok(())
 }
@@ -101,6 +114,7 @@ fn caller_return_codec_keeps_frozen_facts_without_credentials_or_return_observat
 {
     let mut fixture = fixture()?;
     let before = fixture.kernel.decode_caller_return_context(
+        &fixture.snapshot,
         &fixture.admission,
         &fixture.frame,
         current_unix_timestamp_ms(),
@@ -113,6 +127,7 @@ fn caller_return_codec_keeps_frozen_facts_without_credentials_or_return_observat
     fixture.kernel.config.memory_budget.max_stream_chunks = I_JSON_MAX_SAFE_INTEGER + 1;
     assert!(fixture.kernel.durable_stream_limits().is_err());
     let restored = fixture.kernel.decode_caller_return_context(
+        &fixture.snapshot,
         &fixture.admission,
         &fixture.frame,
         current_unix_timestamp_ms(),
@@ -122,10 +137,18 @@ fn caller_return_codec_keeps_frozen_facts_without_credentials_or_return_observat
         restored.receipt_signing_identity,
         before.receipt_signing_identity
     );
-    assert_eq!(
-        before.receipt_signing_identity.public_key(),
-        &fixture.kernel.receipt_signing_public_key()?
-    );
+    let receipt = fixture
+        .snapshot
+        .authorities()
+        .freeze(AuthorityRole::Receipt)?;
+    assert_eq!(before.receipt_signing_identity, receipt);
+    let pin = receipt
+        .original_receipt_key(fixture.snapshot.authorities())
+        .ok_or("Receipt slot")?;
+    assert!(fixture
+        .snapshot
+        .matches_active_key(AuthorityRole::Receipt, pin));
+    assert_ne!(receipt.key_id(), fixture.snapshot.dispatch_id());
     assert_eq!(
         restored.pre_invocation_guard_output,
         before.pre_invocation_guard_output
@@ -144,6 +167,7 @@ fn caller_return_codec_rejects_private_payload_schema_identity_grant_and_limit_s
     let fixture = fixture()?;
     let original: serde_json::Value = serde_json::from_slice(fixture.frame.kernel_context_json())?;
     fixture.kernel.decode_caller_return_payload(
+        &fixture.snapshot,
         &fixture.admission,
         fixture.frame.kernel_context_json(),
         current_unix_timestamp_ms(),
@@ -151,6 +175,31 @@ fn caller_return_codec_rejects_private_payload_schema_identity_grant_and_limit_s
     let mutations = [
         ("schema", serde_json::json!("unknown")),
         ("receipt_signing_identity", serde_json::Value::Null),
+        (
+            "receipt_signing_identity",
+            serde_json::to_value(
+                fixture
+                    .snapshot
+                    .authorities()
+                    .freeze(AuthorityRole::Dispatch)?,
+            )?,
+        ),
+        (
+            "receipt_signing_identity",
+            serde_json::to_value(crate::FrozenSignerIdentityV1::receipt_for_test(
+                fixture.snapshot.dispatch_key(),
+            ))?,
+        ),
+        (
+            "signer",
+            serde_json::to_value(
+                fixture
+                    .snapshot
+                    .authorities()
+                    .freeze(AuthorityRole::Receipt)?
+                    .key_id(),
+            )?,
+        ),
         (
             "kernel_public_key",
             serde_json::json!(chio_core::Keypair::generate().public_key()),
@@ -191,6 +240,7 @@ fn caller_return_codec_rejects_private_payload_schema_identity_grant_and_limit_s
             fixture
                 .kernel
                 .decode_caller_return_payload(
+                    &fixture.snapshot,
                     &fixture.admission,
                     &bytes,
                     current_unix_timestamp_ms()
@@ -213,6 +263,7 @@ fn caller_return_codec_rejects_noncurrent_schema_identities() -> TestResult {
         let error = fixture
             .kernel
             .decode_caller_return_payload(
+                &fixture.snapshot,
                 &fixture.admission,
                 &canonical_json_bytes(&payload)?,
                 current_unix_timestamp_ms(),
@@ -238,28 +289,80 @@ fn caller_return_codec_rejects_noncanonical_oversized_and_unbound_frames() -> Te
     ] {
         assert!(fixture
             .kernel
-            .decode_caller_return_payload(&fixture.admission, &bytes, current_unix_timestamp_ms())
+            .decode_caller_return_payload(
+                &fixture.snapshot,
+                &fixture.admission,
+                &bytes,
+                current_unix_timestamp_ms()
+            )
             .is_err());
     }
     let retained = fixture.admission.retained_request.take();
     assert!(fixture
         .kernel
         .decode_caller_return_context(
+            &fixture.snapshot,
             &fixture.admission,
             &fixture.frame,
             current_unix_timestamp_ms()
         )
         .is_err());
     fixture.admission.retained_request = retained;
-    fixture.kernel.config.keypair = chio_core::Keypair::generate();
-    assert!(fixture
-        .kernel
-        .decode_caller_return_context(
+    let replacement = fixture::slots(74, 72)?;
+    let rotated = fixture.kernel.reload_authorities(
+        &fixture.snapshot,
+        replacement,
+        &Default::default(),
+        &Default::default(),
+        fixture.snapshot.capability_trust_roots(),
+    )?;
+    assert_eq!(
+        rotated.dispatch_key().as_bytes(),
+        fixture.snapshot.dispatch_key().as_bytes()
+    );
+    let refused = fixture.kernel.decode_caller_return_context(
+        &rotated,
+        &fixture.admission,
+        &fixture.frame,
+        current_unix_timestamp_ms(),
+    );
+    assert!(matches!(
+        refused,
+        Err(KernelError::DurableAdmission(reason))
+            if reason == "caller receipt identity differs from the original Receipt selection"
+    ));
+    let dispatch_changed = fixture.kernel.reload_authorities(
+        &rotated,
+        fixture::slots(71, 76)?,
+        &Default::default(),
+        &Default::default(),
+        fixture.snapshot.capability_trust_roots(),
+    )?;
+    assert_eq!(
+        dispatch_changed
+            .authorities()
+            .key_id(AuthorityRole::Receipt),
+        fixture
+            .snapshot
+            .authorities()
+            .key_id(AuthorityRole::Receipt),
+    );
+    assert!(matches!(
+        fixture.kernel.decode_caller_return_context(
+            &dispatch_changed,
             &fixture.admission,
             &fixture.frame,
-            current_unix_timestamp_ms()
-        )
-        .is_err());
+            current_unix_timestamp_ms(),
+        ),
+        Err(KernelError::DurableAdmission(reason))
+            if reason == "caller return component lost its admission binding"
+    ));
+    fixture.kernel.decode_caller_return_context(
+        &fixture.snapshot,
+        &fixture.admission,
+        &fixture.frame,
+        current_unix_timestamp_ms(),
+    )?;
     Ok(())
 }
 
@@ -282,13 +385,19 @@ fn caller_return_codec_rejects_individually_valid_but_unadmitted_security_contex
     ));
     fixture
         .kernel
-        .validate_security_invocation_context_binding(request, Some(&context), None)?;
+        .validate_security_invocation_context_binding(
+            request,
+            Some(&context),
+            None,
+            &fixture.snapshot,
+        )?;
     let mut payload: serde_json::Value =
         serde_json::from_slice(fixture.frame.kernel_context_json())?;
     payload["security_invocation_context"] = serde_json::to_value(context)?;
     assert!(fixture
         .kernel
         .decode_caller_return_payload(
+            &fixture.snapshot,
             &fixture.admission,
             &canonical_json_bytes(&payload)?,
             current_unix_timestamp_ms(),
@@ -302,6 +411,7 @@ fn caller_return_wire_requires_signer_participants_custody_and_deadline() -> Tes
     let fixture = fixture()?;
     let original: serde_json::Value = serde_json::from_slice(fixture.frame.kernel_context_json())?;
     for field in [
+        "signer",
         "receipt_signing_identity",
         "participants",
         "participant_custody",

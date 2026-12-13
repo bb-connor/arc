@@ -1507,6 +1507,7 @@ impl ChioKernel {
         };
         if matches!(dispatch_mode, DispatchMode::ReserveForCaller) {
             return self.finish_caller_reservation(CallerReservation {
+                verified: &final_verified,
                 validated_governed_admission: validated_governed_admission.as_ref(),
                 authority,
                 request,
@@ -2042,6 +2043,7 @@ impl ChioKernel {
                 );
             }
             return self.build_committed_caller_start_response(
+                (snapshot, &final_verified),
                 request,
                 durable_admission.as_ref(),
                 matched_grant_index,

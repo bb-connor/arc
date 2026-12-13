@@ -337,7 +337,7 @@ impl ParkedApproval {
     /// Close every original owner and reopen the same SQLite authority with
     /// the original pins, selecting the original at the owned authority time.
     fn reopen(mut self) -> TestResult<Self> {
-        let witness = super::super::process_recovery::caller_restart_witness(&self.fixture, None);
+        let witness = super::super::process_recovery::restart_witness(&self.fixture, None);
         let previous_fence = self.fixture.authority.mutation_fence();
         let Fixture {
             kernel,
@@ -350,6 +350,7 @@ impl ParkedApproval {
             hook,
             agent,
             signer,
+            roles,
             _directory,
         } = self.fixture;
         drop(kernel);
@@ -361,7 +362,7 @@ impl ParkedApproval {
         )?;
         assert_ne!(authority.mutation_fence(), previous_fence);
         let (mut kernel, invocations) =
-            open_kernel(_directory.path(), &authority, &signer, clock.clone())?;
+            open_kernel(_directory.path(), &authority, &roles, clock.clone())?;
         let (_, original) = authority
             .admission_operation_store()
             .load_retained_tool_request(
@@ -387,6 +388,7 @@ impl ParkedApproval {
             hook,
             agent,
             signer,
+            roles,
             _directory,
         };
         Ok(self)

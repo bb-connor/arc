@@ -15,16 +15,22 @@
 //! time, so a hold never expires before its own nonce. Fail-closed on the money
 //! path.
 
+use chio_core_types::crypto::AuthorityRole;
+use chio_kernel_core::VerifiedCapability;
 use chio_log_redact::redacted;
+use std::sync::{Mutex, OnceLock};
+
+use super::authorities::KernelAuthoritySnapshot;
 
 use super::*;
 
 use crate::budget_store::{
-    BudgetCaptureInvocationRequest, BudgetHoldSnapshot, BudgetInvocationCaptureDecision,
-    BudgetReconcileHoldRequest,
+    BudgetCaptureInvocationRequest, BudgetEventAuthority, BudgetHoldSnapshot,
+    BudgetInvocationCaptureDecision, BudgetReconcileHoldRequest,
 };
 use crate::execution_nonce::{
-    consume_execution_nonce, verify_execution_nonce_without_consume, SignedExecutionNonce,
+    consume_execution_nonce, verify_execution_nonce_without_consume, ExecutionNonce,
+    SignedExecutionNonce,
 };
 
 /// Canonical inert currency stamped onto the signed receipt for a zero-exposure
@@ -35,7 +41,229 @@ use crate::execution_nonce::{
 /// envelope.
 const INVOCATION_RECONCILE_RECEIPT_CURRENCY: &str = "";
 
+/// The request ID indexes a single kernel-owned issuance. Neither the bearer
+/// nonce nor a reopened budget row contains the verified capability or the
+/// original selection. A standalone hold surviving a restart stays reserved
+/// until forfeiture. Durable caller operations use their own recovery protocol.
+#[derive(Default)]
+pub(super) struct MediatedReservations {
+    entries: Mutex<HashMap<String, Arc<MediatedReservation>>>,
+}
+
+struct MediatedReservation {
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    verified: VerifiedCapability,
+    grant_index: usize,
+    hold_id: String,
+    exposure: u64,
+    budget_total: Option<u64>,
+    currency: String,
+    authority: BudgetEventAuthority,
+    issued: OnceLock<ExecutionNonce>,
+}
+
+/// Reserve capacity before taking credentials or capturing a prepayment. A
+/// cancelled or failed attempt releases its slot without touching a replacement.
+pub(super) struct PendingMediatedReservation<'a> {
+    registry: &'a MediatedReservations,
+    request: &'a ToolCallRequest,
+    original: Arc<MediatedReservation>,
+}
+
+impl PendingMediatedReservation<'_> {
+    /// Only the minting operation holds this handle. Record its unsigned body
+    /// after stamping the hold. Signature bytes are never the nonce identity.
+    pub(super) fn publish(self, nonce: &SignedExecutionNonce) -> Result<(), KernelError> {
+        if nonce.reserving_request_id() != Some(self.request.request_id.as_str())
+            || nonce.reserved_hold_id() != Some(self.original.hold_id.as_str())
+            || nonce.nonce.bound_to.request_id != self.request.request_id
+            || nonce.nonce.bound_to.tool_server != self.request.server_id
+            || nonce.nonce.bound_to.tool_name != self.request.tool_name
+            || nonce.nonce.bound_to.capability_id != self.original.verified.id()
+            || nonce.nonce.bound_to.subject_id != self.original.verified.subject().to_hex()
+        {
+            return Err(KernelError::Internal(
+                "issued nonce differs from the original reservation".into(),
+            ));
+        }
+        self.original
+            .issued
+            .set(nonce.nonce.clone())
+            .map_err(|_| KernelError::Internal("reservation already has an issued nonce".into()))
+    }
+}
+
+impl Drop for PendingMediatedReservation<'_> {
+    fn drop(&mut self) {
+        if self.original.issued.get().is_none() {
+            self.registry
+                .remove(&self.request.request_id, &self.original);
+        }
+    }
+}
+
+impl MediatedReservations {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<MediatedReservation>>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn remove(&self, request_id: &str, original: &Arc<MediatedReservation>) {
+        let mut entries = self.entries();
+        if entries
+            .get(request_id)
+            .is_some_and(|entry| Arc::ptr_eq(entry, original))
+        {
+            entries.remove(request_id);
+        }
+    }
+
+    fn original(
+        &self,
+        presented: &SignedExecutionNonce,
+        active: &KernelAuthoritySnapshot,
+    ) -> Result<Arc<MediatedReservation>, KernelError> {
+        let missing = || {
+            KernelError::Internal("execution nonce lacks its original mediated reservation".into())
+        };
+        let request_id = presented.reserving_request_id().ok_or_else(missing)?;
+        let original = self
+            .entries()
+            .get(request_id)
+            .cloned()
+            .ok_or_else(missing)?;
+        if original.issued.get() != Some(&presented.nonce) {
+            return Err(missing());
+        }
+        // A verification-only key cannot replace either active slot. Check IDs
+        // and full enrolled bytes, then use only the original for this attempt.
+        let snapshot = original.snapshot.as_ref();
+        for role in [AuthorityRole::Dispatch, AuthorityRole::Receipt] {
+            let selected = snapshot
+                .authorities()
+                .slot_keys()
+                .find(|(slot, _)| *slot == role)
+                .map(|(_, key)| key)
+                .ok_or_else(missing)?;
+            if !snapshot.matches_active_key(role, selected)
+                || !active.matches_active_key(role, selected)
+            {
+                return Err(KernelError::OperationConflict {
+                    operation_id: request_id.to_owned(),
+                });
+            }
+        }
+        Ok(original)
+    }
+}
+
 impl ChioKernel {
+    pub(super) fn require_local_mediated_scope(&self, request_id: &str) -> Result<(), KernelError> {
+        if !self.execution_nonce_required()
+            || self.has_durable_admission_store()
+            || self
+                .receipt_tenant_id_for_request(Some(request_id))
+                .is_some()
+            || current_scoped_receipt_tenant_id().is_some()
+            || self
+                .receipt_session_anchor_for_request(Some(request_id))
+                .is_some()
+        {
+            return Err(KernelError::InvalidConstraint(
+                "standalone mediation requires local scope and strict execution nonces".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve_mediated_authority<'a>(
+        &'a self,
+        request: &'a ToolCallRequest,
+        snapshot: &Arc<KernelAuthoritySnapshot>,
+        verified: &VerifiedCapability,
+        grant_index: usize,
+        mutation: &PreExecutionBudgetMutation,
+        now: u64,
+    ) -> Result<Option<PendingMediatedReservation<'a>>, KernelError> {
+        if matches!(mutation, PreExecutionBudgetMutation::None) {
+            return Ok(None);
+        }
+        if self.has_durable_admission_store()
+            || !verified.matches_verified_token_body(&request.capability)
+            || !self.execution_nonce_required()
+            || self.execution_nonce_store.is_none()
+        {
+            return Err(KernelError::InvalidConstraint(
+                "mediated reservation requires a verified standalone nonce preflight".into(),
+            ));
+        }
+        // Strict preflight uses a physical hold even for invocation-only
+        // grants. A replayed budget event cannot establish fresh issuance.
+        let charge = mutation.durable_hold_result().ok_or_else(|| {
+            KernelError::InvalidConstraint("mediated reservation lacks its original hold".into())
+        })?;
+        super::validation::ensure_fresh_budget_cleanup_custody(charge)?;
+        let authority = charge
+            .authorize_metadata
+            .authority
+            .as_ref()
+            .ok_or_else(|| {
+                KernelError::InvalidConstraint(
+                    "mediated reservation lacks its budget authority".into(),
+                )
+            })?;
+        authority.validate()?;
+        if charge.grant_index != grant_index || charge.budget_hold_id.is_empty() {
+            return Err(KernelError::InvalidConstraint(
+                "mediated reservation differs from the admitted hold".into(),
+            ));
+        }
+        let now =
+            i64::try_from(now).map_err(|_| chio_security_types::clock::ClockError::Overflow)?;
+        let capacity = self
+            .execution_nonce_config
+            .as_ref()
+            .map_or(0, |config| config.nonce_store_capacity);
+        let registry = &self.mediated_reservations;
+        let mut entries = registry.entries();
+        if entries.len() >= capacity || entries.contains_key(&request.request_id) {
+            entries.retain(|_, entry| {
+                entry
+                    .issued
+                    .get()
+                    .is_none_or(|issued| issued.expires_at > now)
+            });
+        }
+        if entries.len() >= capacity || entries.contains_key(&request.request_id) {
+            return Err(KernelError::InvalidConstraint(
+                "mediated nonce reservation is full or already pending".into(),
+            ));
+        }
+        entries
+            .try_reserve(1)
+            .map_err(|_| KernelError::Overloaded {
+                resource: crate::OverloadResource::Allocation,
+            })?;
+        let original = Arc::new(MediatedReservation {
+            snapshot: Arc::clone(snapshot),
+            verified: verified.clone(),
+            grant_index,
+            hold_id: charge.budget_hold_id.clone(),
+            exposure: charge.cost_charged,
+            budget_total: charge.budget_total,
+            currency: charge.currency.clone(),
+            authority: authority.clone(),
+            issued: OnceLock::new(),
+        });
+        entries.insert(request.request_id.clone(), Arc::clone(&original));
+        Ok(Some(PendingMediatedReservation {
+            registry,
+            request,
+            original,
+        }))
+    }
+
     /// Settle every expired, unreconciled reserved budget hold at its reserved
     /// worst-case, forfeiting the reserved amount to realized spend. In the
     /// two-phase reserve/reconcile flow the only evidence a spend occurred is the
@@ -109,6 +337,12 @@ impl ChioKernel {
         // Propagate any store reap error only after the settled holds' shares are
         // released.
         let settled = reap_result?;
+        self.mediated_reservations.entries().retain(|_, entry| {
+            entry
+                .issued
+                .get()
+                .is_none_or(|issued| issued.expires_at > now_unix_secs)
+        });
         Ok(settled)
     }
 
@@ -119,15 +353,16 @@ impl ChioKernel {
     /// Order of checks:
     /// 1. The presented `arguments` must hash to the nonce's bound parameter
     ///    hash (the caller must have executed the exact call the nonce authorizes).
-    /// 2. The nonce must name a reserved hold (`reserved_hold_id`).
+    /// 2. The nonce must match the retained local issuance and reserved hold.
+    ///    Dispatch and Receipt must still be active under their original keys.
     /// 3. The realized currency must equal the currency the grant/hold was
     ///    authorized in. This is checked BEFORE the nonce is consumed, so a
     ///    mismatch is rejected fail-closed without burning the nonce or settling,
     ///    and an unchecked caller-supplied currency never reaches a signed receipt.
-    /// 4. The nonce is VERIFIED (schema, expiry, signature under the kernel key,
+    /// 4. The nonce is verified (schema, expiry, original Dispatch signature,
     ///    and that it has not already been consumed) but is NOT yet marked
     ///    consumed. A forged or tampered nonce fails the signature check; an
-    ///    already-settled nonce fails the replay check; neither is ever marked.
+    ///    previously settled nonce has no live reservation. Neither is marked.
     /// 5. The named hold must still be open. A missing or already-closed hold is
     ///    rejected. This open-to-closed settle is the mutual-exclusion point: two
     ///    concurrent presentations of the same nonce cannot both settle because
@@ -174,7 +409,17 @@ impl ChioKernel {
                     .to_string(),
             )
         })?;
-        let bound_capability_id = presented_nonce.nonce.bound_to.capability_id.clone();
+        let active = self.authority_snapshot();
+        let original = self
+            .mediated_reservations
+            .original(presented_nonce, &active)?;
+        let issued = original.issued.get().ok_or_else(|| {
+            KernelError::Internal("execution nonce issuance is still pending".into())
+        })?;
+        let snapshot = original.snapshot.as_ref();
+        let bound_capability_id = original.verified.id();
+        let request_id = issued.bound_to.request_id.as_str();
+        self.require_local_mediated_scope(request_id)?;
 
         // (3) Currency check (fail-closed): reject a realized currency that
         // differs from the currency the grant/hold was authorized in, before
@@ -209,23 +454,20 @@ impl ChioKernel {
             }
         })?;
 
-        // (4) Verify the nonce but do NOT consume it yet. Verifying against the
-        // nonce's own binding makes the binding self-check trivially pass while
-        // the signature check (over the full body including reserved_hold_id)
-        // still rejects any forgery or tamper, and the replay peek rejects an
-        // already-consumed nonce. The single-use mark is deferred to step 7 so a
-        // transient settle error below leaves the nonce replayable for a retry.
+        // (4) Verify against the binding retained at issuance and its selected
+        // Dispatch key. Peek at replay state without consuming it until step 7.
         let store = self.execution_nonce_store.as_deref().ok_or_else(|| {
             KernelError::Internal(
                 "execution nonce store is not installed; cannot reconcile by nonce".to_string(),
             )
         })?;
         let now_unix = self.read_authority_time()?.as_secs();
-        let now = i64::try_from(now_unix).unwrap_or(i64::MAX);
+        let now = i64::try_from(now_unix)
+            .map_err(|_| chio_security_types::clock::ClockError::Overflow)?;
         verify_execution_nonce_without_consume(
             presented_nonce,
-            &self.receipt_signing_public_key()?,
-            &presented_nonce.nonce.bound_to,
+            snapshot,
+            &issued.bound_to,
             now,
             store,
         )
@@ -250,9 +492,20 @@ impl ChioKernel {
                         hold.disposition.as_str()
                     )));
                 }
-                if hold.capability_id != bound_capability_id {
+                if hold.hold_id != reserved_hold_id
+                    || hold.capability_id != bound_capability_id
+                    || hold.grant_index != original.grant_index
+                    || hold.reserved_until != Some(issued.expires_at)
+                    || hold.authorized_exposure_units != original.exposure
+                    || hold.reserved_budget_total != original.budget_total
+                    || hold.remaining_exposure_units > original.exposure
+                    || (original.exposure != 0
+                        && (hold.reserved_currency.as_ref() != Some(&original.currency)
+                            || realized_cost.currency != original.currency))
+                    || hold.authority.as_ref() != Some(&original.authority)
+                {
                     return Err(KernelError::Internal(format!(
-                        "reserved budget hold `{reserved_hold_id}` capability does not match the nonce binding"
+                        "reserved budget hold `{reserved_hold_id}` does not match the original nonce reservation"
                     )));
                 }
 
@@ -306,6 +559,7 @@ impl ChioKernel {
         // settle is already irreversible and the closed hold alone rejects any
         // replay (a second presentation fails the open-hold check at step 5), so
         // log it and continue rather than deny a spend that truly committed.
+        self.mediated_reservations.remove(request_id, &original);
         if let Err(error) = consume_execution_nonce(
             store,
             presented_nonce.nonce_id(),
@@ -405,25 +659,27 @@ impl ChioKernel {
         );
 
         let receipt_content = receipt_content_for_output(None, None)?;
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: presented_nonce.reserving_request_id(),
-            capability_id: &bound_capability_id,
-            tool_name: &presented_nonce.nonce.bound_to.tool_name,
-            server_id: &presented_nonce.nonce.bound_to.tool_server,
-            decision: Decision::Allow,
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata,
-            timestamp: now_unix,
-            trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
-            tenant_id: None,
-        })?;
+        let receipt = self.build_and_sign_receipt(
+            snapshot,
+            Some(&original.verified),
+            ReceiptParams {
+                request_id: Some(request_id),
+                capability_id: bound_capability_id,
+                subject: Some(original.verified.subject()),
+                tool_name: &issued.bound_to.tool_name,
+                server_id: &issued.bound_to.tool_server,
+                decision: Decision::Allow,
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata,
+                timestamp: now_unix,
+                trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
+                tenant_id: None,
+            },
+        )?;
 
-        let request_id = presented_nonce
-            .reserving_request_id()
-            .map(str::to_string)
-            .unwrap_or_else(|| receipt.id.clone());
+        let request_id = request_id.to_owned();
 
         // The nonce is already consumed and the hold closed: settlement is
         // IRREVERSIBLE by this point. If the durable receipt persist fails now, a
@@ -433,7 +689,7 @@ impl ChioKernel {
         // the persist failure rather than surfacing only the error. A settlement
         // FAILURE earlier (forged/replayed nonce, closed hold, currency mismatch)
         // still fails closed above, before this point.
-        if let Err(error) = self.record_chio_receipt(&receipt) {
+        if let Err(error) = self.record_chio_receipt(snapshot, &receipt) {
             warn!(
                 request_id = %request_id,
                 hold_id = %hold.hold_id,

@@ -312,10 +312,17 @@ impl Walk<'_> {
                 roster.leaf_hash()?,
                 &supplied.inclusion,
             )?;
-            if let Some(cached) = self.cache.prefixes.get(&digest) {
-                if cached.position != position {
-                    return Err(Error::Roster("ambiguous link position"));
-                }
+            // A repeated leaf must not move the link to a different point
+            // in rotation history, even on a cold cache.
+            if self.log.first_roster_index(&roster.scope_id, digest)?
+                != supplied.inclusion.proof.leaf_index
+                || self
+                    .cache
+                    .prefixes
+                    .get(&digest)
+                    .is_some_and(|cached| cached.position != position)
+            {
+                return Err(Error::Roster("ambiguous link position"));
             }
             let predecessor = roster.predecessor_roster_digest;
             pending.push((supplied, position));

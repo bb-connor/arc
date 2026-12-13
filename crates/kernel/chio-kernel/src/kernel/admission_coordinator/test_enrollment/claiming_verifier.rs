@@ -1,5 +1,5 @@
-//! Only the two preinstalled operation-owned claim fixtures. The selected
-//! runtime and its fenced source are independent of the operation under test.
+//! Enroll only preinstalled operation-owned claim fixtures. The runtime
+//! and its fenced source are independent of the operation under test.
 use super::*;
 use crate::admission_operation::runtime_participant::RuntimeParticipantAuthorityBindingV1;
 use crate::admission_operation::{AdmissionAuthoritySelectionV1, RuntimeSourceQualificationV1};
@@ -24,6 +24,20 @@ pub(super) fn expected_profile() -> Result<AdmissionAuthorityProfileV1, KernelEr
     .map_err(durable_store_error)
 }
 
+// Each hook has its own request and grant shape. The exhausted-budget
+// control is the only fixture allowed a one-use grant.
+fn claim_profile(request_id: &str, hook: &str, max_invocations: Option<u32>) -> bool {
+    matches!(
+        (request_id, hook, max_invocations),
+        (
+            "runtime-claim-boundary" | "runtime-lease-panic",
+            "claim-boundary-test",
+            None
+        ) | ("runtime-release-exhausted", "claim-boundary-test", Some(1))
+            | ("runtime-claim-refused-metadata", "forging-claim-test", None)
+    )
+}
+
 impl TestAdmissionEnrollment {
     pub(in crate::kernel) fn enroll_claiming_local(
         &self,
@@ -41,8 +55,11 @@ impl TestAdmissionEnrollment {
             .as_ref()
             .ok_or_else(mismatch)?;
         let binding = expected_binding()?;
+        let [grant] = policy.grants.as_slice() else {
+            return Err(mismatch());
+        };
         if !Arc::ptr_eq(installed, &verifier)
-            || verifier.name() != "claim-boundary-test"
+            || !claim_profile(&request.request_id, verifier.name(), grant.max_invocations)
             || verifier.runtime_participant_binding() != Some(&binding)
             || !verifier.requires_dispatch_revalidation()
             || kernel.admission_authority_profile()? != expected_profile()?
@@ -53,14 +70,10 @@ impl TestAdmissionEnrollment {
             || kernel.payment_adapter.is_some()
             || kernel.price_oracle.is_some()
             || kernel.config.policy_hash != sha256_hex(b"durable-admission-test-policy")
-            || !matches!(
-                request.request_id.as_str(),
-                "runtime-claim-boundary" | "runtime-lease-panic"
-            )
             || request.server_id != "durable-server"
             || request.tool_name != "mutate"
             || request.arguments != serde_json::json!({"record":"ledger-7","value":"settled"})
-            || !matches!(policy.grants.as_slice(), [grant] if grant.max_invocations.is_none() && free(grant))
+            || !free(grant)
         {
             return Err(mismatch());
         }
@@ -107,5 +120,26 @@ impl TestAdmissionEnrollment {
             verified,
             subject,
         )
+    }
+}
+
+#[test]
+fn runtime_claim_profiles_reject_crossed_hooks_and_invocation_limits() {
+    let allowed = [
+        ("runtime-claim-boundary", "claim-boundary-test", None),
+        ("runtime-lease-panic", "claim-boundary-test", None),
+        ("runtime-release-exhausted", "claim-boundary-test", Some(1)),
+        ("runtime-claim-refused-metadata", "forging-claim-test", None),
+    ];
+    for id in allowed.iter().map(|row| row.0).chain(["unregistered"]) {
+        for hook in ["claim-boundary-test", "forging-claim-test", "other"] {
+            for limit in [None, Some(0), Some(1), Some(2)] {
+                assert_eq!(
+                    claim_profile(id, hook, limit),
+                    allowed.contains(&(id, hook, limit)),
+                    "{id} {hook} {limit:?}"
+                );
+            }
+        }
     }
 }

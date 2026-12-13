@@ -12,6 +12,13 @@ impl LogPosition {
     pub const fn get(self) -> u64 {
         self.0
     }
+
+    pub(super) fn leaf_index(self) -> Result<usize, QuorumLogError> {
+        self.0
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .ok_or(QuorumLogError::MissingHistory)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,13 +93,21 @@ pub(super) mod sealed {
             index: usize,
             size: usize,
         ) -> Result<(KeyLogLeafKind, Hash), QuorumLogError>;
-        /// Latest roster of the scope strictly before this position. Requires
-        /// authenticated coverage of every intervening leaf of every kind.
+        /// Latest roster of the scope strictly before this position and its
+        /// zero-based leaf index. Requires authenticated coverage of every
+        /// intervening leaf of every kind.
         fn preceding_roster(
             &self,
             scope: &str,
             position: LogPosition,
-        ) -> Result<Digest32, QuorumLogError>;
+        ) -> Result<(Digest32, usize), QuorumLogError>;
+        /// First zero-based index of this roster in the same sealed view.
+        /// Refuse if the prefix through that occurrence is incomplete.
+        fn first_roster_index(
+            &self,
+            scope: &str,
+            digest: Digest32,
+        ) -> Result<usize, QuorumLogError>;
     }
 }
 
@@ -133,7 +148,15 @@ pub trait SealedLogRoots: sealed::Reader {
         position: LogPosition,
     ) -> Result<Digest32, QuorumLogError> {
         self.snapshot_id()?;
-        self.preceding_roster(scope_id, position)
+        let (digest, latest) = self.preceding_roster(scope_id, position)?;
+        // A later copy of a leaf cannot reinstate a retired roster, even
+        // when the resolver still supplies the original inclusion proof.
+        if latest >= position.leaf_index()?
+            || latest != self.first_roster_index(scope_id, digest)?
+        {
+            return Err(QuorumLogError::MissingHistory);
+        }
+        Ok(digest)
     }
 }
 
@@ -149,7 +172,14 @@ impl sealed::Reader for SqlitePinnedKeyLogVerifier {
     fn sealed_leaf(&self, _: usize, _: usize) -> Result<(KeyLogLeafKind, Hash), QuorumLogError> {
         Err(QuorumLogError::Unsealed)
     }
-    fn preceding_roster(&self, _: &str, _: LogPosition) -> Result<Digest32, QuorumLogError> {
+    fn preceding_roster(
+        &self,
+        _: &str,
+        _: LogPosition,
+    ) -> Result<(Digest32, usize), QuorumLogError> {
+        Err(QuorumLogError::Unsealed)
+    }
+    fn first_roster_index(&self, _: &str, _: Digest32) -> Result<usize, QuorumLogError> {
         Err(QuorumLogError::Unsealed)
     }
 }

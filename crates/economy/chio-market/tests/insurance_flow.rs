@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -10,7 +11,9 @@ use std::sync::Mutex;
 mod insurance_support;
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::DisjointRoleKeys;
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, RoleSigner,
+};
 use chio_market::{
     quote_and_bind, BoundPolicy, ClaimDecision, ClaimDenialReason, ClaimEvidence,
     ClaimSettlementRequest, ClaimSettlementSink, InsuranceFlowError, InsuranceSeamError,
@@ -68,9 +71,7 @@ impl ClaimSettlementSink for CapturingSink {
     }
 }
 
-#[test]
-fn bind_then_file_claim_reaches_settlement_flow() {
-    let (signer, keys) = receipt_authority().expect("trusted receipt authority");
+fn insured_claim(signer: &RoleSigner) -> (BoundPolicy, ClaimEvidence, InMemoryReceipts) {
     let policy: BoundPolicy = with_fiscal(|resolver| {
         quote_and_bind(
             "agent-clean",
@@ -86,12 +87,10 @@ fn bind_then_file_claim_reaches_settlement_flow() {
     .expect("clean agent should receive a quote and bind");
     assert_eq!(policy.status, PolicyStatus::Active);
 
-    let (fingerprint, resolved) = make_receipt(&signer, "rcpt-42").expect("signed receipt");
-    let receipt_id = fingerprint.receipt_id.clone();
+    let (fingerprint, resolved) = make_receipt(signer, "rcpt-42").expect("signed receipt");
     let receipts = InMemoryReceipts {
         entries: BTreeMap::from([(fingerprint.receipt_id.clone(), resolved)]),
     };
-    let sink = CapturingSink::new();
     let evidence = ClaimEvidence {
         claim_id: "claim-42".to_string(),
         policy_id: policy.policy_id.clone(),
@@ -103,7 +102,19 @@ fn bind_then_file_claim_reaches_settlement_flow() {
         supporting_receipts: vec![fingerprint],
         settlement_chain_id: "ethereum-mainnet".to_string(),
     };
+    (policy, evidence, receipts)
+}
 
+#[test]
+fn bind_then_file_claim_reaches_settlement_flow() {
+    let (signer, keys) = receipt_authority().expect("trusted receipt authority");
+    let (policy, evidence, receipts) = insured_claim(&signer);
+    let receipt_id = &evidence
+        .supporting_receipts
+        .first()
+        .expect("receipt")
+        .receipt_id;
+    let sink = CapturingSink::new();
     let decision = policy
         .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
         .expect("file_claim should not error with valid evidence");
@@ -128,7 +139,61 @@ fn bind_then_file_claim_reaches_settlement_flow() {
     assert_eq!(events.len(), 1, "settlement must be submitted exactly once");
     let event = events.first().expect("one settlement");
     assert_eq!(event.chain_id, "ethereum-mainnet");
-    assert_eq!(event.receipt_reference, receipt_id);
+    assert_eq!(&event.receipt_reference, receipt_id);
+}
+
+#[test]
+fn insurance_receipt_from_an_untrusted_kernel_is_refused() {
+    // Both receipts are genuine and have the same issuer. Its enrollment
+    // expires between queries, so reusing the first lookup would pay a claim.
+    struct WithdrawAfterFirst<'a> {
+        enrolled: &'a DisjointRoleKeys,
+        queries: Cell<usize>,
+    }
+
+    impl RoleKeyResolver for WithdrawAfterFirst<'_> {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            assert_eq!(role, AuthorityRole::Receipt);
+            self.queries.set(self.queries.get() + 1);
+            if self.queries.get() == 1 {
+                self.enrolled.resolve(role, id)
+            } else {
+                None
+            }
+        }
+    }
+
+    let (signer, keys) = receipt_authority().expect("trusted receipt authority");
+    let (policy, mut evidence, mut receipts) = insured_claim(&signer);
+    let (second, stored) = make_receipt(&signer, "rcpt-43").expect("second receipt");
+    assert!(receipts
+        .entries
+        .insert(second.receipt_id.clone(), stored)
+        .is_none());
+    evidence.supporting_receipts.push(second);
+    let rotating = WithdrawAfterFirst {
+        enrolled: &keys,
+        queries: Cell::new(0),
+    };
+    let sink = CapturingSink::new();
+    let decision = policy
+        .file_claim(&evidence, 1_001_000, &receipts, &sink, &rotating)
+        .expect("withdrawn issuer must produce a denial");
+    assert_eq!(rotating.queries.get(), 2);
+    assert!(matches!(
+        decision,
+        ClaimDecision::Denied {
+            reason: ClaimDenialReason::SignatureInvalid,
+            ..
+        }
+    ));
+    assert!(sink.events().is_empty());
+
+    let approved = policy
+        .file_claim(&evidence, 1_001_000, &receipts, &sink, &keys)
+        .expect("same evidence with uninterrupted trust");
+    assert!(matches!(approved, ClaimDecision::Approved { .. }));
+    assert_eq!(sink.events().len(), 1);
 }
 
 #[test]

@@ -8,8 +8,10 @@ use chio_kernel_core::VerifiedCapability;
 
 use super::durable_store_error;
 use crate::admission_operation::{
-    AdmissionAuthorityUse, AdmissionOperationBindingV1, AdmissionOperationStoreError,
-    OriginalAdmissionAuthority, RetainedToolAdmissionRequestV1,
+    AdmissionAuthorityUse, AdmissionDispatchLaunchV1, AdmissionOperationBindingV1,
+    AdmissionOperationKind, AdmissionOperationStoreError, AdmissionParticipantRequirements,
+    OriginalAdmissionAuthority, OriginalEnrollmentId, OriginalToolEnrollment,
+    OriginalToolRotationGuard, RetainedToolAdmissionRequestV1, SideEffectClass,
 };
 use crate::approval::ToolApprovalContext;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
@@ -29,6 +31,20 @@ mod tests;
 /// Fresh custody must remain fenced against rotation through commit. Refuse
 /// when that guarantee is unavailable. Historical custody is comparison only.
 pub trait OriginalToolRecoveries: Send + Sync {
+    /// Atomically retain the first original before the admission store writes
+    /// its projection. Both resolvers must use this same enrollment and check
+    /// the full authenticated binding. Never replace an original, including
+    /// on an identical retry, or recreate missing custody from a replay.
+    /// This callback must not re-enter the admission store.
+    ///
+    /// # Errors
+    /// Fence duplicate, conflicting or ambiguous enrollment. Return
+    /// `Unavailable` or `Fenced` if independent retention cannot be guaranteed.
+    fn retain_original(
+        &self,
+        enrollment: OriginalToolEnrollment,
+    ) -> Result<(), AdmissionOperationStoreError>;
+
     /// Select the independently enrolled operation, including its tenant.
     /// A fresh attempt also needs the unique signed request and validation
     /// retained together at admission, before the durable projection. Leave
@@ -53,6 +69,9 @@ pub struct OriginalToolRecovery {
     retained: RetainedToolAdmissionRequestV1,
     usage: AdmissionAuthorityUse,
     attempt: Option<Box<OriginalToolAttempt>>,
+    enrollment_id: Option<Arc<OriginalEnrollmentId>>,
+    // Keep the host's rotation lease alive for every borrow of fresh evidence.
+    guard: Option<Arc<dyn OriginalToolRotationGuard>>,
 }
 
 // Only original admission can supply this pair. A row intentionally omits
@@ -69,6 +88,117 @@ pub(super) fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
 }
 
 impl OriginalToolRecovery {
+    // The entire original scope must be a single free invocation grant.
+    // An exhausted first grant with a free fallback still carries a budget
+    // decision that a plain admission cannot reconstruct.
+    fn plain_scope(request: &ToolCallRequest) -> bool {
+        use chio_core_types::capability::scope::Operation;
+
+        let token = &request.capability;
+        let [grant] = token.scope.grants.as_slice() else {
+            return false;
+        };
+        grant.server_id == request.server_id
+            && grant.tool_name == request.tool_name
+            && grant.operations == [Operation::Invoke]
+            && grant.constraints.is_empty()
+            && grant.dpop_required.is_none()
+            && grant.max_cost_per_invocation.is_none()
+            && grant.max_total_cost.is_none()
+            && matches!(grant.max_invocations, None | Some(1))
+            && token.scope.resource_grants.is_empty()
+            && token.scope.prompt_grants.is_empty()
+            && token.delegation_chain.is_empty()
+            && token.aggregate_invocation_budget.is_none()
+            && token.budget_share_bps.is_none()
+            && token.caveats.is_empty()
+            && token.scope_attenuations.is_none()
+            && token.attenuation_proof.is_none()
+    }
+
+    /// Select the plain tool path only. Retention strips one-shot credentials,
+    /// so check the complete attempt before comparing retained material.
+    pub(crate) fn supports_plain_enrollment(
+        binding: &AdmissionOperationBindingV1,
+        request: &ToolCallRequest,
+        retained: &RetainedToolAdmissionRequestV1,
+    ) -> bool {
+        let plain = AdmissionParticipantRequirements {
+            broker_attempt: true,
+            budget_capture: true,
+            ..AdmissionParticipantRequirements::NONE
+        };
+        let profile = retained.authority_profile();
+        binding.kind() == AdmissionOperationKind::ToolDispatch
+            && binding.effect_class() != SideEffectClass::Monetary
+            && binding.participant_requirements() == plain
+            && Self::plain_scope(request)
+            && retained.retained_matching_grant(0).is_some()
+            && retained.security_binding().is_none()
+            && !profile.has_operation_owned_authority()
+            && !profile.selection().runtime_hook_installed
+            && !profile.selection().swarm_admission_required
+            && !retained.matching_grants_require_dpop()
+            && request.model_metadata.is_none()
+            && request
+                .arguments
+                .get(crate::memory_provenance::FINDING_DELIVERY_RECEIPT_ID_ARGUMENT)
+                .is_none()
+            && request.federated_origin_kernel_id.is_none()
+            && request.dpop_proof.is_none()
+            && request.execution_nonce.is_none()
+            && request.supplemental_authorization.is_none()
+            && request.declassification_grant.is_none()
+            && matches!(
+                ValidatedGovernedAdmission::receipt_approval_evidence(None, request),
+                Ok(None)
+            )
+            && AdmissionDispatchLaunchV1::from_admitted_metadata(
+                retained.admitted_receipt_metadata(),
+            )
+            .is_ok_and(|launch| launch == AdmissionDispatchLaunchV1::default())
+    }
+
+    pub(crate) fn from_enrollment(
+        enrollment: &OriginalToolEnrollment,
+        usage: AdmissionAuthorityUse,
+        guard: Option<Arc<dyn OriginalToolRotationGuard>>,
+    ) -> Result<Self, AdmissionOperationStoreError> {
+        let binding = enrollment.binding();
+        let request = enrollment.request();
+        let retained = enrollment.retained();
+        let admission = enrollment.verified();
+        if !Self::supports_plain_enrollment(binding, request, retained)
+            || !admission.matches_verified_token_body(&request.capability)
+        {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        retained.validate_request_material(request)?;
+        let original = enrollment.snapshot();
+        let issuer = original
+            .current_capability_issuer(&admission.issuer())
+            .ok_or(AdmissionOperationStoreError::Fenced)?;
+        let recovery = Self {
+            binding: binding.clone(),
+            original: Arc::clone(original),
+            admission: admission.clone(),
+            issuer,
+            retained: retained.clone(),
+            usage,
+            attempt: (usage == AdmissionAuthorityUse::Fresh).then(|| {
+                Box::new(OriginalToolAttempt {
+                    binding: binding.clone(),
+                    request: request.clone(),
+                    governed: None,
+                })
+            }),
+            enrollment_id: Some(Arc::clone(enrollment.identity())),
+            guard,
+        };
+        recovery.require_enrollment(binding, usage)?;
+        Ok(recovery)
+    }
+
     /// Model the host's independent original enrollment in a test fixture.
     ///
     /// # Errors
@@ -91,6 +221,8 @@ impl OriginalToolRecovery {
             usage,
             // A stripped fixture does not prove which attempt was admitted.
             attempt: None,
+            enrollment_id: None,
+            guard: None,
         };
         recovery.require_enrollment(binding, usage)?;
         Ok(recovery)
@@ -142,6 +274,18 @@ impl OriginalToolRecovery {
         // request, arguments and exact signed capability envelope.
         binding.validate()?;
         self.retained.validate_binding(binding)?;
+        if let Some(id) = &self.enrollment_id {
+            id.require_live()?;
+        }
+        match (self.enrollment_id.as_ref(), usage, self.guard.as_ref()) {
+            (Some(_), AdmissionAuthorityUse::Fresh, Some(guard)) => {
+                guard.require_current(binding)?
+            }
+            (Some(_), AdmissionAuthorityUse::Historical, None) => {}
+            #[cfg(any(test, feature = "admission-test-support"))]
+            (None, _, None) => {}
+            _ => return Err(AdmissionOperationStoreError::Fenced),
+        }
 
         let receipt = self
             .retained
@@ -167,10 +311,11 @@ impl OriginalToolRecovery {
         let token = &request.capability;
         // Resolve the originally active Capability role. A verify-only key
         // in that snapshot cannot stand in for the enrolled issuer.
-        if !self
-            .original
-            .current_capability_issuer(&token.issuer)
-            .is_some_and(|pin| same_key(&pin, &self.issuer))
+        if token.issuer != self.admission.issuer()
+            || !self
+                .original
+                .current_capability_issuer(&self.admission.issuer())
+                .is_some_and(|pin| same_key(&pin, &self.issuer))
             || self.admission.issuer() != self.issuer.id()
             || self.admission.id() != binding.capability_id().as_str()
             || self.admission.subject() != token.subject
@@ -184,7 +329,7 @@ impl OriginalToolRecovery {
         }
         let root = self
             .original
-            .trusted_scope_hash(&token.issuer)
+            .trusted_scope_hash(&self.admission.issuer())
             .ok_or(AdmissionOperationStoreError::Fenced)?;
         // The original full verifier has already authenticated any signed
         // ancestry. A delegated leaf alone cannot reproduce that traversal.
@@ -203,7 +348,10 @@ impl OriginalToolRecovery {
     ) -> Result<(), AdmissionOperationStoreError> {
         authority.require_binding(binding, usage)?;
         self.require_enrollment(binding, usage)?;
-        if !same_key(authority.dispatch_key(), self.original.dispatch_key())
+        if !authority.matches_tool_enrollment(self.enrollment_id.as_ref())
+            || (self.enrollment_id.is_some()
+                && !Self::supports_plain_enrollment(binding, request, &self.retained))
+            || !same_key(authority.dispatch_key(), self.original.dispatch_key())
             || !same_key(
                 authority.receipt_key(),
                 self.retained

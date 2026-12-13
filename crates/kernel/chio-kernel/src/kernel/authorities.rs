@@ -18,6 +18,7 @@ use super::effect_obligation::cancellation::{FaultAttempt, ReturnAttempt};
 use super::evaluation::receipt_permit::NativeAllowPermit;
 use super::kernel_drop_guard::CleanupFault;
 
+mod federation;
 mod frozen;
 pub(crate) mod lease;
 pub(crate) mod publication;
@@ -182,6 +183,7 @@ pub struct KernelAuthorities {
     checkpoint: Option<Slot>,
     finding_pool: Option<Slot>,
     exempt_dsse: Option<Slot>,
+    federation_peers: BTreeMap<String, federation::EnrolledPeer>,
 }
 
 impl KernelAuthorities {
@@ -222,6 +224,7 @@ impl KernelAuthorities {
             checkpoint: spec.checkpoint.map(&mut install).transpose()?,
             finding_pool: spec.finding_pool.map(&mut install).transpose()?,
             exempt_dsse: spec.exempt_dsse.map(install).transpose()?,
+            federation_peers: BTreeMap::new(),
         })
     }
 
@@ -241,6 +244,24 @@ impl KernelAuthorities {
         &self,
     ) -> Result<NativeReceiptSigner<'_, NativeAllowPermit>, ReceiptSigningError> {
         NativeReceiptSigner::new(&self.receipt.signer, NativeAllowPermit::project)
+    }
+
+    /// Only the original durable finalizer can consume this slot. Even
+    /// another installation with the same public key is not its owner.
+    pub(in crate::kernel) fn sign_durable_terminal(
+        &self,
+        attempt: super::admission_coordinator::DurableTerminalAttempt<'_>,
+    ) -> Result<chio_core_types::receipt::body::ChioReceipt, ReceiptSigningError> {
+        use super::admission_coordinator::DurableTerminalAttempt;
+
+        if !attempt.belongs_to(self) {
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        chio_kernel_core::DurableTerminalSigner::new(
+            &self.receipt.signer,
+            DurableTerminalAttempt::project,
+        )?
+        .sign(attempt)
     }
 
     /// A fault comes from a failed release on the original request. The

@@ -109,7 +109,8 @@ impl Fixture {
                 &url,
                 &url,
                 "recovery-rpc-secret",
-                chio_core::Keypair::generate(),
+                None,
+                None,
             )?;
         assert_eq!(remote.fence, authority.mutation_fence());
         Ok(Self {

@@ -1,4 +1,4 @@
-//! Pre-enrollment for a single local, non-rotating test operation.
+//! Pre-enrollment for a single non-rotating test operation.
 //! Both lookups use the same independent record. Neither can register a row.
 
 #[path = "test_enrollment/claiming_verifier.rs"]
@@ -6,6 +6,10 @@ mod claiming_verifier;
 #[path = "test_enrollment/cumulative.rs"]
 mod cumulative;
 pub(in crate::kernel) use cumulative::{CumulativeEnrollment, CumulativeProfile};
+#[path = "test_enrollment/federated.rs"]
+mod federated;
+#[path = "test_enrollment/governed.rs"]
+mod governed;
 #[path = "test_enrollment/native.rs"]
 mod native;
 #[path = "test_enrollment/quotes.rs"]
@@ -27,6 +31,7 @@ use chio_kernel_core::VerifiedCapability;
 use std::sync::OnceLock;
 
 pub(in crate::kernel) struct TestAdmissionEnrollment {
+    plain: OnceLock<corroboration::PlainOriginal>,
     expected_hook: Option<PostInvocationHookIdentity>,
     entry: OnceLock<Enrolled>,
 }
@@ -35,6 +40,8 @@ pub(in crate::kernel) struct TestAdmissionEnrollment {
 enum LocalProfile {
     ClaimingVerifier,
     Cumulative(CumulativeProfile),
+    FederatedReturn,
+    Governed,
     Plain,
     Native,
     Quoted(quotes::CheckedQuote),
@@ -49,6 +56,7 @@ struct Enrolled {
     issuer: PublicKey,
     retained: RetainedToolAdmissionRequestV1,
     plain_attempt: Option<Box<ToolCallRequest>>,
+    governed: Option<Box<governed::Attempt>>,
     cumulative: Option<Box<cumulative::Evidence>>,
 }
 
@@ -80,6 +88,7 @@ impl TestAdmissionEnrollment {
         Arc::new(Self {
             expected_hook: None,
             entry: OnceLock::new(),
+            plain: OnceLock::new(),
         })
     }
 
@@ -89,6 +98,7 @@ impl TestAdmissionEnrollment {
         Arc::new(Self {
             expected_hook: Some(expected),
             entry: OnceLock::new(),
+            plain: OnceLock::new(),
         })
     }
 
@@ -164,7 +174,10 @@ impl TestAdmissionEnrollment {
         verified: &VerifiedCapability,
         subject: &PublicKey,
     ) -> Result<(), KernelError> {
-        if matches!(selection.1, LocalProfile::Cumulative(_)) {
+        if matches!(
+            selection.1,
+            LocalProfile::Cumulative(_) | LocalProfile::Governed | LocalProfile::FederatedReturn
+        ) {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
         let mut entry =
@@ -251,6 +264,7 @@ impl TestAdmissionEnrollment {
             issuer,
             retained,
             plain_attempt: None,
+            governed: None,
             cumulative: None,
         };
         // Check physical signatures, role selections and signed material before
@@ -287,16 +301,21 @@ fn local_request(policy: &ChioScope, request: &ToolCallRequest, profile: LocalPr
         && request.dpop_proof.is_none()
         && (request.governed_intent.is_some()
             == match profile {
-                LocalProfile::Quoted(_) => true,
+                LocalProfile::Quoted(_) | LocalProfile::Governed => true,
                 LocalProfile::Cumulative(case) => case.has_intent(),
                 _ => false,
             })
-        && request.approval_token.is_none()
+        && request.approval_token.is_some() == matches!(profile, LocalProfile::Governed)
         && request.approval_tokens.is_empty()
         && request.threshold_approval_proposal.is_none()
         && request.supplemental_authorization.is_none()
         && request.model_metadata.is_none()
-        && request.federated_origin_kernel_id.is_none()
+        && match profile {
+            LocalProfile::FederatedReturn => {
+                request.federated_origin_kernel_id.as_deref() == Some("kernel.org-a")
+            }
+            _ => request.federated_origin_kernel_id.is_none(),
+        }
         && request.declassification_grant.is_none()
         && request
             .arguments
@@ -316,6 +335,8 @@ fn prepare_local(
     let profile = kernel.admission_authority_profile()?;
     let expected_profile = match selection {
         LocalProfile::ClaimingVerifier => claiming_verifier::expected_profile()?,
+        LocalProfile::Governed => governed::expected_profile()?,
+        LocalProfile::FederatedReturn => federated::expected_profile()?,
         _ => AdmissionAuthorityProfileV1::unconfigured_for_test().map_err(durable_store_error)?,
     };
     if profile != expected_profile
@@ -382,7 +403,10 @@ fn prepare_local(
             AdmissionDigest::try_new("action_parameter_hash", action.parameter_hash)?,
             AdmissionParticipantRequirements {
                 payment,
-                approval: matches!(selection, LocalProfile::Cumulative(_)),
+                approval: matches!(
+                    selection,
+                    LocalProfile::Cumulative(_) | LocalProfile::Governed
+                ),
                 broker_attempt: true,
                 budget_capture: true,
                 ..AdmissionParticipantRequirements::NONE
@@ -398,13 +422,22 @@ fn prepare_local(
     Ok((binding, retained))
 }
 
+#[path = "test_enrollment/corroboration.rs"]
+mod corroboration;
+
 impl OriginalAdmissionAuthorities for TestAdmissionEnrollment {
     fn resolve(
         &self,
         binding: &AdmissionOperationBindingV1,
         usage: AdmissionAuthorityUse,
     ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
-        self.exact(binding)?.authority(usage)
+        let entry = self.exact(binding)?;
+        if matches!(entry.profile, LocalProfile::Plain) {
+            return self
+                .plain_pair(binding, usage)
+                .map(|(authority, _)| authority);
+        }
+        entry.authority(usage)
     }
 
     fn resolve_threshold(
@@ -418,27 +451,42 @@ impl OriginalAdmissionAuthorities for TestAdmissionEnrollment {
 }
 
 impl OriginalToolRecoveries for TestAdmissionEnrollment {
+    fn retain_original(
+        &self,
+        enrollment: crate::admission_operation::OriginalToolEnrollment,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        self.corroborate_plain(enrollment)
+    }
+
     fn resolve(
         &self,
         binding: &AdmissionOperationBindingV1,
         usage: AdmissionAuthorityUse,
     ) -> Result<OriginalToolRecovery, AdmissionOperationStoreError> {
         let entry = self.exact(binding)?;
+        if matches!(entry.profile, LocalProfile::Plain) {
+            return self
+                .plain_pair(binding, usage)
+                .map(|(_, recovery)| recovery);
+        }
         let original = entry.recovery(usage)?;
         match (
             entry.profile,
             entry.plain_attempt.as_deref(),
             entry.cumulative.as_deref(),
+            entry.governed.as_deref(),
         ) {
-            (LocalProfile::Plain, Some(request), None) => original.with_test_attempt(request, None),
-            (LocalProfile::Cumulative(_), None, Some(evidence)) => {
+            (LocalProfile::Governed, None, None, Some(attempt)) => attempt.attach(original),
+            (LocalProfile::Cumulative(_), None, Some(evidence), None) => {
                 evidence.attach_attempt(original)
             }
             (
                 LocalProfile::Native
                 | LocalProfile::ClaimingVerifier
+                | LocalProfile::FederatedReturn
                 | LocalProfile::Budgeted { .. }
                 | LocalProfile::Quoted(_),
+                None,
                 None,
                 None,
             ) => Ok(original),

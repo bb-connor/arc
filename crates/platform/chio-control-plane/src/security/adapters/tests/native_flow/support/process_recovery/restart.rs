@@ -245,9 +245,9 @@ pub(super) fn verify(
         .load_native_security_egress(before.binding().operation_id(), &fence, now_ms()?)?
         .ok_or("egress operation")?
         .1;
-    let signer = Keypair::from_seed_hex(&witness.signer)?;
+    let (_, roles) = witness.restore_roles()?;
     let (mut kernel, invocations) =
-        open_kernel(&witness.directory, &authority, &signer, witness.clock())?;
+        open_kernel(&witness.directory, &authority, &roles, witness.clock())?;
     configure_original_selection(&mut kernel, &original, witness)?;
     match recovery {
         RecoveryMode::Serial => {}

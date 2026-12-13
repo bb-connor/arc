@@ -26,7 +26,7 @@ impl TreatyDsseAdmissionHook {
         self.local_keypair.public_key()
     }
 
-    fn extensions(
+    pub(super) fn extensions(
         source_receipt: &ChioReceipt,
     ) -> Result<chio_federation::bilateral_dsse::BilateralPredicateExtensions, KernelError> {
         let capability_lease_ref = chio_federation::bilateral_dsse::CapabilityLeaseRef {

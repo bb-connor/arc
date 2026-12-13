@@ -20,12 +20,13 @@ impl LedgerFailureProbe {
     pub(in crate::security::adapters) fn new(
         authority: &chio_store_sqlite::SqliteAuthorityStore,
         database: std::path::PathBuf,
+        dispatch_key: chio_core::PublicKey,
         fault: WriteFault,
     ) -> Self {
         Self {
             store: authority.admission_operation_store(),
             fence: authority.mutation_fence(),
-            capture: CaptureRefusalProbe::new(authority, database.clone()),
+            capture: CaptureRefusalProbe::new(authority, database.clone(), dispatch_key),
             database,
             fault,
             history: Mutex::new(None),
@@ -40,7 +41,6 @@ impl LedgerFailureProbe {
 
     pub(in crate::security::adapters) fn verify(
         &self,
-        kernel: &chio_kernel::ChioKernel,
         operation: &AdmissionOperationV1,
         outcome: &Result<NativeFlowCustody, NativeFlowError>,
     ) -> TestResult {
@@ -81,7 +81,7 @@ impl LedgerFailureProbe {
             .lock()
             .map_err(|_| "ledger failure history poisoned")? = Some(history);
         // Egress history without a journal also cannot unlock any capture path.
-        self.capture.verify(kernel, operation, None)?;
+        self.capture.verify(operation, None)?;
         Ok(())
     }
 

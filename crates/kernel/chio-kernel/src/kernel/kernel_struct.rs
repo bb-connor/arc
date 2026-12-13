@@ -637,6 +637,10 @@ pub struct ChioKernel {
     /// any tool server that delegates verification to the kernel. Boxed
     /// trait object so SQLite-backed stores can be plugged in.
     pub(super) execution_nonce_store: Option<Box<dyn crate::execution_nonce::ExecutionNonceStore>>,
+    /// One local boot enrollment, with its own finite request ID space.
+    pub(super) local_tool_calls: Option<super::evaluation::LocalToolCalls>,
+    /// Private, bounded evidence for the standalone mediated reservation path.
+    pub(super) mediated_reservations: super::reconciliation::MediatedReservations,
     /// Replay store for governed approval tokens. Key:
     /// `(subject_id, request_id, governed_intent_hash)`.
     pub(super) approval_replay_store:

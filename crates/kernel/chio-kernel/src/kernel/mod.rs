@@ -48,7 +48,6 @@ use receipt_identity::{IdentityDisposition, RefusalReceiptMetadata};
 mod rejection_metadata;
 mod security_dispatch;
 mod security_runtime;
-pub(crate) mod signing_authority;
 mod threshold_issuance;
 mod verified_treaty;
 

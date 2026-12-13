@@ -5,20 +5,27 @@ use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::{
     AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
 };
-use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+use chio_core_types::crypto::{AuthorityRole, RoleSigner, Signer};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 // Both installations are chosen before the first evaluation. Only the Receipt
 // slot changes. The replay owner retains the exact original snapshot.
 pub(super) fn rotating_fixture(id: &str) -> TestResult<(RecoveryFixture, Arc<KernelAuthorities>)> {
+    rotating_fixture_with_signer(id, Arc::new(make_keypair()))
+}
+
+pub(super) fn rotating_fixture_with_signer(
+    id: &str,
+    original: Arc<dyn Signer>,
+) -> TestResult<(RecoveryFixture, Arc<KernelAuthorities>)> {
     let dispatch = Arc::new(make_keypair());
     let capability = Arc::new(make_keypair());
     let checkpoint = Arc::new(make_keypair());
-    let installation = || -> TestResult<Arc<KernelAuthorities>> {
+    let installation = |receipt: Arc<dyn Signer>| -> TestResult<Arc<KernelAuthorities>> {
         Ok(Arc::new(KernelAuthorities::new(
             KernelAuthoritiesSpec {
-                receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(make_keypair())),
+                receipt: RoleSigner::new(AuthorityRole::Receipt, receipt),
                 dispatch: RoleSigner::new(AuthorityRole::Dispatch, dispatch.clone()),
                 capability: RoleSigner::new(AuthorityRole::Capability, capability.clone()),
                 checkpoint: Some(RoleSigner::new(
@@ -34,8 +41,8 @@ pub(super) fn rotating_fixture(id: &str) -> TestResult<(RecoveryFixture, Arc<Ker
     let mut config = make_config();
     assert!(config.verify_only_keys.is_empty());
     assert!(config.capability_issuers.is_empty());
-    config.authorities = installation()?;
-    let replacement = installation()?;
+    config.authorities = installation(original)?;
+    let replacement = installation(Arc::new(make_keypair()))?;
     let fixture = enrolled(id, config, None, checking_server)?;
     assert_eq!(
         fixture.original.verified.subject(),

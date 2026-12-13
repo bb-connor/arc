@@ -27,6 +27,9 @@ pub use cancellation::{
 mod cleanup;
 pub use cleanup::{NativeCleanupBinding, NativeCleanupSigner};
 
+mod durable;
+pub use durable::{DurableTerminalBinding, DurableTerminalSigner};
+
 mod native;
 pub use native::{NativeReceiptBinding, NativeReceiptSigner};
 

@@ -8,7 +8,8 @@
 //!
 //! Receipts naming a subject consume a portable [`ReceiptAdmission`] or
 //! a purpose-specific host permit. [`NativeReceiptSigner`] records an
-//! authorized decision. [`NativeCleanupSigner`] only records unfinished
+//! authorized decision. [`DurableTerminalSigner`] consumes only a verified
+//! post-return attempt for a committed durable dispatch. [`NativeCleanupSigner`] only records unfinished
 //! cleanup on the original verified grant. [`NativeCancellationReturnSigner`]
 //! signs only a live cancellation. [`NativeCancellationSigner`]
 //! binds a queued post-dispatch failure to the template reserved before
@@ -29,10 +30,11 @@ mod admission;
 #[cfg(test)]
 mod admission_terminal_tests;
 pub use admission::{
-    evaluate_for_receipt, NativeCancellationAdmission, NativeCancellationBinding,
-    NativeCancellationPayment, NativeCancellationReturn, NativeCancellationReturnSigner,
-    NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
-    NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
+    evaluate_for_receipt, DurableTerminalBinding, DurableTerminalSigner,
+    NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
+    NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
+    NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner,
+    ReceiptAdmission, ReceiptOperation,
 };
 
 const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";

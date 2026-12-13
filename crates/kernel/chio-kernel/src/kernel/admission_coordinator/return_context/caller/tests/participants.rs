@@ -26,6 +26,7 @@ fn frozen_participants_reject_changed_operation_references_in_live_context() -> 
     ] {
         let mut fixture = fixture()?;
         let context = fixture.kernel.decode_caller_return_context(
+            &fixture.snapshot,
             &fixture.admission,
             &fixture.frame,
             current_unix_timestamp_ms(),
@@ -61,6 +62,7 @@ fn frozen_participants_reject_changed_operation_references_in_caller_decode() ->
             fixture
                 .kernel
                 .decode_caller_return_context(
+                    &fixture.snapshot,
                     &fixture.admission,
                     &fixture.frame,
                     current_unix_timestamp_ms(),
@@ -100,6 +102,7 @@ fn frozen_participants_require_every_reference_and_reject_substitution() -> Test
                 fixture
                     .kernel
                     .decode_caller_return_payload(
+                        &fixture.snapshot,
                         &fixture.admission,
                         &canonical_json_bytes(&changed)?,
                         current_unix_timestamp_ms(),
@@ -114,6 +117,7 @@ fn frozen_participants_require_every_reference_and_reject_substitution() -> Test
     assert!(fixture
         .kernel
         .decode_caller_return_payload(
+            &fixture.snapshot,
             &fixture.admission,
             &canonical_json_bytes(&changed)?,
             current_unix_timestamp_ms(),

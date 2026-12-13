@@ -1974,52 +1974,57 @@ fn freeze_tranche_two_finding_ids_leave_subject() {
     }
 }
 
-/// Writes every id in the compiled registry, one per line, as
-/// `<id>\t<role, any-role, pending-removal or none>` to the path in
-/// `CHIO_ROLE_DUMP`, and
-/// prints the totals.
+/// Check the lookup and the sorted TSV against the declared homes and registry.
+/// To save just the TSV, run the test binary with
+/// `--exact dump_registered_ids_by_role --nocapture` and redirect stderr.
 #[test]
-#[ignore = "research dump: run with --ignored and CHIO_ROLE_DUMP set"]
 fn dump_registered_ids_by_role() {
-    let path = std::env::var("CHIO_ROLE_DUMP").test_expect("CHIO_ROLE_DUMP names the output file");
+    use std::fmt::Write;
+
+    let mut homes = BTreeMap::new();
+    let mut record = |id, role, label| {
+        assert!(homes.insert(id, label).is_none(), "{id} has multiple homes");
+        assert_eq!(registered_wrapper_schema_role(id), role, "{id}");
+    };
+    for &(id, role) in schema_role_rows() {
+        record(id, Some(role), role.as_str());
+    }
+    for &id in any_role_schemas() {
+        record(id, None, "any-role");
+    }
+    for &(id, _, _) in IDS_DELETED_PENDING_REMOVAL {
+        record(id, None, "pending-removal");
+    }
+    for &id in UNSIGNED_BODY_SCHEMAS {
+        record(id, None, "unsigned-body");
+    }
+    for &(id, _) in IDS_WITHOUT_ROLE {
+        record(id, None, "none");
+    }
+
+    let mut out = String::new();
+    for (id, home) in homes {
+        writeln!(out, "{id}\t{home}").test_unwrap();
+    }
+    let exported_ids: Vec<_> = out
+        .lines()
+        .map(|line| {
+            let (id, home) = line.split_once('\t').test_unwrap();
+            assert!(!home.is_empty() && !home.contains('\t'), "{line}");
+            id
+        })
+        .collect();
     let mut ids: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS.to_vec();
     ids.sort_unstable();
-    let mut out = String::new();
-    let mut single_role = 0usize;
-    let mut custody = 0usize;
-    let mut unsigned = 0usize;
-    let mut pending_removal = 0usize;
-    for schema_id in &ids {
-        let home = if any_role_schemas().contains(schema_id) {
-            custody += 1;
-            "any-role".to_string()
-        } else if let Some(role) = registered_wrapper_schema_role(schema_id) {
-            single_role += 1;
-            role.as_str().to_string()
-        } else if IDS_DELETED_PENDING_REMOVAL
-            .iter()
-            .any(|(id, _, _)| id == schema_id)
-        {
-            pending_removal += 1;
-            "pending-removal".to_string()
-        } else if UNSIGNED_BODY_SCHEMAS.contains(schema_id) {
-            unsigned += 1;
-            "unsigned-body".to_string()
-        } else {
-            "none".to_string()
-        };
-        out.push_str(&format!("{schema_id}\t{home}\n"));
-    }
-    std::fs::write(&path, out).test_expect("CHIO_ROLE_DUMP is writable");
+    assert_eq!(exported_ids, ids);
+
+    eprint!("{out}");
     println!("registered: {}", ids.len());
-    println!("single-role: {single_role}");
-    println!("own custody: {custody}");
-    println!("unsigned: {unsigned}");
-    println!("pending removal: {pending_removal}");
-    println!(
-        "without a role: {}",
-        ids.len() - single_role - custody - unsigned - pending_removal
-    );
+    println!("single-role: {}", schema_role_rows().len());
+    println!("own custody: {}", any_role_schemas().len());
+    println!("unsigned: {}", UNSIGNED_BODY_SCHEMAS.len());
+    println!("pending removal: {}", IDS_DELETED_PENDING_REMOVAL.len());
+    println!("without a role: {}", IDS_WITHOUT_ROLE.len());
 }
 
 #[test]

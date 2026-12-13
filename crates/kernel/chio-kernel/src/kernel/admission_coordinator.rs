@@ -59,6 +59,8 @@ mod native_acquisition;
 mod native_egress;
 #[path = "admission_coordinator/native_output.rs"]
 mod native_output;
+#[path = "admission_coordinator/original_enrollment.rs"]
+mod original_enrollment;
 #[path = "admission_coordinator/original_tool_recovery.rs"]
 mod original_tool_recovery;
 pub use original_tool_recovery::{OriginalToolRecoveries, OriginalToolRecovery};
@@ -96,6 +98,7 @@ mod terminal_recovery;
 #[path = "admission_coordinator/threshold_route.rs"]
 mod threshold_route;
 use security_release::DurableSecurityReleaseInput;
+pub(in crate::kernel) use terminal::DurableTerminalAttempt;
 pub(crate) use terminal::{DurableToolReturn, DurableToolReturnInput};
 #[path = "admission_coordinator/return_context.rs"]
 mod return_context;
@@ -899,7 +902,7 @@ impl ChioKernel {
                 request_namespace_digest: namespace.digest().clone(),
                 request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
             };
-            let (signing_identity, authority_profile) = {
+            let (signing_identity, authority_profile, first_request) = {
                 let _mutation_guard = runtime.lock_mutations()?;
                 match runtime
                     .store
@@ -923,14 +926,15 @@ impl ChioKernel {
                             (
                                 *original.frozen_receipt_signing_identity(),
                                 original.authority_profile().clone(),
+                                false,
                             )
                         } else {
-                            (signing_identity, authority_profile)
+                            (signing_identity, authority_profile, false)
                         }
                     }
                     None => {
                         receipt_disposition = Some(IdentityDisposition::Reusable);
-                        (signing_identity, authority_profile)
+                        (signing_identity, authority_profile, true)
                     }
                 }
             };
@@ -1026,28 +1030,61 @@ impl ChioKernel {
                 })?;
             let mutation_guard = runtime.lock_mutations()?;
             let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+            let retained = retained_request
+                .as_ref()
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+            let pending = if first_request
+                && !requires_structured_admission
+                && matches!(transport, DispatchTransport::KernelToolServer)
+                && OriginalToolRecovery::supports_plain_enrollment(
+                    prepared.binding(),
+                    request,
+                    retained,
+                ) {
+                Some(self.retain_before_first_write(
+                    &mutation_guard,
+                    runtime,
+                    &prepared,
+                    snapshot,
+                    verified,
+                    request,
+                    retained,
+                )?)
+            } else {
+                None
+            };
             let authority =
                 runtime.original_authority(prepared.binding(), AdmissionAuthorityUse::Fresh)?;
             if authority.dispatch_key() != snapshot.dispatch_key()
+                || authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
                 || authority.receipt_key() != receipt_key
                 || authority.receipt_key().as_bytes() != receipt_key.as_bytes()
                 || authority.frozen_receipt().map_err(durable_store_error)? != signing_identity
             {
                 return Err(DurableAdmissionRuntime::authority_mismatch());
             }
+            let original_use = pending
+                .as_ref()
+                .map(|entry| entry.corroborate(runtime, &prepared, &authority, request))
+                .transpose()?;
+            let trusted_now_unix_ms = if pending.is_some() {
+                runtime.refresh_trusted_time(trusted_now_unix_ms)?
+            } else {
+                trusted_now_unix_ms
+            };
             let begun = runtime
                 .store
                 .begin_with_retained_tool_request(
                     &prepared,
-                    retained_request.as_ref().ok_or_else(|| {
-                        KernelError::DurableAdmission(
-                            "terminal refusal original request is absent".into(),
-                        )
-                    })?,
+                    retained,
                     &runtime.fence,
                     trusted_now_unix_ms,
                 )
                 .map_err(durable_store_error)?;
+            if let Some(entry) = pending {
+                entry.confirm(&prepared, &begun)?;
+            }
+            drop(original_use);
             let replayed = matches!(begun, AdmissionBeginResult::ExactReplay { .. });
             let operation = match begun {
                 AdmissionBeginResult::Created(operation) => operation,

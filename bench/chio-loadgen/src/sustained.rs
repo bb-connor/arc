@@ -23,7 +23,7 @@ const QUEUE_SLOTS_PER_WORKER: usize = 2;
 
 /// Hard ceiling on scheduled calls and the resident latency vector. Eight
 /// million u64 samples is 64 MiB. Larger schedules deny before allocation.
-const MAX_SCHEDULED_DISPATCHES: u64 = 8_000_000;
+pub(super) const MAX_SCHEDULED_DISPATCHES: u64 = 8_000_000;
 
 struct DispatchResults {
     latencies_ns: Vec<u64>,

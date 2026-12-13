@@ -20,6 +20,9 @@ use chio_core_types::capability::attenuation::ScopeHash;
 use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
 use std::collections::BTreeMap;
 
+#[path = "construction/federation.rs"]
+pub(super) mod federation;
+
 #[cfg(test)]
 #[path = "construction/claimant_tests.rs"]
 mod claimant_tests;
@@ -528,6 +531,8 @@ impl ChioKernel {
             revocation_view: None,
             budget_registry: Mutex::new(chio_kernel_core::InMemoryBudgetRegistry::new()),
             reserved_sibling_shares: Mutex::new(HashMap::new()),
+            local_tool_calls: None,
+            mediated_reservations: Default::default(),
             restart_reserved_hold_gate: Mutex::new(kernel_struct::RestartReservedHoldGate::Clear),
             rss_shed: Arc::new(AtomicBool::new(false)),
             rss_sampler: None,
@@ -1541,9 +1546,8 @@ impl ChioKernel {
     }
 
     /// Advertise this kernel's stable identifier as seen by
-    /// remote federation peers. When unset, the hex encoding of the
-    /// signing public key is used. Setting this is recommended in
-    /// production so receipts reference DNS names rather than raw keys.
+    /// remote federation peers. An unset identifier is derived from the
+    /// request's Receipt key ID.
     pub fn set_federation_local_kernel_id(&self, kernel_id: impl Into<String>) {
         self.federation_local_kernel_id
             .store(Arc::new(Some(kernel_id.into())));
@@ -1602,13 +1606,17 @@ impl ChioKernel {
         })
     }
 
-    /// Local kernel identifier used in bilateral co-signing. Falls back
-    /// to the `KeyId` hex of the signing public key.
+    /// The local kernel identifier for a new runtime admission.
     pub fn federation_local_kernel_id(&self) -> String {
+        let snapshot = self.authority_snapshot();
+        self.federation_id_for_receipt(snapshot.authorities().federation_receipt_key())
+    }
+
+    pub(super) fn federation_id_for_receipt(&self, receipt: &chio_core::PublicKey) -> String {
         if let Some(id) = self.federation_local_kernel_id.load_full().as_ref() {
             return id.clone();
         }
-        self.config.keypair.public_key().id().to_hex()
+        format!("kernel:{}", receipt.id().to_hex())
     }
 
     /// Post-sign hook. Invoked immediately after
@@ -1625,8 +1633,9 @@ impl ChioKernel {
     /// federation drift rather than silently shipping a receipt without
     /// the remote signature. Non-federated requests (`None` origin) are a
     /// no-op.
-    pub(crate) fn apply_federation_cosign(
+    pub(super) fn apply_federation_cosign(
         &self,
+        authority: federation::FederationAuthority<'_>,
         request: &crate::runtime::ToolCallRequest,
         receipt: &chio_core::receipt::body::ChioReceipt,
         admission: Option<&ReceiptFederationAdmission>,
@@ -1656,7 +1665,11 @@ impl ChioKernel {
             ))
         })?;
 
-        let local_kernel_id = self.federation_local_kernel_id();
+        if peer.kernel_id != *origin_kernel_id {
+            return Err(KernelError::Internal(
+                "federation peer changed at delivery".into(),
+            ));
+        }
         let treaty_material = match admission.verified_treaty_material.as_ref() {
             Some(material) => material,
             None => {
@@ -1681,19 +1694,23 @@ impl ChioKernel {
                 ));
             }
         };
+        let keys = authority.keys(peer)?;
+        let local_kernel_id = self.federation_id_for_receipt(keys.receipt);
         treaty_material.validate_cosign_participants(
             origin_kernel_id,
-            &peer.public_key,
+            keys.remote,
             &local_kernel_id,
-            &self.config.keypair.public_key(),
+            keys.local,
         )?;
         let extensions = treaty_material.extensions_for_receipt(request, receipt)?;
         let timestamp_unix_ms = self.trusted_now_millis()?.get();
+        let active = self.authority_snapshot();
+        let host = authority.signing_keys(&active, peer)?;
         let dsse_envelope =
             chio_federation::bilateral_dsse::sign_chio_bilateral_dsse_envelope_with_cosigner(
                 receipt,
-                &peer.public_key,
-                &self.config.keypair,
+                keys.remote,
+                host,
                 origin_kernel_id,
                 &local_kernel_id,
                 &request.tool_name,
@@ -1702,6 +1719,8 @@ impl ChioKernel {
                 cosigner.as_ref(),
             )
             .map_err(|e| KernelError::Internal(format!("bilateral co-sign failed: {e}")))?;
+        // A remote callback can race a reload. Do not publish its output
+        // under a replacement local slot or a reassigned peer.
 
         // Write through to the artifact store (if one is installed via
         // set_federation_artifact_store) BEFORE the bounded cache. An entry
@@ -1714,9 +1733,13 @@ impl ChioKernel {
             .as_ref()
             .is_some_and(|store| store.is_durable());
         if let Some(store) = self.federation_artifact_store.as_ref() {
+            authority.require_current()?;
+            keys.require_selection(&self.authority_snapshot(), peer)?;
             store.put_dsse(&receipt.id, &dsse_envelope)?;
         }
         let now = self.read_authority_time()?.as_secs();
+        authority.require_current()?;
+        keys.require_selection(&self.authority_snapshot(), peer)?;
         {
             let mut cache = match self.federation_dsse_envelopes.lock() {
                 Ok(g) => g,

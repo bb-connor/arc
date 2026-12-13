@@ -48,6 +48,7 @@ pub struct CallerExecutionReport {
 
 /// The admitted state a caller reservation stops at, before any capture.
 pub(super) struct CallerReservation<'a, 'c> {
+    pub(super) verified: &'a chio_kernel_core::VerifiedCapability,
     pub(super) authority: super::EvaluationAuthority<'a>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) durable_admission: Option<&'a mut DurableToolAdmission>,
@@ -104,6 +105,10 @@ impl ChioKernel {
     /// this internal receipt and nonce are not permission to execute.
     pub(super) fn build_committed_caller_start_response(
         &self,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
         request: &ToolCallRequest,
         admission: Option<&DurableToolAdmission>,
         grant_index: usize,
@@ -117,6 +122,7 @@ impl ChioKernel {
                 KernelError::DurableAdmission("caller start lost its committed nonce".into())
             })?;
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             self.read_authority_time()?.as_secs(),
             Some(grant_index),
@@ -308,6 +314,7 @@ impl ChioKernel {
         reservation: CallerReservation<'_, '_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let CallerReservation {
+            verified,
             authority,
             request,
             mut durable_admission,
@@ -383,6 +390,7 @@ impl ChioKernel {
         self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
+                    original_signing: (authority.snapshot.as_ref(), verified),
                     durable_admission: durable_admission.as_deref(),
                     validated_governed_admission,
                     request,

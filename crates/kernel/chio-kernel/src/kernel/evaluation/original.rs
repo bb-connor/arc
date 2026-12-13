@@ -13,6 +13,9 @@ use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::kernel::{ChioKernel, KernelError};
 use crate::ToolCallRequest;
 
+mod local;
+pub(in crate::kernel) use local::LocalToolCalls;
+
 #[derive(PartialEq, Eq)]
 pub(super) enum EvaluationPurpose {
     Evaluate,
@@ -36,7 +39,8 @@ enum Input<'a> {
 }
 
 /// Original in-process selection for one operation on the exact borrowed inputs.
-/// There is no production issuer until a trusted host can establish provenance.
+/// Only fresh local preflight or a boot-enrolled local call can issue one here.
+/// It cannot supply an authenticated session, caller start or retained operation.
 #[must_use]
 pub struct OriginalEvaluationAuthority<'a> {
     owner: &'a ChioKernel,
@@ -44,6 +48,27 @@ pub struct OriginalEvaluationAuthority<'a> {
     tenant: ReceiptTenant<'a>,
     purpose: EvaluationPurpose,
     input: Input<'a>,
+}
+
+impl ChioKernel {
+    /// Begin a new, standalone local reservation. This is a mint-only boundary.
+    /// No caller selects an authority, tenant or signer, and no presented nonce
+    /// can turn this into a resume or dispatch operation.
+    pub fn reserve_local_mediated_call(
+        &self,
+        request: &ToolCallRequest,
+    ) -> Result<crate::ToolCallResponse, KernelError> {
+        self.require_local_mediated_scope(&request.request_id)?;
+        let snapshot = self.authority_snapshot();
+        let original = OriginalEvaluationAuthority {
+            owner: self,
+            snapshot: &snapshot,
+            tenant: ReceiptTenant::LocalSystem,
+            purpose: EvaluationPurpose::PreflightReservation,
+            input: Input::Request(request),
+        };
+        self.authorize_tool_call_reserving_blocking_with_metadata(original, request, None)
+    }
 }
 
 impl<'a> OriginalEvaluationAuthority<'a> {
@@ -142,7 +167,6 @@ impl<'a> OriginalEvaluationAuthority<'a> {
     }
 }
 
-#[cfg(test)]
 fn plain_evaluation_scope(
     server: &str,
     tool: &str,
@@ -438,7 +462,7 @@ mod tests {
         kernel_for_policy(Some(&plain_evaluation_scope("docs", "read", None)))
     }
 
-    fn kernel_for_policy(policy: Option<&ChioScope>) -> TestResult<ChioKernel> {
+    pub(super) fn kernel_for_policy(policy: Option<&ChioScope>) -> TestResult<ChioKernel> {
         let roles = KernelAuthorities::derive_local(&LocalRootSeed::new([61; 32]))?;
         let mut roots = std::collections::BTreeMap::new();
         if let Some(policy) = policy {

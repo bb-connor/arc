@@ -25,6 +25,17 @@ use chio_core_types::crypto::{canonical_json_bytes, KeyId, Keypair, RoleSigner};
 use chio_core_types::sha256_hex;
 use chio_kernel_core::{verify_capability, verify_capability_full, FixedClock, NoopBudgetRegistry};
 
+#[path = "tests/corroboration.rs"]
+mod corroboration;
+#[path = "tests/enrollment.rs"]
+mod enrollment;
+#[path = "tests/first_write.rs"]
+mod first_write;
+#[path = "tests/plain_scope.rs"]
+mod plain_scope;
+#[path = "tests/rotation.rs"]
+mod rotation;
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn key(seed: u8) -> Arc<Keypair> {

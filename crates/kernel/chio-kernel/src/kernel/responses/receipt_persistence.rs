@@ -1,6 +1,7 @@
 use super::*;
 use crate::admission_operation::AdmissionOperationId;
 use crate::kernel::authorities::{FrozenSignerIdentityV1, KernelAuthoritySnapshot};
+use crate::kernel::construction::federation::FederationAuthority;
 use crate::kernel::effect_obligation::publication::{ReceiptAppendFailure, ReceiptCommit};
 use crate::kernel::signing_task::sign_one;
 use chio_core::receipt::metadata::{ReceiptSessionAnchorV1, SESSION_ANCHOR_METADATA_KEY};
@@ -296,7 +297,8 @@ impl ChioKernel {
         )?;
         drop(trace_transition);
         self.finish_record_chio_receipt(original, receipt, committed)?;
-        self.apply_federation_cosign_for_admitted_request_with_snapshot(
+        self.apply_federation_cosign(
+            FederationAuthority::request(original),
             request,
             receipt,
             request_admission.as_ref().or(thread_admission),
@@ -309,8 +311,9 @@ impl ChioKernel {
         Ok(())
     }
 
-    pub(crate) fn apply_federation_cosign_for_admitted_request(
+    pub(in crate::kernel) fn apply_federation_cosign_for_admitted_request(
         &self,
+        authority: FederationAuthority<'_>,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -318,22 +321,14 @@ impl ChioKernel {
             &request.request_id,
             request.federated_origin_kernel_id.as_deref(),
         );
-        let thread_admission = current_scoped_receipt_federation_admission();
-        let thread_admission = thread_admission.as_ref();
-        self.apply_federation_cosign_for_admitted_request_with_snapshot(
-            request,
-            receipt,
-            request_admission.as_ref().or(thread_admission),
-        )
-    }
-
-    fn apply_federation_cosign_for_admitted_request_with_snapshot(
-        &self,
-        request: &crate::runtime::ToolCallRequest,
-        receipt: &ChioReceipt,
-        admission: Option<&ReceiptFederationAdmission>,
-    ) -> Result<(), KernelError> {
-        self.apply_federation_cosign(request, receipt, admission)
+        // Durable recovery installs the retained context in this evaluation's
+        // scope. A missing record cannot borrow a different thread's treaty.
+        let admission = if authority.is_durable() {
+            request_admission
+        } else {
+            request_admission.or_else(current_scoped_receipt_federation_admission)
+        };
+        self.apply_federation_cosign(authority, request, receipt, admission.as_ref())
     }
 
     pub(super) fn record_chio_receipt_with_mode(

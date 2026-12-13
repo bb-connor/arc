@@ -192,9 +192,7 @@ fn reconcile_by_nonce_transient_settle_error_preserves_nonce_for_retry() {
         .unwrap();
 
     let first = reserve_request("req-recon-transient", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized
         .execution_nonce
         .clone()
@@ -216,6 +214,20 @@ fn reconcile_by_nonce_transient_settle_error_preserves_nonce_for_retry() {
         "the transient settle error must surface: {err}"
     );
 
+    assert!(!kernel
+        .execution_nonce_store
+        .as_deref()
+        .unwrap()
+        .is_consumed(nonce.nonce_id())
+        .unwrap());
+    assert!(kernel
+        .budget_store
+        .get_budget_hold(nonce.reserved_hold_id().unwrap())
+        .unwrap()
+        .unwrap()
+        .disposition
+        .is_open());
+
     // Clear the failure and re-present the SAME signed nonce: it settles now,
     // proving the failed attempt did not burn the nonce.
     fail_reconcile.store(false, Ordering::SeqCst);
@@ -223,6 +235,7 @@ fn reconcile_by_nonce_transient_settle_error_preserves_nonce_for_retry() {
         .reconcile_reserved_authorization_by_nonce(&nonce, &first.arguments, &realized)
         .expect("the same nonce must reconcile after the transient error clears");
     assert_eq!(reconciled.verdict, Verdict::Allow);
+    assert_eq!(reconciled.receipt.subject, Some(cap.subject));
     let meta = reconciled.receipt.metadata.as_ref().unwrap();
     assert_eq!(
         meta["budget_authority"]["terminal"]["realized_spend_units"], 30,

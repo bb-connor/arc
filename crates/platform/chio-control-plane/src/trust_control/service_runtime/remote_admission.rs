@@ -6,6 +6,9 @@ mod withholding_tests;
 #[path = "remote_admission/compacted_metadata_tests.rs"]
 mod compacted_metadata_tests;
 
+#[path = "remote_admission/projection.rs"]
+mod projection;
+
 #[path = "remote_admission/readback.rs"]
 mod readback;
 
@@ -14,8 +17,8 @@ mod recovery;
 
 use std::sync::Arc;
 
+use crate::durable_admission::EnrolledAdmission;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chio_core::crypto::Keypair;
 use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
 use chio_kernel::admission_operation::{
     AdmissionBeginResult, AdmissionCaptureError, AdmissionCommandResult, AdmissionOperationCommand,
@@ -41,6 +44,7 @@ use chio_kernel::tool_outcome::{
     QualifiedToolOutcomeStore, RawInvocationOutcomeV1, ToolOutcomeInsertResultV1,
     ToolOutcomeRecordV1, ToolOutcomeStore, ToolOutcomeStoreError,
 };
+use chio_store_sqlite::tool_outcome_store::SqliteToolOutcomeStore;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -59,7 +63,8 @@ pub(crate) struct RemoteAdmissionStores {
 struct RemoteAdmissionAuthority {
     client: TrustControlClient,
     fence: StoreMutationFence,
-    signer: Keypair,
+    enrolled: Option<Arc<EnrolledAdmission>>,
+    original_returns: Option<SqliteToolOutcomeStore>,
     budget: Arc<RemoteBudgetStore>,
 }
 
@@ -74,7 +79,8 @@ pub(crate) fn build_remote_admission_stores(
     control_url: &str,
     control_internal_url: &str,
     control_token: &str,
-    signer: Keypair,
+    enrolled: Option<Arc<EnrolledAdmission>>,
+    original_returns: Option<SqliteToolOutcomeStore>,
 ) -> Result<RemoteAdmissionStores, CliError> {
     let client = build_client(control_internal_url, control_token)?;
     let request = AdmissionAuthorityRequest::new(
@@ -99,7 +105,8 @@ pub(crate) fn build_remote_admission_stores(
     let authority = Arc::new(RemoteAdmissionAuthority {
         client,
         fence: status.fence.clone(),
-        signer,
+        enrolled,
+        original_returns,
         budget: budget.clone(),
     });
     Ok(RemoteAdmissionStores {
@@ -483,6 +490,9 @@ impl ReceiptStore for RemoteAdmissionAuthority {
     }
 
     fn admission_projection_capabilities(&self) -> AdmissionProjectionCapabilities {
+        if self.enrolled.is_none() {
+            return AdmissionProjectionCapabilities::default();
+        }
         // The remote authority does not serve the operation-owned nonce ports.
         AdmissionProjectionCapabilities {
             execution_nonce_participant: false,
@@ -494,30 +504,7 @@ impl ReceiptStore for RemoteAdmissionAuthority {
         &self,
         projection: &AdmissionTerminalProjection,
     ) -> Result<AdmissionTerminal, ReceiptStoreError> {
-        let source = self
-            .load_by_operation_id(&projection.context().operation_id)
-            .map_err(operation_as_receipt_error)?
-            .ok_or_else(|| ReceiptStoreError::NotFound("admission operation".to_owned()))?;
-        let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-            &source,
-            projection,
-            &self.admission_projection_capabilities(),
-            &self.signer,
-        )
-        .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
-        let terminal: AdmissionTerminalWire = self
-            .call(
-                AdmissionAuthorityAction::CommitTerminalProjection,
-                &CommitTerminalProjectionWire {
-                    projection: envelope,
-                },
-            )
-            .map_err(receipt_error)?;
-        Ok(AdmissionTerminal {
-            operation_id: terminal.operation_id,
-            state: terminal.state,
-            replay: terminal.replay,
-        })
+        self.commit_enrolled_projection(projection)
     }
 
     fn load_chio_receipt(
@@ -1036,13 +1023,7 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(outcome_error)?;
-        if let Some(row) = &value {
-            readback::outcome_id(operation_id, &row.operation_id)?;
-        }
-        value
-            .map(RawInvocationOutcomeV1::from_persisted)
-            .transpose()
-            .map_err(|error| ToolOutcomeStoreError::Invariant(error.to_string()))
+        readback::raw_invocation(operation_id, value, self.original_returns.as_ref())
     }
 
     fn lookup_post_return_evaluation(

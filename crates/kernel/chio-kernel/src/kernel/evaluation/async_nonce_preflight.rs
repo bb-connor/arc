@@ -119,14 +119,27 @@ impl ChioKernel {
         }
 
         let governed_mustprepay = Self::is_governed_mustprepay_request(request);
-        let mut credential_reservation = match self.reserve_admitted_caller_credentials(
-            authority.snapshot.as_ref(),
+        // Reserve evidence capacity before credentials or payment. Failure
+        // takes the same cleanup path as any other pre-dispatch refusal.
+        let enrollment = self.reserve_mediated_authority(
             request,
-            dpop_required,
-            now,
-            durable_admission.as_ref(),
+            authority.snapshot,
+            initial,
             matched_grant_index,
-        ) {
+            budget_mutation,
+            now,
+        );
+        let (pending, mut credential_reservation) = match enrollment.and_then(|pending| {
+            self.reserve_admitted_caller_credentials(
+                authority.snapshot.as_ref(),
+                request,
+                dpop_required,
+                now,
+                durable_admission.as_ref(),
+                matched_grant_index,
+            )
+            .map(|credentials| (pending, credentials))
+        }) {
             Ok(reservation) => reservation,
             Err(error) => {
                 let reason = error.to_string();
@@ -453,6 +466,7 @@ impl ChioKernel {
         let response = self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
+                    original_signing: (authority.snapshot.as_ref(), initial),
                     validated_governed_admission,
                     durable_admission: None,
                     request,
@@ -474,6 +488,12 @@ impl ChioKernel {
         let response = response?;
         let committed_disposition = credential_reservation.commit()?;
         debug_assert_eq!(committed_disposition, credential_disposition);
+        if let (Some(pending), Verdict::Allow) = (pending, &response.verdict) {
+            let issued = response.execution_nonce.as_deref().ok_or_else(|| {
+                KernelError::Internal("mediated reservation omitted its execution nonce".into())
+            })?;
+            pending.publish(issued)?;
+        }
         Ok(response)
     }
 }

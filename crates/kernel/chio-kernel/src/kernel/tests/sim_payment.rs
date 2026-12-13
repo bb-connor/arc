@@ -1029,9 +1029,7 @@ fn reserving_authorization_denies_governed_mustprepay_without_settled_prepayment
         &mut kernel,
     );
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(
         response.verdict,
@@ -1082,9 +1080,7 @@ fn reserving_authorization_admits_governed_mustprepay_with_settled_prepayment() 
         &mut kernel,
     );
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(
         response.verdict,
@@ -1159,9 +1155,7 @@ fn reserving_mustprepay_stamp_failure_refunds_captured_prepayment() {
     );
 
     // The reservation stamp fails after the prepayment is captured.
-    let err = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap_err();
+    let err = kernel.reserve_local_mediated_call(&request).unwrap_err();
     assert!(
         err.to_string().contains("stamp") || err.to_string().contains("reservation"),
         "the reservation stamp failure must surface: {err}"
@@ -1204,9 +1198,7 @@ fn reserving_mustprepay_stamp_failure_refunds_captured_prepayment() {
         intent_ok,
         &mut kernel,
     );
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request_ok, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&request_ok).unwrap();
     assert_eq!(
         reserved.verdict,
         Verdict::Allow,
@@ -1253,9 +1245,7 @@ fn reserving_authorization_leaves_non_mustprepay_path_unchanged() {
         .unwrap();
     let request = reserve_request("req-reserve-plain", &cap, &agent_kp);
 
-    let response = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let response = kernel.reserve_local_mediated_call(&request).unwrap();
 
     assert_eq!(response.verdict, Verdict::Allow);
     let nonce = *response
@@ -1376,9 +1366,7 @@ fn reconcile_stamps_mustprepay_prepayment_rail_reference() {
         &mut kernel,
     );
 
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(
         reserved.verdict,
         Verdict::Allow,

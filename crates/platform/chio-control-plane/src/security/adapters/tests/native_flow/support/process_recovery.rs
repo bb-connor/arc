@@ -99,7 +99,10 @@ impl Point {
 pub(super) struct Witness {
     clock_unix_ms: u64,
     directory: PathBuf,
-    signer: String,
+    dispatch: String,
+    receipt: String,
+    capability: String,
+    checkpoint: String,
     binding: NativeSecurityAuthorityBindingV1,
     request: ToolCallRequest,
     context: SecurityInvocationContext,
@@ -108,16 +111,30 @@ pub(super) struct Witness {
 }
 
 impl Witness {
+    fn restore_roles(&self) -> TestResult<(Keypair, FixtureRoles)> {
+        let dispatch = Keypair::from_seed_hex(&self.dispatch)?;
+        let roles = FixtureRoles::new(
+            &dispatch,
+            Keypair::from_seed_hex(&self.receipt)?,
+            Keypair::from_seed_hex(&self.capability)?,
+            Keypair::from_seed_hex(&self.checkpoint)?,
+        )?;
+        Ok((dispatch, roles))
+    }
+
     fn clock(&self) -> Arc<FlowTestClock> {
         Arc::new(FlowTestClock::at(self.clock_unix_ms))
     }
 }
 
-pub(super) fn caller_restart_witness(fixture: &Fixture, disclosure: Option<&Keypair>) -> Witness {
+pub(super) fn restart_witness(fixture: &Fixture, disclosure: Option<&Keypair>) -> Witness {
     Witness {
         clock_unix_ms: fixture.clock.snapshot(),
         directory: fixture._directory.path().to_path_buf(),
-        signer: fixture.signer.seed_hex(),
+        dispatch: fixture.signer.seed_hex(),
+        receipt: fixture.roles.receipt.seed_hex(),
+        capability: fixture.roles.capability.seed_hex(),
+        checkpoint: fixture.roles.checkpoint.seed_hex(),
         binding: fixture.binding.clone(),
         request: fixture.request.clone(),
         context: fixture.context.clone(),
@@ -356,16 +373,7 @@ fn run_child(profile: Profile, point: Point) -> TestResult {
     let root = PathBuf::from(std::env::var_os(ROOT).ok_or("missing process root")?);
     sync_write(
         &root.join("witness.json"),
-        &chio_core::canonical_json_bytes(&Witness {
-            clock_unix_ms: fixture.clock.snapshot(),
-            directory: fixture._directory.path().to_path_buf(),
-            signer: fixture.signer.seed_hex(),
-            binding: fixture.binding.clone(),
-            request: fixture.request.clone(),
-            context: fixture.context.clone(),
-            fence: fixture.authority.mutation_fence(),
-            declassification_signer: disclosure.as_ref().map(Keypair::seed_hex),
-        })?,
+        &chio_core::canonical_json_bytes(&restart_witness(&fixture, disclosure.as_ref()))?,
         false,
     )?;
     match point {

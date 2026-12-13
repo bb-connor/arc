@@ -50,12 +50,12 @@ fn caller_custody_rejects_each_selected_family_without_its_physical_ledger() -> 
                 None
             },
         })?;
-        let request = fixture
+        let retained = fixture
             .admission
             .original_retained_request()
-            .ok_or("original")?
-            .request_for_revalidation()
-            .clone();
+            .ok_or("original")?;
+        let receipt = *retained.frozen_receipt_signing_identity();
+        let request = retained.request_for_revalidation().clone();
         let matching = resolve_required_matching_grants(
             &request.capability,
             &request.tool_name,
@@ -69,7 +69,7 @@ fn caller_custody_rejects_each_selected_family_without_its_physical_ledger() -> 
             &[],
             None,
             &profile,
-            &fixture.kernel.freeze_receipt_signing_identity()?,
+            &receipt,
             None,
         )?);
         let result = fixture.kernel.read_caller_participant_custody(
@@ -149,6 +149,7 @@ fn caller_return_custody_requires_explicit_absence_and_rejects_unowned_claims() 
                 fixture
                     .kernel
                     .decode_caller_return_payload(
+                        &fixture.snapshot,
                         &fixture.admission,
                         &canonical_json_bytes(&changed)?,
                         current_unix_timestamp_ms(),
@@ -169,6 +170,7 @@ fn caller_return_custody_requires_explicit_absence_and_rejects_unowned_claims() 
         assert!(fixture
             .kernel
             .decode_caller_return_payload(
+                &fixture.snapshot,
                 &fixture.admission,
                 &canonical_json_bytes(&changed)?,
                 current_unix_timestamp_ms(),

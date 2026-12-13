@@ -148,6 +148,10 @@ impl ChioKernel {
     )]
     pub(crate) fn build_execution_nonce_preflight_allow_response_with_metadata(
         &self,
+        original_signing: (
+            &crate::kernel::authorities::KernelAuthoritySnapshot,
+            &chio_kernel_core::VerifiedCapability,
+        ),
         request: &ToolCallRequest,
         timestamp: u64,
         matched_grant_index: Option<usize>,
@@ -157,7 +161,13 @@ impl ChioKernel {
         nonce: PreflightNonceSource,
         validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let (snapshot, verified) = original_signing;
         let cap = &request.capability;
+        if !verified.matches_verified_token_body(cap) {
+            return Err(KernelError::ReceiptSigningFailed(
+                "execution nonce preflight lost its verified capability".into(),
+            ));
+        }
         let receipt_content = receipt_content_for_output(None, None)?;
         let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata(
@@ -179,25 +189,31 @@ impl ChioKernel {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(&request.request_id),
-            capability_id: &cap.id,
-            tool_name: &request.tool_name,
-            server_id: &request.server_id,
-            decision: Decision::Incomplete {
-                reason: incomplete_reason.to_string(),
+        let receipt = self.build_and_sign_receipt(
+            snapshot,
+            Some(verified),
+            ReceiptParams {
+                request_id: Some(&request.request_id),
+                capability_id: verified.id(),
+                subject: Some(verified.subject()),
+                tool_name: &request.tool_name,
+                server_id: &request.server_id,
+                decision: Decision::Incomplete {
+                    reason: incomplete_reason.to_string(),
+                },
+                action,
+                content_hash: receipt_content.content_hash,
+                canonical_content: receipt_content.canonical_content,
+                metadata,
+                timestamp,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
             },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata,
-            timestamp,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
+        )?;
 
         let execution_nonce = match nonce {
             PreflightNonceSource::Mint => self.mint_execution_nonce_for_allow_reserving(
+                snapshot,
                 request,
                 cap,
                 &receipt,
@@ -270,7 +286,7 @@ impl ChioKernel {
             }
         }
 
-        if let Err(error) = self.record_chio_receipt_with_federation(request, &receipt) {
+        if let Err(error) = self.record_chio_receipt_with_federation(snapshot, request, &receipt) {
             warn!(
                 request_id = %request.request_id,
                 hold_id = reserved_hold.as_ref().map(ReservedHoldStamp::hold_id),

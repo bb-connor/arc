@@ -723,3 +723,73 @@ fn persisted_caller_wire_recovers_the_signed_pair_under_original_history() -> Te
     assert!(restored_blob.bytes() == wire.as_slice());
     Ok(())
 }
+
+#[test]
+fn caller_copy_requires_an_independently_checked_exact_original() -> TestResult {
+    let caller = committed_caller()?;
+    let raw = caller.checked_return()?;
+    let id = caller.operation.binding().operation_id();
+    let reply = raw.to_persisted();
+    let rejected = Err(ToolOutcomeError::Binding("raw.caller_delivery_evidence"));
+    assert_eq!(
+        RawInvocationOutcomeV1::from_persisted(reply.clone()),
+        rejected
+    );
+
+    let original = RawInvocationOutcomeV1::from_canonical_bytes_with_history(
+        raw.canonical_blob()?.bytes(),
+        &caller.history(),
+    )?;
+    let checked = original.clone().corroborate_caller_copy(id, &reply)?;
+    assert_eq!(checked, raw);
+    assert_eq!(checked.canonical_blob()?, raw.canonical_blob()?);
+
+    let other = AdmissionOperationId::from_persisted("b".repeat(64))?;
+    assert_ne!(id, &other);
+    assert_eq!(
+        original.clone().corroborate_caller_copy(&other, &reply),
+        rejected
+    );
+    let mut changed = reply.clone();
+    changed.operation_id = other;
+    assert_eq!(
+        original.clone().corroborate_caller_copy(id, &changed),
+        rejected
+    );
+    let mut changed = reply.clone();
+    changed.elapsed_millis += 1;
+    assert_eq!(
+        original.clone().corroborate_caller_copy(id, &changed),
+        rejected
+    );
+    let mut changed = reply.clone();
+    changed.receipt_metadata_snapshot = Some(json!({"changed": true}));
+    assert_eq!(
+        original.clone().corroborate_caller_copy(id, &changed),
+        rejected
+    );
+    let mut changed = reply;
+    let evidence = changed
+        .caller_delivery_evidence
+        .as_mut()
+        .ok_or("missing signed pair")?;
+    evidence.report.report.executor.key_epoch += 1;
+    assert_eq!(
+        original.clone().corroborate_caller_copy(id, &changed),
+        rejected
+    );
+    changed.caller_delivery_evidence = None;
+    assert_eq!(original.corroborate_caller_copy(id, &changed), rejected);
+    Ok(())
+}
+
+#[test]
+fn ordinary_returns_cannot_corroborate_a_caller_copy() {
+    let operation = committed_operation("checked-return-copy");
+    let raw = raw_for(&operation, json!({"returned": true}));
+    let row = raw.to_persisted();
+    assert_eq!(
+        raw.corroborate_caller_copy(operation.binding().operation_id(), &row),
+        Err(ToolOutcomeError::Binding("raw.caller_delivery_evidence"))
+    );
+}

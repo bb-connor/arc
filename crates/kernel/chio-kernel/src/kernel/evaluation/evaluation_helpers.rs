@@ -151,6 +151,7 @@ pub(super) struct PreDispatchCleanupDeny<'a> {
 }
 
 pub(super) struct ExecutionNonceReservingResponse<'a> {
+    pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
     pub(super) durable_admission: Option<&'a DurableToolAdmission>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) timestamp: u64,
@@ -1079,6 +1080,7 @@ impl ChioKernel {
         };
 
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             timestamp,
             Some(matched_grant_index),
@@ -1095,6 +1097,7 @@ impl ChioKernel {
         reserving: ExecutionNonceReservingResponse<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let ExecutionNonceReservingResponse {
+            original_signing,
             durable_admission,
             request,
             timestamp,
@@ -1201,6 +1204,7 @@ impl ChioKernel {
         };
 
         self.build_execution_nonce_preflight_allow_response_with_metadata(
+            original_signing,
             request,
             timestamp,
             Some(matched_grant_index),

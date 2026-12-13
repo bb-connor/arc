@@ -8,6 +8,15 @@ use super::{KernelAuthorities, KernelAuthoritiesError};
 #[cfg(test)]
 mod tests;
 
+impl crate::ChioKernel {
+    /// Compare the complete installed signer set with its independent owner.
+    /// This is a boot check only. It issues no operation or signing authority.
+    #[must_use]
+    pub fn has_installed_authorities(&self, expected: &KernelAuthorities) -> bool {
+        std::ptr::eq(self.authority_snapshot().authorities(), expected)
+    }
+}
+
 /// A selected role and key ID. This carries no signing capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -741,6 +741,9 @@ impl<'a> Discharged<'a> {
                         ReceiptDeliveryStep::Federation,
                         || {
                             self.kernel.apply_federation_cosign_for_admitted_request(
+                                super::construction::federation::FederationAuthority::request(
+                                    parts.inputs.snapshot,
+                                ),
                                 request,
                                 prepared.receipt(),
                             )

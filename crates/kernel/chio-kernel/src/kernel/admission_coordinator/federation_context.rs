@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::admission_operation::{AdmissionOperationId, RetainedToolAdmissionRequestV1};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::construction::federation::FederationKeys;
 use crate::kernel::verified_treaty::TreatyVerificationEvidence;
 use serde::Deserialize;
 
@@ -56,6 +58,7 @@ impl ChioKernel {
 
     pub(super) fn freeze_federation_return_context(
         &self,
+        selected: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         admitted_at_unix_ms: u64,
@@ -72,14 +75,17 @@ impl ChioKernel {
         let material = snapshot
             .verified_treaty_material
             .ok_or_else(|| invalid("verified federation treaty is missing before dispatch"))?;
-        let local_kernel_id = self.federation_local_kernel_id();
-        let local_public_key = self.config.keypair.public_key();
-        material.validate_cosign_participants(
-            remote,
-            &peer.public_key,
-            &local_kernel_id,
-            &local_public_key,
-        )?;
+        let original = self
+            .durable_runtime()?
+            .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        if peer.kernel_id != remote {
+            return Err(invalid("admitted federation peer changed before dispatch"));
+        }
+        let keys = FederationKeys::enrolled(&original, &peer)?;
+        keys.require_selection(selected, &peer)?;
+        keys.require_selection(&self.authority_snapshot(), &peer)?;
+        let local_kernel_id = self.federation_id_for_receipt(keys.receipt);
+        material.validate_cosign_participants(remote, keys.remote, &local_kernel_id, keys.local)?;
         let wire = FederationWire {
             schema: SCHEMA.into(),
             operation_id: admission.operation.binding().operation_id().clone(),
@@ -90,7 +96,7 @@ impl ChioKernel {
             .map_err(durable_store_error)?,
             admitted_at_unix_ms,
             local_kernel_id,
-            local_public_key,
+            local_public_key: keys.local.clone(),
             peer,
             treaty_evidence: material.verification_evidence,
         };
@@ -116,8 +122,17 @@ impl ChioKernel {
         raw: &RawInvocationOutcomeV1,
         outcome: &ToolOutcomeRecordV1,
     ) -> Result<Option<ScopedKernelReceiptFederationAdmission>, KernelError> {
-        let Some(bytes) = raw.federation_context_json() else {
-            return Ok(None);
+        let bytes = match (
+            request.federated_origin_kernel_id.as_deref(),
+            raw.federation_context_json(),
+        ) {
+            (None, None) => return Ok(None),
+            (Some(_), Some(bytes)) => bytes,
+            _ => {
+                return Err(invalid(
+                    "retained federation context presence does not match request",
+                ))
+            }
         };
         let blob = raw.canonical_blob().map_err(tool_outcome_error)?;
         outcome
@@ -164,8 +179,6 @@ impl ChioKernel {
             || wire.admitted_at_unix_ms > I_JSON_MAX_SAFE_INTEGER
             || wire.admitted_at_unix_ms > observed_at_unix_ms
             || request.federated_origin_kernel_id.as_deref() != Some(wire.peer.kernel_id.as_str())
-            || wire.local_kernel_id != self.federation_local_kernel_id()
-            || wire.local_public_key != self.config.keypair.public_key()
             || !wire.peer.is_fresh(wire.admitted_at_unix_ms / 1_000)
             || wire.peer.established_at > wire.admitted_at_unix_ms / 1_000
         {
@@ -173,10 +186,25 @@ impl ChioKernel {
                 "retained federation context does not match its admission",
             ));
         }
+        // The row only identifies the participant. Reverify the original
+        // treaty under the independently retained DSSE keys, even if the
+        // current installation now serves a different peer or signer.
+        let original = self
+            .durable_runtime()?
+            .original_authority(operation.binding(), AdmissionAuthorityUse::Historical)?;
+        let keys = FederationKeys::enrolled(&original, &wire.peer)?;
+        if wire.local_kernel_id != self.federation_id_for_receipt(keys.receipt)
+            || wire.local_public_key.id() != keys.local.id()
+            || wire.local_public_key.as_bytes() != keys.local.as_bytes()
+        {
+            return Err(invalid(
+                "retained federation signer differs from original enrollment",
+            ));
+        }
         let material = wire.treaty_evidence.reverify(
             request,
             [&wire.peer.kernel_id, &wire.local_kernel_id],
-            [&wire.peer.public_key, &wire.local_public_key],
+            [keys.remote, keys.local],
             wire.admitted_at_unix_ms,
         )?;
         Ok(ReceiptFederationAdmission {

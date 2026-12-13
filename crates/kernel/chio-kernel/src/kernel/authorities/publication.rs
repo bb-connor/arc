@@ -9,13 +9,24 @@ use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
 
 use super::{KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot};
 
+mod original_use;
+pub(crate) use original_use::{OriginalUseFence, OriginalUsePermit};
+
 /// A rejected candidate is distinct from losing a race to another publisher.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AuthorityPublicationError {
     #[error("authority snapshot validation failed")]
     Build(#[from] KernelAuthoritiesError),
-    #[error("the original authority snapshot is no longer current")]
+    #[error("the original authority snapshot is stale or in use")]
     Stale,
+}
+
+/// Pin a previously enrolled selection against local publication through
+/// commit. The host must still hold its independent rotation guard.
+pub(crate) fn acquire_original_use(
+    snapshot: &KernelAuthoritySnapshot,
+) -> Option<OriginalUsePermit> {
+    snapshot.original_use.try_acquire()
 }
 
 /// Select once at request entry and retain this Arc throughout the request.
@@ -59,6 +70,12 @@ fn publish_candidate(
     candidate: KernelAuthoritySnapshot,
 ) -> Result<Arc<KernelAuthoritySnapshot>, AuthorityPublicationError> {
     let candidate = Arc::new(candidate);
+    // Reject foreign selections before touching their fences. Every writer
+    // must retire this exact allocation from zero readers before swapping.
+    // A concurrent fresh use or another publisher wins immediately.
+    if !Arc::ptr_eq(&current.load_full(), original) || !original.original_use.try_retire() {
+        return Err(AuthorityPublicationError::Stale);
+    }
     let previous = current.compare_and_swap(original, Arc::clone(&candidate));
     if Arc::ptr_eq(&previous, original) {
         Ok(candidate)

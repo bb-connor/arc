@@ -363,6 +363,7 @@ impl ChioKernel {
             original_security_dispatch_binding,
             caller_delivery_evidence: None,
             federation_context: self.freeze_federation_return_context(
+                snapshot,
                 admission,
                 request,
                 trusted_now_unix_ms,

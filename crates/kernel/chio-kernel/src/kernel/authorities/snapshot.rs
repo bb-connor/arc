@@ -20,6 +20,7 @@ mod tests;
 /// The signer set and the resolver built from the same installation.
 pub struct KernelAuthoritySnapshot {
     generation: u64,
+    pub(super) original_use: Arc<super::publication::OriginalUseFence>,
     authorities: Arc<KernelAuthorities>,
     resolver: KernelKeyResolver,
     current_issuers: BTreeSet<KeyId>,
@@ -101,6 +102,7 @@ impl KernelAuthoritySnapshot {
         self.validate_roots(roots)?;
         Ok(Self {
             generation: self.next_generation()?,
+            original_use: Arc::default(),
             authorities: Arc::clone(&self.authorities),
             resolver: self.resolver.clone(),
             current_issuers: self.current_issuers.clone(),
@@ -122,6 +124,7 @@ impl KernelAuthoritySnapshot {
             verify_only_keys,
             capability_issuers,
         )?;
+        authorities.validate_federation_peers(&resolver)?;
         // This slot is mandatory and frozen at installation. Historical
         // resolver entries are never eligible for the request selection.
         let dispatch_id = authorities.dispatch.id;
@@ -134,6 +137,7 @@ impl KernelAuthoritySnapshot {
         current_issuers.insert(authorities.capability.id);
         let snapshot = Self {
             generation,
+            original_use: Arc::default(),
             authorities,
             resolver,
             current_issuers,

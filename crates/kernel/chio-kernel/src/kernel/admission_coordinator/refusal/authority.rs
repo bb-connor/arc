@@ -1,6 +1,7 @@
 //! Refusal can release custody or persist a denial. It cannot authorize dispatch.
 use super::*;
 use crate::admission_operation::OriginalThresholdAuthority;
+use crate::kernel::construction::federation::FederationAuthority;
 use crate::runtime::ApprovalArtifactEvidence;
 
 /// Keep the original attempt and its verified route through the operation.
@@ -96,6 +97,17 @@ impl<'a> RefusalAuthority<'a> {
         self.approval.renew(self.kernel, self.operation)?;
         self.fresh = Some(fresh);
         Ok(())
+    }
+
+    pub(super) fn federation_authority(&self) -> Result<FederationAuthority<'_>, KernelError> {
+        FederationAuthority::durable(
+            self.operation.binding(),
+            self.original,
+            AdmissionAuthorityUse::Fresh,
+            self.fresh
+                .as_ref()
+                .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?,
+        )
     }
 }
 

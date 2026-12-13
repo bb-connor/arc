@@ -233,6 +233,27 @@ impl SignedAdmissionTerminalProjectionV1 {
         signer: &ReceiptSigner<'_>,
         authority: &OriginalAdmissionAuthority,
     ) -> Result<Self, AdmissionOperationError> {
+        Self::from_verified_with_terminal(
+            source_operation,
+            projection,
+            capabilities,
+            signer,
+            authority,
+        )
+        .map(|(envelope, _)| envelope)
+    }
+
+    /// Return the verified terminal for checking the remote commit response.
+    ///
+    /// # Errors
+    /// Refuses a changed Receipt key, invalid projection or mismatched successor.
+    pub fn from_verified_with_terminal(
+        source_operation: &AdmissionOperationV1,
+        projection: &AdmissionTerminalProjection,
+        capabilities: &AdmissionProjectionCapabilities,
+        signer: &ReceiptSigner<'_>,
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<(Self, AdmissionTerminal), AdmissionOperationError> {
         authority
             .require_binding(source_operation.binding(), AdmissionAuthorityUse::Fresh)
             .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?;
@@ -310,10 +331,16 @@ impl SignedAdmissionTerminalProjectionV1 {
             authorization_consumption,
             observer,
         };
-        let signature = sign_projection(signer, &body)?;
+        let signature = sign_projection(signer, &body, authority.receipt_key())?;
         let envelope = Self { body, signature };
-        envelope.verify(authority, AdmissionAuthorityUse::Fresh)?;
-        Ok(envelope)
+        let verified = envelope.verify(authority, AdmissionAuthorityUse::Fresh)?;
+        if verified.source_operation() != source_operation
+            || verified.terminal_operation() != &terminal_operation
+            || verified.context() != projection.context()
+        {
+            return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
+        }
+        Ok((envelope, verified.terminal()?))
     }
 
     /// Verify the projection against the original admission authority for the
@@ -452,7 +479,10 @@ impl SignedAdmissionTerminalProjectionV1 {
             return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
         };
         *replay_receipt_id = receipt_id;
-        self.signature = sign_projection(signer, &self.body)?;
+        let selected = signer
+            .public_key()
+            .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;
+        self.signature = sign_projection(signer, &self.body, &selected)?;
         Ok(self)
     }
 }
@@ -545,7 +575,16 @@ fn require_original_receipt_key(
     receipt: &PublicKey,
     dispatch: &PublicKey,
 ) -> Result<(), AdmissionOperationError> {
-    if candidate != receipt || receipt.id() == dispatch.id() {
+    if receipt.id() == dispatch.id() || receipt.as_bytes() == dispatch.as_bytes() {
+        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
+    }
+    require_exact_key(candidate, receipt)
+}
+
+// PublicKey equality compares IDs. Carry the enrolled bytes across the
+// signing callback and compare every reported key to that independent pin.
+fn require_exact_key(key: &PublicKey, pin: &PublicKey) -> Result<(), AdmissionOperationError> {
+    if key.id() != pin.id() || key.as_bytes() != pin.as_bytes() {
         return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
     }
     Ok(())
@@ -554,13 +593,13 @@ fn require_original_receipt_key(
 fn sign_projection(
     signer: &ReceiptSigner<'_>,
     body: &SignedAdmissionTerminalProjectionBodyV1,
+    original_receipt: &PublicKey,
 ) -> Result<Signature, AdmissionOperationError> {
+    require_exact_key(&body.signer_key, original_receipt)?;
     let outcome = signer
         .sign_admission_terminal_projection(&signing_body(body)?)
         .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;
-    if outcome.public_key != body.signer_key {
-        return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
-    }
+    require_exact_key(&outcome.public_key, original_receipt)?;
     Ok(outcome.signature)
 }
 
@@ -1591,9 +1630,6 @@ mod tests {
     use std::sync::Arc;
 
     use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
-    use chio_core::receipt::{
-        body::ChioReceiptBody, decision::ToolCallAction, metadata::DELIVERY_CONTRACT_SCHEMA,
-    };
 
     use super::*;
 
@@ -1602,60 +1638,9 @@ mod tests {
     const OBSERVED_DELIVERY_DIGEST: &str =
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    fn digest_denial_receipt(
-        reason: &str,
-        guard: &str,
-    ) -> Result<ChioReceipt, AdmissionOperationError> {
-        let keypair = Keypair::generate();
-        let public = keypair.public_key();
-        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair));
-        let action = ToolCallAction::from_parameters(serde_json::json!({}))
-            .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?;
-        let receipt = ChioReceipt::sign(
-            ChioReceiptBody {
-                id: "remote-denied-receipt".to_owned(),
-                timestamp: 1,
-                capability_id: "capability-1".to_owned(),
-                tool_server: "server-1".to_owned(),
-                tool_name: "tool-1".to_owned(),
-                action,
-                decision: Some(Decision::Deny {
-                    reason: reason.to_owned(),
-                    guard: guard.to_owned(),
-                }),
-                receipt_kind: Default::default(),
-                boundary_class: Default::default(),
-                observation_outcome: None,
-                tool_origin: Default::default(),
-                redaction_mode: Default::default(),
-                actor_chain: Vec::new(),
-                content_hash: OBSERVED_DELIVERY_DIGEST.to_owned(),
-                policy_hash: EXPECTED_DELIVERY_DIGEST.to_owned(),
-                evidence: Vec::new(),
-                metadata: Some(serde_json::json!({
-                    DELIVERY_CONTRACT_METADATA_KEY: DeliveryContract {
-                        schema: DELIVERY_CONTRACT_SCHEMA.to_owned(),
-                        expected_digest: EXPECTED_DELIVERY_DIGEST.to_owned(),
-                        observed_digest: OBSERVED_DELIVERY_DIGEST.to_owned(),
-                        result: DeliveryResult::Mismatched,
-                    }
-                })),
-                trust_level: Default::default(),
-                tenant_id: None,
-                signer: public.id(),
-                subject: None,
-            },
-            &signer,
-        )
-        .map_err(|error| AdmissionOperationError::CanonicalJson(error.to_string()))?;
-        if !receipt
-            .verify_signature(&public)
-            .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?
-        {
-            return Err(AdmissionOperationError::TerminalProjectionBindingMismatch);
-        }
-        Ok(receipt)
-    }
+    mod receipts;
+    mod signing;
+    use receipts::digest_denial_receipt;
 
     #[test]
     fn terminal_projection_requires_the_original_receipt_key_and_distinct_dispatch(

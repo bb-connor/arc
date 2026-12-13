@@ -3,6 +3,8 @@ use super::*;
 use crate::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use crate::receipt::lineage::SignedExportPayload;
 
+mod identity;
+
 fn check_error(result: Result<(), MarketError>, code: MarketErrorCode, schema: &'static str) {
     let error = require_err(result, schema);
     assert_eq!(error.code(), code, "{schema} returned {error}");

@@ -217,6 +217,113 @@ fn removed_members_signature_completed_after_the_rotation_position_is_refused() 
 }
 
 #[test]
+fn successor_cannot_replace_a_retired_member_with_an_enrolled_anchor() {
+    let old = genesis(SCOPE, ROTATE, &OLD);
+    for anchor in [EPOCH, SLOT] {
+        let mut seats = NEW;
+        seats[0] = anchor;
+        let next = successor(&old, &seats, 120);
+        let (proof, action, _) = rotation(&old, &next, &old, &OLD, 100);
+        let mut f = Fixture::with_proof(old.clone(), proof.clone(), &OLD);
+        // All acceptances are valid and the keys are distinct within the
+        // new roster. The independent anchor enrollment must still prevail.
+        let candidate = link(next.clone(), &seats, Some(proof));
+        ok(candidate.validate());
+        f.log.insert_link(&mut f.links, candidate, Some(action));
+        let mut cache = VerifiedRosterCache::new();
+        ok(verify_roster_chain(
+            &old.roster_digest,
+            &f.links,
+            &f.log,
+            &f.trust,
+            &mut cache,
+        ));
+        for mut cache in [VerifiedRosterCache::new(), cache] {
+            assert!(matches!(
+                verify_roster_chain(&next.roster_digest, &f.links, &f.log, &f.trust, &mut cache),
+                Err(QuorumVerificationError::Trust(
+                    QuorumTrustError::RoleOverlap
+                ))
+            ));
+        }
+    }
+}
+
+#[test]
+fn replayed_roster_cannot_restore_retired_votes_or_move_the_rotation_boundary() {
+    let (mut f, next, _, _) = rotating();
+    let digest = f.roster.roster_digest;
+    let original = f.links.0[&digest].clone();
+    let bound = bound(&f.proof.body);
+    let retired = public(OLD[0]).id();
+    assert!(ok(f.history().roster(&next.roster_digest))
+        .retired()
+        .contains(&retired));
+
+    // Repeat the identical unsigned roster after its successor. Both Merkle
+    // paths are genuine, but the second occurrence cannot restore the seat.
+    f.log.insert_link(&mut f.links, original.link.clone(), None);
+    let replay = f.links.0[&digest].clone();
+    let late = completed(&f.proof, &mut f.log);
+    let mut cache = VerifiedRosterCache::new();
+    f.links.0.insert(digest, original);
+    ok(verify_roster_chain(
+        &digest, &f.links, &f.log, &f.trust, &mut cache,
+    ));
+    ok(verify_historical_completed_authorization(
+        &f.proof,
+        &bound,
+        &f.slot,
+        &f.history(),
+    ));
+    assert!(matches!(
+        verify_historical_completed_authorization(&f.proof, &bound, &late, &f.history()),
+        Err(QuorumVerificationError::Log(QuorumLogError::MissingHistory))
+    ));
+    f.links.0.insert(digest, replay);
+    for mut cache in [VerifiedRosterCache::new(), cache] {
+        assert!(matches!(
+            verify_roster_chain(&digest, &f.links, &f.log, &f.trust, &mut cache),
+            Err(QuorumVerificationError::Roster("ambiguous link position"))
+        ));
+    }
+}
+
+#[test]
+fn repeated_governance_roster_cannot_authorize_a_new_rotation() {
+    let (mut f, _, _, _) = rotating();
+    let governance = f.roster.clone();
+    let mut old = genesis("settlement", CLEARING, &[11, 12, 13]);
+    old.rotation_scope_id = governance.scope_id.clone();
+    old.roster_digest = ok(old.recompute_roster_digest());
+    f.trust = trust(vec![
+        (governance.scope_id.clone(), governance.roster_digest),
+        (old.scope_id.clone(), old.roster_digest),
+    ]);
+    f.log
+        .insert_link(&mut f.links, link(old.clone(), &[11, 12, 13], None), None);
+    // Keep the original resolver proof for governance. Only the order of
+    // roster leaves in the authenticated prefix changes.
+    f.log.insert_link(
+        &mut Links::default(),
+        link(governance.clone(), &OLD, None),
+        None,
+    );
+    let next = successor(&old, &[11, 12, 14], 160);
+    let (proof, action, _) = rotation(&old, &next, &governance, &OLD, 100);
+    ok(verify::verify_quorum_signatures(&proof, &f.verify()));
+    f.log.insert_link(
+        &mut f.links,
+        link(next.clone(), &[11, 12, 14], Some(proof)),
+        Some(action),
+    );
+    assert!(matches!(
+        f.history().roster(&next.roster_digest),
+        Err(QuorumVerificationError::Log(QuorumLogError::MissingHistory))
+    ));
+}
+
+#[test]
 fn retired_rotation_roster_backdating_issued_at_cannot_rotate() {
     let governance = genesis("governance", ROTATE, &OLD);
     let rotated = successor(&governance, &NEW, 120);

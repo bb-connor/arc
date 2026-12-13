@@ -6,7 +6,7 @@ pub(super) fn reopen(
     executor: &CallerExecutorIdentityV1,
     disclosure: Option<&Keypair>,
 ) -> TestResult<Fixture> {
-    let witness = super::super::process_recovery::caller_restart_witness(&fixture, disclosure);
+    let witness = super::super::process_recovery::restart_witness(&fixture, disclosure);
     let previous_fence = fixture.authority.mutation_fence();
     let Fixture {
         kernel,
@@ -19,6 +19,7 @@ pub(super) fn reopen(
         hook,
         agent,
         signer,
+        roles,
         _directory,
     } = fixture;
     drop(kernel);
@@ -30,7 +31,7 @@ pub(super) fn reopen(
     )?;
     assert_ne!(authority.mutation_fence(), previous_fence);
     let (mut kernel, invocations) =
-        open_kernel(_directory.path(), &authority, &signer, clock.clone())?;
+        open_kernel(_directory.path(), &authority, &roles, clock.clone())?;
     let (_, original) = authority
         .admission_operation_store()
         .load_unambiguous_retained_tool_request(
@@ -53,6 +54,7 @@ pub(super) fn reopen(
         hook,
         agent,
         signer,
+        roles,
         _directory,
     })
 }

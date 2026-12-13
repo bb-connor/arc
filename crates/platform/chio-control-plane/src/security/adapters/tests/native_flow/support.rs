@@ -33,22 +33,94 @@ mod process_recovery;
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-// An explicit fixture policy keeps approval authority independent of its
-// capability/receipt key and stable across genuine store reopen controls.
+// The approval key stays independent of all four kernel slots on reopen.
 fn native_approval_keypair() -> Keypair {
     Keypair::from_seed(&[211; 32])
+}
+
+// The durable claimant is Dispatch. The returned value records Receipt.
+// Keep the installed selection independent of later kernel or store reads.
+struct FixtureRoles {
+    slots: Arc<chio_kernel::KernelAuthorities>,
+    issuers: chio_core_types::crypto::KeySet,
+    original: chio_kernel::KernelAuthoritySnapshot,
+    #[cfg(unix)]
+    capability: Keypair,
+    #[cfg(unix)]
+    receipt: Keypair,
+    #[cfg(unix)]
+    checkpoint: Keypair,
+}
+
+impl FixtureRoles {
+    fn new(
+        dispatch: &Keypair,
+        receipt: Keypair,
+        capability: Keypair,
+        checkpoint: Keypair,
+    ) -> TestResult<Self> {
+        use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+        use chio_kernel::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+
+        let slot = |role, key: &Keypair| RoleSigner::new(role, Arc::new(key.clone()));
+        let slots = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: slot(AuthorityRole::Receipt, &receipt),
+                dispatch: slot(AuthorityRole::Dispatch, dispatch),
+                capability: slot(AuthorityRole::Capability, &capability),
+                checkpoint: Some(slot(AuthorityRole::Checkpoint, &checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )?;
+        let slots = Arc::new(slots);
+        let issuers =
+            chio_core_types::crypto::KeySet::from_untrusted_keys([capability.public_key()])?;
+        let original = chio_kernel::KernelAuthoritySnapshot::new_with_roots(
+            slots.clone(),
+            &BTreeMap::new(),
+            &issuers,
+            &BTreeMap::new(),
+        )?;
+        assert_eq!(
+            original.dispatch_key().as_bytes(),
+            dispatch.public_key().as_bytes()
+        );
+        assert_eq!(
+            original.authorities().receipt()?.public_key()?.as_bytes(),
+            receipt.public_key().as_bytes()
+        );
+        Ok(Self {
+            slots,
+            issuers,
+            original,
+            #[cfg(unix)]
+            capability,
+            #[cfg(unix)]
+            receipt,
+            #[cfg(unix)]
+            checkpoint,
+        })
+    }
+
+    fn receipt_key(&self) -> TestResult<chio_core::PublicKey> {
+        Ok(self.original.authorities().receipt()?.public_key()?)
+    }
 }
 
 fn open_kernel(
     directory: &std::path::Path,
     authority: &SqliteAuthorityStore,
-    signer: &Keypair,
+    roles: &FixtureRoles,
     clock: Arc<FlowTestClock>,
 ) -> TestResult<(ChioKernel, Arc<AtomicUsize>)> {
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            ca_public_keys: vec![signer.public_key()],
-            keypair: signer.clone(),
+            authorities: roles.slots.clone(),
+            verify_only_keys: Default::default(),
+            capability_issuers: roles.issuers.clone(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: chio_core::sha256_hex(b"native-flow-policy-test"),
             allow_sampling: false,
@@ -65,7 +137,7 @@ fn open_kernel(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         clock,
-    );
+    )?;
     kernel.set_governed_approval_policy(
         "native-flow-approval-tenant".into(),
         vec![native_approval_keypair().public_key()],
@@ -165,7 +237,9 @@ pub(super) struct Fixture {
     invocations: Arc<AtomicUsize>,
     hook: Arc<JoinHook>,
     agent: Keypair,
+    // The caller executor pins the Dispatch signer across restarts.
     signer: Keypair,
+    roles: FixtureRoles,
     // Fields drop in declaration order. Close live stores before deleting files.
     _directory: tempfile::TempDir,
 }
@@ -235,8 +309,14 @@ impl Fixture {
         let authority =
             SqliteAuthorityStore::open_serving_with_clock(database, locks, clock.clone())?;
         let signer = Keypair::generate();
+        let roles = FixtureRoles::new(
+            &signer,
+            Keypair::generate(),
+            Keypair::generate(),
+            Keypair::generate(),
+        )?;
         let (mut kernel, invocations) =
-            open_kernel(directory.path(), &authority, &signer, clock.clone())?;
+            open_kernel(directory.path(), &authority, &roles, clock.clone())?;
         kernel.reconcile_durable_admission_startup()?;
 
         let agent = Keypair::generate();
@@ -268,7 +348,7 @@ impl Fixture {
             },
             600,
         )?;
-        request.agent_id = agent.public_key().to_hex();
+        request.agent_id = agent.public_key().id().to_hex();
         let mut context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
             TenantId::new("native-tenant")?,
             SessionId::new("native-session")?,
@@ -335,6 +415,7 @@ impl Fixture {
             hook,
             agent,
             signer,
+            roles,
             _directory: directory,
         })
     }
@@ -534,10 +615,12 @@ impl Fixture {
     ) -> TestResult<Result<NativeFlowCustody, NativeFlowError>> {
         let result = Arc::new(Mutex::new(None));
         let calls = Arc::new(AtomicUsize::new(0));
+        let dispatch_key = self.roles.original.dispatch_key();
         let failure_probe = ledger_fault.map(|fault| {
             Arc::new(super::ledger::LedgerFailureProbe::new(
                 &self.authority,
                 self._directory.path().join("admission.db"),
+                dispatch_key.clone(),
                 fault,
             ))
         });
@@ -548,6 +631,7 @@ impl Fixture {
             let capture_probe = super::ledger::CaptureRefusalProbe::new(
                 &self.authority,
                 self._directory.path().join("admission.db"),
+                dispatch_key.clone(),
             );
             move |kernel, operation, request, context| {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -587,7 +671,7 @@ impl Fixture {
                 };
                 let outcome = run();
                 if let Some(probe) = &failure_probe {
-                    if let Err(error) = probe.verify(kernel, operation, &outcome) {
+                    if let Err(error) = probe.verify(operation, &outcome) {
                         panic!("partial native ledger write violated custody: {error}");
                     }
                 }
@@ -599,7 +683,7 @@ impl Fixture {
                             panic!("physical ledger grant validation changed custody: {error}");
                         }
                         if let Err(error) =
-                            capture_probe.verify(kernel, operation, custody.dispatch_ledger())
+                            capture_probe.verify(operation, custody.dispatch_ledger())
                         {
                             panic!("retained ledger bypassed native capture refusal: {error}");
                         }

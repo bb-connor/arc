@@ -499,12 +499,12 @@ mod tests {
     use super::*;
 
     use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
     use chio_kernel::{
-        ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ReceiptStore, ToolCallOutput,
-        ToolCallRequest, ToolServerConnection, ToolServerStreamResult,
-        DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-        DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+        KernelError, NestedFlowBridge, ReceiptStore, ToolCallOutput, ToolCallRequest,
+        ToolServerConnection, ToolServerStreamResult, DEFAULT_CHECKPOINT_BATCH_SIZE,
+        DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
     };
     use tower::ServiceExt;
 
@@ -620,10 +620,25 @@ mod tests {
         );
     }
 
-    fn make_config() -> KernelConfig {
-        KernelConfig {
-            keypair: Keypair::generate(),
-            ca_public_keys: vec![],
+    fn make_kernel() -> (ChioKernel, PublicKey) {
+        let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: signer(AuthorityRole::Receipt),
+                dispatch: signer(AuthorityRole::Dispatch),
+                capability: signer(AuthorityRole::Capability),
+                checkpoint: Some(signer(AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )
+        .unwrap_or_else(|error| panic!("install test authorities: {error}"));
+        let config = KernelConfig {
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: "test-policy-hash".to_string(),
             allow_sampling: false,
@@ -638,7 +653,21 @@ mod tests {
             retention_config: None,
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        }
+        };
+        // Keep the installation pin through timeout and delayed storage recovery.
+        let receipt_key = config
+            .authorities
+            .receipt()
+            .unwrap_or_else(|error| panic!("select Receipt signer: {error}"))
+            .public_key()
+            .unwrap_or_else(|error| panic!("read Receipt public key: {error:?}"));
+        let kernel =
+            ChioKernel::new(config).unwrap_or_else(|error| panic!("build test kernel: {error}"));
+        assert_eq!(
+            kernel.key_id(AuthorityRole::Receipt),
+            Some(receipt_key.id())
+        );
+        (kernel, receipt_key)
     }
 
     fn make_grant() -> ToolGrant {
@@ -662,16 +691,16 @@ mod tests {
     }
 
     fn make_kernel_request(kernel: &ChioKernel) -> KernelRequest {
-        let agent_keypair = Keypair::generate();
+        let agent = Keypair::generate().public_key();
         let capability = kernel
-            .issue_capability(&agent_keypair.public_key(), make_scope(), 60)
+            .issue_capability(&agent, make_scope(), 60)
             .unwrap_or_else(|error| panic!("issue capability failed: {error}"));
         let call = ToolCallRequest {
             request_id: "req-kernel-service".to_string(),
             capability,
             tool_name: "echo".to_string(),
             server_id: "srv-a".to_string(),
-            agent_id: agent_keypair.public_key().to_hex(),
+            agent_id: agent.id().to_hex(),
             arguments: serde_json::json!({ "message": "hello" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -689,7 +718,7 @@ mod tests {
 
     #[tokio::test]
     async fn kernel_service_dispatches_through_kernel() {
-        let mut kernel = ChioKernel::new(make_config());
+        let (mut kernel, _) = make_kernel();
         kernel.register_tool_server(Box::new(EchoServer::default()));
         let request = make_kernel_request(&kernel);
         let mut service = build_layered(Arc::new(kernel), 16, Duration::from_secs(5));
@@ -720,7 +749,7 @@ mod tests {
         };
 
         let calls = Arc::new(AtomicUsize::new(0));
-        let mut kernel = ChioKernel::new(make_config());
+        let (mut kernel, _) = make_kernel();
         kernel.register_tool_server(Box::new(EchoServer {
             calls: Arc::clone(&calls),
         }));
@@ -766,7 +795,7 @@ mod tests {
             Ok::<(), KernelServiceError>(())
         });
         let timeout = TimeoutLayer::new(Duration::from_millis(1)).layer(inner);
-        let kernel = ChioKernel::new(make_config());
+        let (kernel, _) = make_kernel();
         let request = make_kernel_request(&kernel);
         let mut service = KernelTimeoutErrorLayer {
             kernel: Arc::new(kernel),
@@ -854,10 +883,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn build_layered_timeout_drop_records_cancellation_receipt() {
         let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut kernel = ChioKernel::new(make_config());
-        let kernel_key = kernel
-            .receipt_signing_public_key()
-            .unwrap_or_else(|error| panic!("receipt signing key unavailable: {error}"));
+        let (mut kernel, receipt_key) = make_kernel();
         kernel.register_tool_server(Box::new(ParkingServer {
             invoked: Arc::clone(&invoked),
         }));
@@ -890,9 +916,9 @@ mod tests {
             panic!("cancellation receipt missing from the kernel receipt log");
         };
         assert!(receipt.is_cancelled());
-        assert_eq!(receipt.kernel_key, kernel_key);
+        assert_eq!(receipt.signer, receipt_key.id());
         assert!(receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&receipt_key)
             .unwrap_or_else(|error| panic!("cancellation signature invalid: {error}")));
     }
 
@@ -987,7 +1013,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let available = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut kernel = ChioKernel::new(make_config());
+        let (mut kernel, receipt_key) = make_kernel();
         kernel.set_receipt_store(Box::new(RecoverableReceiptStore {
             inner: chio_store_sqlite::SqliteReceiptStore::open(
                 directory.path().join("receipts.sqlite"),
@@ -1019,8 +1045,8 @@ mod tests {
         assert_eq!(log.len(), 1);
         let receipt = log.get(0).ok_or("recovered cancellation receipt missing")?;
         assert!(receipt.is_cancelled());
-        assert_eq!(receipt.kernel_key, kernel.receipt_signing_public_key()?);
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert_eq!(receipt.signer, receipt_key.id());
+        assert!(receipt.verify_signature(&receipt_key)?);
         Ok(())
     }
 }

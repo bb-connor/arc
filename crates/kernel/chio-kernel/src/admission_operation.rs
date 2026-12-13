@@ -75,9 +75,11 @@ pub use nonce_preflight::{
     AdmissionNoncePreflightHoldDisposition, AdmissionNoncePreflightIdentityV1,
     AdmissionNoncePreflightRecoveryV1, NONCE_PREFLIGHT_BUDGET_PREFIX,
 };
+pub(crate) use original_authority::OriginalEnrollmentId;
 pub use original_authority::{
     AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
-    OriginalThresholdAuthority, OriginalThresholdRoute, UnavailableOriginalAdmissionAuthorities,
+    OriginalThresholdAuthority, OriginalThresholdRoute, OriginalToolEnrollment,
+    OriginalToolRotationGuard, UnavailableOriginalAdmissionAuthorities,
 };
 pub use projection::*;
 pub use recovery::*;

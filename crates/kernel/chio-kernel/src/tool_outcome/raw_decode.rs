@@ -71,6 +71,39 @@ impl CanonicalInvocationBlobV1 {
 }
 
 impl RawInvocationOutcomeV1 {
+    /// Return the independently checked original only if the caller copy
+    /// reproduces its complete canonical representation. A public key ID
+    /// or equality of the signed report alone does not cover the full row.
+    ///
+    /// # Errors
+    /// Reject a different operation, non-caller, missing evidence or any
+    /// change to the signed pair, retained request or invocation fields.
+    pub fn corroborate_caller_copy(
+        self,
+        requested: &AdmissionOperationId,
+        row: &PersistedRawInvocationOutcomeV1,
+    ) -> Result<Self, ToolOutcomeError> {
+        if &self.operation_id != requested
+            || &row.operation_id != requested
+            || !self.provider_attempt.is_caller_report()
+            || !row.provider_attempt.is_caller_report()
+            || self.caller_delivery_evidence.is_none()
+            || row.caller_delivery_evidence.is_none()
+        {
+            return Err(unverified());
+        }
+        let original = self.canonical_blob()?;
+        let incoming = bounded(
+            "raw_invocation_outcome",
+            row,
+            MAX_RAW_INVOCATION_OUTCOME_BYTES,
+        )?;
+        if original.bytes() != incoming.as_slice() {
+            return Err(unverified());
+        }
+        Ok(self)
+    }
+
     /// A detached transport record cannot authenticate a caller report.
     ///
     /// # Errors

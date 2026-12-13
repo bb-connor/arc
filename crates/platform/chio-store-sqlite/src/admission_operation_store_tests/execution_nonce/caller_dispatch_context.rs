@@ -4,6 +4,9 @@ use super::*;
 use chio_kernel::admission_operation::AdmissionCallerDispatchContextV1;
 use chio_kernel::receipt_store::AdmissionCallerDispatchCapture;
 
+#[path = "caller_dispatch_context/returned.rs"]
+mod returned;
+
 const PAYLOAD: &[u8] =
     br#"{"native_custody":null,"schema":"chio.kernel-caller-return-context.v1","value":"private-context"}"#;
 
@@ -12,7 +15,21 @@ fn pending() -> TestResult<NonceFixture> {
 }
 
 fn pending_with_transport(transport: &str) -> TestResult<NonceFixture> {
-    let mut fixture = ready_with_transport(transport)?;
+    pending_from(prepared_nonce_fixture(None)?, transport)
+}
+
+fn pending_from(fixture: NonceFixture, transport: &str) -> TestResult<NonceFixture> {
+    let mut fixture =
+        advance_nonce_fixture_with_transport(fixture, true, None, true, Some(transport))?;
+    fixture.operation = fixture
+        .fixture
+        .store
+        .reserve_execution_nonce_and_commit_admission(
+            &reserve_command(&fixture)?,
+            &fixture.reservation,
+            now_ms(),
+        )?
+        .into_operation();
     let command = nonce_command(
         &fixture.fixture.store,
         &fixture.fixture.fence,
@@ -25,26 +42,6 @@ fn pending_with_transport(transport: &str) -> TestResult<NonceFixture> {
         .fixture
         .store
         .begin_execution_nonce_capture(&command, now_ms())?
-        .into_operation();
-    Ok(fixture)
-}
-
-fn ready_with_transport(transport: &str) -> TestResult<NonceFixture> {
-    let mut fixture = advance_nonce_fixture_with_transport(
-        prepared_nonce_fixture(None)?,
-        true,
-        None,
-        true,
-        Some(transport),
-    )?;
-    fixture.operation = fixture
-        .fixture
-        .store
-        .reserve_execution_nonce_and_commit_admission(
-            &reserve_command(&fixture)?,
-            &fixture.reservation,
-            now_ms(),
-        )?
         .into_operation();
     Ok(fixture)
 }

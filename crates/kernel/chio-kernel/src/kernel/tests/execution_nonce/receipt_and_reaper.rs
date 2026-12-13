@@ -20,9 +20,7 @@ fn reserving_stamp_failure_reverses_authorized_hold() {
         .unwrap();
 
     let request = reserve_request("req-stamp-fail", &cap, &agent_kp);
-    let err = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap_err();
+    let err = kernel.reserve_local_mediated_call(&request).unwrap_err();
     assert!(
         err.to_string().contains("stamp") || err.to_string().contains("reservation"),
         "the reservation stamp failure must surface: {err}"
@@ -51,9 +49,7 @@ fn reserving_stamp_failure_reverses_authorized_hold() {
     // grant succeeds: nothing was stranded by the failed stamp.
     fail_mark.store(false, Ordering::SeqCst);
     let retry = reserve_request("req-stamp-recover", &cap, &agent_kp);
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&retry, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&retry).unwrap();
     assert_eq!(
         reserved.verdict,
         Verdict::Allow,
@@ -84,9 +80,7 @@ fn reserving_stamp_failure_persists_no_reserved_receipt() {
         .unwrap();
 
     let request = reserve_request("req-stamp-no-receipt", &cap, &agent_kp);
-    let err = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
-        .unwrap_err();
+    let err = kernel.reserve_local_mediated_call(&request).unwrap_err();
     assert!(
         err.to_string().contains("stamp") || err.to_string().contains("reservation"),
         "the reservation stamp failure must surface: {err}"
@@ -104,9 +98,7 @@ fn reserving_stamp_failure_persists_no_reserved_receipt() {
     // receipt: the persist follows a successfully stamped hold.
     fail_mark.store(false, Ordering::SeqCst);
     let retry = reserve_request("req-stamp-receipt-ok", &cap, &agent_kp);
-    let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&retry, None)
-        .unwrap();
+    let reserved = kernel.reserve_local_mediated_call(&retry).unwrap();
     assert_eq!(reserved.verdict, Verdict::Allow);
     assert_eq!(
         kernel.receipt_log().len(),
@@ -147,7 +139,7 @@ fn reserving_receipt_persist_failure_is_nonfatal_and_reservation_reconcilable() 
     // reservation: the response is a normal Allow carrying the nonce.
     let request = reserve_request("req-persist-fail", &cap, &agent_kp);
     let reserved = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
+        .reserve_local_mediated_call(&request)
         .expect("a reserve receipt persist failure must not void the durable reservation");
     assert_eq!(reserved.verdict, Verdict::Allow);
     let nonce = *reserved
@@ -217,7 +209,7 @@ fn reserving_receipt_persist_failure_keeps_delegated_reservation_and_share() {
     // stays held.
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
     let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
+        .reserve_local_mediated_call(&first)
         .expect("a reserve receipt persist failure must not void child A's reservation");
     assert_eq!(reserved_a.verdict, Verdict::Allow);
     let nonce_a = *reserved_a
@@ -229,9 +221,7 @@ fn reserving_receipt_persist_failure_keeps_delegated_reservation_and_share() {
     // still held by its durable reservation, not released by the failed persist.
     fail.store(false, Ordering::SeqCst);
     let second = delegated_reserve_request("req-b-reserve", &fixture.child_b, &fixture.child_b_kp);
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -253,9 +243,7 @@ fn reserving_receipt_persist_failure_keeps_delegated_reservation_and_share() {
     assert_eq!(reconciled.verdict, Verdict::Allow);
 
     let third = delegated_reserve_request("req-b-reserve-2", &fixture.child_b, &fixture.child_b_kp);
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -273,9 +261,7 @@ fn reconcile_by_nonce_stamps_grant_budget_not_reservation_exposure() {
     // budget_total == 150 (grant ceiling) and budget_remaining == 150 - 30.
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-grant-total", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     let realized = ToolInvocationCost {
@@ -337,16 +323,12 @@ fn reconcile_by_nonce_budget_remaining_accounts_for_other_committed_spend() {
         .unwrap();
 
     let reserve_a = reserve_request("req-recon-a", &cap, &agent_kp);
-    let authorized_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_a, None)
-        .unwrap();
+    let authorized_a = kernel.reserve_local_mediated_call(&reserve_a).unwrap();
     let nonce_a = *authorized_a.execution_nonce.clone().unwrap();
 
     // Reservation B stays open, committing another 40 against the grant.
     let reserve_b = reserve_request("req-recon-b", &cap, &agent_kp);
-    let authorized_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_b, None)
-        .unwrap();
+    let authorized_b = kernel.reserve_local_mediated_call(&reserve_b).unwrap();
     assert_eq!(authorized_b.verdict, Verdict::Allow);
 
     let realized = ToolInvocationCost {
@@ -408,9 +390,7 @@ fn reconcile_by_nonce_no_total_cap_grant_does_not_stamp_sentinel() {
         .unwrap();
 
     let reserve = reserve_request("req-recon-no-cap", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&reserve).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     let realized = ToolInvocationCost {
@@ -445,9 +425,7 @@ fn reconcile_by_nonce_stamps_delegated_lineage() {
     install_strict_nonce_store(&mut kernel);
 
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     let realized = ToolInvocationCost {
@@ -513,10 +491,9 @@ fn reconcile_by_nonce_receipt_persist_failure_still_returns_authoritative_receip
         .unwrap();
 
     // Reserve succeeds (persist not failing yet), minting a nonce bound to the hold.
+    let snapshot = kernel.authority_snapshot();
     let first = reserve_request("req-recon-persist-fail", &cap, &agent_kp);
-    let authorized = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
     let nonce = *authorized.execution_nonce.clone().unwrap();
 
     // The durable receipt persist fails during reconcile, AFTER the nonce is
@@ -532,9 +509,13 @@ fn reconcile_by_nonce_receipt_persist_failure_still_returns_authoritative_receip
         .reconcile_reserved_authorization_by_nonce(&nonce, &first.arguments, &realized)
         .expect("a persist failure after settlement must still return the signed receipt");
     assert_eq!(reconciled.verdict, Verdict::Allow);
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(()),
         "the returned receipt must be an authoritative spend receipt"
     );

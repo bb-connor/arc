@@ -83,7 +83,7 @@ fn execute_child(cut: Cut, combined_disclosure: bool) -> TestResult {
     let root = PathBuf::from(std::env::var_os(ROOT).ok_or("process root")?);
     sync_write(
         &root.join("witness.json"),
-        &chio_core::canonical_json_bytes(&caller_restart_witness(&fixture, disclosure.as_ref()))?,
+        &chio_core::canonical_json_bytes(&restart_witness(&fixture, disclosure.as_ref()))?,
         false,
     )?;
     sync_write(&root.join("executor-key"), key.seed_hex().as_bytes(), false)?;
@@ -257,7 +257,7 @@ fn verify_restart(root: &Path, witness: &Witness, cut: Cut) -> TestResult {
     assert_eq!(before.dispatch_commit().is_some(), committed);
     assert_eq!(before.native_dispatch_ledger_digest().is_some(), committed);
     assert_eq!(before.caller_dispatch_context_digest().is_some(), committed);
-    let signer = Keypair::from_seed_hex(&witness.signer)?;
+    let (signer, roles) = witness.restore_roles()?;
     let key = Keypair::from_seed_hex(&std::fs::read_to_string(root.join("executor-key"))?)?;
     let executor = original
         .authority_profile()
@@ -265,7 +265,7 @@ fn verify_restart(root: &Path, witness: &Witness, cut: Cut) -> TestResult {
         .ok_or("executor pin")?
         .clone();
     let (mut kernel, invocations) =
-        open_kernel(&witness.directory, &authority, &signer, witness.clock())?;
+        open_kernel(&witness.directory, &authority, &roles, witness.clock())?;
     configure_caller_restart(&mut kernel, &original, witness)?;
     let disclosure = witness
         .declassification_signer

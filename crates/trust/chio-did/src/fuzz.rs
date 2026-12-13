@@ -10,8 +10,8 @@
 //!
 //! 1. [`DidChio::from_str`] - the `did:chio:<key id hex>` parser.
 //! 2. [`DidChio::resolve`] - resolution of a parsed DID through an empty
-//!    [`KeySet`] and through a one-key [`KeySet`]. The only `Ok(_)` outcome
-//!    is the DID of the one held key, and then the bound key must be that key.
+//!    [`KeySet`] and through a one-key [`KeySet`]. Exactly the held key's DID
+//!    must resolve in the latter, with the held key's bytes.
 //! 3. [`DidChio`] via [`serde_json::from_slice`] - the text-form
 //!    deserializer used wherever a DID arrives inside a JSON artifact.
 //! 4. [`DidService::new`] - the [`url::Url`] validation path.
@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 use chio_core_types::crypto::{KeySet, PublicKey};
 use chio_core_types::Keypair;
 
-use crate::{DidChio, DidDocument, DidService, ResolveOptions};
+use crate::{DidChio, DidDocument, DidError, DidService, ResolveOptions};
 
 /// The one key the fuzz key set holds, and that set, built once per
 /// process.
@@ -39,9 +39,9 @@ fn held_key_and_set() -> &'static (PublicKey, KeySet) {
     static HELD: OnceLock<(PublicKey, KeySet)> = OnceLock::new();
     HELD.get_or_init(|| {
         let key = Keypair::from_seed(&[0x42; 32]).public_key();
-        // One key cannot repeat, so the set always builds; an empty set in
-        // its place would only make every resolution fail.
-        let set = KeySet::from_untrusted_keys([key.clone()]).unwrap_or_default();
+        let Ok(set) = KeySet::from_untrusted_keys([key.clone()]) else {
+            panic!("the one-key fixture must build");
+        };
         (key, set)
     })
 }
@@ -50,26 +50,12 @@ fn held_key_and_set() -> &'static (PublicKey, KeySet) {
 ///
 /// # Panics
 ///
-/// When a DID resolves through the one-key set to anything other than the
-/// held key, or resolves through the empty set at all, or when a document
-/// the reader accepted, or the held key's own document, does not read back
-/// to itself. Each is a binding or reader failure that libFuzzer must report
-/// as a crash.
+/// When either set disagrees with the requested id, the held key fails to
+/// produce its document, or an accepted document does not read back to itself.
 pub fn fuzz_did_resolve(data: &[u8]) {
     if let Ok(text) = std::str::from_utf8(data) {
         if let Ok(did) = DidChio::from_str(text) {
-            assert!(
-                did.resolve(&KeySet::default()).is_err(),
-                "a DID resolved through an empty key set"
-            );
-            let (held, one_key) = held_key_and_set();
-            if let Ok(bound) = did.resolve(one_key) {
-                assert_eq!(bound.public_key().id(), held.id());
-                assert_eq!(bound.did().key_id(), &held.id());
-                if let Ok(document) = bound.document(&ResolveOptions::default()) {
-                    assert_reads_back(&document);
-                }
-            }
+            assert_resolution(&did);
         }
         // Service-endpoint URL validator. Constant id and type so the only
         // varying input is the URL bytes under test.
@@ -77,11 +63,35 @@ pub fn fuzz_did_resolve(data: &[u8]) {
     }
     // Text-form deserializer. Operates on the raw byte slice so non-UTF-8
     // inputs still drive `serde_json`'s UTF-8 validation path.
-    let _ = serde_json::from_slice::<DidChio>(data);
+    if let Ok(did) = serde_json::from_slice::<DidChio>(data) {
+        assert_resolution(&did);
+    }
     // Document reader.
     if let Ok(document) = serde_json::from_slice::<DidDocument>(data) {
+        assert_resolution(document.did());
         assert_reads_back(&document);
     }
+}
+
+fn assert_resolution(did: &DidChio) {
+    assert_eq!(did.resolve(&KeySet::default()), Err(DidError::Unresolved));
+    let (held, one_key) = held_key_and_set();
+    let result = did.resolve(one_key);
+    if did.key_id() != &held.id() {
+        assert_eq!(result, Err(DidError::Unresolved));
+        return;
+    }
+    let Ok(bound) = result else {
+        panic!("the held DID must resolve");
+    };
+    assert_eq!(bound.did(), did);
+    assert_eq!(bound.public_key().id(), held.id());
+    assert_eq!(bound.public_key().as_bytes(), held.as_bytes());
+    let Ok(document) = bound.document(&ResolveOptions::default()) else {
+        panic!("the held DID must produce a document");
+    };
+    assert_eq!(document.did(), did);
+    assert_reads_back(&document);
 }
 
 fn assert_reads_back(document: &DidDocument) {

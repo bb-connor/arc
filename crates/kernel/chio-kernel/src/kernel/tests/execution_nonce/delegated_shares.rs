@@ -12,9 +12,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
     install_strict_nonce_store(&mut kernel);
 
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -27,9 +25,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
         .expect("child A reservation mints a nonce");
 
     let second = delegated_reserve_request("req-b-reserve", &fixture.child_b, &fixture.child_b_kp);
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -56,9 +52,7 @@ fn delegated_reserving_child_holds_sibling_share_until_reconciled() {
     assert_eq!(reconciled.verdict, Verdict::Allow);
 
     let third = delegated_reserve_request("req-b-reserve-2", &fixture.child_b, &fixture.child_b_kp);
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -76,9 +70,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     install_strict_nonce_store(&mut kernel);
 
     let first = delegated_reserve_request("req-a-reserve", &fixture.child_a, &fixture.child_a_kp);
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -87,9 +79,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     );
 
     let second = delegated_reserve_request("req-b-reserve", &fixture.child_b, &fixture.child_b_kp);
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -106,9 +96,7 @@ fn delegated_reserving_child_sibling_share_freed_after_ttl_reap() {
     );
 
     let third = delegated_reserve_request("req-b-reserve-2", &fixture.child_b, &fixture.child_b_kp);
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -191,7 +179,7 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
 
     let reserve_a = delegated_reserve_request("req-a-reserve", &child_a, &child_a_kp);
     let reserved_a = kernel_before
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_a, None)
+        .reserve_local_mediated_call(&reserve_a)
         .unwrap();
     assert_eq!(
         reserved_a.verdict,
@@ -240,12 +228,43 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
     install_strict_nonce_store(&mut kernel_after);
     kernel_after.arm_restart_reserved_hold_gate().unwrap();
 
+    // The same active keys and the same stored hold do not establish the
+    // original verified admission on a restarted standalone kernel.
+    let nonce = reserved_a.execution_nonce.as_deref().unwrap();
+    let error = kernel_after
+        .reconcile_reserved_authorization_by_nonce(
+            nonce,
+            &reserve_a.arguments,
+            &ToolInvocationCost {
+                units: 30,
+                currency: "USD".into(),
+                breakdown: None,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("original mediated reservation"),
+        "{error}"
+    );
+    assert!(budget
+        .get_budget_hold(nonce.reserved_hold_id().unwrap())
+        .unwrap()
+        .unwrap()
+        .disposition
+        .is_open());
+    assert!(!kernel_after
+        .execution_nonce_store
+        .as_deref()
+        .unwrap()
+        .is_consumed(nonce.nonce_id())
+        .unwrap());
+
     // Child B's 4000 bps would over-subscribe the parent's 5000 bps because child
     // A's reservation still holds 4000 bps. Without the restart gate the fresh
     // registry admits it; the gate denies fail-closed instead.
     let reserve_b = delegated_reserve_request("req-b-reserve", &child_b, &child_b_kp);
     let denied_b = kernel_after
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_b, None)
+        .reserve_local_mediated_call(&reserve_b)
         .unwrap();
     assert_eq!(
         denied_b.verdict,
@@ -274,7 +293,7 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
 
     let reserve_b_again = delegated_reserve_request("req-b-reserve-2", &child_b, &child_b_kp);
     let admitted_b = kernel_after
-        .authorize_tool_call_reserving_blocking_with_metadata(&reserve_b_again, None)
+        .reserve_local_mediated_call(&reserve_b_again)
         .unwrap();
     assert_eq!(
         admitted_b.verdict,
@@ -305,9 +324,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_a,
         &fixture.child_a_kp,
     );
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -324,9 +341,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -358,9 +373,7 @@ fn delegated_reserving_child_with_non_monetary_grant_holds_sibling_share_until_r
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,
@@ -387,9 +400,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_a,
         &fixture.child_a_kp,
     );
-    let reserved_a = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
-        .unwrap();
+    let reserved_a = kernel.reserve_local_mediated_call(&first).unwrap();
     assert_eq!(
         reserved_a.verdict,
         Verdict::Allow,
@@ -402,9 +413,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let denied_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&second, None)
-        .unwrap();
+    let denied_b = kernel.reserve_local_mediated_call(&second).unwrap();
     assert_eq!(
         denied_b.verdict,
         Verdict::Deny,
@@ -425,9 +434,7 @@ fn delegated_reserving_child_with_non_monetary_grant_sibling_share_freed_after_t
         &fixture.child_b,
         &fixture.child_b_kp,
     );
-    let admitted_b = kernel
-        .authorize_tool_call_reserving_blocking_with_metadata(&third, None)
-        .unwrap();
+    let admitted_b = kernel.reserve_local_mediated_call(&third).unwrap();
     assert_eq!(
         admitted_b.verdict,
         Verdict::Allow,

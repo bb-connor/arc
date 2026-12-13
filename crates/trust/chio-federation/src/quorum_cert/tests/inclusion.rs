@@ -11,7 +11,14 @@ impl log::sealed::Reader for UnavailableSealedLog {
     fn sealed_leaf(&self, _: usize, _: usize) -> Result<(KeyLogLeafKind, Hash), QuorumLogError> {
         Err(QuorumLogError::Unsealed)
     }
-    fn preceding_roster(&self, _: &str, _: LogPosition) -> Result<Digest32, QuorumLogError> {
+    fn preceding_roster(
+        &self,
+        _: &str,
+        _: LogPosition,
+    ) -> Result<(Digest32, usize), QuorumLogError> {
+        Err(QuorumLogError::Unsealed)
+    }
+    fn first_roster_index(&self, _: &str, _: Digest32) -> Result<usize, QuorumLogError> {
         Err(QuorumLogError::Unsealed)
     }
 }

@@ -69,6 +69,8 @@ fn sample_report() -> LiabilityProviderReport {
 }
 
 fn sample_risk_package() -> SignedCreditProviderRiskPackage {
+    let facility_issuer =
+        child_authorities::export_signer::<crate::credit::CreditFacilityArtifact>();
     let exposure = sign_export(crate::credit::ExposureLedgerReport {
         schema: crate::credit::EXPOSURE_LEDGER_SCHEMA.to_string(),
         generated_at: 1,
@@ -214,7 +216,7 @@ fn sample_risk_package() -> SignedCreditProviderRiskPackage {
                 currency: "USD".to_string(),
             }),
             supersedes_facility_id: None,
-            signer_key: keypair.public_key().to_hex(),
+            signer: child_authorities::public_key(facility_issuer).id(),
         }),
         runtime_assurance: Some(crate::credit::CreditRuntimeAssuranceState {
             governed_receipts: 1,

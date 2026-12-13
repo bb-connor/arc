@@ -679,7 +679,12 @@ impl ChioKernel {
                         return Err(missing());
                     }
                     gate.refresh()?;
-                    self.apply_federation_cosign(request, &response.receipt, Some(admission))?;
+                    self.apply_federation_cosign(
+                        gate.federation_authority()?,
+                        request,
+                        &response.receipt,
+                        Some(admission),
+                    )?;
                     gate.refresh()
                 },
             )?;

@@ -19,6 +19,18 @@ use crate::{load_or_create_authority_keypair, CliError};
 #[path = "durable_admission/windows.rs"]
 mod windows;
 
+#[path = "durable_admission/retention.rs"]
+mod retention;
+pub use retention::{IndependentToolCustody, RetainedToolOrigins};
+
+#[path = "durable_admission/enrolled.rs"]
+mod enrolled;
+pub(crate) use enrolled::EnrolledAdmission;
+pub use enrolled::{DurableAdmissionCustody, DurableAuthorityBindings};
+
+#[path = "durable_admission/originals.rs"]
+mod originals;
+
 #[path = "durable_admission/payload_maintenance.rs"]
 mod payload_maintenance;
 pub use payload_maintenance::{
@@ -36,7 +48,7 @@ pub(crate) mod payload_maintenance_tests;
 mod dpop_authority_tests;
 
 #[derive(Clone)]
-pub struct DurableAdmissionRuntime {
+pub struct DurableAdmissionRuntime<Bootstrap = Keypair> {
     // Drop this shared owner before releasing any authority ports. Its worker
     // independently retains this same authority until stop and join complete.
     payload_maintenance: Arc<payload_maintenance::PayloadMaintenanceOwner>,
@@ -49,7 +61,8 @@ pub struct DurableAdmissionRuntime {
     local_budget: Option<SqliteBudgetStore>,
     local_revocations: Option<SqliteRevocationStore>,
     fence: StoreMutationFence,
-    kernel_keypair: Keypair,
+    bootstrap: Bootstrap,
+    enrolled: Option<Arc<EnrolledAdmission>>,
     stop: StopControl,
     /// Keeps the stop chain store open while this runtime serves; stop
     /// controls handed to kernels do not.
@@ -83,29 +96,10 @@ impl DurableAdmissionRuntime {
         let authority = Arc::new(SqliteAuthorityStore::open_serving_with_clock(
             path, &lock_root, clock,
         )?);
-        let budget = authority.budget_store();
-        let revocations = authority.revocation_store();
         let kernel_keypair =
             load_or_create_authority_keypair(&durable_admission_kernel_seed_path(path)?)?;
         bind_durable_admission_kernel_identity(path, &kernel_keypair.public_key())?;
-        let stop_store = Arc::new(authority.admission_operation_store());
-        let stop = StopControl::durable(&stop_store, authority.mutation_fence());
-
-        Ok(Self {
-            payload_maintenance: Arc::new(payload_maintenance::PayloadMaintenanceOwner::default()),
-            operations: Arc::new(authority.admission_operation_store()),
-            outcomes: Arc::new(authority.tool_outcome_store()),
-            budget: Arc::new(budget.clone()),
-            revocations: Arc::new(revocations.clone()),
-            local_authority: Some(authority.clone()),
-            local_operations: Some(authority.admission_operation_store()),
-            local_budget: Some(budget),
-            local_revocations: Some(revocations),
-            fence: authority.mutation_fence(),
-            kernel_keypair,
-            stop,
-            _stop_store: Some(stop_store),
-        })
+        Ok(Self::from_local(authority, kernel_keypair, None))
     }
 
     /// Retire the authority at `path` and seal it for import at another
@@ -196,52 +190,39 @@ impl DurableAdmissionRuntime {
         Ok(imported)
     }
 
-    pub fn open_remote(
-        identity_path: &Path,
-        control_url: &str,
-        control_internal_url: &str,
-        control_token: &str,
-    ) -> Result<Self, CliError> {
-        if identity_path
-            .to_str()
-            .is_some_and(chio_store_sqlite::is_in_memory_sqlite_path)
-        {
-            return Err(CliError::cli_other_error(
-                "refusing to persist durable admission identity beside an in-memory database"
-                    .to_owned(),
-            ));
-        }
-        let kernel_keypair =
-            load_or_create_authority_keypair(&durable_admission_kernel_seed_path(identity_path)?)?;
-        bind_durable_admission_kernel_identity(identity_path, &kernel_keypair.public_key())?;
-        let stores =
-            crate::trust_control::service_runtime::remote_admission::build_remote_admission_stores(
-                control_url,
-                control_internal_url,
-                control_token,
-                kernel_keypair.clone(),
-            )?;
-        let revocations = Arc::from(
-            crate::trust_control::service_runtime::remote_stores::build_remote_revocation_store(
-                control_url,
-                control_token,
-            )?,
-        );
-        Ok(Self {
+    #[must_use]
+    pub fn kernel_keypair(&self) -> Keypair {
+        self.bootstrap.clone()
+    }
+}
+
+impl<Bootstrap> DurableAdmissionRuntime<Bootstrap> {
+    fn from_local(
+        authority: Arc<SqliteAuthorityStore>,
+        bootstrap: Bootstrap,
+        enrolled: Option<Arc<EnrolledAdmission>>,
+    ) -> Self {
+        let budget = authority.budget_store();
+        let revocations = authority.revocation_store();
+        let stop_store = Arc::new(authority.admission_operation_store());
+        let stop = StopControl::durable(&stop_store, authority.mutation_fence());
+
+        Self {
             payload_maintenance: Arc::new(payload_maintenance::PayloadMaintenanceOwner::default()),
-            operations: stores.operations,
-            outcomes: stores.outcomes,
-            budget: stores.budget,
-            revocations,
-            local_authority: None,
-            local_operations: None,
-            local_budget: None,
-            local_revocations: None,
-            fence: stores.fence,
-            kernel_keypair,
-            stop: StopControl::process_local(),
-            _stop_store: None,
-        })
+            operations: Arc::new(authority.admission_operation_store()),
+            outcomes: Arc::new(authority.tool_outcome_store()),
+            budget: Arc::new(budget.clone()),
+            revocations: Arc::new(revocations.clone()),
+            local_authority: Some(authority.clone()),
+            local_operations: Some(authority.admission_operation_store()),
+            local_budget: Some(budget),
+            local_revocations: Some(revocations),
+            fence: authority.mutation_fence(),
+            bootstrap,
+            enrolled,
+            stop,
+            _stop_store: Some(stop_store),
+        }
     }
 
     /// Stop control shared by every kernel this runtime attaches. A local
@@ -250,11 +231,6 @@ impl DurableAdmissionRuntime {
     #[must_use]
     pub fn stop_control(&self) -> StopControl {
         self.stop.clone()
-    }
-
-    #[must_use]
-    pub fn kernel_keypair(&self) -> Keypair {
-        self.kernel_keypair.clone()
     }
 
     /// The existing local serving owner for native flow and broker composition.
@@ -294,17 +270,18 @@ impl DurableAdmissionRuntime {
         kernel: &mut ChioKernel,
         dpop_authority: Option<&chio_kernel::dpop::authority::DpopReplayAuthority>,
     ) -> Result<(), CliError> {
-        if kernel.public_key() != self.kernel_keypair.public_key() {
-            return Err(CliError::cli_other_error(
-                "kernel signing key does not match the durable admission authority".to_string(),
-            ));
-        }
-        kernel.set_stop_control(self.stop.clone());
+        let enrolled = self.enrolled.as_ref().ok_or_else(|| {
+            CliError::cli_other_error("durable kernel attachment requires enrolled authorities")
+        })?;
+        enrolled.require_kernel(kernel)?;
         kernel.set_durable_admission_store(
             self.operations.clone(),
             self.outcomes.clone(),
             self.fence.clone(),
+            enrolled.authorities.clone(),
+            enrolled.recoveries.clone(),
         )?;
+        kernel.set_stop_control(self.stop.clone());
         kernel.set_budget_store_handle(self.budget.clone());
         kernel.set_revocation_store_handle(self.revocations.clone());
         if let Some(authority) = dpop_authority {

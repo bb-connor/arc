@@ -148,7 +148,7 @@ impl LocalTerminalPayloadMaintenance {
     }
 }
 
-impl DurableAdmissionRuntime {
+impl<Bootstrap> DurableAdmissionRuntime<Bootstrap> {
     /// Start exactly one worker on this runtime's existing local authority,
     /// fence and clock. Remote clients cannot open a second authority here.
     pub fn start_terminal_payload_maintenance(

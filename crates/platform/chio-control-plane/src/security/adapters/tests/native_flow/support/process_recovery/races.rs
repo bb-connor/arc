@@ -289,7 +289,7 @@ fn race(pause: Pause, revoke: bool) -> TestResult {
             let (mut recovered, invocations) = open_kernel(
                 fixture._directory.path(),
                 &authority,
-                &fixture.signer,
+                &fixture.roles,
                 fixture.clock.clone(),
             )?;
             recovered.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);

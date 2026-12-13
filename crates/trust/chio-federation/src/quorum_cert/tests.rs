@@ -144,17 +144,31 @@ impl log::sealed::Reader for TestLog {
         &self,
         scope: &str,
         position: LogPosition,
-    ) -> Result<Digest32, QuorumLogError> {
-        let end =
-            usize::try_from(position.get() - 1).map_err(|_| QuorumLogError::MissingHistory)?;
+    ) -> Result<(Digest32, usize), QuorumLogError> {
+        let end = position.leaf_index()?;
         if self.missing.is_some_and(|index| index < end) || end >= self.leaves.len() {
             return Err(QuorumLogError::MissingHistory);
         }
         self.leaves[..end]
             .iter()
+            .enumerate()
             .rev()
-            .filter_map(|leaf| leaf.roster.as_ref())
-            .find_map(|(name, digest)| (name == scope).then_some(*digest))
+            .find_map(|(index, leaf)| {
+                let (name, digest) = leaf.roster.as_ref()?;
+                (name == scope).then_some((*digest, index))
+            })
+            .ok_or(QuorumLogError::MissingHistory)
+    }
+
+    fn first_roster_index(&self, scope: &str, digest: Digest32) -> Result<usize, QuorumLogError> {
+        self.leaves
+            .iter()
+            .position(|leaf| {
+                leaf.roster
+                    .as_ref()
+                    .is_some_and(|(name, id)| name == scope && *id == digest)
+            })
+            .filter(|index| self.missing.is_none_or(|missing| missing > *index))
             .ok_or(QuorumLogError::MissingHistory)
     }
 }

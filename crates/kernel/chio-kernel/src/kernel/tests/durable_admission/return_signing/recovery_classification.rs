@@ -1,58 +1,18 @@
-//! Recovery refuses only a replaced original signer per operation. Signing
-//! backend faults and malformed retained identities stay global failures.
+//! A changed selection is an item failure. Faults in the enrolled backend
+//! abort the sweep without recording an item deferral.
 
 use super::*;
 use crate::admission_operation::{
-    AdmissionRecoveryError, AdmissionRecoveryFailureKind, AdmissionRecoveryPhase,
+    AdmissionAuthorityUse, AdmissionOperationBindingV1, AdmissionRecoveryFailureKind,
+    AdmissionRecoveryPhase, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
 };
-use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
-use chio_core::crypto::{Keypair, Signer, SigningOutcome};
-use chio_core::PublicKey;
-
-const SIGNER_UNAVAILABLE: &str = "original receipt signing authority is unavailable";
-
-type Fixture<T> = Result<T, Box<dyn std::error::Error>>;
-
-/// The live finalization lease has lapsed, so a startup sweep visits the
-/// retained operation while the returned scope is held.
-fn finalizing(
-    name: &str,
-) -> Fixture<(
-    ChioKernel,
-    Arc<TestAdmissionOperationStore>,
-    chio_test_support::clock::ClockScope,
-)> {
-    let (kernel, request, store, invocations) = durable_admission_fixture(name);
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
-    let context = kernel.freeze_and_commit_durable_dispatch(
-        &mut admission,
-        &request.capability,
-        &mut mutation,
-        input(&request),
-    )?;
-    kernel.record_durable_tool_return(
-        &mut admission,
-        DurableToolReturnInput {
-            request: &request,
-            output: &ToolServerOutput::Value(serde_json::json!({"done": true})),
-            reported_cost: None,
-            context: &context,
-            elapsed: Duration::ZERO,
-            trusted_now_unix_ms: current_unix_timestamp_ms(),
-        },
-    )?;
-    assert_eq!(
-        store.operation().state(),
-        AdmissionOperationState::Finalizing
-    );
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    let lapsed = chio_test_support::clock::scope_unix_secs(current_unix_timestamp() + 61);
-    Ok((kernel, store, lapsed))
-}
+use crate::kernel::authorities::{FrozenSignerIdentityV1, KernelAuthoritySnapshot};
+use chio_core_types::crypto::{Signer, SigningMessage, SigningOutcome};
 
 fn recovery_status(
     store: &TestAdmissionOperationStore,
-) -> Fixture<Option<crate::admission_operation::AdmissionRecoveryStatusV1>> {
+) -> Result<Option<crate::admission_operation::AdmissionRecoveryStatusV1>, Box<dyn std::error::Error>>
+{
     Ok(store
         .state
         .lock()
@@ -61,30 +21,67 @@ fn recovery_status(
         .clone())
 }
 
-fn assert_signer_unavailable(result: Result<(), KernelError>) {
-    assert!(
-        matches!(
-            &result,
-            Err(KernelError::AdmissionRecovery(failure))
-                if matches!(
-                    failure.as_ref(),
-                    AdmissionRecoveryError::Item {
-                        kind: AdmissionRecoveryFailureKind::ContractChanged,
-                        detail,
-                    } if detail == SIGNER_UNAVAILABLE
-                )
-        ),
-        "replaced signer must be an item contract change: {result:?}"
-    );
+// Model a misrouted fresh response from the host. The independent original
+// tool recovery and the physical store retain the real enrollment.
+struct MisroutedReceipt {
+    original: Arc<dyn OriginalAdmissionAuthorities>,
+    replacement: Arc<KernelAuthoritySnapshot>,
+    substitutions: AtomicUsize,
+}
+
+impl OriginalAdmissionAuthorities for MisroutedReceipt {
+    fn resolve(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+        let original = self.original.resolve(binding, usage)?;
+        if usage == AdmissionAuthorityUse::Historical {
+            return Ok(original);
+        }
+        assert_eq!(
+            original.dispatch_key().as_bytes(),
+            self.replacement.dispatch_key().as_bytes()
+        );
+        assert!(!self
+            .replacement
+            .matches_active_key(AuthorityRole::Receipt, original.receipt_key()));
+        self.substitutions.fetch_add(1, Ordering::SeqCst);
+        OriginalAdmissionAuthority::for_test(binding, self.replacement.clone(), usage)
+    }
 }
 
 #[test]
 fn replaced_signer_defers_until_the_original_authority_returns() -> TestResult {
-    let (mut kernel, store, _lapsed) = finalizing("replaced-signer-deferral")?;
-    let original_key = kernel.receipt_signing_public_key().unwrap();
-    replace_receipt_authority(&mut kernel);
-    assert_ne!(kernel.receipt_signing_public_key().unwrap(), original_key);
+    let (fixture, replacement) = replay::rotating_fixture("replaced-signer-deferral")?;
+    drop(recorded_return(&fixture, || Ok(()))?);
+    let RecoveryFixture {
+        mut kernel,
+        store,
+        original,
+        calls,
+        ..
+    } = fixture;
+    let _lapsed = chio_test_support::clock::scope_unix_secs(current_unix_timestamp() + 61);
+    replay::rotate_receipt(&kernel, &original.snapshot, replacement)?;
+    let rotated = kernel.authority_snapshot();
+    // Reload alone cannot displace the snapshot retained by the independent
+    // provider. Make only its fresh Receipt proof disagree with the enrollment.
+    let wrong = Arc::new(MisroutedReceipt {
+        original: original.enrollment.clone(),
+        replacement: rotated.clone(),
+        substitutions: AtomicUsize::new(0),
+    });
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        admission_test_fence(),
+        wrong.clone(),
+        original.enrollment.clone(),
+    )?;
+    let receipts = kernel.receipt_log().len();
     assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
+    assert!(wrong.substitutions.load(Ordering::SeqCst) > 0);
     let status = recovery_status(&store)?.ok_or("replaced signer deferral")?;
     assert!(status.quarantined);
     assert_eq!(
@@ -102,9 +99,21 @@ fn replaced_signer_defers_until_the_original_authority_returns() -> TestResult {
         .map_err(|_| "state lock")?
         .receipt
         .is_none());
+    assert_eq!(kernel.receipt_log().len(), receipts);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    kernel.signing_authority =
-        crate::kernel::signing_authority::KernelSigningAuthority::classical(&kernel.config.keypair);
+    replay::rotate_receipt(
+        &kernel,
+        &rotated,
+        original.restart_config.authorities.clone(),
+    )?;
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        admission_test_fence(),
+        original.enrollment.clone(),
+        original.enrollment.clone(),
+    )?;
     let _due = chio_test_support::clock::scope_unix_secs(
         status.deferral.retry_not_before_unix_ms / 1_000 + 1,
     );
@@ -125,7 +134,9 @@ fn replaced_signer_defers_until_the_original_authority_returns() -> TestResult {
         .receipt
         .clone()
         .ok_or("original signer receipt")?;
-    assert_eq!(receipt.kernel_key, original_key);
+    assert_eq!(receipt.signer, original.receipt.id());
+    assert!(receipt.verify_signature_for_subject(&original.receipt, &original.subject.id())?);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
@@ -135,46 +146,81 @@ enum BackendFault {
     PanickingKey,
 }
 
-/// Fails identity selection for a signer other than the retained one.
+// Installation succeeds. The backing signer becomes unavailable only after
+// recording the tool return. Cached slot reads must not trigger this fault.
 struct FaultyBackend {
     inner: Keypair,
     fault: BackendFault,
+    armed: AtomicBool,
+    selectors: AtomicUsize,
+    attempts: AtomicUsize,
 }
 
 impl Signer for FaultyBackend {
-    fn public_key(&self) -> chio_core::error::Result<PublicKey> {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        if !self.armed.load(Ordering::SeqCst) {
+            return Ok(self.inner.public_key());
+        }
+        self.selectors.fetch_add(1, Ordering::SeqCst);
         match self.fault {
-            BackendFault::UnreadableKey => Err(chio_core::Error::InvalidPublicKey(
-                "signing backend key selection fault".to_string(),
+            BackendFault::UnreadableKey => Err(chio_core_types::Error::InvalidPublicKey(
+                "signing backend key selection fault".into(),
             )),
             BackendFault::PanickingKey => panic!("signing backend key selection fault"),
         }
     }
 
-    fn sign(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<SigningOutcome, chio_core::Error> {
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         self.inner.sign(message)
     }
 }
 
 fn backend_fault_stays_global(fault: BackendFault, expected: &str) -> TestResult {
-    let (mut kernel, store, _lapsed) = finalizing("signer-backend-fault")?;
-    kernel.signing_authority.backend = Arc::new(FaultyBackend {
-        inner: Keypair::generate(),
+    let backend = Arc::new(FaultyBackend {
+        inner: make_keypair(),
         fault,
+        armed: AtomicBool::new(false),
+        selectors: AtomicUsize::new(0),
+        attempts: AtomicUsize::new(0),
     });
+    let (fixture, _) =
+        replay::rotating_fixture_with_signer("signer-backend-fault", backend.clone())?;
+    drop(recorded_return(&fixture, || Ok(()))?);
+    let RecoveryFixture {
+        kernel,
+        store,
+        original,
+        calls,
+        ..
+    } = fixture;
+    let _lapsed = chio_test_support::clock::scope_unix_secs(current_unix_timestamp() + 61);
+    backend.armed.store(true, Ordering::SeqCst);
+    assert!(original
+        .snapshot
+        .matches_active_key(AuthorityRole::Receipt, &original.receipt));
+    assert_eq!(backend.selectors.load(Ordering::SeqCst), 0);
+    let receipts = kernel.receipt_log().len();
     let result = kernel.reconcile_recoverable_admissions();
     assert!(
         matches!(&result, Err(KernelError::ReceiptSigningFailed(detail)) if detail == expected),
         "backend fault must abort recovery: {result:?}"
     );
+    assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.selectors.load(Ordering::SeqCst), 1);
     assert_eq!(recovery_status(&store)?, None);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::Finalizing
     );
+    assert!(store
+        .state
+        .lock()
+        .map_err(|_| "state lock")?
+        .receipt
+        .is_none());
+    assert_eq!(kernel.receipt_log().len(), receipts);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
@@ -182,7 +228,7 @@ fn backend_fault_stays_global(fault: BackendFault, expected: &str) -> TestResult
 fn unreadable_backend_key_stays_global() -> TestResult {
     backend_fault_stays_global(
         BackendFault::UnreadableKey,
-        "invalid public key: signing backend key selection fault",
+        "invalid signature: signer returned an artifact from a different identity",
     )
 }
 
@@ -190,16 +236,77 @@ fn unreadable_backend_key_stays_global() -> TestResult {
 fn panicking_backend_key_selection_stays_global() -> TestResult {
     backend_fault_stays_global(
         BackendFault::PanickingKey,
-        "receipt identity callback panicked",
+        "receipt signing callback panicked",
     )
 }
 
 #[test]
 fn replaced_retained_identity_stays_global_before_signer_comparison() -> TestResult {
-    let (kernel, _, _, _) = durable_admission_fixture("replaced-retained-signer");
-    let current = kernel.freeze_receipt_signing_identity()?;
-    let replaced = FrozenReceiptSigningIdentityV1::new(Keypair::generate().public_key());
-    assert_signer_unavailable(kernel.require_original_receipt_signer(&replaced));
-    kernel.require_original_receipt_signer(&current)?;
+    let (fixture, replacement) = replay::rotating_fixture("replaced-retained-signer")?;
+    let RecoveryFixture {
+        kernel,
+        original,
+        store,
+        calls,
+        ..
+    } = &fixture;
+    let (admission, _returned) = recorded_return(&fixture, || Ok(()))?;
+    let operation = admission.operation().binding().operation_id();
+    let snapshot = &original.snapshot;
+    let slots = snapshot.authorities();
+    let receipt = slots.freeze(AuthorityRole::Receipt)?;
+    let dispatch = slots.freeze(AuthorityRole::Dispatch)?;
+    let replaced = replacement.freeze(AuthorityRole::Receipt)?;
+    assert!(slots.require_frozen(&replaced).is_err());
+    // Dispatch is an installed slot, but cannot satisfy a Receipt request.
+    slots.require_frozen(&dispatch)?;
+    slots.require_frozen(&receipt)?;
+    let before = store.operation();
+    let receipts = kernel.receipt_log().len();
+    let sign = |frozen: &FrozenSignerIdentityV1| {
+        kernel.build_and_sign_receipt_for_identity(
+            snapshot,
+            None,
+            ReceiptParams {
+                request_id: None,
+                capability_id: "refused-signing-probe",
+                subject: None,
+                tool_name: "read",
+                server_id: "probe",
+                decision: Decision::Deny {
+                    reason: "refused".into(),
+                    guard: "kernel".into(),
+                },
+                action: ToolCallAction::from_parameters(serde_json::json!({}))
+                    .map_err(|error| KernelError::Internal(error.to_string()))?,
+                content_hash: sha256_hex(b"null"),
+                canonical_content: b"null".to_vec(),
+                metadata: None,
+                timestamp: current_unix_timestamp(),
+                trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
+                tenant_id: None,
+            },
+            frozen,
+            operation,
+        )
+    };
+    for invalid in [&dispatch, &replaced] {
+        assert!(matches!(
+            sign(invalid),
+            Err(KernelError::OperationConflict { operation_id }) if operation_id == operation.as_str()
+        ));
+    }
+    let control = sign(&receipt)?;
+    assert_eq!(control.signer, original.receipt.id());
+    assert!(control.verify_signature(&original.receipt)?);
+    assert_eq!(store.operation(), before);
+    assert!(store
+        .state
+        .lock()
+        .map_err(|_| "state lock")?
+        .receipt
+        .is_none());
+    assert_eq!(kernel.receipt_log().len(), receipts);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }

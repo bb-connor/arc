@@ -432,7 +432,8 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
             &host.url,
             &host.url,
             "payload-rpc-secret",
-            remote.kernel_keypair(),
+            None,
+            None,
         )?;
     let raw_error = ports
         .outcomes

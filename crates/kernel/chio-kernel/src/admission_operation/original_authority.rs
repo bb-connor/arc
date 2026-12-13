@@ -6,13 +6,14 @@
 
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "admission-test-support"))]
-use chio_core_types::crypto::RoleKeyResolver;
-use chio_core_types::crypto::{AuthorityRole, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
+mod enrollment;
 mod threshold;
+pub(crate) use enrollment::OriginalEnrollmentId;
+pub use enrollment::{OriginalToolEnrollment, OriginalToolRotationGuard};
 pub use threshold::{OriginalThresholdAuthority, OriginalThresholdRoute};
 
 use super::{
@@ -90,9 +91,56 @@ pub struct OriginalAdmissionAuthority {
     original: Arc<KernelAuthoritySnapshot>,
     receipt: PublicKey,
     usage: AdmissionAuthorityUse,
+    enrollment_id: Option<Arc<OriginalEnrollmentId>>,
+    // Keep the host's rotation lease alive even if the paired recovery drops.
+    guard: Option<Arc<dyn OriginalToolRotationGuard>>,
 }
 
 impl OriginalAdmissionAuthority {
+    /// Only a kernel-sealed enrollment supplies the binding and snapshot.
+    pub(crate) fn from_enrollment(
+        enrollment: &OriginalToolEnrollment,
+        usage: AdmissionAuthorityUse,
+        guard: Option<Arc<dyn OriginalToolRotationGuard>>,
+    ) -> Result<Self, AdmissionOperationStoreError> {
+        let binding = enrollment.binding();
+        binding.validate()?;
+        let original = enrollment.snapshot();
+        let authority = Self {
+            binding: binding.clone(),
+            original: Arc::clone(original),
+            receipt: Self::selected_receipt(original)?,
+            usage,
+            enrollment_id: Some(Arc::clone(enrollment.identity())),
+            guard,
+        };
+        authority.require_binding(binding, usage)?;
+        Ok(authority)
+    }
+
+    fn selected_receipt(
+        original: &KernelAuthoritySnapshot,
+    ) -> Result<PublicKey, AdmissionOperationStoreError> {
+        original
+            .authorities()
+            .key_id(AuthorityRole::Receipt)
+            .and_then(|id| original.resolve(AuthorityRole::Receipt, &id))
+            .ok_or(AdmissionOperationStoreError::Fenced)
+    }
+
+    /// Identical bindings and role keys can occur on distinct attempts.
+    pub(crate) fn matches_tool_enrollment(
+        &self,
+        other: Option<&Arc<OriginalEnrollmentId>>,
+    ) -> bool {
+        match (self.enrollment_id.as_ref(), other) {
+            (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
+            #[cfg(any(test, feature = "admission-test-support"))]
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// A fixture supplies the original selection independently of the row.
     ///
     /// # Errors
@@ -103,16 +151,14 @@ impl OriginalAdmissionAuthority {
         original: Arc<KernelAuthoritySnapshot>,
         usage: AdmissionAuthorityUse,
     ) -> Result<Self, AdmissionOperationStoreError> {
-        let receipt = original
-            .authorities()
-            .key_id(AuthorityRole::Receipt)
-            .and_then(|id| original.resolve(AuthorityRole::Receipt, &id))
-            .ok_or(AdmissionOperationStoreError::Fenced)?;
+        let receipt = Self::selected_receipt(&original)?;
         let authority = Self {
             binding: binding.clone(),
             original,
             receipt,
             usage,
+            enrollment_id: None,
+            guard: None,
         };
         authority.require_binding(binding, usage)?;
         Ok(authority)
@@ -129,6 +175,9 @@ impl OriginalAdmissionAuthority {
     ) -> Result<(), AdmissionOperationStoreError> {
         let dispatch = self.original.dispatch_id();
         let receipt = self.receipt.id();
+        if let Some(id) = &self.enrollment_id {
+            id.require_live()?;
+        }
         if self.usage != usage
             || &self.binding != binding
             || receipt == dispatch
@@ -142,7 +191,13 @@ impl OriginalAdmissionAuthority {
         {
             return Err(AdmissionOperationStoreError::Fenced);
         }
-        Ok(())
+        match (usage, self.guard.as_ref(), self.enrollment_id.as_ref()) {
+            (AdmissionAuthorityUse::Fresh, Some(guard), Some(_)) => guard.require_current(binding),
+            (AdmissionAuthorityUse::Historical, None, Some(_)) => Ok(()),
+            #[cfg(any(test, feature = "admission-test-support"))]
+            (_, None, None) => Ok(()),
+            _ => Err(AdmissionOperationStoreError::Fenced),
+        }
     }
 
     /// The selected Dispatch key, also used for the coordinator business ID.
@@ -155,6 +210,45 @@ impl OriginalAdmissionAuthority {
     #[must_use]
     pub fn receipt_key(&self) -> &PublicKey {
         &self.receipt
+    }
+
+    /// The original active bilateral verification key, if installed.
+    /// Check the operation binding and intended use before verification.
+    #[must_use]
+    pub fn exempt_dsse_key(&self) -> Option<&PublicKey> {
+        self.original
+            .authorities()
+            .slot_keys()
+            .find_map(|(role, key)| (role == AuthorityRole::ExemptDsse).then_some(key))
+            .filter(|key| {
+                self.original
+                    .matches_active_key(AuthorityRole::ExemptDsse, key)
+            })
+    }
+
+    /// Resolve a public pin for an already checked original. A signing
+    /// selection must also supply a separate fresh grant from that very
+    /// enrollment. Neither grant exposes the original snapshot or signer.
+    pub(crate) fn federation_peer_dsse_key(
+        &self,
+        kernel_id: &str,
+        identity: &PublicKey,
+        fresh: Option<&Self>,
+    ) -> Option<&PublicKey> {
+        if let Some(fresh) = fresh {
+            if std::ptr::eq(self, fresh)
+                || !self.matches_tool_enrollment(fresh.enrollment_id.as_ref())
+                || !Arc::ptr_eq(&self.original, &fresh.original)
+            {
+                return None;
+            }
+            fresh
+                .require_binding(&self.binding, AdmissionAuthorityUse::Fresh)
+                .ok()?;
+        }
+        self.original
+            .authorities()
+            .federation_peer_dsse_key(kernel_id, identity)
     }
 
     /// Capture a public receipt selection only from this enrolled operation.
