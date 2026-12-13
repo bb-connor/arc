@@ -10,11 +10,10 @@ use serde_json::json;
 use std::path::PathBuf;
 
 use super::tests::{
-    resign_dispatch_capital_instruction, sample_anchor_inclusion_proof,
-    sample_beneficiary_binding_for_address, sample_dispatch,
+    fixture_capital_authority, fixture_keys, resign_dispatch_capital_instruction,
+    sample_anchor_inclusion_proof, sample_beneficiary_binding_for_address, sample_dispatch,
     sample_public_settlement_proof_bundle_with_chain_snapshot,
-    sample_public_settlement_verifier_trust, sign_sample_public_settlement_bundle,
-    verify_sample_public_settlement_proof,
+    sample_public_settlement_verifier_trust, verify_sample_public_settlement_proof,
 };
 
 #[test]
@@ -100,19 +99,24 @@ fn serialized_anchor_inclusion_proof_satisfies_the_published_schema() {
         "published schema must reject a zero operator epoch"
     );
 
-    let mut zero_operator_key_hash = document.clone();
-    zero_operator_key_hash["chain_anchor"]["operator_key_hash"] =
-        json!(format!("0x{}", "0".repeat(64)));
-    assert!(
-        chio_spec_validate::validate_value(
-            &schema_path,
-            &schema,
-            std::path::Path::new("<zero-operator-key-hash>"),
-            &zero_operator_key_hash,
-        )
-        .is_err(),
-        "published schema must reject a zero operator key hash"
-    );
+    for invalid_id in [
+        "0".repeat(64),
+        "A".repeat(64),
+        format!("0x{}", "1".repeat(64)),
+    ] {
+        let mut invalid_operator = document.clone();
+        invalid_operator["chain_anchor"]["operator_key_id"] = json!(invalid_id);
+        assert!(
+            chio_spec_validate::validate_value(
+                &schema_path,
+                &schema,
+                std::path::Path::new("<invalid-operator-key-id>"),
+                &invalid_operator,
+            )
+            .is_err(),
+            "published schema must reject invalid operator key ID {invalid_id}"
+        );
+    }
 
     let mut bitcoin_without_super_root = document;
     bitcoin_without_super_root["bitcoin_anchor"] = json!({
@@ -246,7 +250,7 @@ fn web3_dispatch_rejects_beneficiary_outside_signed_rail() {
     let mut dispatch = sample_dispatch();
     dispatch.beneficiary_address = "0x3333333333333333333333333333333333333333".to_string();
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("beneficiary_address must match")
     ));
@@ -259,7 +263,7 @@ fn web3_dispatch_rejects_beneficiary_outside_signed_rail() {
         .destination_account_ref = None;
     resign_dispatch_capital_instruction(&mut dispatch);
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::MissingField(
             "web3_settlement_dispatch.capital_instruction.rail.destination_account_ref"
         ))
@@ -277,7 +281,12 @@ fn web3_dispatch_accepts_equivalent_mixed_case_signed_rail_beneficiary() {
         .destination_account_ref = Some("0x1234567890abcdef1234567890abcdef12345678".to_string());
     resign_dispatch_capital_instruction(&mut dispatch);
 
-    assert!(validate_web3_settlement_dispatch(&dispatch).is_ok());
+    assert!(validate_web3_settlement_dispatch(
+        &dispatch,
+        &fixture_keys(),
+        &fixture_capital_authority()
+    )
+    .is_ok());
 }
 
 #[test]
@@ -292,7 +301,7 @@ fn web3_dispatch_rejects_equal_malformed_evm_beneficiary_refs() {
     resign_dispatch_capital_instruction(&mut dispatch);
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("EVM address fields must be 0x-prefixed 20-byte hex values")
     ));
@@ -413,12 +422,11 @@ fn public_settlement_proof_requires_verifier_time_for_live_dispute_snapshot() {
         .expect("sample public settlement witness exists");
     witness.mode = PublicSettlementWitnessMode::Live;
     witness.body_hash = public_settlement_witness_body_hash(witness).unwrap();
-    sign_sample_public_settlement_bundle(&mut bundle);
     let mut trust = sample_public_settlement_verifier_trust();
     trust.verifier_now_unix_seconds = None;
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement dispute verifier time missing")
     ));

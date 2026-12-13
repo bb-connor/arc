@@ -6,8 +6,9 @@ use crate::trust_profile::Web3SettlementPath;
 
 use super::settlement_proof::public_settlement_witness_body_hash;
 use super::tests::{
-    sample_execution_receipt, sample_identity_registry_evidence,
-    sample_identity_registry_evidence_binding, sample_public_settlement_proof_bundle,
+    fixture_capital_authority, fixture_keys, operator_pins, sample_execution_receipt,
+    sample_identity_registry_evidence, sample_identity_registry_evidence_binding,
+    sample_public_settlement_proof_bundle, sample_public_settlement_verifier_trust,
     verify_sample_public_settlement_proof,
 };
 
@@ -19,7 +20,7 @@ fn dual_sign_settlement_receipt_requires_registry_evidence() {
     receipt.reconciled_anchor_proof = None;
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("identity_registry_evidence")
     ));
@@ -37,9 +38,47 @@ fn dual_sign_settlement_receipt_rejects_registry_key_hash_mismatch() {
     receipt.identity_registry_evidence = Some(evidence);
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("operator_key_hash")
+    ));
+}
+
+#[test]
+fn dual_sign_settlement_receipt_rejects_coordinated_registry_and_dispatch_substitution() {
+    use crate::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+
+    struct NoLookup;
+    impl RoleKeyResolver for NoLookup {
+        fn resolve(&self, role: AuthorityRole, _: &KeyId) -> Option<PublicKey> {
+            panic!("operator pin mismatch must precede {role} lookup")
+        }
+    }
+
+    let mut receipt = sample_execution_receipt();
+    receipt.dispatch.settlement_path = Web3SettlementPath::DualSignature;
+    receipt.dispatch.support_boundary.anchor_proof_required = false;
+    receipt.reconciled_anchor_proof = None;
+    // The beneficiary is an enrolled Subject but cannot replace the operator.
+    let beneficiary = sample_public_settlement_verifier_trust()
+        .trusted_beneficiary_identity_keys
+        .into_iter()
+        .next()
+        .expect("fixture enrolls a beneficiary");
+    assert_ne!(beneficiary, operator_pins().subject);
+    assert!(fixture_keys()
+        .resolve(AuthorityRole::Subject, &beneficiary)
+        .is_some());
+    let mut evidence = sample_identity_registry_evidence();
+    evidence.operator_key_hash = format!("0x{}", beneficiary.to_hex());
+    receipt.dispatch.operator_key_hash = evidence.operator_key_hash.clone();
+    receipt.identity_registry_evidence = Some(evidence);
+    receipt.identity_registry_evidence_binding = Some(sample_identity_registry_evidence_binding());
+
+    assert!(matches!(
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &NoLookup, &fixture_capital_authority()),
+        Err(Web3ContractError::InvalidSettlement(message))
+            if message == "dispatch operator_key_hash must match the pinned operator"
     ));
 }
 
@@ -52,7 +91,7 @@ fn dual_sign_settlement_receipt_requires_registry_evidence_binding() {
     receipt.identity_registry_evidence = Some(sample_identity_registry_evidence());
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("identity_registry_evidence_binding")
     ));
@@ -67,7 +106,13 @@ fn dual_sign_settlement_receipt_accepts_registry_evidence() {
     receipt.identity_registry_evidence = Some(sample_identity_registry_evidence());
     receipt.identity_registry_evidence_binding = Some(sample_identity_registry_evidence_binding());
 
-    validate_web3_settlement_execution_receipt(&receipt).unwrap();
+    validate_web3_settlement_execution_receipt(
+        &receipt,
+        &operator_pins(),
+        &fixture_keys(),
+        &fixture_capital_authority(),
+    )
+    .unwrap();
 }
 
 type RegistryBindingMutation = fn(&mut Web3SettlementIdentityRegistryEvidenceBinding);
@@ -107,7 +152,7 @@ fn dual_sign_settlement_receipt_rejects_registry_binding_mismatches() {
 
         assert!(
             matches!(
-                validate_web3_settlement_execution_receipt(&receipt),
+                validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
                 Err(Web3ContractError::InvalidSettlement(message))
                     if message.contains("identity registry evidence")
             ),
