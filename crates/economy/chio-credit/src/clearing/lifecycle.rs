@@ -1248,18 +1248,45 @@ pub trait ClearingLifecycleProofResolver: Send + Sync {
     fn resolve(&self, proof_digest: &str) -> Result<ClearingRoundTransitionProofV1, ClearingError>;
 }
 
+/// What the retained evidence establishes about a clearing transition.
+///
+/// Completion before rotation is a historical fact. A historical certificate
+/// cannot be used as the quorum for a new economic state advance.
+///
+/// ```compile_fail,E0308
+/// use chio_credit::clearing::ClearingReplayResultV1;
+/// use chio_core_types::economic_continuity::EconomicTransitionAuthorizationV1;
+/// fn promote(result: ClearingReplayResultV1) -> EconomicTransitionAuthorizationV1 {
+///     result
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClearingReplayResultV1 {
+    Direct,
+    HistoricalFinalization { quorum: EconomicQuorumBindingV1 },
+}
+
+impl ClearingReplayResultV1 {
+    fn direct_advance(&self) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+        match self {
+            Self::Direct => Ok(EconomicTransitionAuthorizationV1::Direct),
+            Self::HistoricalFinalization { .. } => Err(ClearingError::AuthorityVerification),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearingLifecycleAuthorityVerificationV1 {
     proof_digest: String,
-    authorization: EconomicTransitionAuthorizationV1,
+    result: ClearingReplayResultV1,
     expected_reconciliation_slot: Option<EconomicEffectSlotV1>,
     verified_zero_intent: bool,
 }
 
 impl ClearingLifecycleAuthorityVerificationV1 {
     #[must_use]
-    pub const fn authorization(&self) -> &EconomicTransitionAuthorizationV1 {
-        &self.authorization
+    pub const fn result(&self) -> &ClearingReplayResultV1 {
+        &self.result
     }
 
     #[must_use]
@@ -1350,10 +1377,11 @@ impl EconomicTransitionProofVerifier for ClearingLifecycleBatchVerifier {
             verified.verified_zero_intent(),
         )
         .map_err(|_| rejected_batch(batch))?;
-        Ok(vec![
-            verified.authorization().clone();
-            batch.transitions.len()
-        ])
+        let direct = verified
+            .result()
+            .direct_advance()
+            .map_err(|_| rejected_batch(batch))?;
+        Ok(vec![direct; batch.transitions.len()])
     }
 }
 

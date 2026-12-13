@@ -517,7 +517,7 @@ fn verify_clearing_round_finalization_envelope(
         .to_hex())
 }
 
-fn quorum_binding(
+pub(super) fn quorum_binding(
     reference: &QuorumAuthorizationRef,
     action_digest: Digest32,
 ) -> Result<EconomicQuorumBindingV1, ClearingError> {

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod live;
+
 use chio_core_types::MerkleProof;
 use chio_federation::quorum_cert::{
     quorum_registration, verify_burned_quorum_authorization_slot,
@@ -444,7 +446,7 @@ pub fn verify_clearing_lifecycle_replay(
     pins: &ClearingLifecycleAuthorityPinsV1,
     quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
-) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+) -> Result<ClearingReplayResultV1, ClearingError> {
     verify_clearing_lifecycle_replay_with_outcome(
         current,
         batch,
@@ -464,7 +466,7 @@ pub fn verify_clearing_lifecycle_replay_with_outcome(
     quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
-) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+) -> Result<ClearingReplayResultV1, ClearingError> {
     replay.validate()?;
     pins.validate()?;
     let round_key = EconomicResourceKeyV1 {
@@ -491,7 +493,7 @@ pub fn verify_clearing_lifecycle_replay_with_outcome(
         verified.expected_reconciliation_slot(),
         verified.verified_zero_intent(),
     )?;
-    Ok(verified.authorization().clone())
+    Ok(verified.result().clone())
 }
 
 pub fn verify_clearing_lifecycle_replay_authority(
@@ -500,7 +502,7 @@ pub fn verify_clearing_lifecycle_replay_authority(
     pins: &ClearingLifecycleAuthorityPinsV1,
     quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
-) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+) -> Result<ClearingReplayResultV1, ClearingError> {
     verify_clearing_lifecycle_replay_authority_with_outcome(
         source_round_head,
         replay,
@@ -518,7 +520,7 @@ pub fn verify_clearing_lifecycle_replay_authority_with_outcome(
     quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
-) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+) -> Result<ClearingReplayResultV1, ClearingError> {
     Ok(
         verify_clearing_lifecycle_replay_authority_verification_with_outcome(
             source_round_head,
@@ -528,7 +530,7 @@ pub fn verify_clearing_lifecycle_replay_authority_with_outcome(
             dispute_resolver,
             settlement_outcome_verifier,
         )?
-        .authorization()
+        .result()
         .clone(),
     )
 }
@@ -576,19 +578,19 @@ fn verify_replay_authority(
         return Err(ClearingError::IncompleteLifecycleProjection);
     }
     let mut reconciliation_slot = None;
-    let authorization = match &replay.evidence {
+    let result = match &replay.evidence {
         ClearingLifecycleReplayEvidenceV1::Proposal {
             request,
             signed_output,
         } => {
             verify_proposal(&replay.proof, request, signed_output, pins)?;
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::BeginFinalization { acceptances } => {
             let resolver = dispute_resolver.ok_or(ClearingError::AuthorityVerification)?;
             let verified = verify_acceptances_replay(acceptances, pins, resolver)?;
             verify_begin_finalization(source_round_head, &replay.proof, &verified)?;
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::Finalize { finalization } => verify_finalization_replay(
             source_round_head,
@@ -600,7 +602,7 @@ fn verify_replay_authority(
         )?,
         ClearingLifecycleReplayEvidenceV1::BeginDispatch { dispatch } => {
             verify_dispatch_replay(source_round_head, &replay.proof, dispatch, pins)?;
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::Reconciliation { reconciliation } => {
             reconciliation_slot = Some(verify_reconciliation_replay(
@@ -610,11 +612,11 @@ fn verify_replay_authority(
                 pins,
                 settlement_outcome_verifier.ok_or(ClearingError::AuthorityVerification)?,
             )?);
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::Satisfaction { satisfaction } => {
             verify_satisfaction_replay(source_round_head, &replay.proof, satisfaction, pins)?;
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::ZeroIntentReconciliation { reconciliation } => {
             verify_zero_intent_reconciliation_replay(
@@ -623,14 +625,14 @@ fn verify_replay_authority(
                 reconciliation,
                 pins,
             )?;
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::BeginAbort { abort } => {
             let verified = verify_abort_replay(source_round_head, abort, pins, quorum_history)?;
             if replay.proof.transition != verified.begin_abort_transition() {
                 return Err(ClearingError::AuthorityVerification);
             }
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::Abort {
             preabort_round_head,
@@ -643,12 +645,12 @@ fn verify_replay_authority(
             {
                 return Err(ClearingError::AuthorityVerification);
             }
-            EconomicTransitionAuthorizationV1::Direct
+            ClearingReplayResultV1::Direct
         }
     };
     Ok(ClearingLifecycleAuthorityVerificationV1 {
         proof_digest: replay.proof.digest()?,
-        authorization,
+        result,
         expected_reconciliation_slot: reconciliation_slot,
         verified_zero_intent: matches!(
             &replay.evidence,
@@ -740,6 +742,7 @@ impl EconomicTransitionProofVerifier for ClearingLifecycleReplayBatchVerifier {
             self.dispute_resolver.as_deref(),
             self.settlement_outcome_verifier.as_deref(),
         )
+        .and_then(|result| result.direct_advance())
         .map_err(|_| rejected_batch(batch))?;
         Ok(vec![authorization; batch.transitions.len()])
     }
@@ -1105,7 +1108,7 @@ fn verify_finalization_replay(
     pins: &ClearingLifecycleAuthorityPinsV1,
     quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
-) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
+) -> Result<ClearingReplayResultV1, ClearingError> {
     let dispute_resolver = dispute_resolver.ok_or(ClearingError::AuthorityVerification)?;
     let acceptances = verify_acceptances_replay(&replay.acceptances, pins, dispute_resolver)?;
     verify_begin_finalization_lineage(
@@ -1157,7 +1160,7 @@ fn verify_finalization_replay(
     }
     match transition {
         ClearingRoundTransitionV1::Finalize { quorum, .. } => {
-            Ok(EconomicTransitionAuthorizationV1::NOfM { quorum })
+            Ok(ClearingReplayResultV1::HistoricalFinalization { quorum })
         }
         _ => Err(ClearingError::IllegalLifecycleTransition),
     }
