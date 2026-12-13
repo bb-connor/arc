@@ -1,33 +1,15 @@
-//! Chio model-card surface.
+//! Signed model cards and binding checks.
 //!
-//! Signed model cards bind a provider's
-//! `(weights_hash, allowed_capability_set, banned_tools, training_data_class)`
-//! to a cosign-signed envelope. The kernel refuses to bind a provider whose
-//! loaded weights or requested scopes do not match the card.
+//! Configure [`TrustedModelCardKeys`] with independent publisher keys
+//! before reading the single canonical envelope. A service that already
+//! owns the trusted evaluation time calls [`verify_signed_model_card_at`].
+//! Native callers can use [`verify_signed_model_card`] with the fallible
+//! system clock. Both paths require the registered OperatorConfig role.
 //!
-//! # Trust boundary
-//!
-//! Every public method that produces an `Ok(_)` result MUST mean the call
-//! satisfied the named precondition fully. There is no path through this
-//! crate that returns `Ok(_)` on a partial verification: bad inputs return
-//! typed error variants that carry stable `urn:chio:error:weights:*` codes
-//! from the workspace error-code registry.
-//!
-//! # Crate surface
-//!
-//! - `card` -- model card schema and the `ModelCard` type with RFC 8785
-//!   canonical-JSON encoding.
-//! - `bundle` -- cosign bundle helper that consumes
-//!   [`chio_attest_verify::SigstoreVerifier::verify_bundle`].
-//! - `lineage` -- lineage-anchor proof helpers for published model cards.
-//!
-//! The kernel binding refusal and `chio bind --card` CLI consume this
-//! surface from `chio-kernel` and `chio-cli` respectively.
-//!
-//! # Forbidden constructs
-//!
-//! No verifier or trust-boundary stubs: this crate forbids `unsafe`,
-//! `unwrap`, and `expect` at the lint level.
+//! A [`VerifiedModelCard`] authenticates the publisher statement. Consumers
+//! must also bind the loaded model with [`VerifiedModelCard::verify_weights`]
+//! and enforce the declared capability and tool constraints. Historical
+//! lineage records cannot authenticate a publisher.
 
 #![forbid(unsafe_code)]
 #![forbid(clippy::unwrap_used)]
@@ -41,7 +23,10 @@ pub mod lineage;
 #[cfg(kani)]
 mod kani_public_harnesses;
 
-pub use bundle::{verify_model_card_bundle, VerifiedModelCard};
+pub use bundle::{
+    verify_signed_model_card, verify_signed_model_card_at, TrustedModelCardKeys, VerifiedModelCard,
+    MODEL_CARD_SCHEMA,
+};
 pub use card::{weights_hash_of, ModelCard, StringSet, CARD_VERSION_V1};
 pub use error::WeightsError;
 pub use lineage::{

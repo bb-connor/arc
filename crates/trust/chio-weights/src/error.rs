@@ -1,15 +1,9 @@
 //! Typed model-card surface errors.
 //!
-//! Each variant is bound to a stable `urn:chio:error:weights:*` URN from the
-//! workspace error-code registry. Every `Err(_)` returned from this crate carries one of these
-//! variants; there is no untyped `String` error path. Variants are
-//! non-exhaustive so callers cannot pattern-match past a future variant and
-//! silently accept.
+//! Stable refusal classes are retained during the publisher-key migration.
+//! Clock and bounded-input errors forward their own registered codes.
 
-/// Error variants emitted by the model-card surface.
-///
-/// Variants align with `urn:chio:error:weights:*` codes registered in
-/// `spec/errors/registry.yaml`.
+/// Model card validation, publisher verification and binding failures.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum WeightsError {
@@ -38,10 +32,37 @@ pub enum WeightsError {
         now: chrono::DateTime<chrono::Utc>,
     },
 
-    /// Cosign bundle verify path rejected the bundle. Wraps the upstream
-    /// `chio-attest-verify` error so receipt consumers can correlate.
-    #[error("model card cosign bundle rejected: {0}")]
-    BundleRejected(String),
+    /// No publisher key was supplied by the operator.
+    #[error("model_card_trusted_signers_unconfigured configure at least one model publisher key")]
+    TrustedSignersUnconfigured,
+
+    /// The supplied publisher key set contains invalid or duplicate entries.
+    #[error("model_card_trusted_signers_invalid invalid publisher key set")]
+    InvalidTrustedSigners,
+
+    /// The signer ID is absent from the independent publisher configuration.
+    #[error("model_card_signer_untrusted model publisher is not pinned")]
+    SignerUntrusted,
+
+    /// The coordinated schema and role registration has not landed.
+    #[error("model card signing schema is unavailable")]
+    SchemaUnavailable,
+
+    /// The envelope could not be authenticated under the required role.
+    #[error("model card signature rejected")]
+    SignatureRejected,
+
+    /// A historical lineage record provides no publisher authorization.
+    #[error("legacy model card anchor cannot establish publisher authority")]
+    LegacyAnchorUnsupported,
+
+    /// The supplied authority time precedes issuance.
+    #[error("model card is not yet valid")]
+    NotYetValid,
+
+    /// The trusted clock could not provide a valid instant.
+    #[error(transparent)]
+    Clock(#[from] chio_security_types::clock::ClockError),
 
     /// Loaded `weights_hash` does not match the card's `weights_hash`.
     /// Maps to `urn:chio:error:weights:card-mismatch`.
@@ -83,7 +104,16 @@ impl WeightsError {
                 "urn:chio:error:weights:schema-rejected"
             }
             Self::Expired { .. } => "urn:chio:error:weights:card-expired",
-            Self::BundleRejected(_) => "urn:chio:error:weights:bundle-rejected",
+            // Keep the existing verification refusal code until the registry
+            // owner updates the deprecated certificate-specific description.
+            Self::TrustedSignersUnconfigured
+            | Self::InvalidTrustedSigners
+            | Self::SignerUntrusted
+            | Self::SignatureRejected
+            | Self::LegacyAnchorUnsupported => "urn:chio:error:weights:bundle-rejected",
+            Self::SchemaUnavailable => "urn:chio:error:weights:schema-rejected",
+            Self::NotYetValid => chio_security_types::clock::ClockError::NotYetValid.code(),
+            Self::Clock(error) => error.code(),
             Self::CardMismatch { .. } => "urn:chio:error:weights:card-mismatch",
             Self::ScopeNotSubset { .. } => "urn:chio:error:weights:scope-not-subset",
             Self::ToolBanned { .. } => "urn:chio:error:weights:tool-banned",

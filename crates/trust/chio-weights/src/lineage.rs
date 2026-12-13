@@ -1,319 +1,154 @@
-//! Lineage anchoring for published model cards.
+//! Storage compatibility for the unauthenticated v1 model-card lineage record.
 //!
-//! Publishing a [`crate::bundle::VerifiedModelCard`] to the public registry
-//! emits a lineage anchor proof; consumers verify the proof through the
-//! existing [`chio_lineage::anchor`] surface. This does not fork the
-//! anchor surface; it derives a frontier-shaped digest from a verified
-//! model card and packages it as a [`ModelCardLineageAnchor`] artifact whose
-//! SHA-256 digest format and signing-state plumbing match
-//! [`chio_lineage::anchor::AnchoredFrontier`] verbatim.
-//!
-//! # Trust contract
-//!
-//! Every public entry point that returns `Ok(_)` MUST mean:
-//!
-//! 1. the input was a [`crate::bundle::VerifiedModelCard`] produced by the
-//!    cosign-bundle helper (so the upstream attestation already verified),
-//!    and
-//! 2. the emitted anchor's digest covers the canonical-JSON bytes of the
-//!    model card AND the verified attestation's `(subject_digest_sha256,
-//!    certificate_identity, certificate_oidc_issuer, rekor_log_index,
-//!    rekor_inclusion_verified)` tuple.
-//!
-//! The digest is computed over a deterministically sorted JSON projection
-//! so two implementations producing the same `(card, attestation)` pair
-//! produce byte-identical anchor digests.
-//!
-//! # Soft-dep state
-//!
-//! `chio-lineage`'s [`SigningState`] enum records hybrid-signing presence.
-//! When the caller passes `Some(algorithm)` (i.e. a signer was named but
-//! hybrid signing has not produced a payload yet), the anchor records
-//! [`SigningState::UnsignedSignerStubbed`] so verifiers fail-closed; when
-//! the caller passes `None`, the anchor records
-//! [`SigningState::UnsignedSoftDepAbsent`]. Neither variant impersonates
-//! [`SigningState::Signed`]. These anchors never construct
-//! [`SigningState::Signed`], and imported signed anchors are rejected until
-//! a local verifier can authenticate the signature against a trusted key.
+//! A publisher's model-card signature covers a separate schema. It cannot
+//! authorize a lineage anchor or establish certificate or log provenance.
+//! The historical SHA-256 projection below is only a consistency check on
+//! stored bytes. It is never the identity of a newly signed model card.
 
+use chio_core_types::crypto::sha256_hex;
 use chio_lineage::anchor::{
     is_lowercase_hex_signature_payload, CanonicalSource, FrontierDigest, SigningState,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::bundle::VerifiedModelCard;
+use crate::card::ModelCard;
 use crate::error::WeightsError;
 
-/// Schema name pinning the lineage anchor projection used by model cards.
-/// Distinct from the lineage-graph frontier schema so consumers can route
-/// model-card anchors to the right verifier without parsing the body.
+/// Historical storage tag. No signing role is registered for this record.
 pub const MODEL_CARD_ANCHOR_SCHEMA: &str = "chio.weights.lineage-anchor/v1";
 
-/// Lineage anchor proof for a published model card.
-///
-/// Produced by [`anchor_model_card`] and consumed by
-/// [`verify_model_card_anchor`] (and by external lineage-graph consumers
-/// through the existing `chio-lineage` surface). The shape mirrors
-/// [`chio_lineage::anchor::AnchoredFrontier`] so the public registry can
-/// emit one artifact format across both surfaces.
+/// Unauthenticated historical fields, including the original signing claims.
+/// Deserialization does not verify any field or establish publisher trust.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCardLineageAnchor {
-    /// Pinned schema version. MUST equal [`MODEL_CARD_ANCHOR_SCHEMA`].
+    /// Historical record format.
     pub schema_version: String,
-    /// Lineage-graph schema this anchor is published alongside.
+    /// Reported lineage graph schema.
     pub graph_schema: String,
-    /// Canonical-bytes source identifier reused from the lineage anchor
-    /// surface so consumers do not learn a second enum.
+    /// Reported projection source.
     pub canonical_source: CanonicalSource,
-    /// Frontier-shaped digest: SHA-256 over the canonical projection bytes.
+    /// SHA-256 of the historical projection.
     pub digest: FrontierDigest,
-    /// PQ-hybrid signing state placeholder. Mirrors the lineage anchor
-    /// soft-dep slot; hybrid signing populates this when wired.
+    /// Unverified signing claim retained for storage only.
     pub signing: SigningState,
-    /// Lowercase hexadecimal SHA-256 of the canonical-JSON model card
-    /// bytes. Pinned in the artifact so consumers can correlate without
-    /// re-deriving the digest.
+    /// Historical unprefixed hash of the canonical card.
     pub card_canonical_sha256: String,
-    /// Hex-encoded `subject_digest_sha256` from the upstream verified
-    /// attestation. Equals `card_canonical_sha256` when the cosign bundle
-    /// signed the model card's canonical bytes directly; recorded
-    /// separately so a future refactor that signs over a different
-    /// projection (for example, a higher-level envelope) is detectable
-    /// without reading the bundle.
+    /// Reported subject digest.
     pub attestation_subject_sha256: String,
-    /// Certificate identity SAN that satisfied the expected-identity regex.
+    /// Reported certificate identity.
     pub certificate_identity: String,
-    /// OIDC issuer extracted from the Fulcio certificate.
+    /// Reported certificate issuer.
     pub certificate_oidc_issuer: String,
-    /// Rekor transparency log index. `0` if the bundle did not carry one.
+    /// Reported log index.
     pub rekor_log_index: u64,
-    /// `true` when the bundle's Rekor inclusion proof verified.
+    /// Historical inclusion claim, never a verification result here.
     pub rekor_inclusion_verified: bool,
-    /// Card `weights_hash` lifted onto the anchor for receipt correlation.
+    /// Reported weights hash.
     pub weights_hash: String,
-    /// Card `issuer` lifted onto the anchor for receipt correlation.
+    /// Reported issuer text.
     pub card_issuer: String,
-    /// Card `expires_at` lifted so anchor consumers can reason about
-    /// liveness without re-parsing the card body.
+    /// Reported expiry.
     pub card_expires_at: DateTime<Utc>,
 }
 
 impl ModelCardLineageAnchor {
-    /// Return `true` only when the artifact carries a locally verified
-    /// signature. No verifier is wired in yet, so every current state is
-    /// treated as unsigned for fail-closed consumers.
+    /// Even a stored signed state cannot establish a verified signature.
     #[must_use]
     pub fn is_signed(&self) -> bool {
         false
     }
 }
 
-/// Compute the SHA-256 digest of the canonical lineage projection for a
-/// model card and a verified attestation. The projection is a
-/// deterministically-keyed JSON object so two implementations producing
-/// the same inputs produce byte-identical bytes.
-///
-/// Exposed for tests and for external indexers that want to recompute the
-/// expected digest without depending on the entire `chio-weights` build.
-pub fn anchor_projection_bytes(
+/// Refuse v1 issuance even for a verified publisher and a supplied signer hint.
+pub fn anchor_model_card(
+    verified: &VerifiedModelCard,
     card_bytes: &[u8],
-    attestation: &chio_attest_verify::VerifiedAttestation,
-) -> Result<Vec<u8>, WeightsError> {
-    let card_sha = sha256_hex(card_bytes);
-    let subject_sha = hex::encode(attestation.subject_digest_sha256);
-    // Use serde_json's BTreeMap-equivalent: build a sorted Map by hand to
-    // preserve byte stability without depending on a canonical-JSON crate
-    // here. The keys below are listed in lexicographic order so the
-    // emitted JSON is canonical at the top level.
+    _graph_schema: &str,
+    _signer_hint: Option<&str>,
+) -> Result<ModelCardLineageAnchor, WeightsError> {
+    refuse_legacy_issuance(verified.card(), card_bytes)
+}
+
+fn refuse_legacy_issuance(
+    card: &ModelCard,
+    card_bytes: &[u8],
+) -> Result<ModelCardLineageAnchor, WeightsError> {
+    if &ModelCard::from_canonical_json(card_bytes)? != card {
+        return Err(WeightsError::Encoding(
+            "card_bytes do not match verified.card; refusing to anchor stale bytes".into(),
+        ));
+    }
+    Err(WeightsError::LegacyAnchorUnsupported)
+}
+
+fn historical_projection(anchor: &ModelCardLineageAnchor) -> Result<Vec<u8>, WeightsError> {
     let payload = serde_json::json!({
-        "card_canonical_sha256": card_sha,
-        "certificate_identity": attestation.certificate_identity,
-        "certificate_oidc_issuer": attestation.certificate_oidc_issuer,
-        "rekor_inclusion_verified": attestation.rekor_inclusion_verified,
-        "rekor_log_index": attestation.rekor_log_index,
+        "card_canonical_sha256": anchor.card_canonical_sha256,
+        "certificate_identity": anchor.certificate_identity,
+        "certificate_oidc_issuer": anchor.certificate_oidc_issuer,
+        "rekor_inclusion_verified": anchor.rekor_inclusion_verified,
+        "rekor_log_index": anchor.rekor_log_index,
         "schema_version": MODEL_CARD_ANCHOR_SCHEMA,
-        "subject_digest_sha256": subject_sha,
+        "subject_digest_sha256": anchor.attestation_subject_sha256,
     });
     chio_core_types::canonical::canonical_json_bytes(&payload)
         .map_err(|err| WeightsError::Encoding(format!("anchor projection encode: {err}")))
 }
 
-/// SHA-256 hex of a byte slice. Mirrors the lineage anchor surface so the
-/// digest representation is consistent across both anchor formats.
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    hex::encode(digest)
-}
-
-/// Build a [`ModelCardLineageAnchor`] from a verified model card.
-///
-/// `card_bytes` MUST be the canonical-JSON byte slice the cosign bundle
-/// was signed over (i.e. the same bytes passed to
-/// [`crate::bundle::verify_model_card_bundle`]). `signer_hint` records the
-/// PQ-hybrid signing state in the same shape used by
-/// [`chio_lineage::anchor::pin_frontier`]; pass `None` when hybrid
-/// signing is absent.
-///
-/// Fail-closed: rejects when `card_bytes` does not decode to the same
-/// model card carried by `verified.card`. This guards against a caller
-/// that accidentally hands the helper a stale byte slice.
-pub fn anchor_model_card(
-    verified: &VerifiedModelCard,
-    card_bytes: &[u8],
-    graph_schema: &str,
-    signer_hint: Option<&str>,
-) -> Result<ModelCardLineageAnchor, WeightsError> {
-    let decoded = crate::card::ModelCard::from_canonical_json(card_bytes)?;
-    if decoded != verified.card {
-        return Err(WeightsError::Encoding(
-            "card_bytes do not match verified.card; refusing to anchor stale bytes".to_string(),
-        ));
-    }
-
-    let projection = anchor_projection_bytes(card_bytes, &verified.attestation)?;
-    let digest_hex = sha256_hex(&projection);
-
-    // Fail-closed: this helper never has a real signature payload to record,
-    // so we MUST NOT construct `SigningState::Signed { signature_hex: "" }`
-    // here. Doing so would let a verifier matching `SigningState::Signed
-    // { .. }` treat the anchor as authenticated even though no hybrid
-    // signature exists. Until hybrid signing plumbs a real payload through
-    // this helper, a signer hint produces `UnsignedSignerStubbed` so verifiers
-    // see an explicit unsigned variant.
-    let signing = match signer_hint {
-        Some(algorithm) => SigningState::UnsignedSignerStubbed {
-            algorithm: algorithm.to_string(),
-        },
-        None => SigningState::UnsignedSoftDepAbsent,
-    };
-
-    Ok(ModelCardLineageAnchor {
-        schema_version: MODEL_CARD_ANCHOR_SCHEMA.to_string(),
-        graph_schema: graph_schema.to_string(),
-        canonical_source: CanonicalSource::EquivalenceShim,
-        digest: FrontierDigest {
-            algo: "sha256".to_string(),
-            hex: digest_hex,
-        },
-        signing,
-        card_canonical_sha256: sha256_hex(card_bytes),
-        attestation_subject_sha256: hex::encode(verified.attestation.subject_digest_sha256),
-        certificate_identity: verified.attestation.certificate_identity.clone(),
-        certificate_oidc_issuer: verified.attestation.certificate_oidc_issuer.clone(),
-        rekor_log_index: verified.attestation.rekor_log_index,
-        rekor_inclusion_verified: verified.attestation.rekor_inclusion_verified,
-        weights_hash: verified.card.weights_hash.clone(),
-        card_issuer: verified.card.issuer.clone(),
-        card_expires_at: verified.card.expires_at,
-    })
-}
-
-/// Recompute the anchor's digest from the given inputs and reject if it
-/// does not match `anchor.digest`. Consumers reading an anchor from the
-/// public registry call this to verify the proof against the original
-/// inputs without trusting the registry's stored digest.
+/// Report malformed historical records separately from unsupported authority.
+/// Even a self-consistent record always fails authorization.
 pub fn verify_model_card_anchor(
     anchor: &ModelCardLineageAnchor,
     card_bytes: &[u8],
-    attestation: &chio_attest_verify::VerifiedAttestation,
+) -> Result<(), WeightsError> {
+    check_historical_fields(anchor, card_bytes)?;
+    Err(WeightsError::LegacyAnchorUnsupported)
+}
+
+// Internal consistency only. The record supplies its own certificate and log
+// claims. Recomputing their hash cannot authenticate them.
+fn check_historical_fields(
+    anchor: &ModelCardLineageAnchor,
+    card_bytes: &[u8],
 ) -> Result<(), WeightsError> {
     if anchor.schema_version != MODEL_CARD_ANCHOR_SCHEMA {
-        return Err(WeightsError::SchemaRejected(format!(
-            "model card anchor schema_version must be {MODEL_CARD_ANCHOR_SCHEMA:?}, got {:?}",
-            anchor.schema_version
-        )));
+        return Err(WeightsError::SchemaRejected(
+            "invalid model card anchor schema_version".into(),
+        ));
     }
     if anchor.digest.algo != "sha256" {
-        return Err(WeightsError::SchemaRejected(format!(
-            "model card anchor digest algo must be \"sha256\", got {:?}",
-            anchor.digest.algo
-        )));
+        return Err(WeightsError::SchemaRejected(
+            "invalid model card anchor digest algorithm".into(),
+        ));
     }
-    let expected_hex = sha256_hex(&anchor_projection_bytes(card_bytes, attestation)?);
-    if expected_hex != anchor.digest.hex {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor digest mismatch: expected {expected_hex}, got {}",
-            anchor.digest.hex
-        )));
-    }
-    let card_sha = sha256_hex(card_bytes);
-    if card_sha != anchor.card_canonical_sha256 {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor card_canonical_sha256 mismatch: expected {card_sha}, got {}",
-            anchor.card_canonical_sha256
-        )));
-    }
-    let expected_subject_sha = hex::encode(attestation.subject_digest_sha256);
-    if expected_subject_sha != anchor.attestation_subject_sha256 {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor attestation_subject_sha256 mismatch: expected {expected_subject_sha}, got {}",
-            anchor.attestation_subject_sha256
-        )));
-    }
-    if attestation.certificate_identity != anchor.certificate_identity {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor certificate_identity mismatch: expected {:?}, got {:?}",
-            attestation.certificate_identity, anchor.certificate_identity
-        )));
-    }
-    if attestation.certificate_oidc_issuer != anchor.certificate_oidc_issuer {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor certificate_oidc_issuer mismatch: expected {:?}, got {:?}",
-            attestation.certificate_oidc_issuer, anchor.certificate_oidc_issuer
-        )));
-    }
-    if attestation.rekor_log_index != anchor.rekor_log_index {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor rekor_log_index mismatch: expected {}, got {}",
-            attestation.rekor_log_index, anchor.rekor_log_index
-        )));
-    }
-    if attestation.rekor_inclusion_verified != anchor.rekor_inclusion_verified {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor rekor_inclusion_verified mismatch: expected {}, got {}",
-            attestation.rekor_inclusion_verified, anchor.rekor_inclusion_verified
-        )));
-    }
-
-    // Defense-in-depth: no local verifier is wired for lineage signature
-    // payloads yet. Reject every imported Signed state so arbitrary hex
-    // cannot be promoted into public trust evidence.
-    if let SigningState::Signed {
-        algorithm,
-        signature_hex,
-    } = &anchor.signing
-    {
+    if let SigningState::Signed { signature_hex, .. } = &anchor.signing {
         if !is_lowercase_hex_signature_payload(signature_hex) {
-            return Err(WeightsError::BundleRejected(
-                "model card anchor signing state was Signed but signature_hex was empty or not lower-case hexadecimal"
-                    .to_string(),
+            return Err(WeightsError::SchemaRejected(
+                "invalid model card anchor signature_hex".into(),
             ));
         }
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor signing algorithm {algorithm:?} is not verified by this build"
-        )));
     }
-
-    let card = crate::card::ModelCard::from_canonical_json(card_bytes)?;
-    if card.weights_hash != anchor.weights_hash {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor weights_hash mismatch: expected {:?}, got {:?}",
-            card.weights_hash, anchor.weights_hash
-        )));
+    let card_sha = sha256_hex(card_bytes);
+    if anchor.card_canonical_sha256 != card_sha || anchor.attestation_subject_sha256 != card_sha {
+        return Err(WeightsError::SchemaRejected(
+            "model card anchor card or subject digest mismatch".into(),
+        ));
     }
-    if card.issuer != anchor.card_issuer {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor card_issuer mismatch: expected {:?}, got {:?}",
-            card.issuer, anchor.card_issuer
-        )));
+    if sha256_hex(&historical_projection(anchor)?) != anchor.digest.hex {
+        return Err(WeightsError::SchemaRejected(
+            "model card anchor projection digest mismatch".into(),
+        ));
     }
-    if card.expires_at != anchor.card_expires_at {
-        return Err(WeightsError::BundleRejected(format!(
-            "model card anchor card_expires_at mismatch: expected {}, got {}",
-            card.expires_at, anchor.card_expires_at
-        )));
+    let card = ModelCard::from_canonical_json(card_bytes)?;
+    if card.weights_hash != anchor.weights_hash
+        || card.issuer != anchor.card_issuer
+        || card.expires_at != anchor.card_expires_at
+    {
+        return Err(WeightsError::SchemaRejected(
+            "model card anchor card metadata mismatch".into(),
+        ));
     }
     Ok(())
 }
@@ -321,12 +156,10 @@ pub fn verify_model_card_anchor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::SystemTime;
-
-    use chio_attest_verify::VerifiedAttestation;
+    use crate::card::StringSet;
     use chrono::TimeZone;
 
-    use crate::card::{ModelCard, StringSet};
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn fixed_now() -> DateTime<Utc> {
         match Utc.with_ymd_and_hms(2026, 4, 30, 12, 0, 0) {
@@ -351,122 +184,89 @@ mod tests {
         }
     }
 
-    fn good_attestation(card_sha: [u8; 32]) -> VerifiedAttestation {
-        VerifiedAttestation {
-            subject_digest_sha256: card_sha,
-            certificate_identity: "https://example.com/issuer".into(),
-            certificate_oidc_issuer: "https://token.example.com".into(),
-            rekor_log_index: 42,
-            rekor_inclusion_verified: true,
-            signed_at: SystemTime::UNIX_EPOCH,
-        }
+    // The old fixture's claims are untrusted wire data. No certificate,
+    // log verification result or verified model card is constructed here.
+    fn history() -> TestResult<(ModelCardLineageAnchor, Vec<u8>)> {
+        let card = good_card();
+        let bytes = card.to_canonical_json()?;
+        let hash = sha256_hex(&bytes);
+        let mut row: ModelCardLineageAnchor = serde_json::from_value(serde_json::json!({
+            "schema_version": "chio.weights.lineage-anchor/v1",
+            "graph_schema": "chio.lineage.graph/v1",
+            "canonical_source": "equivalence_shim",
+            "digest": {"algo":"sha256", "hex":""},
+            "signing": "unsigned_soft_dep_absent",
+            "card_canonical_sha256": hash,
+            "attestation_subject_sha256": hash,
+            "certificate_identity": "https://example.com/issuer",
+            "certificate_oidc_issuer": "https://token.example.com",
+            "rekor_log_index": 42,
+            "rekor_inclusion_verified": true,
+            "weights_hash": card.weights_hash,
+            "card_issuer": card.issuer,
+            "card_expires_at": card.expires_at,
+        }))?;
+        row.digest.hex = sha256_hex(&historical_projection(&row)?);
+        Ok((row, bytes))
     }
 
     #[test]
-    fn anchor_round_trips_unsigned() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card: card.clone(),
-            attestation: att.clone(),
-        };
-        let anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
+    fn anchor_round_trips_unsigned() -> TestResult {
+        let (row, bytes) = history()?;
+        let anchor: ModelCardLineageAnchor = serde_json::from_slice(&serde_json::to_vec(&row)?)?;
+        assert_eq!(anchor, row);
         assert_eq!(anchor.schema_version, MODEL_CARD_ANCHOR_SCHEMA);
         assert!(matches!(
             anchor.signing,
             SigningState::UnsignedSoftDepAbsent
         ));
-        match verify_model_card_anchor(&anchor, &bytes, &att) {
-            Ok(()) => {}
-            Err(e) => panic!("verify: {e}"),
-        }
-    }
-
-    #[test]
-    fn anchor_records_signer_hint() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att,
-        };
-        let anchor = match anchor_model_card(
-            &verified,
-            &bytes,
-            "chio.lineage.graph/v1",
-            Some("hybrid:ed25519+ml-dsa-65"),
-        ) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
-        // Signer hint is present but no signature payload was supplied, so
-        // the anchor MUST record `UnsignedSignerStubbed`. A naive `Signed`
-        // variant with empty `signature_hex` would let a verifier matching
-        // on the variant alone treat the artifact as authenticated.
+        check_historical_fields(&anchor, &bytes)?;
         assert!(matches!(
-            anchor.signing,
-            SigningState::UnsignedSignerStubbed { ref algorithm }
-                if algorithm == "hybrid:ed25519+ml-dsa-65"
+            verify_model_card_anchor(&anchor, &bytes),
+            Err(WeightsError::LegacyAnchorUnsupported)
         ));
-        assert!(!anchor.is_signed());
+        Ok(())
     }
 
     #[test]
-    fn anchor_signed_state_with_malformed_payload_is_unsigned() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att,
-        };
-        let mut anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
+    fn historical_signer_hint_remains_unsigned() -> TestResult {
+        let (mut anchor, bytes) = history()?;
+        anchor.signing = serde_json::from_value(serde_json::json!({
+            "unsigned_signer_stubbed": {"algorithm": "hybrid:ed25519+ml-dsa-65"}
+        }))?;
+        assert!(
+            matches!(&anchor.signing, SigningState::UnsignedSignerStubbed { algorithm } if algorithm == "hybrid:ed25519+ml-dsa-65")
+        );
+        assert!(!anchor.is_signed());
+        assert!(matches!(
+            verify_model_card_anchor(&anchor, &bytes),
+            Err(WeightsError::LegacyAnchorUnsupported)
+        ));
+        Ok(())
+    }
 
+    #[test]
+    fn anchor_signed_state_with_malformed_payload_is_unsigned() -> TestResult {
+        let (mut anchor, bytes) = history()?;
         for signature_hex in ["DEADBEEF", "dead beef", " deadbeef", "zz", "f"] {
             anchor.signing = SigningState::Signed {
-                algorithm: "hybrid:ed25519+ml-dsa-65".to_string(),
-                signature_hex: signature_hex.to_string(),
+                algorithm: "hybrid:ed25519+ml-dsa-65".into(),
+                signature_hex: signature_hex.into(),
             };
-            assert!(
-                !anchor.is_signed(),
-                "malformed signature payload {signature_hex:?} must be unsigned"
-            );
+            assert!(!anchor.is_signed());
+            assert!(matches!(
+                verify_model_card_anchor(&anchor, &bytes),
+                Err(WeightsError::SchemaRejected(_))
+            ));
         }
+        Ok(())
     }
 
     #[test]
-    fn anchor_rejects_stale_bytes() {
+    fn anchor_rejects_stale_bytes() -> TestResult {
         let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        // Stale bytes: a different card.
         let now = fixed_now();
-        let other = match ModelCard::new(
+        let other = ModelCard::new(
             "0000000000000000000000000000000000000000000000000000000000000002",
             StringSet::default(),
             StringSet::default(),
@@ -474,135 +274,106 @@ mod tests {
             "https://example.com/issuer",
             now,
             now + chrono::Duration::days(1),
-        ) {
-            Ok(c) => c,
-            Err(e) => panic!("other card: {e}"),
-        };
-        let other_bytes = match other.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att,
-        };
-        let res = anchor_model_card(&verified, &other_bytes, "chio.lineage.graph/v1", None);
-        assert!(matches!(res, Err(WeightsError::Encoding(_))));
+        )?;
+        assert!(matches!(
+            refuse_legacy_issuance(&card, &other.to_canonical_json()?),
+            Err(WeightsError::Encoding(_))
+        ));
+        Ok(())
     }
 
     #[test]
-    fn verify_rejects_tampered_digest() {
+    fn identical_body_still_cannot_issue_a_legacy_anchor() -> TestResult {
         let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att.clone(),
-        };
-        let mut anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
+        assert!(matches!(
+            refuse_legacy_issuance(&card, &card.to_canonical_json()?),
+            Err(WeightsError::LegacyAnchorUnsupported)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn verify_rejects_tampered_digest() -> TestResult {
+        let (mut anchor, bytes) = history()?;
         anchor.digest.hex = "0".repeat(64);
-        let res = verify_model_card_anchor(&anchor, &bytes, &att);
-        assert!(matches!(res, Err(WeightsError::BundleRejected(_))));
+        assert!(matches!(
+            verify_model_card_anchor(&anchor, &bytes),
+            Err(WeightsError::SchemaRejected(_))
+        ));
+        Ok(())
     }
 
     #[test]
-    fn verify_rejects_tampered_attestation_metadata() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att.clone(),
-        };
-        let mut anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
-        anchor.certificate_identity = "https://example.com/forged".to_string();
-        let res = verify_model_card_anchor(&anchor, &bytes, &att);
-        assert!(matches!(res, Err(WeightsError::BundleRejected(_))));
+    fn verify_rejects_wrong_digest_algorithm() -> TestResult {
+        let (mut anchor, bytes) = history()?;
+        anchor.digest.algo = "sha512".into();
+        assert!(matches!(
+            verify_model_card_anchor(&anchor, &bytes),
+            Err(WeightsError::SchemaRejected(reason)) if reason.contains("algorithm")
+        ));
+        Ok(())
     }
 
     #[test]
-    fn verify_rejects_tampered_card_metadata() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att.clone(),
-        };
-        let mut anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
-        anchor.card_issuer = "https://example.com/forged".to_string();
-        let res = verify_model_card_anchor(&anchor, &bytes, &att);
-        assert!(matches!(res, Err(WeightsError::BundleRejected(_))));
+    fn verify_rejects_tampered_attestation_metadata() -> TestResult {
+        let (row, bytes) = history()?;
+        let mutations: [fn(&mut ModelCardLineageAnchor); 5] = [
+            |a| a.certificate_identity = "https://example.com/forged".into(),
+            |a| a.certificate_oidc_issuer.push('x'),
+            |a| a.rekor_log_index += 1,
+            |a| a.rekor_inclusion_verified = !a.rekor_inclusion_verified,
+            |a| a.attestation_subject_sha256 = "0".repeat(64),
+        ];
+        for mutate in mutations {
+            let mut changed = row.clone();
+            mutate(&mut changed);
+            assert!(matches!(
+                verify_model_card_anchor(&changed, &bytes),
+                Err(WeightsError::SchemaRejected(_))
+            ));
+            changed.digest.hex = sha256_hex(&historical_projection(&changed)?);
+            assert!(verify_model_card_anchor(&changed, &bytes).is_err());
+        }
+        Ok(())
     }
 
     #[test]
-    fn verify_rejects_wrong_schema_version() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let verified = VerifiedModelCard {
-            card,
-            attestation: att.clone(),
-        };
-        let mut anchor = match anchor_model_card(&verified, &bytes, "chio.lineage.graph/v1", None) {
-            Ok(a) => a,
-            Err(e) => panic!("anchor: {e}"),
-        };
-        anchor.schema_version = "chio.weights.lineage-anchor/v999".to_string();
-        let res = verify_model_card_anchor(&anchor, &bytes, &att);
-        assert!(matches!(res, Err(WeightsError::SchemaRejected(_))));
+    fn verify_rejects_tampered_card_metadata() -> TestResult {
+        let (row, bytes) = history()?;
+        let mutations: [fn(&mut ModelCardLineageAnchor); 3] = [
+            |a| a.card_issuer = "https://example.com/forged".into(),
+            |a| a.weights_hash = "0".repeat(64),
+            |a| a.card_expires_at = fixed_now(),
+        ];
+        for mutate in mutations {
+            let mut changed = row.clone();
+            mutate(&mut changed);
+            assert!(matches!(
+                verify_model_card_anchor(&changed, &bytes),
+                Err(WeightsError::SchemaRejected(_))
+            ));
+        }
+        Ok(())
     }
 
     #[test]
-    fn anchor_digest_is_deterministic_across_runs() {
-        let card = good_card();
-        let bytes = match card.to_canonical_json() {
-            Ok(b) => b,
-            Err(e) => panic!("encode: {e}"),
-        };
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&Sha256::digest(&bytes));
-        let att = good_attestation(digest);
-        let a = match anchor_projection_bytes(&bytes, &att) {
-            Ok(bytes) => sha256_hex(&bytes),
-            Err(e) => panic!("projection A: {e}"),
-        };
-        let b = match anchor_projection_bytes(&bytes, &att) {
-            Ok(bytes) => sha256_hex(&bytes),
-            Err(e) => panic!("projection B: {e}"),
-        };
+    fn verify_rejects_wrong_schema_version() -> TestResult {
+        let (mut anchor, bytes) = history()?;
+        anchor.schema_version = "chio.weights.lineage-anchor/v999".into();
+        assert!(matches!(
+            verify_model_card_anchor(&anchor, &bytes),
+            Err(WeightsError::SchemaRejected(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn anchor_digest_is_deterministic_across_runs() -> TestResult {
+        let (anchor, _) = history()?;
+        let a = sha256_hex(&historical_projection(&anchor)?);
+        let b = sha256_hex(&historical_projection(&anchor)?);
         assert_eq!(a, b);
+        assert_eq!(a, anchor.digest.hex);
+        Ok(())
     }
 }

@@ -3,9 +3,15 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use chio_attest_verify::VerifiedAttestation;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use chio_core::canonical::canonical_json_bytes;
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{sha256_hex, AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
+use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::receipt::metadata::{
     DecisionModelEvaluation, DecisionModelFallbackReason, DecisionModelOutcome,
     DECISION_MODEL_WITNESS_METADATA_KEY,
@@ -16,14 +22,18 @@ use chio_guards::{
     ExactPredicateSourceError, JsonKind, PredicateDagGuard, ScoreError, ScoreSource, Scores,
 };
 use chio_kernel::{
-    ChioKernel, Guard, GuardContext, GuardDecision, KernelConfig, KernelError, ToolCallRequest,
-    ToolServerConnection, Verdict,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelConfig, KernelError, ToolCallRequest, ToolServerConnection,
+    Verdict,
 };
 use chio_predicate_dag::{RulePolarity, ATOM_WORDS, MAX_ATOMS};
+use chio_security_types::clock::FixedClock;
 use chio_security_types::work::{VerificationBudget, WorkBudgetError};
-use chio_weights::{ModelCard, StringSet, VerifiedModelCard};
-use chrono::{TimeZone, Utc};
-use sha2::{Digest, Sha256};
+use chio_weights::{
+    verify_signed_model_card_at, ModelCard, StringSet, TrustedModelCardKeys, VerifiedModelCard,
+    WeightsError,
+};
+use chrono::{DateTime, TimeZone, Utc};
 
 const DENY_EVIDENCE: &str = "action=deny; reason=decision-model";
 const ONE: i32 = 1 << 16;
@@ -63,7 +73,20 @@ fn artifact(atom_count: u16, rules: &[(u16, RulePolarity)]) -> Vec<u8> {
     out
 }
 
-fn card_for(artifact: &[u8], banned_tools: &[&str]) -> VerifiedModelCard {
+// Publisher configuration is independent of the card and its issuer text.
+fn publisher() -> Keypair {
+    Keypair::from_seed(&[21; 32])
+}
+
+fn trusted_publishers() -> TrustedModelCardKeys {
+    TrustedModelCardKeys::new([publisher().public_key()]).unwrap()
+}
+
+fn fixed_now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap()
+}
+
+fn signed_card(artifact: &[u8], banned_tools: &[&str]) -> SignedExportEnvelope<ModelCard> {
     let card = ModelCard::new(
         sha256_hex(artifact),
         StringSet::new(["tool:*"]),
@@ -74,20 +97,16 @@ fn card_for(artifact: &[u8], banned_tools: &[&str]) -> VerifiedModelCard {
         Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
     )
     .unwrap();
-    let bytes = card.to_canonical_json().unwrap();
-    let mut digest = [0u8; 32];
-    digest.copy_from_slice(&Sha256::digest(&bytes));
-    VerifiedModelCard {
-        card,
-        attestation: VerifiedAttestation {
-            subject_digest_sha256: digest,
-            certificate_identity: "https://example.com/issuer".into(),
-            certificate_oidc_issuer: "https://token.example.com".into(),
-            rekor_log_index: 7,
-            rekor_inclusion_verified: true,
-            signed_at: std::time::SystemTime::UNIX_EPOCH,
-        },
-    }
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(publisher()));
+    SignedExportEnvelope::sign(card, &signer).unwrap()
+}
+
+fn card_for(artifact: &[u8], banned_tools: &[&str]) -> VerifiedModelCard {
+    let trusted = trusted_publishers();
+    let bytes = canonical_json_bytes(&signed_card(artifact, banned_tools)).unwrap();
+    let card = verify_signed_model_card_at(&bytes, &trusted, fixed_now()).unwrap();
+    assert_eq!(*card.signer(), publisher().public_key().id());
+    card
 }
 
 fn binding() -> DecisionModelBinding {
@@ -137,26 +156,18 @@ fn scores(values: &[i32], attested: &[bool]) -> Scores {
     }
 }
 
-fn request(tool: &str, args: serde_json::Value) -> (ToolCallRequest, ChioScope, String, String) {
-    let kp = Keypair::generate();
-    let scope = ChioScope::default();
-    let body = chio_core::capability::token::CapabilityTokenBody {
-        id: "cap-dag".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
-        scope: scope.clone(),
-        issued_at: 0,
-        expires_at: u64::MAX,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let capability = chio_core::capability::token::CapabilityToken::sign(body, &kp).unwrap();
-    let request = ToolCallRequest {
+fn tool_request(
+    tool: &str,
+    args: serde_json::Value,
+    capability: CapabilityToken,
+    agent_id: String,
+) -> ToolCallRequest {
+    ToolCallRequest {
         request_id: "req-dag".to_string(),
         capability,
         tool_name: tool.to_string(),
         server_id: "srv".to_string(),
-        agent_id: kp.public_key().to_hex(),
+        agent_id,
         arguments: args,
         dpop_proof: None,
         execution_nonce: None,
@@ -168,8 +179,30 @@ fn request(tool: &str, args: serde_json::Value) -> (ToolCallRequest, ChioScope, 
         model_metadata: None,
         federated_origin_kernel_id: None,
         declassification_grant: None,
+    }
+}
+
+fn request(tool: &str, args: serde_json::Value) -> (ToolCallRequest, ChioScope, String, String) {
+    let issuer = Arc::new(Keypair::generate());
+    let issuer_pin = issuer.public_key();
+    let subject = Keypair::generate().public_key().id();
+    let scope = ChioScope::default();
+    let now = u64::try_from(fixed_now().timestamp()).unwrap();
+    let body = CapabilityTokenBody {
+        id: "cap-dag".to_string(),
+        issuer: issuer_pin.id(),
+        subject,
+        scope: scope.clone(),
+        issued_at: now,
+        expires_at: now + 300,
+        delegation_chain: vec![],
+        aggregate_invocation_budget: None,
     };
-    (request, scope, kp.public_key().to_hex(), "srv".to_string())
+    let signer = RoleSigner::new(AuthorityRole::Capability, issuer);
+    let capability = CapabilityToken::sign(body, &signer).unwrap();
+    assert!(capability.verify_signature_at(&issuer_pin, now).unwrap());
+    let request = tool_request(tool, args, capability, subject.to_hex());
+    (request, scope, subject.to_hex(), "srv".to_string())
 }
 
 fn decide(guard: &PredicateDagGuard, tool: &str, args: serde_json::Value) -> GuardDecision {
@@ -199,6 +232,8 @@ fn load(
         source,
         &binding(),
         work_cap,
+        &trusted_publishers(),
+        fixed_now(),
     )
 }
 
@@ -210,7 +245,16 @@ fn deny_on_path() -> Vec<u8> {
 fn allow_carries_a_validated_witness_bound_to_the_card_and_artifact() {
     let bytes = deny_on_path();
     let card = card_for(&bytes, &[]);
-    let guard = PredicateDagGuard::load(&card, &bytes, exact_source(), &binding(), 1_000).unwrap();
+    let guard = PredicateDagGuard::load(
+        &card,
+        &bytes,
+        exact_source(),
+        &binding(),
+        1_000,
+        &trusted_publishers(),
+        fixed_now(),
+    )
+    .unwrap();
     let decision = decide(&guard, "write_file", serde_json::json!({"content": "x"}));
     assert_eq!(decision.verdict, Verdict::Allow);
     assert!(decision.evidence.is_empty());
@@ -219,10 +263,10 @@ fn allow_carries_a_validated_witness_bound_to_the_card_and_artifact() {
     assert_eq!(witness.outcome, DecisionModelOutcome::Allow);
     assert_eq!(witness.evaluation, DecisionModelEvaluation::Evaluated);
     assert_eq!(witness.artifact_digest, sha256_hex(&bytes));
-    assert_eq!(
-        witness.model_card_digest,
-        sha256_hex(&card.card.to_canonical_json().unwrap())
-    );
+    let mut preimage = b"chio.weights.model-card.body-digest.v1\0".to_vec();
+    preimage.extend_from_slice(&canonical_json_bytes(card.card()).unwrap());
+    assert_eq!(witness.model_card_digest, sha256_hex(&preimage));
+    assert_eq!(witness.model_card_digest, card.body_digest());
     assert_eq!(witness.work_ops, guard.op_count());
 }
 
@@ -288,31 +332,117 @@ fn equal_public_tuples_give_identical_witnesses_and_evidence_whatever_the_argume
     );
 }
 
+fn load_card(
+    card: &VerifiedModelCard,
+    bytes: &[u8],
+    trusted: &TrustedModelCardKeys,
+    now: DateTime<Utc>,
+) -> Result<PredicateDagGuard, DecisionModelLoadError> {
+    PredicateDagGuard::load(card, bytes, exact_source(), &binding(), 1_000, trusted, now)
+}
+
 #[test]
 fn load_refuses_a_card_bound_to_other_weights() {
     let bytes = deny_on_path();
     let card = card_for(b"other weights", &[]);
-    let refused = PredicateDagGuard::load(&card, &bytes, exact_source(), &binding(), 1_000);
-    assert!(matches!(refused, Err(DecisionModelLoadError::Binding(_))));
+    let refused = load_card(&card, &bytes, &trusted_publishers(), fixed_now());
+    assert!(matches!(
+        refused,
+        Err(DecisionModelLoadError::Binding(
+            WeightsError::CardMismatch { .. }
+        ))
+    ));
 }
 
 #[test]
 fn load_refuses_a_card_banning_a_requested_tool() {
     let bytes = deny_on_path();
     let card = card_for(&bytes, &["write_file"]);
-    let refused = PredicateDagGuard::load(&card, &bytes, exact_source(), &binding(), 1_000);
-    assert!(matches!(refused, Err(DecisionModelLoadError::Binding(_))));
+    let refused = load_card(&card, &bytes, &trusted_publishers(), fixed_now());
+    assert!(matches!(
+        refused,
+        Err(DecisionModelLoadError::Binding(
+            WeightsError::ToolBanned { .. }
+        ))
+    ));
 }
 
 #[test]
-fn load_refuses_an_attestation_for_different_card_bytes() {
+fn load_refuses_a_scope_outside_the_verified_card() {
     let bytes = deny_on_path();
-    let mut card = card_for(&bytes, &[]);
-    card.attestation.subject_digest_sha256 = [7u8; 32];
-    let refused = PredicateDagGuard::load(&card, &bytes, exact_source(), &binding(), 1_000);
+    let card = card_for(&bytes, &[]);
+    let request = DecisionModelBinding {
+        requested_scopes: StringSet::new(["other"]),
+        ..binding()
+    };
+    let refused = PredicateDagGuard::load(
+        &card,
+        &bytes,
+        exact_source(),
+        &request,
+        1_000,
+        &trusted_publishers(),
+        fixed_now(),
+    );
     assert!(matches!(
         refused,
-        Err(DecisionModelLoadError::CardDigestMismatch)
+        Err(DecisionModelLoadError::Binding(
+            WeightsError::ScopeNotSubset { .. }
+        ))
+    ));
+}
+
+#[test]
+fn a_changed_card_body_is_refused_before_guard_load() {
+    let trusted = trusted_publishers();
+    let mut envelope = signed_card(&deny_on_path(), &[]);
+    let original = canonical_json_bytes(&envelope).unwrap();
+    verify_signed_model_card_at(&original, &trusted, fixed_now()).unwrap();
+    envelope.body.training_data_class = "Synthetic".into();
+    let changed = canonical_json_bytes(&envelope).unwrap();
+    assert_eq!(original.len(), changed.len());
+    let changed_bytes = original
+        .iter()
+        .zip(&changed)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(changed_bytes, 1);
+    assert!(matches!(
+        verify_signed_model_card_at(&changed, &trusted, fixed_now()),
+        Err(WeightsError::SignatureRejected)
+    ));
+}
+
+#[test]
+fn load_rechecks_a_cached_card_against_current_publisher_policy() {
+    let bytes = deny_on_path();
+    let card = card_for(&bytes, &[]);
+    let rotated = TrustedModelCardKeys::new([Keypair::from_seed(&[22; 32]).public_key()]).unwrap();
+    assert!(matches!(
+        load_card(&card, &bytes, &rotated, fixed_now()),
+        Err(DecisionModelLoadError::Binding(
+            WeightsError::SignerUntrusted
+        ))
+    ));
+    assert!(load_card(&card, &bytes, &trusted_publishers(), fixed_now()).is_ok());
+}
+
+#[test]
+fn load_rechecks_a_cached_card_against_the_authority_clock() {
+    let bytes = deny_on_path();
+    let card = card_for(&bytes, &[]);
+    let trusted = trusted_publishers();
+    let before_issue = Utc.with_ymd_and_hms(2025, 12, 31, 23, 59, 59).unwrap();
+    let expiry = Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap();
+    assert!(matches!(
+        load_card(&card, &bytes, &trusted, before_issue),
+        Err(DecisionModelLoadError::Binding(WeightsError::NotYetValid))
+    ));
+    assert!(matches!(
+        load_card(&card, &bytes, &trusted, expiry),
+        Err(DecisionModelLoadError::Binding(
+            WeightsError::Expired { .. }
+        ))
     ));
 }
 
@@ -473,12 +603,34 @@ impl ToolServerConnection for EchoServer {
     }
 }
 
-fn kernel_with(guard: PredicateDagGuard) -> ChioKernel {
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+fn kernel_with(guard: PredicateDagGuard) -> (ChioKernel, PublicKey) {
+    let receipt = Arc::new(Keypair::generate());
+    let receipt_pin = receipt.public_key();
+    let issuer = Arc::new(Keypair::generate());
+    let issuer_id = issuer.public_key().id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, receipt),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, issuer),
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap();
+    let root = scope_hash(&kernel_scope()).unwrap();
+    let config = KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer_id, root)]),
         max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
+        policy_hash: sha256_hex(b"test-policy"),
         allow_sampling: false,
         allow_sampling_tool_use: false,
         allow_elicitation: false,
@@ -491,15 +643,16 @@ fn kernel_with(guard: PredicateDagGuard) -> ChioKernel {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    };
+    let clock = FixedClock::new(u64::try_from(fixed_now().timestamp()).unwrap());
+    let mut kernel = ChioKernel::new_with_clock(config, Arc::new(clock)).unwrap();
     kernel.register_tool_server(Box::new(EchoServer));
     kernel.add_guard(Box::new(guard));
-    kernel
+    (kernel, receipt_pin)
 }
 
-fn kernel_request(kernel: &ChioKernel, args: serde_json::Value) -> ToolCallRequest {
-    let agent = Keypair::generate();
-    let scope = ChioScope {
+fn kernel_scope() -> ChioScope {
+    ChioScope {
         grants: vec![ToolGrant {
             server_id: "srv".to_string(),
             tool_name: "*".to_string(),
@@ -511,23 +664,18 @@ fn kernel_request(kernel: &ChioKernel, args: serde_json::Value) -> ToolCallReque
             dpop_required: None,
         }],
         ..ChioScope::default()
-    };
-    let capability = kernel
-        .issue_capability(&agent.public_key(), scope, 300)
-        .unwrap();
-    let (mut request, _, _, _) = request("write_file", args);
-    request.capability = capability;
-    request.agent_id = agent.public_key().to_hex();
-    request
+    }
 }
 
-async fn dispatch(
-    args: serde_json::Value,
-) -> (chio_kernel::ToolCallResponse, chio_core::PublicKey) {
-    let kernel = kernel_with(load(&deny_on_path(), exact_source(), 1_000).unwrap());
-    let request = kernel_request(&kernel, args);
+async fn dispatch(args: serde_json::Value) -> (chio_kernel::ToolCallResponse, PublicKey) {
+    let (kernel, receipt_pin) = kernel_with(load(&deny_on_path(), exact_source(), 1_000).unwrap());
+    let agent = Keypair::generate().public_key();
+    let capability = kernel
+        .issue_capability(&agent, kernel_scope(), 300)
+        .unwrap();
+    let request = tool_request("write_file", args, capability, agent.id().to_hex());
     let response = kernel.evaluate_tool_call(&request).await.unwrap();
-    (response, kernel.receipt_signing_public_key().unwrap())
+    (response, receipt_pin)
 }
 
 #[tokio::test]
@@ -574,9 +722,13 @@ async fn a_deny_receipt_signs_the_guard_witness_and_only_the_fixed_evidence() {
 /// succeeds in an unoptimized build.
 #[test]
 fn load_never_stages_the_schedule_storage_on_the_stack() {
+    // Isolate the loader from the stack requirements of publisher signing.
+    let bytes = deny_on_path();
+    let card = card_for(&bytes, &[]);
+    let trusted = trusted_publishers();
     let loaded = std::thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(|| load(&deny_on_path(), exact_source(), 1_000).is_ok())
+        .spawn(move || load_card(&card, &bytes, &trusted, fixed_now()).is_ok())
         .unwrap()
         .join()
         .unwrap();

@@ -2,18 +2,14 @@
 //!
 //! A [`ModelCard`] is the signed declaration that binds a model's loaded
 //! weights to an allowed capability set, banned tools, and a training-data
-//! class. The on-the-wire shape is locked under
-//! `spec/schemas/model-card.v1.json` and the canonical-JSON encoding rules
-//! match `chio-custody-hw`'s `PasskeyCapability`:
+//! class. The body of a `chio.weights.model-card.v1` envelope uses:
 //!
 //! - object keys sorted by UTF-16 code units (RFC 8785 / JCS),
 //! - sets serialised as sorted unique JSON arrays,
-//! - timestamps as RFC 3339 UTC,
+//! - RFC 3339 timestamps with whole seconds and a UTC `Z` suffix,
 //! - no inter-token whitespace.
 //!
-//! Two implementations (Rust, TypeScript / Python / Go) producing the same
-//! card must produce byte-identical canonical bytes; cosign signatures are
-//! taken over those bytes.
+//! The body digest identifies the statement across signatures.
 //!
 //! # Trust contract
 //!
@@ -24,18 +20,26 @@
 //!   scope set under this card. Provider bind verifies subset containment
 //!   for the requested capability set.
 //! - `banned_tools` rejects at provider bind, not at first call.
-//! - `expires_at` rejects fail-closed once exceeded.
+//! - A card is live only while `issued_at <= now < expires_at`.
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
-use serde::{de, Deserialize, Deserializer, Serialize};
+use chio_core_types::canonical::JsonObject;
+use chrono::{DateTime, Datelike, SecondsFormat, SubsecRound, Utc};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
 
 use crate::error::WeightsError;
 
 /// Schema version for v1 model cards. The `card_version` field on
 /// [`ModelCard`] MUST be this literal string.
 pub const CARD_VERSION_V1: &str = "1";
+
+const MAX_SET_ITEMS: usize = 256;
+const MAX_ENTRY_CHARS: usize = 256;
+const MAX_TRAINING_CLASS_CHARS: usize = 256;
+const MAX_ISSUER_CHARS: usize = 2048;
+const BODY_DIGEST_DOMAIN: &[u8] = b"chio.weights.model-card.body-digest.v1\0";
 
 /// Sorted unique-string set of capability scopes or tool identifiers.
 ///
@@ -51,28 +55,48 @@ impl<'de> Deserialize<'de> for StringSet {
     where
         D: Deserializer<'de>,
     {
-        let items = Vec::<String>::deserialize(deserializer)?;
-        let mut set = BTreeSet::new();
-        for item in items {
-            if item.trim().is_empty() {
-                return Err(de::Error::custom(
-                    "string set entries must be non-empty strings",
-                ));
+        struct SetVisitor;
+
+        impl<'de> de::Visitor<'de> for SetVisitor {
+            type Value = StringSet;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sorted array of distinct strings")
             }
-            if item.trim() != item {
-                return Err(de::Error::custom(
-                    "string set entries must not contain surrounding whitespace",
-                ));
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut items: A) -> Result<StringSet, A::Error> {
+                let mut set = BTreeSet::new();
+                while let Some(item) = items.next_element::<String>()? {
+                    if set.len() == MAX_SET_ITEMS {
+                        return Err(de::Error::custom("too many string set entries"));
+                    }
+                    validate_entry(&item).map_err(de::Error::custom)?;
+                    if set.last().is_some_and(|last| last >= &item) {
+                        return Err(de::Error::custom(
+                            "string set entries must be strictly increasing",
+                        ));
+                    }
+                    set.insert(item);
+                }
+                Ok(StringSet(set))
             }
-            if set.contains(&item) {
-                return Err(de::Error::custom(format!(
-                    "duplicate string set entry {item:?}"
-                )));
-            }
-            set.insert(item);
         }
-        Ok(Self(set))
+
+        deserializer.deserialize_seq(SetVisitor)
     }
+}
+
+fn validate_entry(item: &str) -> Result<(), &'static str> {
+    if item.trim().is_empty() {
+        return Err("entries must be non-empty strings");
+    }
+    if item.trim() != item {
+        return Err("entries must not contain surrounding whitespace");
+    }
+    if item.chars().count() > MAX_ENTRY_CHARS {
+        return Err("entries must be at most 256 characters");
+    }
+    Ok(())
 }
 
 impl StringSet {
@@ -128,17 +152,14 @@ impl StringSet {
     }
 
     fn validate_entries(&self, field: &'static str) -> Result<(), WeightsError> {
+        if self.len() > MAX_SET_ITEMS {
+            return Err(WeightsError::SchemaRejected(format!(
+                "{field} must contain at most {MAX_SET_ITEMS} entries"
+            )));
+        }
         for item in &self.0 {
-            if item.trim().is_empty() {
-                return Err(WeightsError::SchemaRejected(format!(
-                    "{field} entries must be non-empty strings"
-                )));
-            }
-            if item.trim() != item {
-                return Err(WeightsError::SchemaRejected(format!(
-                    "{field} entries must not contain surrounding whitespace"
-                )));
-            }
+            validate_entry(item)
+                .map_err(|reason| WeightsError::SchemaRejected(format!("{field} {reason}")))?;
         }
         Ok(())
     }
@@ -147,12 +168,9 @@ impl StringSet {
 /// Signed declaration binding a model's loaded weights to a permitted
 /// capability set, banned tools, and a training-data class.
 ///
-/// Schema locked at `spec/schemas/model-card.v1.json`. Canonical-JSON
-/// encoding (RFC 8785 / JCS) is the on-the-wire byte form that cosign
-/// signatures are taken over; the serde field declaration order is
-/// therefore irrelevant to the hashed bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The signed body uses canonical JSON (RFC 8785 / JCS). Its issuer is
+/// descriptive text. The verifier authenticates a separately pinned signer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelCard {
     /// Schema version. MUST be [`CARD_VERSION_V1`] for v1 cards; any other
     /// value rejects at validation.
@@ -167,7 +185,7 @@ pub struct ModelCard {
     pub banned_tools: StringSet,
     /// Coarse-grained training-data classification (free-form).
     pub training_data_class: String,
-    /// Logical issuer identity (URI / OIDC subject / SAN).
+    /// Publisher-supplied text with no authority to select a signing key.
     pub issuer: String,
     /// RFC 3339 UTC timestamp at which the issuer minted this card.
     pub issued_at: DateTime<Utc>,
@@ -175,16 +193,72 @@ pub struct ModelCard {
     pub expires_at: DateTime<Utc>,
 }
 
+// Share the exact field list between owned input and borrowed output. A
+// ModelCard can be edited after construction, so every export validates it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCard<Text, Set> {
+    card_version: Text,
+    weights_hash: Text,
+    allowed_capability_set: Set,
+    banned_tools: Set,
+    training_data_class: Text,
+    issuer: Text,
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    issued_at: DateTime<Utc>,
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    expires_at: DateTime<Utc>,
+}
+
+impl Serialize for ModelCard {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validated_wire()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelCard {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Require a map even inside an envelope and preserve duplicate keys
+        // for the record decoder.
+        let JsonObject(wire) =
+            JsonObject::<WireCard<String, StringSet>>::deserialize(deserializer)?;
+        let card = Self {
+            card_version: wire.card_version,
+            weights_hash: wire.weights_hash,
+            allowed_capability_set: wire.allowed_capability_set,
+            banned_tools: wire.banned_tools,
+            training_data_class: wire.training_data_class,
+            issuer: wire.issuer,
+            issued_at: wire.issued_at,
+            expires_at: wire.expires_at,
+        };
+        card.validate().map_err(de::Error::custom)?;
+        Ok(card)
+    }
+}
+
+fn deserialize_timestamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<DateTime<Utc>, D::Error> {
+    const INVALID: &str = "expected an RFC 3339 UTC timestamp with whole seconds and a Z suffix";
+    let text = String::deserialize(deserializer)?;
+    if text.len() != 20 || !text.ends_with('Z') {
+        return Err(de::Error::custom(INVALID));
+    }
+    let time = DateTime::parse_from_rfc3339(&text)
+        .map_err(|_| de::Error::custom(INVALID))?
+        .with_timezone(&Utc);
+    if time.to_rfc3339_opts(SecondsFormat::Secs, true) != text {
+        return Err(de::Error::custom(INVALID));
+    }
+    Ok(time)
+}
+
 impl ModelCard {
-    /// Build a v1 model card. Performs structural validation; returns a
-    /// [`WeightsError`] if any required invariant is violated.
-    ///
-    /// Validated invariants:
-    ///
-    /// - `weights_hash` is a 64-character lowercase hexadecimal string.
-    /// - `training_data_class` is non-empty.
-    /// - `issuer` is non-empty.
-    /// - `expires_at >= issued_at`.
+    /// Validate a v1 model card and truncate both timestamps to whole seconds.
+    /// Check their original order first so truncation cannot hide a reversed interval.
     pub fn new(
         weights_hash: impl Into<String>,
         allowed_capability_set: StringSet,
@@ -194,7 +268,7 @@ impl ModelCard {
         issued_at: DateTime<Utc>,
         expires_at: DateTime<Utc>,
     ) -> Result<Self, WeightsError> {
-        let card = Self {
+        let mut card = Self {
             card_version: CARD_VERSION_V1.to_string(),
             weights_hash: weights_hash.into(),
             allowed_capability_set,
@@ -204,13 +278,26 @@ impl ModelCard {
             issued_at,
             expires_at,
         };
-        card.validate()?;
+        card.validate_fields()?;
+        card.issued_at = issued_at.trunc_subsecs(0);
+        card.expires_at = expires_at.trunc_subsecs(0);
         Ok(card)
     }
 
-    /// Re-run structural validation. Called by [`Self::new`] and exposed for
-    /// post-deserialisation use.
+    /// Validate a body without normalizing any signed field.
     pub fn validate(&self) -> Result<(), WeightsError> {
+        self.validate_fields()?;
+        if self.issued_at != self.issued_at.trunc_subsecs(0)
+            || self.expires_at != self.expires_at.trunc_subsecs(0)
+        {
+            return Err(WeightsError::SchemaRejected(
+                "model card timestamps must have whole seconds".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_fields(&self) -> Result<(), WeightsError> {
         if self.card_version != CARD_VERSION_V1 {
             return Err(WeightsError::SchemaRejected(format!(
                 "card_version must be {CARD_VERSION_V1:?}, got {:?}",
@@ -226,8 +313,19 @@ impl ModelCard {
         self.allowed_capability_set
             .validate_entries("allowed_capability_set")?;
         self.banned_tools.validate_entries("banned_tools")?;
-        validate_required_text_field(&self.training_data_class, "training_data_class")?;
-        validate_required_text_field(&self.issuer, "issuer")?;
+        validate_required_text_field(
+            &self.training_data_class,
+            "training_data_class",
+            MAX_TRAINING_CLASS_CHARS,
+        )?;
+        validate_required_text_field(&self.issuer, "issuer", MAX_ISSUER_CHARS)?;
+        if !(0..=9999).contains(&self.issued_at.year())
+            || !(0..=9999).contains(&self.expires_at.year())
+        {
+            return Err(WeightsError::SchemaRejected(
+                "model card timestamps require a four-digit year".into(),
+            ));
+        }
         if self.expires_at < self.issued_at {
             return Err(WeightsError::SchemaRejected(format!(
                 "expires_at ({}) precedes issued_at ({})",
@@ -237,33 +335,54 @@ impl ModelCard {
         Ok(())
     }
 
-    /// Verifier-side liveness check.
+    /// Check the half-open validity interval against the verifier's clock.
     pub fn require_live(&self, now: DateTime<Utc>) -> Result<(), WeightsError> {
-        if now < self.expires_at {
-            Ok(())
-        } else {
-            Err(WeightsError::Expired {
+        if now < self.issued_at {
+            return Err(WeightsError::NotYetValid);
+        }
+        if now >= self.expires_at {
+            return Err(WeightsError::Expired {
                 expires_at: self.expires_at,
                 now,
-            })
+            });
         }
+        Ok(())
+    }
+
+    fn validated_wire(&self) -> Result<WireCard<&str, &StringSet>, WeightsError> {
+        self.validate()?;
+        Ok(WireCard {
+            card_version: &self.card_version,
+            weights_hash: &self.weights_hash,
+            allowed_capability_set: &self.allowed_capability_set,
+            banned_tools: &self.banned_tools,
+            training_data_class: &self.training_data_class,
+            issuer: &self.issuer,
+            issued_at: self.issued_at,
+            expires_at: self.expires_at,
+        })
     }
 
     /// Encode to canonical JSON bytes (RFC 8785 / JCS). Deterministic across
     /// any compliant implementation.
     pub fn to_canonical_json(&self) -> Result<Vec<u8>, WeightsError> {
-        chio_core_types::canonical::canonical_json_bytes(self)
+        chio_core_types::canonical::canonical_json_bytes(&self.validated_wire()?)
             .map_err(|err| WeightsError::Encoding(format!("canonical-json encode: {err}")))
     }
 
-    /// Decode from canonical JSON bytes. Round-trip with
-    /// [`Self::to_canonical_json`]. Validates after deserialisation.
+    /// Lowercase SHA-256 identity of the validated canonical body, including
+    /// the model-card domain and its terminating NUL byte.
+    pub fn body_digest(&self) -> Result<String, WeightsError> {
+        let mut digest = Sha256::new();
+        digest.update(BODY_DIGEST_DOMAIN);
+        digest.update(self.to_canonical_json()?);
+        Ok(hex::encode(digest.finalize()))
+    }
+
+    /// Decode and validate a canonical model card, rejecting alternate encodings.
     pub fn from_canonical_json(bytes: &[u8]) -> Result<Self, WeightsError> {
-        let card: Self =
-            chio_core_types::canonical::UntrustedJsonText::from_wire(bytes, 1024 * 1024)?
-                .decode_canonical()?;
-        card.validate()?;
-        Ok(card)
+        let wire = chio_core_types::canonical::UntrustedJsonText::from_wire(bytes, 1024 * 1024)?;
+        wire.decode_canonical().map_err(WeightsError::from)
     }
 }
 
@@ -285,13 +404,22 @@ fn is_lowercase_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(is_lowercase_hex_byte)
 }
 
-fn validate_required_text_field(value: &str, field: &'static str) -> Result<(), WeightsError> {
+fn validate_required_text_field(
+    value: &str,
+    field: &'static str,
+    max_chars: usize,
+) -> Result<(), WeightsError> {
     if value.trim().is_empty() {
         return Err(WeightsError::MissingField(field));
     }
     if value.trim() != value {
         return Err(WeightsError::SchemaRejected(format!(
             "{field} must not contain surrounding whitespace"
+        )));
+    }
+    if value.chars().count() > max_chars {
+        return Err(WeightsError::SchemaRejected(format!(
+            "{field} must be at most {max_chars} characters"
         )));
     }
     Ok(())
