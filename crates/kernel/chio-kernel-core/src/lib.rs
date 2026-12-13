@@ -42,6 +42,8 @@
 //! - [`evaluate_for_receipt`] captures a [`ReceiptAdmission`] only for an
 //!   allowed invocation. Its signing methods bind the verified subject to the
 //!   operation and tenant before computing the receipt id.
+//! - [`NativeCancellationSigner`] records an ordinary post-dispatch
+//!   cancellation under the original verified subject and Receipt slot.
 //! - [`NativeCleanupSigner`] consumes a host fault and verifies the
 //!   original grant for a pre-dispatch observation. It cannot issue a
 //!   decision or a financial receipt.
@@ -162,7 +164,8 @@ pub use normalized::{
 };
 pub use receipts::{
     evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
-    sign_receipt_with_handle, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
+    sign_receipt_with_handle, NativeCancellationAdmission, NativeCancellationBinding,
+    NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
     NativeReceiptSigner, ReceiptAdmission, ReceiptOperation, ReceiptSigner, ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]

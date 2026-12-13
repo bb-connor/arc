@@ -9,8 +9,9 @@
 //! Receipts naming a subject consume a portable [`ReceiptAdmission`] or
 //! a purpose-specific host permit. [`NativeReceiptSigner`] records an
 //! authorized decision. [`NativeCleanupSigner`] only records unfinished
-//! cleanup on the original verified grant. The free functions accept
-//! records without authenticated subject evidence.
+//! cleanup on the original verified grant. [`NativeCancellationSigner`]
+//! binds a queued post-dispatch failure to the template reserved before
+//! invocation. The free functions accept records without a verified subject.
 
 use alloc::string::ToString;
 
@@ -27,7 +28,8 @@ mod admission;
 #[cfg(test)]
 mod admission_terminal_tests;
 pub use admission::{
-    evaluate_for_receipt, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
+    evaluate_for_receipt, NativeCancellationAdmission, NativeCancellationBinding,
+    NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
     NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
 };
 

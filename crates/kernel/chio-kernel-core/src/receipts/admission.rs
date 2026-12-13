@@ -18,6 +18,11 @@ use crate::{
     EvaluationVerdict, TrustRootResolver,
 };
 
+mod cancellation;
+pub use cancellation::{
+    NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationSigner,
+};
+
 mod cleanup;
 pub use cleanup::{NativeCleanupBinding, NativeCleanupSigner};
 
