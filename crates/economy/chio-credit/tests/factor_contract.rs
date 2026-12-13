@@ -40,13 +40,13 @@ fn claim_with(
         receipt_id: "receipt-1".to_owned(),
         receipt_digest: digest("receipt"),
         iou_id: "iou-1".to_owned(),
-        iou_digest: digest("iou"),
+        iou_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(&digest("iou"))
+            .map_err(|_| FactorError::InvalidField("iou_ref"))?,
         payee_binding_digest: derive_obligation_payee_binding_digest(
             "did:chio:seller",
             "acct:seller",
         )
         .map_err(|_| FactorError::InvalidField("payee_binding_digest"))?,
-        status_proof_digest: digest("status-proof"),
         face_value: MonetaryAmount {
             units,
             currency: currency.to_owned(),

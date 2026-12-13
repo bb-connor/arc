@@ -1,7 +1,10 @@
-use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver, RoleSigner, Signature,
+    Signer,
+};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 pub use chio_core_types::{
     CHIO_FACTOR_ASSIGNMENT_ACKNOWLEDGEMENT_V1_SCHEMA, CHIO_FACTOR_ASSIGNMENT_AGREEMENT_V1_SCHEMA,
     CHIO_FACTOR_ASSIGNMENT_BIND_AUTHORIZATION_V1_SCHEMA,
@@ -33,7 +36,7 @@ const QUOTE_DIGEST_DOMAIN: &[u8] = b"chio.factor.discount-quote.digest.v1\0";
 const AUTHORIZATION_BODY_DIGEST_DOMAIN: &[u8] =
     b"chio.factor.assignment-bind-authorization.body.v1\0";
 const AGREEMENT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.factor.assignment-agreement.body.v1\0";
-const AGREEMENT_SIGNATURE_DIGEST_DOMAIN: &[u8] = b"chio.factor.assignment-agreement.signature.v1\0";
+const AGREEMENT_ARTIFACT_DOMAIN: &[u8] = b"chio.factor.assignment-agreement.artifact.v1\0";
 const AUTHORIZATION_SET_DIGEST_DOMAIN: &[u8] = b"chio.factor.assignment-authorization-set.v1\0";
 const ACKNOWLEDGEMENT_ID_DOMAIN: &[u8] = b"chio.factor.assignment-acknowledgement.id.v1\0";
 const ACKNOWLEDGEMENT_BODY_DIGEST_DOMAIN: &[u8] =
@@ -54,6 +57,8 @@ pub enum FactorError {
     BindingMismatch,
     #[error("factor authority verification failed")]
     AuthorityVerification,
+    #[error("independently authenticated obligation state is unavailable")]
+    AuthenticatedStateUnavailable,
     #[error("factor artifact is not current")]
     NotCurrent,
     #[error("factor arithmetic overflow")]

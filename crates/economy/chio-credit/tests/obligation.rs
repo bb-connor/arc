@@ -225,7 +225,6 @@ fn assignment_requires_the_guarded_compare_and_swap() -> TestResult {
             ObligationDispositionTransitionV1::Assign {
                 operation_id: digest("assignment-operation"),
                 normalized_request_digest: digest("assignment-request"),
-                status_proof_digest: digest("assignment-status-proof"),
                 agreement_id: "agreement-1".to_owned(),
                 creditor_id: "did:chio:factor".to_owned(),
                 settlement_destination_ref: "acct:factor".to_owned(),
@@ -258,7 +257,6 @@ fn deserialized_assign_transition_cannot_bypass_the_guarded_path() -> TestResult
         "kind": "assign",
         "operation_id": digest("assignment-operation"),
         "normalized_request_digest": digest("assignment-request"),
-        "status_proof_digest": digest("assignment-status-proof"),
         "agreement_id": "agreement-1",
         "creditor_id": "did:chio:factor",
         "settlement_destination_ref": "acct:factor",

@@ -180,12 +180,12 @@ pub struct SignedAssignmentBindAuthorizationV1(
 impl SignedAssignmentBindAuthorizationV1 {
     pub fn sign(
         body: AssignmentBindAuthorizationBodyV1,
-        signer: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<Self, FactorError> {
         body.validate()?;
         SignedExportEnvelope::sign(body, signer)
             .map(Self)
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))
+            .map_err(|_| FactorError::AuthorityVerification)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, FactorError> {
@@ -245,6 +245,13 @@ impl AssignmentBindAuthorizationTrustV1 {
     }
 }
 
+impl RoleKeyResolver for AssignmentBindAuthorizationTrustV1 {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        (role == AuthorityRole::Subject && self.authority_key.id() == *id)
+            .then(|| self.authority_key.clone())
+    }
+}
+
 pub struct AssignmentBindAuthorizationVerificationV1<'a> {
     pub operation_id: &'a str,
     pub normalized_request_digest: &'a str,
@@ -261,16 +268,17 @@ pub struct AssignmentBindAuthorizationVerificationV1<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedAssignmentBindAuthorizationV1 {
-    signed: SignedAssignmentBindAuthorizationV1,
+    body: AssignmentBindAuthorizationBodyV1,
+    signer: KeyId,
     body_digest: String,
-    envelope_digest: String,
+    body_ref: SignedBodyRef,
     canonical_bytes: Vec<u8>,
 }
 
 impl VerifiedAssignmentBindAuthorizationV1 {
     #[must_use]
     pub const fn body(&self) -> &AssignmentBindAuthorizationBodyV1 {
-        self.signed.body()
+        &self.body
     }
 
     #[must_use]
@@ -279,8 +287,13 @@ impl VerifiedAssignmentBindAuthorizationV1 {
     }
 
     #[must_use]
-    pub fn envelope_digest(&self) -> &str {
-        &self.envelope_digest
+    pub const fn body_ref(&self) -> SignedBodyRef {
+        self.body_ref
+    }
+
+    #[must_use]
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 
     #[must_use]
@@ -305,7 +318,11 @@ pub fn verify_assignment_bind_authorization(
     let signed: SignedAssignmentBindAuthorizationV1 =
         parse_canonical(canonical_authorization, "assignment bind authorization")?;
     signed.body().validate()?;
-    let body = signed.body();
+    let verified = signed
+        .0
+        .verify(context.trust)
+        .map_err(|_| FactorError::AuthorityVerification)?;
+    let body = verified.body();
     if body.operation_id != context.operation_id
         || body.normalized_request_digest != context.normalized_request_digest
         || body.obligation_atom_digest != context.obligation_atom_digest
@@ -320,11 +337,6 @@ pub fn verify_assignment_bind_authorization(
     }
     if body.authority_id != context.trust.authority_id
         || body.authority_key_epoch != context.trust.authority_key_epoch
-        || signed.0.signer_key != context.trust.authority_key
-        || !signed
-            .0
-            .verify_signature(&signed.0.signer_key)
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))?
     {
         return Err(FactorError::AuthorityVerification);
     }
@@ -337,9 +349,10 @@ pub fn verify_assignment_bind_authorization(
     }
     let verified = VerifiedAssignmentBindAuthorizationV1 {
         body_digest: domain_digest(AUTHORIZATION_BODY_DIGEST_DOMAIN, body)?,
-        envelope_digest: sha256_hex(canonical_authorization),
+        body_ref: verified.body_ref(),
+        signer: *verified.signer(),
+        body: verified.into_body(),
         canonical_bytes: canonical_authorization.to_vec(),
-        signed,
     };
     verified.ensure_current(context.trusted_now_unix_ms)?;
     Ok(verified)
@@ -363,7 +376,11 @@ pub struct AssignmentAgreementBodyV1 {
     buyer_settlement_destination_ref: String,
     agreed_discount_bps: u16,
     agreed_price: MonetaryAmount,
-    assignment_authority_digest: String,
+    assignment_authority_ref: SignedBodyRef,
+    seller_key: KeyId,
+    seller_key_epoch: u64,
+    buyer_key: KeyId,
+    buyer_key_epoch: u64,
     expected_disposition_version: u64,
     expected_disposition_lifecycle_fence: u64,
     expected_settlement_lifecycle_version: u64,
@@ -380,6 +397,7 @@ impl AssignmentAgreementBodyV1 {
         claim: &ReceivableClaimV1,
         offer: &AssignmentOfferV1,
         authorization: &VerifiedAssignmentBindAuthorizationV1,
+        parties: &AssignmentAgreementTrustV1,
     ) -> Result<Self, FactorError> {
         request.validate()?;
         claim.validate()?;
@@ -398,6 +416,8 @@ impl AssignmentAgreementBodyV1 {
             || request.agreed_price()
                 != &discounted_amount(claim.face_value(), request.agreed_discount_bps())?
             || request.agreed_price().units < offer.minimum_price().units
+            || parties.seller_id() != request.seller_id()
+            || parties.buyer_id() != request.buyer_id()
             || authorization.body().agreement_id() != agreement_id
             || authorization.body().operation_id() != operation_id
             || authorization.body().normalized_request_digest() != request.digest()?
@@ -427,7 +447,11 @@ impl AssignmentAgreementBodyV1 {
             buyer_settlement_destination_ref: request.buyer_settlement_destination_ref().to_owned(),
             agreed_discount_bps: request.agreed_discount_bps(),
             agreed_price: request.agreed_price().clone(),
-            assignment_authority_digest: authorization.envelope_digest().to_owned(),
+            assignment_authority_ref: authorization.body_ref(),
+            seller_key: parties.seller_key,
+            seller_key_epoch: parties.seller_key_epoch,
+            buyer_key: parties.buyer_key,
+            buyer_key_epoch: parties.buyer_key_epoch,
             expected_disposition_version: request.expected_disposition_version(),
             expected_disposition_lifecycle_fence: request.expected_disposition_lifecycle_fence(),
             expected_settlement_lifecycle_version: request.expected_settlement_lifecycle_version(),
@@ -452,10 +476,6 @@ impl AssignmentAgreementBodyV1 {
             ("claim_digest", &self.claim_digest),
             ("offer_id", &self.offer_id),
             ("offer_digest", &self.offer_digest),
-            (
-                "assignment_authority_digest",
-                &self.assignment_authority_digest,
-            ),
         ] {
             validate_digest(field, value)?;
         }
@@ -469,6 +489,11 @@ impl AssignmentAgreementBodyV1 {
             ),
         ] {
             validate_text(field, value)?;
+        }
+        validate_positive("seller_key_epoch", self.seller_key_epoch)?;
+        validate_positive("buyer_key_epoch", self.buyer_key_epoch)?;
+        if self.seller_key == self.buyer_key {
+            return Err(FactorError::InvalidField("agreement_party_keys"));
         }
         validate_basis_points(self.agreed_discount_bps)?;
         validate_amount("agreed_price", &self.agreed_price, true)?;
@@ -633,8 +658,18 @@ impl AssignmentAgreementBodyV1 {
     }
 
     #[must_use]
-    pub fn assignment_authority_digest(&self) -> &str {
-        &self.assignment_authority_digest
+    pub const fn assignment_authority_ref(&self) -> SignedBodyRef {
+        self.assignment_authority_ref
+    }
+
+    #[must_use]
+    pub const fn seller_key(&self) -> &KeyId {
+        &self.seller_key
+    }
+
+    #[must_use]
+    pub const fn buyer_key(&self) -> &KeyId {
+        &self.buyer_key
     }
 
     #[must_use]
@@ -681,59 +716,50 @@ impl AssignmentAgreementBodyV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssignmentAgreementSignatureV1 {
-    party_id: String,
-    party_key_epoch: u64,
-    signer_key: PublicKey,
+    signer: KeyId,
     signature: Signature,
+}
+
+impl SignedExportPayload for AssignmentAgreementBodyV1 {
+    const SCHEMA_ID: &'static str = FACTOR_ASSIGNMENT_AGREEMENT_SCHEMA;
 }
 
 impl AssignmentAgreementSignatureV1 {
     fn sign(
         body: &AssignmentAgreementBodyV1,
-        party_id: String,
-        party_key_epoch: u64,
-        signer: &Keypair,
+        signer: &RoleSigner,
+        expected: KeyId,
     ) -> Result<Self, FactorError> {
-        validate_text("agreement_party_id", &party_id)?;
-        validate_positive("agreement_party_key_epoch", party_key_epoch)?;
-        let signature = CanonicalBytes::from_serializable(body)
-            .and_then(|canonical| {
-                signer.sign_wrapped(FACTOR_ASSIGNMENT_AGREEMENT_SCHEMA, &canonical)
-            })
-            .map_err(|error| FactorError::Canonicalization(error.to_string()))?;
+        let envelope = SignedExportEnvelope::sign(body.clone(), signer)
+            .map_err(|_| FactorError::AuthorityVerification)?;
+        if envelope.signer != expected {
+            return Err(FactorError::AuthorityVerification);
+        }
         Ok(Self {
-            party_id,
-            party_key_epoch,
-            signer_key: signer.public_key(),
-            signature,
+            signer: expected,
+            signature: envelope.signature,
         })
     }
 
-    fn verify(&self, body: &AssignmentAgreementBodyV1) -> Result<bool, FactorError> {
-        match verify_wrapped(
-            &self.signer_key,
-            FACTOR_ASSIGNMENT_AGREEMENT_SCHEMA,
-            body,
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(chio_core_types::Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(FactorError::Canonicalization(error.to_string())),
+    fn verify(
+        &self,
+        body: &AssignmentAgreementBodyV1,
+        expected: &KeyId,
+        keys: &KeySet,
+    ) -> Result<SignedBodyRef, FactorError> {
+        SignedExportEnvelope {
+            body: body.clone(),
+            signer: self.signer,
+            signature: self.signature.clone(),
         }
-    }
-
-    fn digest(&self) -> Result<String, FactorError> {
-        domain_digest(AGREEMENT_SIGNATURE_DIGEST_DOMAIN, self)
-    }
-
-    #[must_use]
-    pub fn party_id(&self) -> &str {
-        &self.party_id
+        .verify_as(expected, keys)
+        .map(|verified| verified.body_ref())
+        .map_err(|_| FactorError::AuthorityVerification)
     }
 
     #[must_use]
-    pub const fn party_key_epoch(&self) -> u64 {
-        self.party_key_epoch
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 }
 
@@ -748,27 +774,26 @@ pub struct SignedAssignmentAgreementV1 {
 impl SignedAssignmentAgreementV1 {
     pub fn sign(
         body: AssignmentAgreementBodyV1,
-        seller_key_epoch: u64,
-        seller: &Keypair,
-        buyer_key_epoch: u64,
-        buyer: &Keypair,
+        seller: &RoleSigner,
+        buyer: &RoleSigner,
     ) -> Result<Self, FactorError> {
         body.validate()?;
-        if seller.public_key() == buyer.public_key() {
+        if seller.role() != AuthorityRole::Subject || buyer.role() != AuthorityRole::Subject {
+            return Err(FactorError::AuthorityVerification);
+        }
+        let seller_key = seller
+            .public_key()
+            .map_err(|_| FactorError::AuthorityVerification)?
+            .id();
+        let buyer_key = buyer
+            .public_key()
+            .map_err(|_| FactorError::AuthorityVerification)?
+            .id();
+        if seller_key == buyer_key || seller_key != body.seller_key || buyer_key != body.buyer_key {
             return Err(FactorError::InvalidField("agreement_party_keys"));
         }
-        let seller_signature = AssignmentAgreementSignatureV1::sign(
-            &body,
-            body.seller_id.clone(),
-            seller_key_epoch,
-            seller,
-        )?;
-        let buyer_signature = AssignmentAgreementSignatureV1::sign(
-            &body,
-            body.buyer_id.clone(),
-            buyer_key_epoch,
-            buyer,
-        )?;
+        let seller_signature = AssignmentAgreementSignatureV1::sign(&body, seller, seller_key)?;
+        let buyer_signature = AssignmentAgreementSignatureV1::sign(&body, buyer, buyer_key)?;
         Ok(Self {
             body,
             seller_signature,
@@ -798,11 +823,12 @@ impl SignedAssignmentAgreementV1 {
 
 #[derive(Debug, Clone)]
 pub struct AssignmentAgreementTrustV1 {
+    keys: KeySet,
     seller_id: String,
-    seller_key: PublicKey,
+    seller_key: KeyId,
     seller_key_epoch: u64,
     buyer_id: String,
-    buyer_key: PublicKey,
+    buyer_key: KeyId,
     buyer_key_epoch: u64,
 }
 
@@ -822,12 +848,17 @@ impl AssignmentAgreementTrustV1 {
         if seller_id == buyer_id || seller_key == buyer_key {
             return Err(FactorError::InvalidField("trusted_agreement_parties"));
         }
+        let seller_pin = seller_key.id();
+        let buyer_pin = buyer_key.id();
+        let keys = KeySet::from_untrusted_keys([seller_key, buyer_key])
+            .map_err(|_| FactorError::InvalidField("trusted_agreement_parties"))?;
         Ok(Self {
+            keys,
             seller_id,
-            seller_key,
+            seller_key: seller_pin,
             seller_key_epoch,
             buyer_id,
-            buyer_key,
+            buyer_key: buyer_pin,
             buyer_key_epoch,
         })
     }
@@ -843,7 +874,7 @@ impl AssignmentAgreementTrustV1 {
     }
 
     #[must_use]
-    pub const fn seller_key(&self) -> &PublicKey {
+    pub const fn seller_key(&self) -> &KeyId {
         &self.seller_key
     }
 
@@ -858,7 +889,7 @@ impl AssignmentAgreementTrustV1 {
     }
 
     #[must_use]
-    pub const fn buyer_key(&self) -> &PublicKey {
+    pub const fn buyer_key(&self) -> &KeyId {
         &self.buyer_key
     }
 }
@@ -866,7 +897,7 @@ impl AssignmentAgreementTrustV1 {
 pub struct AssignmentAgreementVerificationV1<'a> {
     pub operation_id: &'a str,
     pub normalized_request_digest: &'a str,
-    pub assignment_authority_digest: &'a str,
+    pub assignment_authority_ref: SignedBodyRef,
     pub trust: &'a AssignmentAgreementTrustV1,
 }
 
@@ -874,8 +905,8 @@ pub struct AssignmentAgreementVerificationV1<'a> {
 pub struct VerifiedAssignmentAgreementV1 {
     signed: SignedAssignmentAgreementV1,
     body_digest: String,
-    seller_signature_digest: String,
-    buyer_signature_digest: String,
+    seller_ref: SignedBodyRef,
+    buyer_ref: SignedBodyRef,
     artifact_digest: String,
     canonical_bytes: Vec<u8>,
 }
@@ -892,13 +923,23 @@ impl VerifiedAssignmentAgreementV1 {
     }
 
     #[must_use]
-    pub fn seller_signature_digest(&self) -> &str {
-        &self.seller_signature_digest
+    pub const fn seller_ref(&self) -> SignedBodyRef {
+        self.seller_ref
     }
 
     #[must_use]
-    pub fn buyer_signature_digest(&self) -> &str {
-        &self.buyer_signature_digest
+    pub const fn seller_key(&self) -> &KeyId {
+        self.signed.seller_signature.signer()
+    }
+
+    #[must_use]
+    pub const fn buyer_ref(&self) -> SignedBodyRef {
+        self.buyer_ref
+    }
+
+    #[must_use]
+    pub const fn buyer_key(&self) -> &KeyId {
+        self.signed.buyer_signature.signer()
     }
 
     #[must_use]
@@ -913,12 +954,12 @@ impl VerifiedAssignmentAgreementV1 {
 
     #[must_use]
     pub const fn seller_key_epoch(&self) -> u64 {
-        self.signed.seller_signature.party_key_epoch
+        self.signed.body.seller_key_epoch
     }
 
     #[must_use]
     pub const fn buyer_key_epoch(&self) -> u64 {
-        self.signed.buyer_signature.party_key_epoch
+        self.signed.body.buyer_key_epoch
     }
 }
 
@@ -933,27 +974,27 @@ pub fn verify_assignment_agreement(
     let buyer = &signed.buyer_signature;
     if signed.body.operation_id != context.operation_id
         || signed.body.normalized_request_digest != context.normalized_request_digest
-        || signed.body.assignment_authority_digest != context.assignment_authority_digest
+        || signed.body.assignment_authority_ref != context.assignment_authority_ref
         || signed.body.seller_id != context.trust.seller_id
-        || seller.party_id != context.trust.seller_id
-        || seller.party_key_epoch != context.trust.seller_key_epoch
-        || seller.signer_key != context.trust.seller_key
+        || signed.body.seller_key_epoch != context.trust.seller_key_epoch
+        || signed.body.seller_key != context.trust.seller_key
+        || seller.signer != context.trust.seller_key
         || signed.body.buyer_id != context.trust.buyer_id
-        || buyer.party_id != context.trust.buyer_id
-        || buyer.party_key_epoch != context.trust.buyer_key_epoch
-        || buyer.signer_key != context.trust.buyer_key
-        || seller.signer_key == buyer.signer_key
+        || signed.body.buyer_key_epoch != context.trust.buyer_key_epoch
+        || signed.body.buyer_key != context.trust.buyer_key
+        || buyer.signer != context.trust.buyer_key
+        || seller.signer == buyer.signer
     {
         return Err(FactorError::BindingMismatch);
     }
-    if !seller.verify(&signed.body)? || !buyer.verify(&signed.body)? {
-        return Err(FactorError::AuthorityVerification);
-    }
+    let seller_ref = seller.verify(&signed.body, &context.trust.seller_key, &context.trust.keys)?;
+    let buyer_ref = buyer.verify(&signed.body, &context.trust.buyer_key, &context.trust.keys)?;
+    let parties = [(seller.signer, seller_ref), (buyer.signer, buyer_ref)];
     Ok(VerifiedAssignmentAgreementV1 {
         body_digest: signed.body.digest()?,
-        seller_signature_digest: seller.digest()?,
-        buyer_signature_digest: buyer.digest()?,
-        artifact_digest: sha256_hex(canonical_agreement),
+        seller_ref,
+        buyer_ref,
+        artifact_digest: domain_digest(AGREEMENT_ARTIFACT_DOMAIN, &parties)?,
         canonical_bytes: canonical_agreement.to_vec(),
         signed,
     })
@@ -966,10 +1007,12 @@ struct AuthorizationSetPreimage<'a> {
     operation_id: &'a str,
     normalized_request_digest: &'a str,
     bind_authorization_body_digest: &'a str,
-    bind_authorization_envelope_digest: &'a str,
+    bind_authorization_ref: SignedBodyRef,
     agreement_body_digest: &'a str,
-    seller_signature_digest: &'a str,
-    buyer_signature_digest: &'a str,
+    seller_key: KeyId,
+    seller_ref: SignedBodyRef,
+    buyer_key: KeyId,
+    buyer_ref: SignedBodyRef,
     agreement_artifact_digest: &'a str,
 }
 
@@ -997,7 +1040,7 @@ impl VerifiedAssignmentAuthorizationSetV1 {
             || authorization_body.buyer_settlement_destination_ref
                 != agreement_body.buyer_settlement_destination_ref
             || authorization_body.effective_at_unix_ms != agreement_body.effective_at_unix_ms
-            || bind_authorization.envelope_digest != agreement_body.assignment_authority_digest
+            || bind_authorization.body_ref != agreement_body.assignment_authority_ref
         {
             return Err(FactorError::BindingMismatch);
         }
@@ -1008,10 +1051,12 @@ impl VerifiedAssignmentAuthorizationSetV1 {
                 operation_id: authorization_body.operation_id(),
                 normalized_request_digest: authorization_body.normalized_request_digest(),
                 bind_authorization_body_digest: bind_authorization.body_digest(),
-                bind_authorization_envelope_digest: bind_authorization.envelope_digest(),
+                bind_authorization_ref: bind_authorization.body_ref(),
                 agreement_body_digest: agreement.body_digest(),
-                seller_signature_digest: agreement.seller_signature_digest(),
-                buyer_signature_digest: agreement.buyer_signature_digest(),
+                seller_key: *agreement.seller_key(),
+                seller_ref: agreement.seller_ref(),
+                buyer_key: *agreement.buyer_key(),
+                buyer_ref: agreement.buyer_ref(),
                 agreement_artifact_digest: agreement.artifact_digest(),
             },
         )?;

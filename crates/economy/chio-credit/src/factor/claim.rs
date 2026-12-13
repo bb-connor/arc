@@ -1,13 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
-use chio_core_types::receipt::body::ChioReceipt;
+use chio_core_types::receipt::{body::ChioReceipt, receipt_body_ref};
 
 use crate::obligation::{
     derive_obligation_payee_binding_digest, verify_credit_facility_bind, CreditAdmissionStore,
     CreditAdmissionStoreAdapter, CreditFacilityBindTrustV1,
     CreditFacilityBindVerificationContextV1, ObligationAtomV1, ObligationDispositionRecordV1,
     ObligationDispositionV1, ObligationSettlementLifecycleV1, ObligationSettlementStateV1,
-    ObligationStatusProofTrustV1, VerifiedObligationStatusProofV1,
 };
 use crate::receivable_iou::{
     verify_receivable_iou, ReceivableIouError, ReceivableIouIssuerTrust, ReceivableIouReceiptTrust,
@@ -24,68 +24,71 @@ const CLAIM_TRUST_CONFIGURATION_DOMAIN: &[u8] =
 struct ClaimIssuerTrustPreimageV1 {
     issuer_id: String,
     issuer_key_epoch: u64,
-    issuer_key: String,
+    issuer_key: KeyId,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClaimTrustConfigurationPreimageV1 {
-    status_proof_trust_configuration_digest: String,
-    receipt_kernel_keys: Vec<String>,
+    receipt_ids: Vec<KeyId>,
     retained_iou_issuers: Vec<ClaimIssuerTrustPreimageV1>,
     retained_credit_facility_bind_trusts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ReceivableClaimTrustV1 {
-    status_proof_trust_configuration_digest: String,
+    receipt_ids: BTreeSet<KeyId>,
     receipt_trust: ReceivableIouReceiptTrust,
-    retained_iou_issuers: Vec<ReceivableIouIssuerTrust>,
+    retained_iou_issuers: BTreeMap<KeyId, ReceivableIouIssuerTrust>,
     retained_credit_facility_bind_trusts: Vec<CreditFacilityBindTrustV1>,
     configuration_digest: String,
 }
 
 impl ReceivableClaimTrustV1 {
-    pub fn new<I, B>(
-        status_proof_trust: &ObligationStatusProofTrustV1,
+    pub fn new<R, I, B>(
         receipt_trust: ReceivableIouReceiptTrust,
+        receipt_ids: R,
         retained_iou_issuers: I,
         retained_credit_facility_bind_trusts: B,
     ) -> Result<Self, FactorError>
     where
+        R: IntoIterator<Item = KeyId>,
         I: IntoIterator<Item = ReceivableIouIssuerTrust>,
         B: IntoIterator<Item = CreditFacilityBindTrustV1>,
     {
-        if receipt_trust.trusted_kernel_key_hexes().is_empty() {
+        // Enrollment limits the live resolver. Later additions cannot widen the
+        // approved roster, while removals take effect on the next verification.
+        let mut enrolled = BTreeSet::new();
+        for id in receipt_ids {
+            if !enrolled.insert(id) || receipt_trust.resolve(&id).is_none() {
+                return Err(FactorError::InvalidField("claim_receipt_trust"));
+            }
+        }
+        if enrolled.is_empty() {
             return Err(FactorError::InvalidField("claim_receipt_trust"));
         }
-        let mut retained_iou_issuers: Vec<_> = retained_iou_issuers.into_iter().collect();
-        if retained_iou_issuers.is_empty() {
-            return Err(FactorError::InvalidField("claim_iou_issuer_trust"));
-        }
         let mut coordinates = BTreeMap::new();
-        for issuer in &retained_iou_issuers {
+        let mut issuers = BTreeMap::new();
+        for issuer in retained_iou_issuers {
             let coordinate = (issuer.issuer_id().to_owned(), issuer.issuer_key_epoch());
-            let key = issuer.issuer_key().to_hex();
-            if receipt_trust
-                .trusted_kernel_key_hexes()
-                .binary_search(&key)
-                .is_ok()
-            {
+            let key = issuer.issuer_key();
+            if enrolled.contains(&key) {
                 return Err(FactorError::InvalidField("claim_iou_issuer_key_role"));
             }
-            if let Some(existing) = coordinates.insert(coordinate, key.clone()) {
+            if let Some(existing) = coordinates.insert(coordinate, key) {
                 return Err(FactorError::InvalidField(if existing == key {
                     "claim_iou_issuer_coordinate"
                 } else {
                     "claim_iou_issuer_key"
                 }));
             }
+            if issuers.insert(key, issuer).is_some() {
+                return Err(FactorError::InvalidField("claim_iou_issuer_key"));
+            }
         }
-        retained_iou_issuers.sort_unstable_by(|left, right| {
-            (left.issuer_id(), left.issuer_key_epoch())
-                .cmp(&(right.issuer_id(), right.issuer_key_epoch()))
-        });
+        if issuers.is_empty() {
+            return Err(FactorError::InvalidField("claim_iou_issuer_trust"));
+        }
         let mut retained_credit_facility_bind_trusts: Vec<_> =
             retained_credit_facility_bind_trusts.into_iter().collect();
         if retained_credit_facility_bind_trusts.is_empty() {
@@ -108,16 +111,13 @@ impl ReceivableClaimTrustV1 {
         let configuration_digest = domain_digest(
             CLAIM_TRUST_CONFIGURATION_DOMAIN,
             &ClaimTrustConfigurationPreimageV1 {
-                status_proof_trust_configuration_digest: status_proof_trust
-                    .configuration_digest()
-                    .to_owned(),
-                receipt_kernel_keys: receipt_trust.trusted_kernel_key_hexes().to_vec(),
-                retained_iou_issuers: retained_iou_issuers
-                    .iter()
+                receipt_ids: enrolled.iter().copied().collect(),
+                retained_iou_issuers: issuers
+                    .values()
                     .map(|issuer| ClaimIssuerTrustPreimageV1 {
                         issuer_id: issuer.issuer_id().to_owned(),
                         issuer_key_epoch: issuer.issuer_key_epoch(),
-                        issuer_key: issuer.issuer_key().to_hex(),
+                        issuer_key: issuer.issuer_key(),
                     })
                     .collect(),
                 retained_credit_facility_bind_trusts: retained_credit_facility_bind_trusts
@@ -127,11 +127,9 @@ impl ReceivableClaimTrustV1 {
             },
         )?;
         Ok(Self {
-            status_proof_trust_configuration_digest: status_proof_trust
-                .configuration_digest()
-                .to_owned(),
+            receipt_ids: enrolled,
             receipt_trust,
-            retained_iou_issuers,
+            retained_iou_issuers: issuers,
             retained_credit_facility_bind_trusts,
             configuration_digest,
         })
@@ -143,12 +141,12 @@ impl ReceivableClaimTrustV1 {
     }
 
     #[must_use]
-    pub fn status_proof_trust_configuration_digest(&self) -> &str {
-        &self.status_proof_trust_configuration_digest
+    pub const fn receipt_ids(&self) -> &BTreeSet<KeyId> {
+        &self.receipt_ids
     }
 
     #[must_use]
-    pub fn retained_iou_issuers(&self) -> &[ReceivableIouIssuerTrust] {
+    pub const fn retained_iou_issuers(&self) -> &BTreeMap<KeyId, ReceivableIouIssuerTrust> {
         &self.retained_iou_issuers
     }
 
@@ -162,19 +160,12 @@ impl ReceivableClaimTrustV1 {
         &self.configuration_digest
     }
 
-    fn issuer(&self, issuer_id: &str, issuer_key_epoch: u64) -> Option<&ReceivableIouIssuerTrust> {
-        self.retained_iou_issuers.iter().find(|issuer| {
-            issuer.issuer_id() == issuer_id && issuer.issuer_key_epoch() == issuer_key_epoch
-        })
-    }
-
     fn credit_facility_bind_trust(
         &self,
         signed_iou: &SignedReceivableIou,
         trusted_at_unix_ms: u64,
     ) -> Result<&CreditFacilityBindTrustV1, FactorError> {
         let canonical_bind = signed_iou
-            .body()
             .credit_facility_bind()
             .canonical_bytes()
             .map_err(|error| FactorError::Canonicalization(error.to_string()))?;
@@ -203,25 +194,23 @@ pub struct ReceivableClaimVerificationV1<'a> {
     pub atom: &'a ObligationAtomV1,
     pub disposition: &'a ObligationDispositionRecordV1,
     pub settlement_lifecycle: &'a ObligationSettlementLifecycleV1,
-    pub status_proof: &'a VerifiedObligationStatusProofV1,
     pub trusted_now_unix_ms: u64,
     pub trust: &'a ReceivableClaimTrustV1,
 }
 
 #[derive(Debug, Clone)]
-pub struct VerifiedReceivableClaimV1 {
+pub struct VerifiedReceivableClaimEvidenceV1 {
     claim: ReceivableClaimV1,
     receipt: ChioReceipt,
     iou: VerifiedReceivableIou,
     claim_digest: String,
     receipt_digest: String,
-    iou_digest: String,
     trust_configuration_digest: String,
     claim_canonical_bytes: Vec<u8>,
     receipt_canonical_bytes: Vec<u8>,
 }
 
-impl VerifiedReceivableClaimV1 {
+impl VerifiedReceivableClaimEvidenceV1 {
     #[must_use]
     pub const fn claim(&self) -> &ReceivableClaimV1 {
         &self.claim
@@ -248,8 +237,8 @@ impl VerifiedReceivableClaimV1 {
     }
 
     #[must_use]
-    pub fn iou_digest(&self) -> &str {
-        &self.iou_digest
+    pub const fn iou_ref(&self) -> SignedBodyRef {
+        self.iou.body_ref()
     }
 
     #[must_use]
@@ -273,19 +262,34 @@ impl VerifiedReceivableClaimV1 {
     }
 }
 
+/// Claim acceptance requires independently authenticated, current obligation state.
 pub fn verify_receivable_claim<S: CreditAdmissionStore>(
     canonical_claim: &[u8],
     canonical_receipt: &[u8],
     canonical_iou: &[u8],
     credit_admission_store: &CreditAdmissionStoreAdapter<S>,
     context: &ReceivableClaimVerificationV1<'_>,
-) -> Result<VerifiedReceivableClaimV1, FactorError> {
+) -> Result<Infallible, FactorError> {
+    verify_receivable_claim_evidence(
+        canonical_claim,
+        canonical_receipt,
+        canonical_iou,
+        credit_admission_store,
+        context,
+    )?;
+    Err(FactorError::AuthenticatedStateUnavailable)
+}
+
+/// Checks source evidence and consistency with the supplied observations only.
+/// This evidence does not establish that the obligation is still available.
+pub fn verify_receivable_claim_evidence<S: CreditAdmissionStore>(
+    canonical_claim: &[u8],
+    canonical_receipt: &[u8],
+    canonical_iou: &[u8],
+    credit_admission_store: &CreditAdmissionStoreAdapter<S>,
+    context: &ReceivableClaimVerificationV1<'_>,
+) -> Result<VerifiedReceivableClaimEvidenceV1, FactorError> {
     validate_positive("claim_trusted_now_unix_ms", context.trusted_now_unix_ms)?;
-    if context.status_proof.trust_configuration_digest()
-        != context.trust.status_proof_trust_configuration_digest()
-    {
-        return Err(FactorError::AuthorityVerification);
-    }
     context
         .atom
         .validate()
@@ -297,22 +301,6 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
     context
         .settlement_lifecycle
         .validate_against(context.atom)
-        .map_err(|_| FactorError::BindingMismatch)?;
-    let status = context.status_proof.body();
-    status
-        .validate()
-        .map_err(|_| FactorError::BindingMismatch)?;
-    let atom_digest = context
-        .atom
-        .digest()
-        .map_err(|_| FactorError::BindingMismatch)?;
-    let disposition_digest = context
-        .disposition
-        .digest(context.atom)
-        .map_err(|_| FactorError::BindingMismatch)?;
-    let settlement_digest = context
-        .settlement_lifecycle
-        .digest(context.atom)
         .map_err(|_| FactorError::BindingMismatch)?;
     let payee_binding_digest = derive_obligation_payee_binding_digest(
         context.atom.original_creditor_id(),
@@ -325,28 +313,11 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
     ) || !matches!(
         context.settlement_lifecycle.state(),
         ObligationSettlementStateV1::Pending
-    ) || status.obligation_id() != context.atom.obligation_id()
-        || status.obligation_atom_digest() != atom_digest
-        || status.current_creditor_id() != context.atom.original_creditor_id()
-        || status.current_settlement_destination_ref()
-            != context.atom.original_settlement_destination_ref()
-        || status.disposition() != context.disposition.disposition()
-        || status.disposition_digest() != disposition_digest
-        || status.disposition_version() != context.disposition.version()
-        || status.disposition_lifecycle_fence() != context.disposition.lifecycle_fence()
-        || status.settlement_state() != context.settlement_lifecycle.state()
-        || status.settlement_lifecycle_digest() != settlement_digest
-        || status.settlement_lifecycle_version() != context.settlement_lifecycle.version()
-        || status.settlement_lifecycle_fence() != context.settlement_lifecycle.lifecycle_fence()
-        || status.due_at_unix_ms() != context.atom.due_at_unix_ms()
-        || context.atom.payee_binding_digest() != payee_binding_digest
+    ) || context.atom.payee_binding_digest() != payee_binding_digest
     {
         return Err(FactorError::BindingMismatch);
     }
-    if context.trusted_now_unix_ms < status.issued_at_unix_ms()
-        || context.trusted_now_unix_ms >= status.expires_at_unix_ms()
-        || context.trusted_now_unix_ms >= context.atom.due_at_unix_ms()
-    {
+    if context.trusted_now_unix_ms >= context.atom.due_at_unix_ms() {
         return Err(FactorError::NotCurrent);
     }
 
@@ -355,12 +326,13 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
     let receipt: ChioReceipt = parse_canonical(canonical_receipt, "claim receipt")?;
     let signed_iou =
         SignedReceivableIou::from_canonical_bytes(canonical_iou).map_err(map_iou_error)?;
+    if !context.trust.receipt_ids.contains(&receipt.signer) {
+        return Err(FactorError::AuthorityVerification);
+    }
     let issuer = context
         .trust
-        .issuer(
-            signed_iou.body().issuer_id(),
-            signed_iou.body().issuer_key_epoch(),
-        )
+        .retained_iou_issuers
+        .get(signed_iou.signer())
         .ok_or(FactorError::AuthorityVerification)?;
     let credit_facility_bind_trust = context
         .trust
@@ -380,9 +352,10 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
         },
     )
     .map_err(map_iou_error)?;
-    let receipt_digest = sha256_hex(canonical_receipt);
+    let receipt_digest = receipt_body_ref(&receipt)
+        .map_err(|_| FactorError::BindingMismatch)?
+        .to_hex();
     let claim_digest = claim.digest()?;
-    let iou_digest = iou.envelope_digest().to_owned();
     let receipt_timestamp_unix_ms = receipt
         .timestamp
         .checked_mul(1_000)
@@ -390,32 +363,28 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
     validate_claim_causality(
         receipt_timestamp_unix_ms,
         context.atom.created_at_unix_ms(),
-        status.issued_at_unix_ms(),
+        iou.body().issued_at_unix_ms(),
         claim.built_at_unix_ms(),
     )?;
     if claim.receipt_id() != receipt.id
         || claim.receipt_digest() != receipt_digest
         || claim.iou_id() != iou.body().iou_id()
-        || claim.iou_digest() != iou_digest
-        || claim.status_proof_digest() != context.status_proof.envelope_digest()
+        || claim.iou_ref() != iou.body_ref()
         || claim.seller_id() != context.atom.original_creditor_id()
         || claim.payee_binding_digest() != payee_binding_digest
         || claim.face_value() != context.atom.amount()
         || claim.due_at_unix_ms() != context.atom.due_at_unix_ms()
-        || iou.body().issued_at_unix_ms() > claim.built_at_unix_ms()
         || claim.built_at_unix_ms() > context.trusted_now_unix_ms
-        || claim.built_at_unix_ms() >= status.expires_at_unix_ms()
         || claim.built_at_unix_ms() >= context.atom.due_at_unix_ms()
     {
         return Err(FactorError::BindingMismatch);
     }
-    Ok(VerifiedReceivableClaimV1 {
+    Ok(VerifiedReceivableClaimEvidenceV1 {
         claim,
         receipt,
         iou,
         claim_digest,
         receipt_digest,
-        iou_digest,
         trust_configuration_digest: context.trust.configuration_digest().to_owned(),
         claim_canonical_bytes: canonical_claim.to_vec(),
         receipt_canonical_bytes: canonical_receipt.to_vec(),
@@ -425,12 +394,12 @@ pub fn verify_receivable_claim<S: CreditAdmissionStore>(
 fn validate_claim_causality(
     receipt_timestamp_unix_ms: u64,
     atom_created_at_unix_ms: u64,
-    status_issued_at_unix_ms: u64,
+    iou_issued_at_unix_ms: u64,
     claim_built_at_unix_ms: u64,
 ) -> Result<(), FactorError> {
     if receipt_timestamp_unix_ms > atom_created_at_unix_ms
-        || atom_created_at_unix_ms > status_issued_at_unix_ms
-        || status_issued_at_unix_ms > claim_built_at_unix_ms
+        || atom_created_at_unix_ms > iou_issued_at_unix_ms
+        || iou_issued_at_unix_ms > claim_built_at_unix_ms
     {
         Err(FactorError::BindingMismatch)
     } else {
@@ -449,6 +418,7 @@ fn map_iou_error(error: ReceivableIouError) -> FactorError {
         ReceivableIouError::BindingMismatch(_) | ReceivableIouError::NotEligible(_) => {
             FactorError::BindingMismatch
         }
+        ReceivableIouError::InvalidField("issuer_key_role") => FactorError::AuthorityVerification,
         ReceivableIouError::InvalidField(_)
         | ReceivableIouError::Canonicalization(_)
         | ReceivableIouError::Signing(_) => FactorError::Canonicalization(error.to_string()),

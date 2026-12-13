@@ -1,34 +1,32 @@
 mod factor_claim_support;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_credit::factor::{
-    verify_assignment_acknowledgement, verify_assignment_agreement,
-    verify_assignment_bind_authorization, verify_assignment_not_applied,
+    verify_assignment_acknowledgement, verify_assignment_acknowledgement_evidence,
+    verify_assignment_agreement, verify_assignment_bind_authorization,
+    verify_assignment_not_applied, verify_assignment_not_applied_evidence,
     AssignmentAcknowledgementBodyV1, AssignmentAcknowledgementInputV1,
     AssignmentAcknowledgementVerificationV1, AssignmentAgreementBodyV1, AssignmentAgreementTrustV1,
     AssignmentAgreementVerificationV1, AssignmentBindAuthorizationBodyV1,
     AssignmentBindAuthorizationInputV1, AssignmentBindAuthorizationTrustV1,
     AssignmentBindAuthorizationVerificationV1, AssignmentNotAppliedBodyV1,
     AssignmentNotAppliedInputV1, AssignmentNotAppliedReasonV1, AssignmentNotAppliedVerificationV1,
-    AssignmentOfferV1, AssignmentResultAuthorityTrustV1, FactorError,
+    AssignmentObservationsV1, AssignmentOfferV1, AssignmentResultAuthorityTrustV1, FactorError,
     NormalizedAssignmentRequestInputV1, NormalizedAssignmentRequestV1,
     SignedAssignmentAcknowledgementV1, SignedAssignmentAgreementV1,
     SignedAssignmentBindAuthorizationV1, SignedAssignmentNotAppliedV1,
-    VerifiedAssignmentAuthorizationSetV1, VerifiedReceivableClaimV1,
+    VerifiedAssignmentAuthorizationSetV1, VerifiedReceivableClaimEvidenceV1,
 };
 use chio_credit::obligation::{
-    derive_obligation_payee_binding_digest, verify_obligation_status_proof,
     ObligationAssignmentCasInputV1, ObligationAssignmentCasV1,
-    ObligationAssignmentOperationSnapshotV1, ObligationAtomInputV1, ObligationAtomV1,
-    ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
-    ObligationSettlementLifecycleV1, ObligationSettlementTransitionV1, ObligationStatusProofBodyV1,
-    ObligationStatusProofContextV1, ObligationStatusProofTrustV1,
-    ObligationStatusProofVerificationContextV1, SignedObligationStatusProofV1,
-    VerifiedObligationStatusProofV1, OBLIGATION_ASSIGNMENT_CAS_SCHEMA,
+    ObligationAssignmentOperationSnapshotV1, ObligationAtomV1, ObligationDispositionRecordV1,
+    ObligationDispositionTransitionV1, ObligationDispositionV1, ObligationError,
+    ObligationSettlementLifecycleV1, ObligationSettlementTransitionV1,
+    OBLIGATION_ASSIGNMENT_CAS_SCHEMA,
 };
 use factor_claim_support::{build_claim_evidence, ClaimEvidence};
+use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -47,7 +45,6 @@ const RESOURCE_FENCE: u64 = 11;
 const EFFECTIVE_AT: u64 = 1_050;
 const OFFER_EXPIRES_AT: u64 = 1_400;
 const REQUEST_EXPIRES_AT: u64 = 1_450;
-const STATUS_EXPIRES_AT: u64 = 1_600;
 const AUTHORIZATION_EXPIRES_AT: u64 = 1_500;
 const DUE_AT: u64 = 10_000;
 
@@ -76,28 +73,15 @@ fn validate_schema(name: &str, artifact: &impl serde::Serialize) -> TestResult {
     Ok(())
 }
 
-fn signature_digest(canonical_envelope: &[u8]) -> TestResult<String> {
-    let value: serde_json::Value = serde_json::from_slice(canonical_envelope)?;
-    let signature = match value.get("signature").and_then(serde_json::Value::as_str) {
-        Some(signature) => signature,
-        None => panic!("signed envelope omitted its signature"),
-    };
-    Ok(sha256_hex(signature.as_bytes()))
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
 }
 
-fn tamper_signature(canonical_envelope: &[u8]) -> TestResult<Vec<u8>> {
-    let mut value: serde_json::Value = serde_json::from_slice(canonical_envelope)?;
-    let signature = match value.get("signature").and_then(serde_json::Value::as_str) {
-        Some(signature) => signature,
-        None => panic!("signed envelope omitted its signature"),
-    };
-    let mut tampered = signature.as_bytes().to_vec();
-    let last = match tampered.last_mut() {
-        Some(last) => last,
-        None => panic!("signed envelope contained an empty signature"),
-    };
-    *last = if *last == b'0' { b'1' } else { b'0' };
-    value["signature"] = serde_json::Value::String(String::from_utf8(tampered)?);
+fn tamper_signature(fixture: &Fixture, canonical: &[u8]) -> TestResult<Vec<u8>> {
+    let mut value: serde_json::Value = serde_json::from_slice(canonical)?;
+    let unrelated: serde_json::Value =
+        serde_json::from_slice(fixture.authorization.bind_authorization().canonical_bytes())?;
+    value["signature"] = unrelated["signature"].clone();
     Ok(canonical_json_bytes(&value)?)
 }
 
@@ -113,11 +97,11 @@ struct Fixture {
     resulting_disposition: ObligationDispositionRecordV1,
     settlement_lifecycle: ObligationSettlementLifecycleV1,
     request: NormalizedAssignmentRequestV1,
-    verified_claim: VerifiedReceivableClaimV1,
+    verified_claim: VerifiedReceivableClaimEvidenceV1,
     offer: AssignmentOfferV1,
     authorization: VerifiedAssignmentAuthorizationSetV1,
-    status_proof: VerifiedObligationStatusProofV1,
     result_signer: Keypair,
+    seller: Keypair,
     result_trust: AssignmentResultAuthorityTrustV1,
     operation_id: String,
     no_mutation_proof_digest: String,
@@ -128,7 +112,6 @@ fn fixture() -> TestResult<Fixture> {
         atom,
         disposition: prior_disposition,
         settlement_lifecycle,
-        status_proof,
         verified_claim,
         result_signer,
         ..
@@ -156,7 +139,7 @@ fn fixture() -> TestResult<Fixture> {
     })?;
     let request_digest = request.digest()?;
     let operation_id = digest("factor-result-operation");
-    let assignment_authority = Keypair::from_seed(&[102; 32]);
+    let assignment_authority = Keypair::generate();
     let signed_bind = SignedAssignmentBindAuthorizationV1::sign(
         AssignmentBindAuthorizationBodyV1::new(AssignmentBindAuthorizationInputV1 {
             operation_id: operation_id.clone(),
@@ -173,7 +156,7 @@ fn fixture() -> TestResult<Fixture> {
             authority_id: ASSIGNMENT_AUTHORITY_ID.to_owned(),
             authority_key_epoch: ASSIGNMENT_AUTHORITY_EPOCH,
         })?,
-        &assignment_authority,
+        &signer(AuthorityRole::Subject, &assignment_authority),
     )?;
     let bind_bytes = signed_bind.canonical_bytes()?;
     let bind_trust = AssignmentBindAuthorizationTrustV1::new(
@@ -198,23 +181,8 @@ fn fixture() -> TestResult<Fixture> {
             trusted_now_unix_ms: EFFECTIVE_AT,
         },
     )?;
-    let seller = Keypair::from_seed(&[103; 32]);
-    let buyer = Keypair::from_seed(&[104; 32]);
-    let signed_agreement = SignedAssignmentAgreementV1::sign(
-        AssignmentAgreementBodyV1::new(
-            AGREEMENT_ID.to_owned(),
-            operation_id.clone(),
-            &request,
-            claim,
-            &offer,
-            &verified_bind,
-        )?,
-        SELLER_KEY_EPOCH,
-        &seller,
-        BUYER_KEY_EPOCH,
-        &buyer,
-    )?;
-    let agreement_bytes = signed_agreement.canonical_bytes()?;
+    let seller = Keypair::generate();
+    let buyer = Keypair::generate();
     let agreement_trust = AssignmentAgreementTrustV1::new(
         SELLER_ID.to_owned(),
         seller.public_key(),
@@ -223,12 +191,26 @@ fn fixture() -> TestResult<Fixture> {
         buyer.public_key(),
         BUYER_KEY_EPOCH,
     )?;
+    let signed_agreement = SignedAssignmentAgreementV1::sign(
+        AssignmentAgreementBodyV1::new(
+            AGREEMENT_ID.to_owned(),
+            operation_id.clone(),
+            &request,
+            claim,
+            &offer,
+            &verified_bind,
+            &agreement_trust,
+        )?,
+        &signer(AuthorityRole::Subject, &seller),
+        &signer(AuthorityRole::Subject, &buyer),
+    )?;
+    let agreement_bytes = signed_agreement.canonical_bytes()?;
     let verified_agreement = verify_assignment_agreement(
         &agreement_bytes,
         &AssignmentAgreementVerificationV1 {
             operation_id: &operation_id,
             normalized_request_digest: &request_digest,
-            assignment_authority_digest: verified_bind.envelope_digest(),
+            assignment_authority_ref: verified_bind.body_ref(),
             trust: &agreement_trust,
         },
     )?;
@@ -248,24 +230,46 @@ fn fixture() -> TestResult<Fixture> {
         ObligationAssignmentCasInputV1 {
             schema: OBLIGATION_ASSIGNMENT_CAS_SCHEMA.to_owned(),
             operation_id: operation_id.clone(),
-            normalized_request_digest: request_digest,
+            normalized_request_digest: request_digest.clone(),
             agreement_id: AGREEMENT_ID.to_owned(),
             buyer_id: BUYER_ID.to_owned(),
             buyer_settlement_destination_ref: BUYER_DESTINATION.to_owned(),
             supplemental_authorization_digest: authorization.digest().to_owned(),
-            status_proof_digest: status_proof.envelope_digest().to_owned(),
             effective_at_unix_ms: EFFECTIVE_AT,
         },
         authorization.clone(),
         &request,
     )?;
-    let resulting_disposition = prior_disposition.compare_and_swap_assignment(
-        &atom,
-        &settlement_lifecycle,
-        &status_proof,
-        &assignment,
-        EFFECTIVE_AT,
-    )?;
+    assert_eq!(
+        prior_disposition.compare_and_swap_assignment(
+            &atom,
+            &settlement_lifecycle,
+            &assignment,
+            EFFECTIVE_AT,
+        ),
+        Err(ObligationError::AuthenticatedStateUnavailable)
+    );
+    // Construct a claimed successor for structural evidence verification only.
+    // A successful CAS is never simulated or returned by the store.
+    let mut successor = serde_json::to_value(&prior_disposition)?;
+    successor["version"] = serde_json::json!(prior_disposition.version() + 1);
+    successor["lifecycleFence"] = serde_json::json!(prior_disposition.lifecycle_fence() + 1);
+    successor["disposition"] = serde_json::to_value(ObligationDispositionV1::Assigned {
+        agreement_id: AGREEMENT_ID.to_owned(),
+        creditor_id: BUYER_ID.to_owned(),
+        settlement_destination_ref: BUYER_DESTINATION.to_owned(),
+    })?;
+    successor["lastTransition"] =
+        serde_json::to_value(ObligationDispositionTransitionV1::Assign {
+            operation_id: operation_id.clone(),
+            normalized_request_digest: request_digest,
+            agreement_id: AGREEMENT_ID.to_owned(),
+            creditor_id: BUYER_ID.to_owned(),
+            settlement_destination_ref: BUYER_DESTINATION.to_owned(),
+            authority_digest: authorization.digest().to_owned(),
+        })?;
+    let resulting_disposition = serde_json::from_value(successor)?;
+    prior_disposition.validate_successor(&atom, &resulting_disposition)?;
     let result_trust = AssignmentResultAuthorityTrustV1::new(
         RESULT_AUTHORITY_ID.to_owned(),
         result_signer.public_key(),
@@ -280,12 +284,21 @@ fn fixture() -> TestResult<Fixture> {
         verified_claim,
         offer,
         authorization,
-        status_proof,
         result_signer,
+        seller,
         result_trust,
         operation_id,
         no_mutation_proof_digest: digest("factor-result-no-mutation-proof"),
     })
+}
+
+fn expected(fixture: &Fixture) -> AssignmentObservationsV1<'_> {
+    AssignmentObservationsV1 {
+        disposition: &fixture.prior_disposition,
+        settlement_lifecycle: &fixture.settlement_lifecycle,
+        snapshot_version: SNAPSHOT_VERSION,
+        resource_fence: RESOURCE_FENCE,
+    }
 }
 
 fn acknowledgement_input(fixture: &Fixture) -> TestResult<AssignmentAcknowledgementInputV1> {
@@ -299,7 +312,6 @@ fn acknowledgement_input(fixture: &Fixture) -> TestResult<AssignmentAcknowledgem
         buyer_id: BUYER_ID.to_owned(),
         buyer_settlement_destination_ref: BUYER_DESTINATION.to_owned(),
         assignment_authorization_set_digest: fixture.authorization.digest().to_owned(),
-        status_proof_digest: fixture.status_proof.envelope_digest().to_owned(),
         prior_disposition_version: fixture.prior_disposition.version(),
         prior_disposition_lifecycle_fence: fixture.prior_disposition.lifecycle_fence(),
         prior_disposition_digest: fixture.prior_disposition.digest(&fixture.atom)?,
@@ -324,7 +336,7 @@ fn signed_acknowledgement(
 ) -> Result<Vec<u8>, FactorError> {
     SignedAssignmentAcknowledgementV1::sign(
         AssignmentAcknowledgementBodyV1::new(input)?,
-        &fixture.result_signer,
+        &signer(AuthorityRole::Receipt, &fixture.result_signer),
     )?
     .canonical_bytes()
 }
@@ -332,8 +344,8 @@ fn signed_acknowledgement(
 fn verify_acknowledgement(
     fixture: &Fixture,
     canonical: &[u8],
-) -> Result<chio_credit::factor::VerifiedAssignmentAcknowledgementV1, FactorError> {
-    verify_assignment_acknowledgement(
+) -> Result<chio_credit::factor::VerifiedAssignmentAcknowledgementEvidenceV1, FactorError> {
+    verify_assignment_acknowledgement_evidence(
         canonical,
         &AssignmentAcknowledgementVerificationV1 {
             atom: &fixture.atom,
@@ -341,7 +353,7 @@ fn verify_acknowledgement(
             claim: &fixture.verified_claim,
             offer: &fixture.offer,
             authorization: &fixture.authorization,
-            status_proof: &fixture.status_proof,
+            expected: expected(fixture),
             resulting_disposition: &fixture.resulting_disposition,
             trust: &fixture.result_trust,
         },
@@ -365,7 +377,6 @@ fn not_applied_input(
         obligation_id: fixture.atom.obligation_id().to_owned(),
         obligation_atom_digest: fixture.atom.digest()?,
         assignment_authorization_set_digest: fixture.authorization.digest().to_owned(),
-        status_proof_digest: fixture.status_proof.envelope_digest().to_owned(),
         expected_disposition_version: fixture.request.expected_disposition_version(),
         expected_disposition_lifecycle_fence: fixture
             .request
@@ -398,7 +409,7 @@ fn signed_not_applied(
 ) -> Result<Vec<u8>, FactorError> {
     SignedAssignmentNotAppliedV1::sign(
         AssignmentNotAppliedBodyV1::new(input)?,
-        &fixture.result_signer,
+        &signer(AuthorityRole::Receipt, &fixture.result_signer),
     )?
     .canonical_bytes()
 }
@@ -410,7 +421,7 @@ fn verify_not_applied(
     observed_settlement: &ObligationSettlementLifecycleV1,
     observed_snapshot_version: u64,
     observed_resource_fence: u64,
-) -> Result<chio_credit::factor::VerifiedAssignmentNotAppliedV1, FactorError> {
+) -> Result<chio_credit::factor::VerifiedAssignmentNotAppliedEvidenceV1, FactorError> {
     verify_not_applied_with(
         fixture,
         canonical,
@@ -419,11 +430,9 @@ fn verify_not_applied(
         observed_snapshot_version,
         observed_resource_fence,
         &fixture.offer,
-        &fixture.status_proof,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_not_applied_with(
     fixture: &Fixture,
     canonical: &[u8],
@@ -432,9 +441,8 @@ fn verify_not_applied_with(
     observed_snapshot_version: u64,
     observed_resource_fence: u64,
     offer: &AssignmentOfferV1,
-    status_proof: &VerifiedObligationStatusProofV1,
-) -> Result<chio_credit::factor::VerifiedAssignmentNotAppliedV1, FactorError> {
-    verify_assignment_not_applied(
+) -> Result<chio_credit::factor::VerifiedAssignmentNotAppliedEvidenceV1, FactorError> {
+    verify_assignment_not_applied_evidence(
         canonical,
         &AssignmentNotAppliedVerificationV1 {
             atom: &fixture.atom,
@@ -442,7 +450,7 @@ fn verify_not_applied_with(
             claim: &fixture.verified_claim,
             offer,
             authorization: &fixture.authorization,
-            status_proof,
+            expected: expected(fixture),
             observed_disposition,
             observed_settlement_lifecycle: observed_settlement,
             observed_snapshot_version,
@@ -453,63 +461,6 @@ fn verify_not_applied_with(
     )
 }
 
-fn status_proof_for_other_obligation(
-    fixture: &Fixture,
-) -> TestResult<VerifiedObligationStatusProofV1> {
-    let atom = ObligationAtomV1::new(ObligationAtomInputV1 {
-        economic_intent_digest: digest("other-factor-result-intent"),
-        source_receipt_id: "other-factor-result-receipt".to_owned(),
-        source_receipt_digest: digest("other-factor-result-receipt"),
-        debtor_id: "did:chio:other-debtor".to_owned(),
-        original_creditor_id: SELLER_ID.to_owned(),
-        original_settlement_destination_ref: "acct:seller".to_owned(),
-        payee_binding_digest: derive_obligation_payee_binding_digest(SELLER_ID, "acct:seller")?,
-        amount: MonetaryAmount {
-            units: 500,
-            currency: "USD".to_owned(),
-        },
-        credit_election: ObligationCreditElectionV1::NotCredit,
-        pre_action_authority_digest: digest("other-factor-result-authority"),
-        created_at_unix_ms: 100,
-        due_at_unix_ms: DUE_AT,
-    })?;
-    let disposition = ObligationDispositionRecordV1::produced(&atom)?;
-    let settlement = ObligationSettlementLifecycleV1::pending(&atom)?;
-    let signed = SignedObligationStatusProofV1::sign(
-        ObligationStatusProofBodyV1::new(&ObligationStatusProofContextV1 {
-            atom: &atom,
-            disposition: &disposition,
-            settlement_lifecycle: &settlement,
-            snapshot_version: SNAPSHOT_VERSION,
-            resource_fence: RESOURCE_FENCE,
-            issued_at_unix_ms: 1_000,
-            expires_at_unix_ms: STATUS_EXPIRES_AT,
-            authority_id: RESULT_AUTHORITY_ID,
-            authority_key_epoch: RESULT_AUTHORITY_EPOCH,
-        })?,
-        &fixture.result_signer,
-    )?;
-    let canonical = signed.canonical_bytes()?;
-    let trust = ObligationStatusProofTrustV1::new(
-        RESULT_AUTHORITY_ID.to_owned(),
-        fixture.result_signer.public_key(),
-        RESULT_AUTHORITY_EPOCH,
-        600,
-    )?;
-    Ok(verify_obligation_status_proof(
-        &canonical,
-        &ObligationStatusProofVerificationContextV1 {
-            atom: &atom,
-            disposition: &disposition,
-            settlement_lifecycle: &settlement,
-            snapshot_version: SNAPSHOT_VERSION,
-            resource_fence: RESOURCE_FENCE,
-            trust: &trust,
-            trusted_now_unix_ms: EFFECTIVE_AT,
-        },
-    )?)
-}
-
 #[test]
 fn assignment_results_are_canonical_schema_valid_and_retain_exact_evidence() -> TestResult {
     let fixture = fixture()?;
@@ -518,13 +469,8 @@ fn assignment_results_are_canonical_schema_valid_and_retain_exact_evidence() -> 
     validate_schema("factor-assignment-acknowledgement.v1.json", &signed)?;
     let verified = verify_acknowledgement(&fixture, &acknowledgement)?;
     assert_eq!(verified.canonical_bytes(), acknowledgement);
-    assert_eq!(verified.envelope_digest(), sha256_hex(&acknowledgement));
+    assert_eq!(verified.signer(), &fixture.result_signer.public_key().id());
     assert_eq!(verified.body_digest(), signed.body().digest()?);
-    assert_eq!(
-        verified.signature_digest(),
-        signature_digest(&acknowledgement)?
-    );
-
     let not_applied = signed_not_applied(
         &fixture,
         not_applied_input(
@@ -548,9 +494,8 @@ fn assignment_results_are_canonical_schema_valid_and_retain_exact_evidence() -> 
         RESOURCE_FENCE,
     )?;
     assert_eq!(verified.canonical_bytes(), not_applied);
-    assert_eq!(verified.envelope_digest(), sha256_hex(&not_applied));
+    assert_eq!(verified.signer(), &fixture.result_signer.public_key().id());
     assert_eq!(verified.body_digest(), signed.body().digest()?);
-    assert_eq!(verified.signature_digest(), signature_digest(&not_applied)?);
     Ok(())
 }
 
@@ -569,7 +514,7 @@ fn acknowledgement_rejects_tampering_noncanonical_bytes_and_wrong_authority() ->
     assert_eq!(
         require_factor_error(verify_acknowledgement(
             &fixture,
-            &tamper_signature(&canonical)?,
+            &tamper_signature(&fixture, &canonical)?,
         )),
         FactorError::AuthorityVerification
     );
@@ -580,10 +525,10 @@ fn acknowledgement_rejects_tampering_noncanonical_bytes_and_wrong_authority() ->
         )),
         FactorError::InvalidField("acknowledgement_schema")
     );
-    let rogue = Keypair::from_seed(&[105; 32]);
+    let rogue = Keypair::generate();
     let rogue_bytes = SignedAssignmentAcknowledgementV1::sign(
         AssignmentAcknowledgementBodyV1::new(input.clone())?,
-        &rogue,
+        &signer(AuthorityRole::Receipt, &rogue),
     )?
     .canonical_bytes()?;
     assert_eq!(
@@ -604,12 +549,12 @@ fn acknowledgement_rejects_tampering_noncanonical_bytes_and_wrong_authority() ->
                 claim: &fixture.verified_claim,
                 offer: &fixture.offer,
                 authorization: &fixture.authorization,
-                status_proof: &fixture.status_proof,
+                expected: expected(&fixture),
                 resulting_disposition: &fixture.resulting_disposition,
                 trust: &rogue_trust,
             },
         )),
-        FactorError::AuthorityVerification
+        FactorError::AuthenticatedStateUnavailable
     );
     let mut wrong_authority = input.clone();
     wrong_authority.authority_id = "other-result-authority".to_owned();
@@ -662,9 +607,6 @@ fn acknowledgement_rejects_every_cross_artifact_cas_mismatch() -> TestResult {
     changed.assignment_authorization_set_digest = digest("other-authorization-set");
     mismatches.push(changed);
     let mut changed = base.clone();
-    changed.status_proof_digest = digest("other-status-proof");
-    mismatches.push(changed);
-    let mut changed = base.clone();
     changed.prior_disposition_version += 1;
     changed.prior_disposition_lifecycle_fence += 1;
     changed.resulting_disposition_version += 1;
@@ -700,7 +642,7 @@ fn acknowledgement_rejects_every_cross_artifact_cas_mismatch() -> TestResult {
     changed.acknowledged_at_unix_ms = AUTHORIZATION_EXPIRES_AT;
     mismatches.push(changed);
     let mut changed = base;
-    changed.acknowledged_at_unix_ms = STATUS_EXPIRES_AT;
+    changed.acknowledged_at_unix_ms = OFFER_EXPIRES_AT;
     mismatches.push(changed);
 
     for mismatch in mismatches {
@@ -743,7 +685,7 @@ fn not_applied_rejects_tampering_noncanonical_bytes_and_wrong_authority() -> Tes
     assert_eq!(
         require_factor_error(verify_not_applied(
             &fixture,
-            &tamper_signature(&canonical)?,
+            &tamper_signature(&fixture, &canonical)?,
             &fixture.prior_disposition,
             &fixture.settlement_lifecycle,
             SNAPSHOT_VERSION + 1,
@@ -762,10 +704,10 @@ fn not_applied_rejects_tampering_noncanonical_bytes_and_wrong_authority() -> Tes
         )),
         FactorError::InvalidField("not_applied_schema")
     );
-    let rogue = Keypair::from_seed(&[106; 32]);
+    let rogue = Keypair::generate();
     let rogue_bytes = SignedAssignmentNotAppliedV1::sign(
         AssignmentNotAppliedBodyV1::new(input.clone())?,
-        &rogue,
+        &signer(AuthorityRole::Receipt, &rogue),
     )?
     .canonical_bytes()?;
     assert_eq!(
@@ -840,7 +782,6 @@ fn not_applied_rejects_an_unrelated_expired_offer() -> TestResult {
             SNAPSHOT_VERSION,
             RESOURCE_FENCE,
             &unrelated_offer,
-            &fixture.status_proof,
         )),
         FactorError::BindingMismatch
     );
@@ -848,30 +789,19 @@ fn not_applied_rejects_an_unrelated_expired_offer() -> TestResult {
 }
 
 #[test]
-fn not_applied_rejects_a_status_proof_for_another_obligation() -> TestResult {
+fn not_applied_rejects_observations_for_another_obligation() -> TestResult {
     let fixture = fixture()?;
-    let other_status = status_proof_for_other_obligation(&fixture)?;
-    let mut input = not_applied_input(
-        &fixture,
-        &fixture.prior_disposition,
-        &fixture.settlement_lifecycle,
-        SNAPSHOT_VERSION + 1,
-        RESOURCE_FENCE,
-        AssignmentNotAppliedReasonV1::OperationConflict,
-        1_100,
-    )?;
-    input.status_proof_digest = other_status.envelope_digest().to_owned();
-    let canonical = signed_not_applied(&fixture, input)?;
+    let other = build_claim_evidence()?;
+    assert_ne!(other.atom.obligation_id(), fixture.atom.obligation_id());
+    let canonical = signed_not_applied(&fixture, conflict_input(&fixture)?)?;
     assert_eq!(
-        require_factor_error(verify_not_applied_with(
+        require_factor_error(verify_not_applied(
             &fixture,
             &canonical,
-            &fixture.prior_disposition,
-            &fixture.settlement_lifecycle,
+            &other.disposition,
+            &other.settlement_lifecycle,
             SNAPSHOT_VERSION + 1,
             RESOURCE_FENCE,
-            &fixture.offer,
-            &other_status,
         )),
         FactorError::BindingMismatch
     );
@@ -912,9 +842,6 @@ fn not_applied_rejects_every_cross_artifact_cas_mismatch() -> TestResult {
     mismatches.push(changed);
     let mut changed = base.clone();
     changed.assignment_authorization_set_digest = digest("other-authorization-set");
-    mismatches.push(changed);
-    let mut changed = base.clone();
-    changed.status_proof_digest = digest("other-status-proof");
     mismatches.push(changed);
     let mut changed = base.clone();
     changed.expected_disposition_version += 1;
@@ -978,10 +905,6 @@ fn not_applied_reasons_require_matching_observed_state_or_time() -> TestResult {
         (AssignmentNotAppliedReasonV1::AlreadyAssigned, 1_100),
         (AssignmentNotAppliedReasonV1::DispositionConflict, 1_100),
         (AssignmentNotAppliedReasonV1::SettlementNotPending, 1_100),
-        (
-            AssignmentNotAppliedReasonV1::StatusProofExpired,
-            STATUS_EXPIRES_AT - 1,
-        ),
         (
             AssignmentNotAppliedReasonV1::AuthorizationExpired,
             AUTHORIZATION_EXPIRES_AT - 1,
@@ -1056,12 +979,6 @@ fn not_applied_reasons_require_matching_observed_state_or_time() -> TestResult {
             &fixture.prior_disposition,
             &settled,
             1_100,
-        ),
-        (
-            AssignmentNotAppliedReasonV1::StatusProofExpired,
-            &fixture.prior_disposition,
-            &fixture.settlement_lifecycle,
-            STATUS_EXPIRES_AT,
         ),
         (
             AssignmentNotAppliedReasonV1::AuthorizationExpired,
@@ -1159,6 +1076,182 @@ fn not_applied_reasons_require_matching_observed_state_or_time() -> TestResult {
             RESOURCE_FENCE,
         )),
         FactorError::BindingMismatch
+    );
+    Ok(())
+}
+
+fn conflict_input(fixture: &Fixture) -> TestResult<AssignmentNotAppliedInputV1> {
+    not_applied_input(
+        fixture,
+        &fixture.prior_disposition,
+        &fixture.settlement_lifecycle,
+        SNAPSHOT_VERSION + 1,
+        RESOURCE_FENCE,
+        AssignmentNotAppliedReasonV1::OperationConflict,
+        1_100,
+    )
+}
+
+#[test]
+fn factor_result_identity_is_unchanged_by_resigning() -> TestResult {
+    let fixture = fixture()?;
+    let sign_ack = || -> TestResult<_> {
+        let bytes = signed_acknowledgement(&fixture, acknowledgement_input(&fixture)?)?;
+        let evidence = verify_acknowledgement(&fixture, &bytes)?;
+        assert_eq!(evidence.canonical_bytes(), bytes);
+        assert_eq!(evidence.signer(), &fixture.result_signer.public_key().id());
+        Ok(evidence.body_ref())
+    };
+    let sign_refusal = || -> TestResult<_> {
+        let bytes = signed_not_applied(&fixture, conflict_input(&fixture)?)?;
+        let evidence = verify_not_applied(
+            &fixture,
+            &bytes,
+            &fixture.prior_disposition,
+            &fixture.settlement_lifecycle,
+            SNAPSHOT_VERSION + 1,
+            RESOURCE_FENCE,
+        )?;
+        assert_eq!(evidence.canonical_bytes(), bytes);
+        assert_eq!(evidence.signer(), &fixture.result_signer.public_key().id());
+        Ok(evidence.body_ref())
+    };
+    let acknowledgement = sign_ack()?;
+    let refusal = sign_refusal()?;
+    assert_eq!(acknowledgement, sign_ack()?);
+    assert_eq!(refusal, sign_refusal()?);
+    assert_ne!(acknowledgement, refusal);
+    let mut later = acknowledgement_input(&fixture)?;
+    later.acknowledged_at_unix_ms += 1;
+    let changed = signed_acknowledgement(&fixture, later)?;
+    assert_ne!(
+        acknowledgement,
+        verify_acknowledgement(&fixture, &changed)?.body_ref()
+    );
+    Ok(())
+}
+
+#[test]
+fn result_signing_requires_receipt_role_and_valid_evidence_cannot_certify_store_state() -> TestResult
+{
+    let fixture = fixture()?;
+    let wrong = signer(AuthorityRole::Subject, &fixture.result_signer);
+    assert_eq!(
+        SignedAssignmentAcknowledgementV1::sign(
+            AssignmentAcknowledgementBodyV1::new(acknowledgement_input(&fixture)?)?,
+            &wrong,
+        ),
+        Err(FactorError::AuthorityVerification)
+    );
+    assert_eq!(
+        SignedAssignmentNotAppliedV1::sign(
+            AssignmentNotAppliedBodyV1::new(conflict_input(&fixture)?)?,
+            &wrong,
+        ),
+        Err(FactorError::AuthorityVerification)
+    );
+
+    let ack = signed_acknowledgement(&fixture, acknowledgement_input(&fixture)?)?;
+    let ack_context = AssignmentAcknowledgementVerificationV1 {
+        atom: &fixture.atom,
+        request: &fixture.request,
+        claim: &fixture.verified_claim,
+        offer: &fixture.offer,
+        authorization: &fixture.authorization,
+        expected: expected(&fixture),
+        resulting_disposition: &fixture.resulting_disposition,
+        trust: &fixture.result_trust,
+    };
+    verify_assignment_acknowledgement_evidence(&ack, &ack_context)?;
+    assert_eq!(
+        require_factor_error(verify_assignment_acknowledgement(&ack, &ack_context)),
+        FactorError::AuthenticatedStateUnavailable
+    );
+
+    let refusal = signed_not_applied(&fixture, conflict_input(&fixture)?)?;
+    let refusal_context = AssignmentNotAppliedVerificationV1 {
+        atom: &fixture.atom,
+        request: &fixture.request,
+        claim: &fixture.verified_claim,
+        offer: &fixture.offer,
+        authorization: &fixture.authorization,
+        expected: expected(&fixture),
+        observed_disposition: &fixture.prior_disposition,
+        observed_settlement_lifecycle: &fixture.settlement_lifecycle,
+        observed_snapshot_version: SNAPSHOT_VERSION + 1,
+        observed_resource_fence: RESOURCE_FENCE,
+        no_mutation_proof_digest: &fixture.no_mutation_proof_digest,
+        trust: &fixture.result_trust,
+    };
+    verify_assignment_not_applied_evidence(&refusal, &refusal_context)?;
+    assert_eq!(
+        require_factor_error(chio_credit::factor::classify_assignment_not_applied(
+            &chio_credit::factor::AssignmentNotAppliedClassificationV1 {
+                atom: &fixture.atom,
+                request: &fixture.request,
+                offer: &fixture.offer,
+                authorization: &fixture.authorization,
+                expected: expected(&fixture),
+                observed_disposition: &fixture.prior_disposition,
+                observed_settlement_lifecycle: &fixture.settlement_lifecycle,
+                observed_snapshot_version: SNAPSHOT_VERSION + 1,
+                observed_resource_fence: RESOURCE_FENCE,
+                decided_at_unix_ms: 1_100,
+            }
+        )),
+        FactorError::AuthenticatedStateUnavailable
+    );
+    assert_eq!(
+        require_factor_error(verify_assignment_not_applied(&refusal, &refusal_context)),
+        FactorError::AuthenticatedStateUnavailable
+    );
+    for legacy in [
+        serde_json::Value::Null,
+        serde_json::json!(digest("retired")),
+    ] {
+        let mut wire: serde_json::Value = serde_json::from_slice(&ack)?;
+        wire["body"]["statusProofDigest"] = legacy.clone();
+        assert!(matches!(
+            verify_assignment_acknowledgement_evidence(&canonical_json_bytes(&wire)?, &ack_context),
+            Err(FactorError::Input(_))
+        ));
+        let mut wire: serde_json::Value = serde_json::from_slice(&refusal)?;
+        wire["body"]["statusProofDigest"] = legacy;
+        assert!(matches!(
+            verify_assignment_not_applied_evidence(&canonical_json_bytes(&wire)?, &refusal_context),
+            Err(FactorError::Input(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn enrolled_result_key_cannot_double_as_a_subject_party() -> TestResult {
+    let mut fixture = fixture()?;
+    // A host can accidentally enroll the seller as a Receipt authority too.
+    // Both the signature and the pin will match, but the roles must remain disjoint.
+    fixture.result_signer = fixture.seller.clone();
+    fixture.result_trust = AssignmentResultAuthorityTrustV1::new(
+        RESULT_AUTHORITY_ID.to_owned(),
+        fixture.seller.public_key(),
+        RESULT_AUTHORITY_EPOCH,
+    )?;
+    let ack = signed_acknowledgement(&fixture, acknowledgement_input(&fixture)?)?;
+    assert_eq!(
+        require_factor_error(verify_acknowledgement(&fixture, &ack)),
+        FactorError::AuthorityVerification
+    );
+    let refusal = signed_not_applied(&fixture, conflict_input(&fixture)?)?;
+    assert_eq!(
+        require_factor_error(verify_not_applied(
+            &fixture,
+            &refusal,
+            &fixture.prior_disposition,
+            &fixture.settlement_lifecycle,
+            SNAPSHOT_VERSION + 1,
+            RESOURCE_FENCE,
+        )),
+        FactorError::AuthorityVerification
     );
     Ok(())
 }
