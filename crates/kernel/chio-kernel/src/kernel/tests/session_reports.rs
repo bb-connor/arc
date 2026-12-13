@@ -7,6 +7,58 @@ use chio_core::receipt::kinds::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+pub(super) fn observation_kernel() -> TestResult<(ChioKernel, PublicKey)> {
+    let config = make_config();
+    let pin = config
+        .authorities
+        .slot_keys()
+        .find(|(role, _)| *role == chio_core_types::crypto::AuthorityRole::Receipt)
+        .map(|(_, key)| key.clone())
+        .ok_or("missing configured Receipt role")?;
+    Ok((make_kernel(config), pin))
+}
+
+pub(super) fn observation_snapshot(
+    kernel: &ChioKernel,
+    context: &OperationContext,
+) -> TestResult<crate::session::SessionAnchorSnapshot> {
+    Ok(kernel
+        .session(&context.session_id)
+        .ok_or("session missing")?
+        .session_anchor_snapshot())
+}
+
+pub(super) fn assert_observation(
+    receipt: &ChioReceipt,
+    pin: &PublicKey,
+    snapshot: &crate::session::SessionAnchorSnapshot,
+    tenant: Option<&str>,
+    event_name: &str,
+) -> TestResult {
+    assert_eq!(receipt.signer, pin.id());
+    assert!(receipt.verify_signature(pin)?);
+    assert!(receipt.subject.is_none());
+    assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
+    assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
+    assert_eq!(
+        receipt.observation_outcome,
+        Some(ObservationOutcome::Observed)
+    );
+    assert!(receipt.decision.is_none());
+    assert!(!receipt.is_allowed());
+    assert!(receipt.financial_budget_authority_metadata().is_none());
+    assert_eq!(receipt.tenant_id.as_deref(), tenant);
+    let event = &receipt.metadata.as_ref().ok_or("missing observation")?[event_name];
+    assert_eq!(
+        event["session_id"],
+        serde_json::to_value(&snapshot.session_id)?
+    );
+    assert_eq!(event["agent_id"], serde_json::to_value(&snapshot.agent_id)?);
+    assert_eq!(event["session_anchor_id"], snapshot.session_anchor.id());
+    assert_eq!(event["auth_epoch"], snapshot.session_anchor.auth_epoch());
+    Ok(())
+}
+
 pub(super) fn report_operation(
     kernel: &ChioKernel,
 ) -> TestResult<(OperationContext, ToolCallOperation)> {
@@ -45,7 +97,7 @@ pub(super) fn report_operation(
 
 #[test]
 fn report_binds_original_operation_and_exact_content_without_caller_authority() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, mut operation) = report_operation(&kernel)?;
     operation.execution_nonce = Some(serde_json::json!({"invalid": "original nonce"}));
     operation.extra_metadata = Some(serde_json::json!({
@@ -53,10 +105,10 @@ fn report_binds_original_operation_and_exact_content_without_caller_authority() 
         "tenant_id": "forged",
         "session_report": {"execution_outcome": "completed"}, "secret": "do not copy",
     }));
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_tool_failure(&context, &operation)?;
-    assert_eq!(receipt.kernel_key, kernel.receipt_signing_public_key()?);
+    assert_observation(&receipt, &pin, &snapshot, None, "session_report")?;
     assert_eq!(receipt.policy_hash, kernel.config.policy_hash);
-    assert!(receipt.verify_integrity_embedded_key()?);
     assert!(receipt.action.verify_hash()?);
     assert_eq!(receipt.action.parameters, operation.arguments);
     assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
@@ -109,29 +161,31 @@ fn report_binds_original_operation_and_exact_content_without_caller_authority() 
 
 #[test]
 fn report_tenant_is_explicit_session_snapshot_not_ambient_or_caller_metadata() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, operation) = report_operation(&kernel)?;
     let _request_scope = kernel.scope_receipt_tenant_id_for_request(
         context.request_id.as_str(),
         Some("ambient-request".into()),
     );
     let _thread_scope = scope_receipt_tenant_id(Some("ambient-thread".into()));
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let anonymous = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&anonymous, &pin, &snapshot, None, "session_report")?;
     assert!(anonymous.tenant_id.is_none());
     kernel.set_session_auth_context(
         &context.session_id,
         oauth_auth_with_enterprise_tenant("tenant-A"),
     )?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(
+        &receipt,
+        &pin,
+        &snapshot,
+        Some("tenant-A"),
+        "session_report",
+    )?;
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-A"));
-    let snapshot = kernel
-        .session(&context.session_id)
-        .ok_or("session missing")?
-        .session_anchor_snapshot();
-    let event = &receipt.metadata.as_ref().ok_or("metadata missing")?["session_report"];
-    assert_eq!(event["session_anchor_id"], snapshot.session_anchor.id());
-    assert_eq!(event["auth_epoch"], snapshot.session_anchor.auth_epoch());
-    assert!(receipt.verify_integrity_embedded_key()?);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     kernel.set_session_auth_context(
         &context.session_id,
@@ -170,10 +224,13 @@ fn unknown_or_mismatched_session_cannot_mint_a_report() -> TestResult {
 
 #[test]
 fn repeated_failure_reports_have_distinct_signed_ids() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, operation) = report_operation(&kernel)?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let first = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&first, &pin, &snapshot, None, "session_report")?;
     let second = kernel.record_session_tool_failure(&context, &operation)?;
+    assert_observation(&second, &pin, &snapshot, None, "session_report")?;
     assert_ne!(first.id, second.id);
     assert_eq!(first.content_hash, second.content_hash);
     assert_eq!(kernel.receipt_log().receipts().len(), 2);

@@ -1,5 +1,6 @@
 //! Protocol refusal observations cannot be forged into execution receipts.
 
+use super::session_reports::{assert_observation, observation_kernel, observation_snapshot};
 use super::*;
 use crate::{ProtocolRefusalReason, ProtocolRefusalSummary, ProtocolRequestDigest};
 use chio_core::receipt::kinds::{BoundaryClass, ReceiptKind, ToolOrigin, TrustLevel};
@@ -19,13 +20,13 @@ fn summary() -> ProtocolRefusalSummary {
 
 #[test]
 fn protocol_refusal_is_a_bounded_nonauthorizing_observation() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, _) = super::session_reports::report_operation(&kernel)?;
     let summary = summary();
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_protocol_refusal(&context, &summary)?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert_observation(&receipt, &pin, &snapshot, None, "protocol_refusal")?;
     assert!(receipt.action.verify_hash()?);
-    assert_eq!(receipt.kernel_key, kernel.receipt_signing_public_key()?);
     assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
     assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
     assert_eq!(receipt.tool_origin, ToolOrigin::ChioInternal);
@@ -66,7 +67,7 @@ fn protocol_refusal_is_a_bounded_nonauthorizing_observation() -> TestResult {
 
 #[test]
 fn protocol_refusal_hashes_unbounded_identifiers_and_labels_decoded_identity() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, _) = super::session_reports::report_operation(&kernel)?;
     let request =
         serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"value":0.5}});
@@ -76,7 +77,9 @@ fn protocol_refusal_hashes_unbounded_identifiers_and_labels_decoded_identity() -
         Some(&"target-sentinel".repeat(100_000)),
         ProtocolRequestDigest::from_decoded_json(&request)?,
     );
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_protocol_refusal(&context, &summary)?;
+    assert_observation(&receipt, &pin, &snapshot, None, "protocol_refusal")?;
     let event = &receipt.metadata.as_ref().ok_or("metadata")?["protocol_refusal"];
     assert_eq!(event["request_digest"]["source"], "decoded_json");
     let encoded = serde_json::to_string(event)?;
@@ -126,7 +129,7 @@ fn protocol_refusal_decoded_digest_preserves_unsigned_numbers_and_exact_byte_bou
 fn protocol_refusal_survives_durable_store_reopen() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("refusal.db");
-    let mut kernel = make_kernel(make_config());
+    let (mut kernel, pin) = observation_kernel()?;
     kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&path)?))?;
     kernel.config.allow_ephemeral_receipt_log = false;
     let (context, _) = super::session_reports::report_operation(&kernel)?;
@@ -134,7 +137,15 @@ fn protocol_refusal_survives_durable_store_reopen() -> TestResult {
         &context.session_id,
         oauth_auth_with_enterprise_tenant("tenant-A"),
     )?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_protocol_refusal(&context, &summary())?;
+    assert_observation(
+        &receipt,
+        &pin,
+        &snapshot,
+        Some("tenant-A"),
+        "protocol_refusal",
+    )?;
     let signed_bytes = canonical_json_bytes(&receipt)?;
     drop(kernel);
     let reopened = SqliteReceiptStore::open(&path)?;
@@ -142,7 +153,13 @@ fn protocol_refusal_survives_durable_store_reopen() -> TestResult {
         .load_chio_receipt(&receipt.id)?
         .ok_or("refusal not retained")?;
     assert_eq!(canonical_json_bytes(&retained)?, signed_bytes);
-    assert!(retained.verify_integrity_embedded_key()?);
+    assert_observation(
+        &retained,
+        &pin,
+        &snapshot,
+        Some("tenant-A"),
+        "protocol_refusal",
+    )?;
     assert_eq!(retained.tenant_id.as_deref(), Some("tenant-A"));
     assert!(!retained.is_allowed());
     Ok(())
@@ -150,7 +167,7 @@ fn protocol_refusal_survives_durable_store_reopen() -> TestResult {
 
 #[test]
 fn protocol_refusal_uses_session_tenant_and_rejects_old_lineage_epoch() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, _) = super::session_reports::report_operation(&kernel)?;
     let _request_scope = kernel.scope_receipt_tenant_id_for_request(
         context.request_id.as_str(),
@@ -161,15 +178,16 @@ fn protocol_refusal_uses_session_tenant_and_rejects_old_lineage_epoch() -> TestR
         &context.session_id,
         oauth_auth_with_enterprise_tenant("tenant-A"),
     )?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let receipt = kernel.record_session_protocol_refusal(&context, &summary())?;
+    assert_observation(
+        &receipt,
+        &pin,
+        &snapshot,
+        Some("tenant-A"),
+        "protocol_refusal",
+    )?;
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-A"));
-    let snapshot = kernel
-        .session(&context.session_id)
-        .ok_or("session")?
-        .session_anchor_snapshot();
-    let event = &receipt.metadata.as_ref().ok_or("metadata")?["protocol_refusal"];
-    assert_eq!(event["session_anchor_id"], snapshot.session_anchor.id());
-    assert_eq!(event["auth_epoch"], snapshot.session_anchor.auth_epoch());
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     kernel.set_session_auth_context(
         &context.session_id,
@@ -207,10 +225,13 @@ fn protocol_refusal_rejects_substituted_or_unknown_session_context() -> TestResu
 
 #[test]
 fn repeated_protocol_refusals_do_not_begin_or_terminalize_execution() -> TestResult {
-    let kernel = make_kernel(make_config());
+    let (kernel, pin) = observation_kernel()?;
     let (context, _) = super::session_reports::report_operation(&kernel)?;
+    let snapshot = observation_snapshot(&kernel, &context)?;
     let first = kernel.record_session_protocol_refusal(&context, &summary())?;
+    assert_observation(&first, &pin, &snapshot, None, "protocol_refusal")?;
     let second = kernel.record_session_protocol_refusal(&context, &summary())?;
+    assert_observation(&second, &pin, &snapshot, None, "protocol_refusal")?;
     assert_ne!(first.id, second.id);
     assert_eq!(first.content_hash, second.content_hash);
     assert!(!first.is_allowed() && !second.is_allowed());
