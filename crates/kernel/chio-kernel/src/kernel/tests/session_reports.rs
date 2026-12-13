@@ -296,6 +296,7 @@ struct ReportBackend {
     failure: ReportFailure,
     armed: AtomicBool,
     attempts: AtomicUsize,
+    refused_selectors: AtomicUsize,
 }
 
 impl ReportBackend {
@@ -305,6 +306,7 @@ impl ReportBackend {
             failure,
             armed: AtomicBool::new(false),
             attempts: AtomicUsize::new(0),
+            refused_selectors: AtomicUsize::new(0),
         })
     }
 }
@@ -312,6 +314,7 @@ impl ReportBackend {
 impl chio_core_types::crypto::Signer for ReportBackend {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
         if self.armed.load(Ordering::SeqCst) && matches!(self.failure, ReportFailure::Selector) {
+            self.refused_selectors.fetch_add(1, Ordering::SeqCst);
             return Err(chio_core_types::Error::InvalidPublicKey(
                 "selector unavailable".into(),
             ));
@@ -377,6 +380,7 @@ fn failed_signer_cannot_fall_back_to_an_independent_key() -> TestResult {
         Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("test signer unavailable")
     ));
     assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 0);
     assert!(kernel.receipt_log().receipts().is_empty());
     Ok(())
 }
@@ -399,8 +403,9 @@ fn receipt_signing_public_key_fails_closed_on_unreadable_identity() -> TestResul
     assert!(matches!(
         kernel.record_session_tool_failure(&context, &operation),
         Err(KernelError::ReceiptSigningFailed(reason))
-            if reason.contains("invalid public key: selector unavailable")
+            if reason.contains("invalid signature: signer returned an artifact from a different identity")
     ));
+    assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 1);
     assert_eq!(backend.attempts.load(Ordering::SeqCst), 1);
     assert!(kernel.receipt_log().receipts().is_empty());
 
@@ -437,5 +442,6 @@ fn unreadable_receipt_or_proposal_selector_prevents_installation() {
             Err(KernelAuthoritiesError::SignerUnavailable { role: rejected }) if rejected == role
         ));
         assert_eq!(backend.attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.refused_selectors.load(Ordering::SeqCst), 1);
     }
 }
