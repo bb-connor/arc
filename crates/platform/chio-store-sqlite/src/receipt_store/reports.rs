@@ -25,6 +25,9 @@ mod compliance;
 mod cost_attribution;
 #[path = "reports/economic.rs"]
 mod economic;
+#[cfg(test)]
+#[path = "reports/governed_population_tests.rs"]
+mod governed_population_tests;
 #[path = "reports/read_boundary.rs"]
 pub(crate) mod read_boundary;
 #[path = "reports/reconciliation.rs"]
@@ -49,6 +52,54 @@ pub(super) fn checked_report_sum(
 struct GovernedTransactionProjection {
     strong: GovernedTransactionReceiptMetadata,
     diagnostics: Option<GovernedTransactionDiagnostics>,
+}
+
+/// Read one signed source row at a time. These queries select seq and raw_json
+/// first, and apply their output limits only after validation and accounting.
+fn report_receipt(
+    row: &rusqlite::Row<'_>,
+) -> Result<(ChioReceipt, Option<GovernedTransactionProjection>), ReceiptStoreError> {
+    let seq = sqlite_positive_u64(row.get(0)?, "report receipt sequence")?;
+    let raw = row.get_ref(1)?.as_str().map_err(|_| {
+        ReceiptStoreError::Conflict("report receipt payload is not UTF-8 text".into())
+    })?;
+    if crate::integer::count(raw.len()) > read_boundary::ReportReadLimits::default().row_bytes {
+        return Err(ReceiptStoreError::ReadBoundary(
+            "report receipt exceeds the raw record byte limit".into(),
+        ));
+    }
+    let receipt = decode_verified_chio_receipt(raw, "persisted tool receipt", Some(seq))?;
+    if row.get_ref("stored_receipt_id")?.as_str().ok() != Some(receipt.id.as_str()) {
+        return Err(ReceiptStoreError::Conflict(
+            "report receipt ID disagrees with signed row".into(),
+        ));
+    }
+    let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+        .map(sanitize_governed_transaction_projection);
+    Ok((receipt, governed))
+}
+
+/// Both reports count approval and spend fields from the same validated
+/// projection. Each input row contributes at most once to each counter.
+#[derive(Default)]
+struct GovernedCounts {
+    governed_receipts: u64,
+    approval_receipts: u64,
+    approved_receipts: u64,
+    commerce_receipts: u64,
+    max_amount_receipts: u64,
+}
+
+impl GovernedCounts {
+    fn observe(&mut self, transaction: &GovernedTransactionReceiptMetadata) {
+        self.governed_receipts += 1;
+        if let Some(approval) = &transaction.approval {
+            self.approval_receipts += 1;
+            self.approved_receipts += u64::from(approval.approved);
+        }
+        self.commerce_receipts += u64::from(transaction.commerce.is_some());
+        self.max_amount_receipts += u64::from(transaction.max_amount.is_some());
+    }
 }
 
 #[derive(Debug, Clone, Default)]

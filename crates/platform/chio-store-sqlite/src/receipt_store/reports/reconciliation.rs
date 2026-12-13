@@ -222,6 +222,37 @@ impl SqliteReceiptStore {
             query.read_context.as_ref(),
             "metered billing reconciliation report",
         )?;
+        // The summary verifies both governed blocks for every filtered row,
+        // including rows beyond the page. Keep its snapshot pinned through the
+        // limited projection so a later write cannot change the selected set.
+        let mut connection = self.connection()?;
+        let snapshot = connection.transaction()?;
+        let summary = Self::query_metered_billing_summary_on_connection(&snapshot, query)?;
+        let receipts = Self::metered_billing_reconciliation_page(&snapshot, query)?;
+        snapshot.commit()?;
+
+        Ok(MeteredBillingReconciliationReport {
+            summary: MeteredBillingReconciliationSummary {
+                matching_receipts: summary.metered_receipts,
+                returned_receipts: crate::integer::count(receipts.len()),
+                evidence_attached_receipts: summary.evidence_attached_receipts,
+                missing_evidence_receipts: summary.missing_evidence_receipts,
+                over_quoted_units_receipts: summary.over_quoted_units_receipts,
+                over_max_billed_units_receipts: summary.over_max_billed_units_receipts,
+                over_quoted_cost_receipts: summary.over_quoted_cost_receipts,
+                financial_mismatch_receipts: summary.financial_mismatch_receipts,
+                actionable_receipts: summary.actionable_receipts,
+                reconciled_receipts: summary.reconciled_receipts,
+                truncated: summary.metered_receipts > crate::integer::count(receipts.len()),
+            },
+            receipts,
+        })
+    }
+
+    fn metered_billing_reconciliation_page(
+        connection: &Connection,
+        query: &OperatorReportQuery,
+    ) -> Result<Vec<MeteredBillingReconciliationRow>, ReceiptStoreError> {
         let capability_id = query.capability_id.as_deref();
         let tool_server = query.tool_server.as_deref();
         let tool_name = query.tool_name.as_deref();
@@ -235,8 +266,6 @@ impl SqliteReceiptStore {
             .transpose()?;
         let agent_subject = query.agent_subject.as_deref();
         let row_limit = query.metered_limit_or_default();
-
-        let summary = self.query_metered_billing_summary(query)?;
 
         let rows_sql = r#"
             SELECT
@@ -252,7 +281,8 @@ impl SqliteReceiptStore {
                 mbr.recorded_at,
                 COALESCE(mbr.reconciliation_state, 'open'),
                 mbr.note,
-                mbr.updated_at
+                mbr.updated_at,
+                r.receipt_id AS stored_receipt_id
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
@@ -267,84 +297,39 @@ impl SqliteReceiptStore {
             LIMIT ?7
         "#;
 
-        let connection = self.connection()?;
         let mut stmt = connection.prepare(rows_sql)?;
-        let rows = stmt.query_map(
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject,
-                crate::integer::checked::<_, i64>(row_limit)?
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                    row.get::<_, Option<i64>>(9)?,
-                    row.get::<_, String>(10)?,
-                    row.get::<_, Option<String>>(11)?,
-                    row.get::<_, Option<i64>>(12)?,
-                ))
-            },
-        )?;
+        let mut rows = stmt.query(params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            crate::integer::checked::<_, i64>(row_limit)?
+        ])?;
 
         let mut receipts = Vec::new();
-        for row in rows {
-            let (
-                seq,
-                raw_json,
-                subject_key,
-                adapter_kind,
-                evidence_id,
-                observed_units,
-                billed_cost_units,
-                billed_cost_currency,
-                evidence_sha256,
-                recorded_at,
-                reconciliation_state_text,
-                note,
-                updated_at,
-            ) = row?;
-            let receipt = decode_verified_chio_receipt(
-                &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )?;
-            let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+        while let Some(row) = rows.next()? {
+            let (receipt, projection) = report_receipt(row)?;
+            let metered = projection
+                .and_then(|projection| projection.strong.metered_billing)
                 .ok_or_else(|| {
-                    ReceiptStoreError::Canonical(format!(
-                        "receipt {} is missing governed transaction metadata",
-                        receipt.id
-                    ))
+                    ReceiptStoreError::Canonical(
+                        "invalid stored governed transaction metadata".into(),
+                    )
                 })?;
-            let metered = governed.transaction.metered_billing.ok_or_else(|| {
-                ReceiptStoreError::Canonical(format!(
-                    "receipt {} is missing metered billing metadata",
-                    receipt.id
-                ))
-            })?;
             let financial = extract_financial_metadata(&receipt);
             let evidence = metered_billing_evidence_record_from_columns(
-                adapter_kind,
-                evidence_id,
-                observed_units,
-                billed_cost_units,
-                billed_cost_currency,
-                evidence_sha256,
-                recorded_at,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
             );
             let reconciliation_state =
-                parse_metered_billing_reconciliation_state(&reconciliation_state_text)?;
+                parse_metered_billing_reconciliation_state(&row.get::<_, String>(10)?)?;
             let analysis = analyze_metered_billing_reconciliation(
                 &metered,
                 financial.as_ref(),
@@ -357,7 +342,7 @@ impl SqliteReceiptStore {
                 receipt_id: receipt.id,
                 timestamp: receipt.timestamp,
                 capability_id: receipt.capability_id,
-                subject_key,
+                subject_key: row.get(2)?,
                 tool_server: receipt.tool_server,
                 tool_name: receipt.tool_name,
                 settlement_mode: metered.settlement_mode,
@@ -378,26 +363,146 @@ impl SqliteReceiptStore {
                 exceeds_max_billed_units: analysis.exceeds_max_billed_units,
                 exceeds_quoted_cost: analysis.exceeds_quoted_cost,
                 financial_mismatch: analysis.financial_mismatch,
-                note,
-                updated_at: updated_at.map(|value| u64::try_from(value.max(0)).unwrap_or_default()),
+                note: row.get(11)?,
+                updated_at: row
+                    .get::<_, Option<i64>>(12)?
+                    .map(|value| u64::try_from(value.max(0)).unwrap_or_default()),
             });
         }
 
-        Ok(MeteredBillingReconciliationReport {
-            summary: MeteredBillingReconciliationSummary {
-                matching_receipts: summary.metered_receipts,
-                returned_receipts: crate::integer::count(receipts.len()),
-                evidence_attached_receipts: summary.evidence_attached_receipts,
-                missing_evidence_receipts: summary.missing_evidence_receipts,
-                over_quoted_units_receipts: summary.over_quoted_units_receipts,
-                over_max_billed_units_receipts: summary.over_max_billed_units_receipts,
-                over_quoted_cost_receipts: summary.over_quoted_cost_receipts,
-                financial_mismatch_receipts: summary.financial_mismatch_receipts,
-                actionable_receipts: summary.actionable_receipts,
-                reconciled_receipts: summary.reconciled_receipts,
-                truncated: summary.metered_receipts > crate::integer::count(receipts.len()),
+        Ok(receipts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::receipt_store::reports::governed_population_tests::{metered_metadata, population};
+    use serde_json::{json, Value};
+
+    fn query() -> OperatorReportQuery {
+        OperatorReportQuery {
+            metered_limit: Some(1),
+            read_context: Some(ReceiptReadContext::local_operator_admin_all()),
+            ..OperatorReportQuery::default()
+        }
+    }
+
+    #[test]
+    fn reconciliation_validates_older_metered_diagnostics_before_returning_one_row(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut older = metered_metadata();
+        older.as_object_mut().ok_or("missing metadata")?.insert(
+            "governed_transaction_diagnostics".into(),
+            json!({"lineageReferences": {"private": "never echo"}}),
+        );
+        let (_dir, store) = population(older, metered_metadata())?;
+        let mut query = query();
+        assert!(matches!(
+            store.query_metered_billing_reconciliation_report(&query),
+            Err(ReceiptStoreError::Canonical(message))
+                if message == "invalid stored governed transaction diagnostics"
+        ));
+        query.since = Some(2_000);
+        let report = store.query_metered_billing_reconciliation_report(&query)?;
+        assert_eq!(report.summary.matching_receipts, 1);
+        assert_eq!(report.receipts.first().map(|r| r.timestamp), Some(2_000));
+        assert!(!report.summary.truncated);
+        query.read_context = None;
+        assert!(matches!(
+            store.query_metered_billing_reconciliation_report(&query),
+            Err(ReceiptStoreError::ReadBoundary(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn reconciliation_distinguishes_missing_and_null_metered_billing(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut older = metered_metadata();
+        *older
+            .pointer_mut("/governed_transaction/metered_billing")
+            .ok_or("missing metered billing")? = Value::Null;
+        let (_dir, store) = population(older, metered_metadata())?;
+        assert!(matches!(
+            store.query_metered_billing_reconciliation_report(&query()),
+            Err(ReceiptStoreError::Canonical(message))
+                if message == "invalid stored governed transaction metadata"
+        ));
+        let mut newer = metered_metadata();
+        newer
+            .get_mut("governed_transaction")
+            .and_then(Value::as_object_mut)
+            .and_then(|transaction| transaction.remove("metered_billing"))
+            .ok_or("missing metered billing")?;
+        let (_dir, store) = population(metered_metadata(), newer)?;
+        let report = store.query_metered_billing_reconciliation_report(&query())?;
+        assert_eq!(report.summary.matching_receipts, 1);
+        assert_eq!(report.receipts.first().map(|r| r.timestamp), Some(1_000));
+        assert!(!report.summary.truncated);
+        Ok(())
+    }
+
+    #[test]
+    fn reconciliation_summary_and_page_share_the_snapshot_across_a_writer_commit(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, store) = population(metered_metadata(), metered_metadata())?;
+        let query = query();
+        let mut reader = store.connection()?;
+        let snapshot = reader.transaction()?;
+        let summary =
+            SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &query)?;
+        assert_eq!(summary.metered_receipts, 2);
+        assert_eq!(summary.missing_evidence_receipts, 2);
+        let newest: String = snapshot.query_row(
+            "SELECT receipt_id FROM chio_tool_receipts ORDER BY timestamp DESC, seq DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )?;
+        store.upsert_metered_billing_reconciliation(
+            &newest,
+            &MeteredBillingEvidenceRecord {
+                usage_evidence:
+                    chio_core::receipt::governance::MeteredUsageEvidenceReceiptMetadata {
+                        evidence_kind: "test".into(),
+                        evidence_id: "usage".into(),
+                        observed_units: 100,
+                        evidence_sha256: None,
+                    },
+                billed_cost: chio_core::capability::scope::MonetaryAmount {
+                    units: 400,
+                    currency: "USD".into(),
+                },
+                recorded_at: 2_001,
             },
-            receipts,
-        })
+            MeteredBillingReconciliationState::Reconciled,
+            Some("confirmed"),
+        )?;
+        let page = SqliteReceiptStore::metered_billing_reconciliation_page(&snapshot, &query)?;
+        assert_eq!(page.len(), 1);
+        let row = page.first().ok_or("missing snapshot row")?;
+        assert_eq!(row.receipt_id, newest);
+        assert!(row.evidence_missing);
+        assert_eq!(
+            row.reconciliation_state,
+            MeteredBillingReconciliationState::Open
+        );
+        snapshot.commit()?;
+
+        let current = store.query_metered_billing_reconciliation_report(&query)?;
+        assert_eq!(current.summary.matching_receipts, 2);
+        assert_eq!(current.summary.returned_receipts, 1);
+        assert_eq!(current.summary.missing_evidence_receipts, 1);
+        assert_eq!(current.summary.reconciled_receipts, 1);
+        assert!(current.summary.truncated);
+        let row = current.receipts.first().ok_or("missing current row")?;
+        assert_eq!(row.receipt_id, newest);
+        assert!(!row.evidence_missing);
+        assert_eq!(row.note.as_deref(), Some("confirmed"));
+        assert_eq!(
+            row.reconciliation_state,
+            MeteredBillingReconciliationState::Reconciled
+        );
+        Ok(())
     }
 }
