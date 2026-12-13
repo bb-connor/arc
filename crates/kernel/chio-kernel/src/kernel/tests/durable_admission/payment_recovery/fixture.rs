@@ -228,17 +228,27 @@ pub(super) fn authorize_without_dispatch(
         request.model_metadata.as_ref(),
     )?;
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(request, &matching, now)?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            now,
+        )?
         .ok_or("durable admission")?;
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     kernel

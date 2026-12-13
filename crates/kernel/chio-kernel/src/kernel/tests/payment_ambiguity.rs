@@ -548,8 +548,9 @@ fn make_payment_ambiguity_fixture(
         "compute",
         "payment-ambiguity-server",
     );
+    let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(mint_nonce_for_request(
-        &kernel,
+        &snapshot,
         &capability,
         &request,
         &nonce_config,

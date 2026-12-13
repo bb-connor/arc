@@ -1,14 +1,25 @@
 use super::*;
 use crate::admission_operation::{ProviderAttemptBindingV1, StoreMutationFence};
-use chio_core::canonical::canonical_json_bytes;
+use crate::kernel::authorities::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+};
+use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, RoleKeyResolver, RoleSigner};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 mod schema;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
-    kernel: Keypair,
-    executor: Keypair,
+    snapshot: KernelAuthoritySnapshot,
+    dispatch: Arc<Keypair>,
+    executor_key: Arc<Keypair>,
+    executor: RoleSigner,
+    expected_executor: CallerExecutorIdentityV1,
+    expected_invocation: CallerInvocationBindingV1,
     authorization: SignedCallerDispatchAuthorizationV1,
 }
 
@@ -23,28 +34,56 @@ fn digest(value: &str) -> TestResult<AdmissionDigest> {
     )?)
 }
 
+fn slots(dispatch: Arc<Keypair>) -> TestResult<Arc<KernelAuthorities>> {
+    Ok(Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(
+                AuthorityRole::Receipt,
+                Arc::new(Keypair::from_seed(&[43; 32])),
+            ),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, dispatch),
+            capability: RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(Keypair::from_seed(&[44; 32])),
+            ),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?))
+}
+
 fn fixture() -> TestResult<Fixture> {
-    let kernel = Keypair::from_seed(&[41; 32]);
-    let executor = Keypair::from_seed(&[42; 32]);
+    let dispatch = Arc::new(Keypair::from_seed(&[41; 32]));
+    let snapshot = KernelAuthoritySnapshot::new(
+        slots(dispatch.clone())?,
+        &BTreeMap::new(),
+        &KeySet::default(),
+    )?;
+    let executor_key = Arc::new(Keypair::from_seed(&[42; 32]));
+    let executor = RoleSigner::new(AuthorityRole::Subject, executor_key.clone());
     let operation_id = AdmissionOperationId::from_persisted(sha256_hex(b"original-operation"))?;
+    let expected_executor = CallerExecutorIdentityV1 {
+        executor_id: identifier("caller-worker")?,
+        public_key: executor_key.public_key(),
+        key_epoch: 7,
+    };
+    let expected_invocation = CallerInvocationBindingV1 {
+        operation_id: operation_id.clone(),
+        request_id: identifier("request")?,
+        request_binding_hash: digest("request-binding")?,
+        capability_id: identifier("capability")?,
+        capability_digest: digest("capability")?,
+        server_id: identifier("server")?,
+        tool_name: identifier("mutate")?,
+        parameters_digest: digest("parameters")?,
+    };
     let body = CallerDispatchAuthorizationBodyV1 {
         schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
-        kernel_public_key: kernel.public_key(),
-        executor: CallerExecutorIdentityV1 {
-            executor_id: identifier("caller-worker")?,
-            public_key: executor.public_key(),
-            key_epoch: 7,
-        },
-        invocation: CallerInvocationBindingV1 {
-            operation_id: operation_id.clone(),
-            request_id: identifier("request")?,
-            request_binding_hash: digest("request-binding")?,
-            capability_id: identifier("capability")?,
-            capability_digest: digest("capability")?,
-            server_id: identifier("server")?,
-            tool_name: identifier("mutate")?,
-            parameters_digest: digest("parameters")?,
-        },
+        signer: snapshot.dispatch_id(),
+        executor: expected_executor.clone(),
+        invocation: expected_invocation.clone(),
         committed: CallerCommittedDispatchV1 {
             execution_nonce_id: identifier("nonce")?,
             budget_hold_id: identifier("hold")?,
@@ -70,10 +109,14 @@ fn fixture() -> TestResult<Fixture> {
         not_before_unix_ms: 1_000,
         expires_at_unix_ms: 2_000,
     };
-    let authorization = SignedCallerDispatchAuthorizationV1::sign(body, &kernel)?;
+    let authorization = SignedCallerDispatchAuthorizationV1::sign(body, &snapshot)?;
     Ok(Fixture {
-        kernel,
+        snapshot,
+        dispatch,
+        executor_key,
         executor,
+        expected_executor,
+        expected_invocation,
         authorization,
     })
 }
@@ -84,9 +127,9 @@ fn verify<'a>(
     now: u64,
 ) -> Result<VerifiedCallerDispatchAuthorization<'a>, CallerDeliveryError> {
     signed.verify_for_claim(
-        &fixture.kernel.public_key(),
-        &fixture.authorization.authorization.executor,
-        &fixture.authorization.authorization.invocation,
+        &fixture.snapshot,
+        &fixture.expected_executor,
+        &fixture.expected_invocation,
         now,
     )
 }
@@ -99,7 +142,7 @@ fn report(fixture: &Fixture) -> TestResult<SignedCallerDeliveryReportV1> {
         CallerDeliveryReportBodyV1 {
             schema: CALLER_DELIVERY_REPORT_SCHEMA.into(),
             authorization_digest: digest,
-            executor: fixture.authorization.authorization.executor.clone(),
+            executor: fixture.expected_executor.clone(),
             claim_id: identifier("durable-claim")?,
             execution_started_at_unix_ms: 1_100,
             completed_at_unix_ms: 3_000,
@@ -119,10 +162,162 @@ fn verify_report(
 ) -> Result<(), CallerDeliveryError> {
     report.verify(
         &fixture.authorization,
-        &fixture.kernel.public_key(),
-        &fixture.authorization.authorization.executor,
-        &fixture.authorization.authorization.invocation,
+        &fixture.snapshot,
+        &fixture.expected_executor,
+        &fixture.expected_invocation,
     )
+}
+
+fn expected_digest(body: &CallerDispatchAuthorizationBodyV1) -> TestResult<AdmissionDigest> {
+    let hash = Sha256::new()
+        .chain_update(b"chio.caller-authorization-digest.v2\0")
+        .chain_update(canonical_json_bytes(body)?)
+        .finalize();
+    Ok(AdmissionDigest::try_new(
+        "caller_authorization_digest",
+        format!("{hash:x}"),
+    )?)
+}
+
+#[test]
+fn caller_authorization_digest_is_body_only() -> TestResult {
+    let fixture = fixture()?;
+    let first = &fixture.authorization;
+    let second =
+        SignedCallerDispatchAuthorizationV1::sign(first.authorization.clone(), &fixture.snapshot)?;
+    assert_eq!(first.authorization, second.authorization);
+    assert_ne!(first.signature, second.signature);
+    let expected = expected_digest(&first.authorization)?;
+    for signed in [first, &second] {
+        let historical = signed.verify_historical(
+            &fixture.snapshot,
+            &fixture.expected_executor,
+            &fixture.expected_invocation,
+        )?;
+        assert_eq!(historical, expected);
+        assert_eq!(verify(&fixture, signed, 1_100)?.digest(), &expected);
+    }
+    let report = report(&fixture)?;
+    report.verify(
+        &second,
+        &fixture.snapshot,
+        &fixture.expected_executor,
+        &fixture.expected_invocation,
+    )?;
+    let mut legacy = report.report.clone();
+    legacy.authorization_digest = digest(std::str::from_utf8(&first.canonical_bytes()?)?)?;
+    assert_ne!(legacy.authorization_digest, expected);
+    let signed_legacy = SignedCallerDeliveryReportV1::sign(legacy, &fixture.executor)?;
+    assert_eq!(
+        verify_report(&fixture, &signed_legacy),
+        Err(CallerDeliveryError::Binding)
+    );
+
+    let mut changed = first.authorization.clone();
+    changed.expires_at_unix_ms += 1;
+    let changed = SignedCallerDispatchAuthorizationV1::sign(changed, &fixture.snapshot)?;
+    let changed_digest = verify(&fixture, &changed, 1_100)?.digest().clone();
+    assert_eq!(changed_digest, expected_digest(&changed.authorization)?);
+    assert_ne!(changed_digest, expected);
+    assert_eq!(
+        report.verify(
+            &changed,
+            &fixture.snapshot,
+            &fixture.expected_executor,
+            &fixture.expected_invocation
+        ),
+        Err(CallerDeliveryError::Binding)
+    );
+    Ok(())
+}
+
+#[test]
+fn caller_delivery_requires_original_dispatch_and_subject_roles() -> TestResult {
+    let fixture = fixture()?;
+    let original = &fixture.snapshot;
+    let retired = BTreeMap::from([(
+        AuthorityRole::Dispatch,
+        KeySet::from_untrusted_keys([fixture.dispatch.public_key()])?,
+    )]);
+    let replacement = original.next(
+        slots(Arc::new(Keypair::from_seed(&[45; 32])))?,
+        &retired,
+        &KeySet::default(),
+    )?;
+    assert_ne!(replacement.dispatch_id(), original.dispatch_id());
+    assert_eq!(
+        replacement.resolve(AuthorityRole::Dispatch, &original.dispatch_id()),
+        Some(fixture.dispatch.public_key())
+    );
+    assert_eq!(
+        fixture.authorization.verify_historical(
+            &replacement,
+            &fixture.expected_executor,
+            &fixture.expected_invocation
+        ),
+        Err(CallerDeliveryError::Binding)
+    );
+    assert!(matches!(
+        fixture.authorization.verify_for_claim(
+            &replacement,
+            &fixture.expected_executor,
+            &fixture.expected_invocation,
+            1_100
+        ),
+        Err(CallerDeliveryError::Binding)
+    ));
+    let report = report(&fixture)?;
+    assert_eq!(
+        report.verify(
+            &fixture.authorization,
+            &replacement,
+            &fixture.expected_executor,
+            &fixture.expected_invocation
+        ),
+        Err(CallerDeliveryError::Binding)
+    );
+    verify_report(&fixture, &report)?;
+
+    let mut other_executor = fixture.expected_executor.clone();
+    other_executor.public_key = fixture.dispatch.public_key();
+    assert_eq!(
+        fixture.authorization.verify_historical(
+            original,
+            &other_executor,
+            &fixture.expected_invocation
+        ),
+        Err(CallerDeliveryError::Binding)
+    );
+    let mut other_invocation = fixture.expected_invocation.clone();
+    other_invocation.request_id = identifier("another-request")?;
+    assert_eq!(
+        fixture.authorization.verify_historical(
+            original,
+            &fixture.expected_executor,
+            &other_invocation
+        ),
+        Err(CallerDeliveryError::Binding)
+    );
+    let mut swapped = fixture.authorization.authorization.clone();
+    swapped.signer = original
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .ok_or("missing receipt slot")?;
+    assert_eq!(
+        SignedCallerDispatchAuthorizationV1::sign(swapped, original),
+        Err(CallerDeliveryError::Binding)
+    );
+    let wrong_role = RoleSigner::new(AuthorityRole::Dispatch, fixture.executor_key.clone());
+    assert_eq!(
+        SignedCallerDeliveryReportV1::sign(report.report.clone(), &wrong_role),
+        Err(CallerDeliveryError::Binding)
+    );
+    let wrong_subject = RoleSigner::new(AuthorityRole::Subject, fixture.dispatch.clone());
+    assert_eq!(
+        SignedCallerDeliveryReportV1::sign(report.report, &wrong_subject),
+        Err(CallerDeliveryError::Binding)
+    );
+    Ok(())
 }
 
 #[test]
@@ -133,7 +328,7 @@ fn signed_start_round_trips_exactly_and_has_a_half_open_execution_interval() -> 
     assert_eq!(decoded, fixture.authorization);
     for now in [1_000, 1_999] {
         let verified = verify(&fixture, &decoded, now)?;
-        assert_eq!(verified.digest(), &digest(std::str::from_utf8(&bytes)?)?);
+        assert_eq!(verified.digest(), &expected_digest(&decoded.authorization)?);
         assert_eq!(verified.authorization(), &decoded);
         assert_eq!(
             verified.require_live_at(2_000),
@@ -156,8 +351,8 @@ fn start_rejects_each_substituted_binding_and_unpinned_signer() -> TestResult {
             serde_json::json!(CALLER_DELIVERY_REPORT_SCHEMA),
         ),
         (
-            "/authorization/kernel_public_key",
-            serde_json::json!(fixture.executor.public_key()),
+            "/authorization/signer",
+            serde_json::json!(fixture.executor_key.public_key().id()),
         ),
         (
             "/authorization/executor/executor_id",
@@ -165,7 +360,7 @@ fn start_rejects_each_substituted_binding_and_unpinned_signer() -> TestResult {
         ),
         (
             "/authorization/executor/public_key",
-            serde_json::json!(fixture.kernel.public_key()),
+            serde_json::json!(fixture.dispatch.public_key()),
         ),
         ("/authorization/executor/key_epoch", serde_json::json!(8)),
         (
@@ -242,7 +437,7 @@ fn start_rejects_each_substituted_binding_and_unpinned_signer() -> TestResult {
         }
     }
     let mut forged = fixture.authorization.clone();
-    forged.signature = fixture.executor.sign_wrapped(
+    forged.signature = fixture.executor_key.sign_wrapped(
         CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
         &CanonicalBytes::from_serializable(&forged.authorization)?,
     )?;
@@ -287,7 +482,7 @@ fn reports_reject_rebinding_modified_output_cost_time_claim_and_other_executor()
         ),
         (
             "/report/executor/public_key",
-            serde_json::json!(fixture.kernel.public_key()),
+            serde_json::json!(fixture.dispatch.public_key()),
         ),
         ("/report/executor/key_epoch", serde_json::json!(8)),
         ("/report/claim_id", serde_json::json!("other-claim")),
@@ -318,7 +513,7 @@ fn reports_reject_rebinding_modified_output_cost_time_claim_and_other_executor()
         assert!(verify_report(&fixture, &signed).is_err());
     }
     let mut forged = report;
-    forged.signature = fixture.kernel.sign_wrapped(
+    forged.signature = fixture.dispatch.sign_wrapped(
         CALLER_DELIVERY_REPORT_SCHEMA,
         &CanonicalBytes::from_serializable(&forged.report)?,
     )?;
@@ -330,7 +525,7 @@ fn reports_reject_rebinding_modified_output_cost_time_claim_and_other_executor()
 fn authorization_and_report_refuse_unwrapped_and_foreign_id_signatures() -> TestResult {
     let fixture = fixture()?;
     for (label, signature) in crate::wrapper_refusals::refused_signatures(
-        &fixture.kernel,
+        &fixture.dispatch,
         &fixture.authorization.authorization,
     ) {
         let mut refused = fixture.authorization.clone();
@@ -345,7 +540,7 @@ fn authorization_and_report_refuse_unwrapped_and_foreign_id_signatures() -> Test
     }
     let report = report(&fixture)?;
     for (label, signature) in
-        crate::wrapper_refusals::refused_signatures(&fixture.executor, &report.report)
+        crate::wrapper_refusals::refused_signatures(&fixture.executor_key, &report.report)
     {
         let mut refused = report.clone();
         refused.signature = signature;
@@ -386,14 +581,14 @@ fn codecs_reject_unknown_fields_noncanonical_bytes_unsafe_numbers_and_size_overf
     for invalid in [0, MAX_SAFE_INTEGER + 1, u64::MAX] {
         let mut body = fixture.authorization.authorization.clone();
         body.executor.key_epoch = invalid;
-        assert!(SignedCallerDispatchAuthorizationV1::sign(body, &fixture.kernel).is_err());
+        assert!(SignedCallerDispatchAuthorizationV1::sign(body, &fixture.snapshot).is_err());
     }
     let mut body = report(&fixture)?.report;
     body.output = serde_json::json!({"too_large": "x".repeat(MAX_REPORT_BYTES)});
     assert!(SignedCallerDeliveryReportV1::sign(body, &fixture.executor).is_err());
     let mut body = fixture.authorization.authorization;
     body.schema = "reservation-is-not-start".into();
-    assert!(SignedCallerDispatchAuthorizationV1::sign(body, &fixture.kernel).is_err());
+    assert!(SignedCallerDispatchAuthorizationV1::sign(body, &fixture.snapshot).is_err());
     Ok(())
 }
 

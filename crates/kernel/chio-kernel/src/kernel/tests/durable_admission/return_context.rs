@@ -146,21 +146,31 @@ fn pending_admission(
     )
     .map_err(|error| KernelError::Internal(error.to_string()))?;
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            now,
+        )
         .map_err(|failure| *failure.error)?
         .ok_or_else(|| KernelError::Internal("test requires durable admission".into()))?;
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     Ok((admission, mutation))
 }
 

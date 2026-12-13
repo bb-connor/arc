@@ -2,10 +2,12 @@
 //! still live. Replaying a committed context never refreshes this deadline.
 
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 impl ChioKernel {
     pub(super) fn freeze_caller_start_deadline(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         context: &DurableToolReturnContext,
@@ -22,6 +24,7 @@ impl ChioKernel {
         // operation without retaining the proof in the return snapshot.
         let prepared = self
             .prepare_dispatch_credentials(
+                snapshot,
                 request,
                 &request.capability,
                 original.matching_grants_require_dpop(),
@@ -30,7 +33,8 @@ impl ChioKernel {
             )?
             .refresh()?;
         prepared.validate_origin(self, original)?;
-        let nonce_binding = self.verified_bound_execution_nonce_time(admission, request, now)?;
+        let nonce_binding =
+            self.verified_bound_execution_nonce_time(snapshot, admission, request, now)?;
         let mut deadline = prepared.valid_until_unix_ms(nonce_binding.as_ref())?;
         if let Some((_, validity)) = self.verify_owned_runtime_for_native_capture(
             admission,

@@ -60,7 +60,10 @@ fn mediated_allow_receipt_records_bound_execution_nonce_id() {
 
 #[test]
 fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
-    use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+    use chio_core_types::receipt::authoritative_spend::{
+        is_authoritative_spend_receipt, PresentedNonceView,
+    };
 
     let mut kernel = make_kernel(make_monetary_config());
     let agent_kp = Keypair::generate();
@@ -102,6 +105,7 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
 
     // The reserving authorization returns an allow verdict, an incomplete
     // terminal (no dispatch), and a freshly minted execution nonce.
+    let snapshot = kernel.authority_snapshot();
     let authorized = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
         .unwrap();
@@ -134,9 +138,24 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
         metadata["budget_authority"].get("terminal").is_none(),
         "a reserved (not reconciled) hold must carry no terminal disposition"
     );
-    let admitted = [kernel.config.keypair.public_key()];
+    // Establish valid signatures before checking the missing reconciliation.
+    let receipt_id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .expect("Receipt slot");
+    let receipt_pin = snapshot
+        .resolve(AuthorityRole::Receipt, &receipt_id)
+        .expect("Receipt pin");
+    assert!(authorized.receipt.verify_signature(&receipt_pin).unwrap());
+    assert!(nonce.verify_signed_by(snapshot.dispatch_key()));
     assert!(
-        is_authoritative_spend_receipt(&authorized.receipt, &admitted, nonce.as_ref()).is_err(),
+        is_authoritative_spend_receipt(
+            &authorized.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            nonce.as_ref()
+        )
+        .is_err(),
         "a reserved authorization receipt must not be an authoritative spend"
     );
 
@@ -196,10 +215,9 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
         declassification_grant: None,
     };
 
-    // The strict retry presents a nonce from a prior allow (the nonce binds the
-    // capability/server/tool/parameter-hash, not the request id), so no nonce is
-    // preminted during this completion.
-    let nonce = mint_nonce_for_request(&kernel, &cap, &request, &cfg);
+    // Present a nonce bound to this exact request. Completion must reuse it.
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &cap, &request, &cfg);
     request.execution_nonce = Some(nonce.clone());
     let executed = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(executed.verdict, Verdict::Allow);
@@ -227,9 +245,13 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
 
     // The reconciled receipt is an authoritative mediated-spend receipt bound to
     // the presented nonce: no NonceLinkMissing.
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&executed.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &executed.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -242,6 +264,7 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
     let first = reserve_request("req-recon-1", &cap, &agent_kp);
 
     // Reserving authorization: hold H stays open, a nonce bound to H is minted.
+    let snapshot = kernel.authority_snapshot();
     let authorized = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
         .unwrap();
@@ -280,9 +303,13 @@ fn reconcile_by_nonce_settles_reserved_hold_and_frees_difference() {
     assert_eq!(reconciled.verdict, Verdict::Allow);
 
     // The receipt is an authoritative mediated spend bound to the presented nonce.
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
     let meta = reconciled.receipt.metadata.as_ref().unwrap();
@@ -323,6 +350,7 @@ fn reconcile_by_nonce_receipt_binds_reserved_hold_into_authoritative_predicate()
 
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
     let first = reserve_request("req-recon-bind", &cap, &agent_kp);
+    let snapshot = kernel.authority_snapshot();
     let authorized = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
         .unwrap();
@@ -345,9 +373,13 @@ fn reconcile_by_nonce_receipt_binds_reserved_hold_into_authoritative_predicate()
         Some(budget.hold_id.as_str()),
         "the reconciled hold must equal the hold the nonce reserved"
     );
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -432,6 +464,7 @@ fn reconcile_by_nonce_clamps_realized_above_reserved() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let first = reserve_request("req-recon-clamp", &cap, &agent_kp);
+    let snapshot = kernel.authority_snapshot();
     let authorized = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&first, None)
         .unwrap();
@@ -451,9 +484,13 @@ fn reconcile_by_nonce_clamps_realized_above_reserved() {
         meta["budget_authority"]["terminal"]["realized_spend_units"], 100,
         "realized cost above the reserved worst-case must clamp to the reserved amount"
     );
-    let admitted = [kernel.config.keypair.public_key()];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
@@ -911,7 +948,8 @@ fn reserving_authorization_rejects_presented_execution_nonce() {
     // point must fail closed rather than silently skip the reserve path and fall
     // through to dispatch (the documented MUST-NOT invariant).
     let mut presented = reserve_request("req-reserve-presented", &cap, &agent_kp);
-    presented.execution_nonce = Some(mint_nonce_for_request(&kernel, &cap, &presented, &cfg));
+    let snapshot = kernel.authority_snapshot();
+    presented.execution_nonce = Some(mint_nonce_for_request(&snapshot, &cap, &presented, &cfg));
     let err = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&presented, None)
         .unwrap_err();

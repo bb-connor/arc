@@ -221,6 +221,7 @@ fn federation_receipt_context_fixture(
         calls: std::sync::Arc::clone(&cosigner_calls),
     }));
 
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent_kp = make_keypair();
     let cap = make_capability(
         &kernel,
@@ -236,7 +237,7 @@ fn federation_receipt_context_fixture(
         serde_json::json!({ "path": "/data/fed.txt" }),
     );
     request.federated_origin_kernel_id = Some(origin_kernel_id.to_string());
-    let receipt = make_signed_receipt(&kernel.config.keypair, &format!("rcpt-{request_id}"));
+    let receipt = make_signed_receipt(&receipt_snapshot, &format!("rcpt-{request_id}"));
     (kernel, request, receipt, append_calls, cosigner_calls)
 }
 
@@ -502,6 +503,7 @@ fn federation_cosigner_not_called_when_local_persistence_fails() {
         calls: std::sync::Arc::clone(&cosigner_calls),
     }));
 
+    let receipt_snapshot = kernel.authority_snapshot();
     let agent_kp = make_keypair();
     let cap = make_capability(
         &kernel,
@@ -517,7 +519,7 @@ fn federation_cosigner_not_called_when_local_persistence_fails() {
         serde_json::json!({ "path": "/data/fed.txt" }),
     );
     request.federated_origin_kernel_id = Some(origin_kernel_id.to_string());
-    let receipt = make_signed_receipt(&kernel.config.keypair, "rcpt-fed-store-fails");
+    let receipt = make_signed_receipt(&receipt_snapshot, "rcpt-fed-store-fails");
 
     let err = kernel
         .record_chio_receipt_with_federation(&request, &receipt)

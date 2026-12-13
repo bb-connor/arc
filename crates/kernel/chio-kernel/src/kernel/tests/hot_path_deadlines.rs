@@ -233,8 +233,8 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
     let mut config = make_config();
     config.checkpoint_batch_size = 0;
     config.deadlines.receipt_append_budget_ms = MIN_RECEIPT_APPEND_BUDGET_MS;
-    let keypair = config.keypair.clone();
     let mut kernel = make_kernel(config);
+    let receipt_snapshot = kernel.authority_snapshot();
     kernel
         .set_receipt_store(Box::new(FirstReceiptAppendTimesOutStore {
             calls: Arc::clone(&calls),
@@ -243,9 +243,9 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
         }))
         .expect("install timeout store");
     let kernel = Arc::new(kernel);
-    let first_receipt = make_signed_receipt(&keypair, "timeout-first");
+    let first_receipt = make_signed_receipt(&receipt_snapshot, "timeout-first");
     let first_id = first_receipt.id.clone();
-    let second_receipt = make_signed_receipt(&keypair, "timeout-second");
+    let second_receipt = make_signed_receipt(&receipt_snapshot, "timeout-second");
     let second_id = second_receipt.id.clone();
 
     let first_kernel = Arc::clone(&kernel);

@@ -19,17 +19,27 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
         request.model_metadata.as_ref(),
     )?;
     let now = kernel.read_authority_time()?.get();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )?
         .ok_or("durable admission missing")?;
     let (_, first) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     assert_eq!(
@@ -41,12 +51,15 @@ fn cancelled_replayed_invocation_preserves_original_saga() -> Result<(), Box<dyn
     );
     let (grant_index, replayed) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
     let PreExecutionBudgetMutation::InvocationHold(charge) = &replayed else {

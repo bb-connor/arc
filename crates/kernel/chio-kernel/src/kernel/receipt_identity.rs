@@ -2,7 +2,8 @@
 
 use serde_json::{Map, Value};
 
-use crate::admission_operation::RequestNamespaceDigest;
+use crate::admission_operation::{AuthenticatedRequestNamespace, RequestNamespaceDigest};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::receipt_support::merge_metadata_objects;
 
 use super::{ChioKernel, KernelError};
@@ -82,13 +83,37 @@ impl RefusalReceiptMetadata {
     }
 }
 
+/// Namespace provenance captured at the trusted request boundary. A failed
+/// lookup must be propagated before choosing a variant.
+#[derive(Clone, Copy)]
+pub(crate) enum ReceiptTenant<'a> {
+    Authenticated(&'a str),
+    /// An explicitly local operation without an authenticated tenant.
+    LocalSystem,
+}
+
 impl ChioKernel {
+    pub(in crate::kernel) fn receipt_namespace_for_tenant(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
+    ) -> Result<AuthenticatedRequestNamespace, KernelError> {
+        match tenant {
+            ReceiptTenant::Authenticated(id) => {
+                self.authenticated_receipt_namespace(snapshot, Some(id))
+            }
+            ReceiptTenant::LocalSystem => self.local_system_receipt_namespace(snapshot),
+        }
+    }
+
     pub(in crate::kernel) fn prepare_refusal_receipt_metadata(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
         request_id: &str,
         metadata: RefusalReceiptMetadata,
     ) -> Result<Option<Value>, KernelError> {
-        let namespace = self.authenticated_receipt_namespace(request_id)?;
+        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         if metadata.disposition == IdentityDisposition::Reusable {
             self.require_unoccupied_receipt_identity(request_id, &namespace)?;
         }

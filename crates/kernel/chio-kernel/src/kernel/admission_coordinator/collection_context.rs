@@ -49,6 +49,7 @@ impl ChioKernel {
         store: Arc<dyn ThresholdApprovalCollectorStore>,
         policy: ThresholdApprovalCollectionPolicy,
     ) -> Result<ThresholdApprovalCollector, ApprovalStoreError> {
+        let snapshot = self.authority_snapshot();
         self.validate_collection_configuration(&policy)?;
         let resolver = KernelCollectionContextResolver {
             kernel: Arc::clone(self),
@@ -57,7 +58,7 @@ impl ChioKernel {
         Ok(ThresholdApprovalCollector::new(
             store,
             self.config.policy_hash.clone(),
-            self.trusted_threshold_proposal_authorities()
+            self.trusted_threshold_proposal_authorities(&snapshot)
                 .map_err(denied)?,
             Arc::new(resolver),
         ))
@@ -94,6 +95,9 @@ impl ChioKernel {
         presented: &crate::threshold_approval::ThresholdApprovalProposal,
         now: u64,
     ) -> Result<ThresholdApprovalProposalCreationContext, ApprovalStoreError> {
+        // One current selection for this collection request. The collector's
+        // original proposal pins remain a separate registration check.
+        let snapshot = self.authority_snapshot();
         let runtime = self.validate_collection_configuration(policy)?;
         let selector = AdmissionIdentifier::try_new("request_id", &presented.body.request_id)
             .map_err(denied)?;
@@ -124,18 +128,22 @@ impl ChioKernel {
         retained.validate_binding(binding).map_err(denied)?;
         let request = retained.request_for_revalidation();
         let now = now_ms / 1000;
-        self.verify_capability_full_pre_admit(
-            &request.capability,
-            request.federated_origin_kernel_id.as_deref(),
-            now,
-        )
-        .map_err(denied)?;
+        let initial = self
+            .verify_capability_full_pre_admit(
+                &snapshot,
+                &request.capability,
+                request.federated_origin_kernel_id.as_deref(),
+                now,
+            )
+            .map_err(denied)?;
         self.check_revocation(&request.capability).map_err(denied)?;
         self.validate_delegation_admission(&request.capability)
             .map_err(denied)?;
         check_subject_binding(&request.capability, &request.agent_id).map_err(denied)?;
         // `check_subject_binding` above proved `agent_id` names this subject.
-        let submitter = request.capability.subject.clone();
+        // The verified identity is a KeyId. A proposal cannot provide the
+        // independent subject public key required by the collector.
+        let submitter = initial.subject();
 
         let matching = resolve_required_matching_grants(
             &request.capability,
@@ -188,8 +196,14 @@ impl ChioKernel {
         if proposal.body.proposal_id != binding.operation_id().as_str() {
             return Err(denied("pending proposal belongs to another operation"));
         }
-        self.validate_cumulative_threshold_proposal(request, proposal, &requirement, now)
-            .map_err(denied)?;
+        self.validate_cumulative_threshold_proposal(
+            &snapshot,
+            request,
+            proposal,
+            &requirement,
+            now,
+        )
+        .map_err(denied)?;
         let intent = request
             .governed_intent
             .as_ref()
@@ -203,12 +217,19 @@ impl ChioKernel {
                 "threshold policy changed during collection validation",
             ));
         }
-        self.verify_capability_full_pre_admit(
-            &request.capability,
-            request.federated_origin_kernel_id.as_deref(),
-            runtime.refresh_trusted_time(refreshed_ms)? / 1000,
-        )
-        .map_err(denied)?;
+        let verified = self
+            .verify_capability_full_pre_admit(
+                &snapshot,
+                &request.capability,
+                request.federated_origin_kernel_id.as_deref(),
+                runtime.refresh_trusted_time(refreshed_ms)? / 1000,
+            )
+            .map_err(denied)?;
+        if !initial.same_verified_body(&verified) {
+            return Err(denied(
+                "verified capability changed during collection validation",
+            ));
+        }
         self.check_revocation(&request.capability).map_err(denied)?;
         self.validate_delegation_admission(&request.capability)
             .map_err(denied)?;
@@ -223,6 +244,7 @@ impl ChioKernel {
                 &request.capability,
                 candidate.grant,
                 GovernedValidationContext {
+                    snapshot: &snapshot,
                     parent_context: None,
                     now: current_now,
                 },
@@ -232,6 +254,7 @@ impl ChioKernel {
             return Err(denied("original governed intent is no longer admissible"));
         }
         self.validate_cumulative_threshold_proposal(
+            &snapshot,
             request,
             proposal,
             &requirement,
@@ -265,12 +288,12 @@ impl ChioKernel {
             )
             .map_err(denied)?,
             requirement,
-            subject: request.capability.subject.clone(),
+            subject: verified.subject(),
             governed_intent_hash: intent.binding_hash().map_err(denied)?,
             authorization_capability_hash:
                 crate::threshold_approval::authorization_capability_hash(&request.capability)
                     .map_err(denied)?,
-            authorizing_capability_expires_at: request.capability.expires_at,
+            authorizing_capability_expires_at: verified.expires_at(),
             governed_operation_expires_at: intent
                 .governed_operation_expires_at()
                 .unwrap_or(u64::MAX),

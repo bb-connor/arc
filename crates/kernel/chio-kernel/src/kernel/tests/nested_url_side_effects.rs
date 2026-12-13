@@ -281,7 +281,8 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
         serde_json::json!({"record": "settlement"}),
     );
     let nonce_binding = binding_for_request(&capability, &request);
-    let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
     let session_id = kernel.open_session(
         agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
@@ -347,7 +348,7 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
     );
     assert!(
         kernel
-            .verify_presented_execution_nonce(&nonce, &nonce_binding)
+            .verify_presented_execution_nonce_with_snapshot(&snapshot, &nonce, &nonce_binding)
             .is_err(),
         "the execution nonce must not be reusable after nested work"
     );
@@ -604,7 +605,8 @@ fn nested_flow_revalidates_after_credential_reservation() -> Result<(), Box<dyn 
         "nested-reservation-server",
     );
     let nonce_binding = binding_for_request(&capability, &request);
-    let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
     let session_id = kernel.open_session(
         agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
@@ -652,6 +654,6 @@ fn nested_flow_revalidates_after_credential_reservation() -> Result<(), Box<dyn 
         1,
         "credential reservation must force a fresh mutable-state revalidation"
     );
-    kernel.verify_presented_execution_nonce(&nonce, &nonce_binding)?;
+    kernel.verify_presented_execution_nonce_with_snapshot(&snapshot, &nonce, &nonce_binding)?;
     Ok(())
 }

@@ -13,12 +13,14 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn evaluate_tool_call_with_nested_flow_client<C: NestedFlowClient>(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
         request: &ToolCallRequest,
         client: &mut C,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            authority,
             parent_context,
             request,
             client,
@@ -32,6 +34,7 @@ impl ChioKernel {
         C: NestedFlowClient,
     >(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
         request: &ToolCallRequest,
         client: &mut C,
@@ -41,6 +44,7 @@ impl ChioKernel {
     ) -> Result<ToolCallResponse, KernelError> {
         block_on_async_tool_dispatch(
             self.evaluate_tool_call_with_nested_flow_client_async_and_security_context(
+                authority,
                 parent_context,
                 request,
                 client,
@@ -54,12 +58,14 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) async fn evaluate_tool_call_with_nested_flow_client_async<C: NestedFlowClient>(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
         request: &ToolCallRequest,
         client: &mut C,
         extra_metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.evaluate_tool_call_with_nested_flow_client_async_and_security_context(
+            authority,
             parent_context,
             request,
             client,
@@ -74,6 +80,7 @@ impl ChioKernel {
         C: NestedFlowClient,
     >(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
         request: &ToolCallRequest,
         client: &mut C,
@@ -85,6 +92,7 @@ impl ChioKernel {
         // Deep, bounded custody verification must still fit a normal host stack.
         scope_async_receipt_context(Box::pin(
             self.evaluate_tool_call_with_nested_flow_client_async_scoped(
+                authority,
                 parent_context,
                 request,
                 client,
@@ -98,6 +106,7 @@ impl ChioKernel {
 
     async fn evaluate_tool_call_with_nested_flow_client_async_scoped<C: NestedFlowClient>(
         &self,
+        authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
         request: &ToolCallRequest,
         client: &mut C,
@@ -114,7 +123,8 @@ impl ChioKernel {
         // Install the parent session's tenant_id so every
         // receipt signed while this nested-flow evaluation is in flight
         // carries the correct tenant tag.
-        let tenant_id = self.resolve_tenant_id_for_session(Some(&parent_context.session_id));
+        let tenant_id = authority.checked_session_tenant(self, Some(&parent_context.session_id))?;
+        let snapshot = authority.snapshot.as_ref();
         let _tenant_request_scope =
             self.scope_receipt_tenant_id_for_request(&request.request_id, tenant_id.clone());
         let _tenant_scope = scope_receipt_tenant_id(tenant_id);
@@ -245,24 +255,31 @@ impl ChioKernel {
         // Signature first; the budget admission is deferred until
         // after all subsequent checks pass, so a denied call no longer
         // consumes the parent's share.
-        if let Err(reason) = self.verify_capability_full_pre_admit(
+        let verified = match self.verify_capability_full_pre_admit(
+            snapshot,
             cap,
             request.federated_origin_kernel_id.as_deref(),
             now,
         ) {
-            let denial = Denial::new(
-                ClientDenialCode::CapabilityInvalid,
-                format!("capability verification failed: {reason}"),
-            );
-            warn!(request_id = %request.request_id, msg = %redacted!(denial.detail()), "capability rejected");
-            return self.build_deny_response_with_metadata(
-                request,
-                &denial,
-                now,
-                None,
-                RefusalReceiptMetadata::new(extra_metadata.clone(), IdentityDisposition::Reusable),
-            );
-        }
+            Ok(verified) => verified,
+            Err(reason) => {
+                let denial = Denial::new(
+                    ClientDenialCode::CapabilityInvalid,
+                    format!("capability verification failed: {reason}"),
+                );
+                warn!(request_id = %request.request_id, msg = %redacted!(denial.detail()), "capability rejected");
+                return self.build_deny_response_with_metadata(
+                    request,
+                    &denial,
+                    now,
+                    None,
+                    RefusalReceiptMetadata::new(
+                        extra_metadata.clone(),
+                        IdentityDisposition::Reusable,
+                    ),
+                );
+            }
+        };
 
         if let Err(e) = check_time_bounds(cap, now) {
             let denial = Denial::from_error(&e);
@@ -310,7 +327,27 @@ impl ChioKernel {
             &request.server_id,
             &request.arguments,
             request.model_metadata.as_ref(),
-        ) {
+        )
+        .and_then(|mut grants| {
+            // Preserve the selector's order and specificity. Corroborate the
+            // original slot before borrowing that slot from the full verification.
+            for matching in &mut grants {
+                if cap
+                    .scope
+                    .grants
+                    .get(matching.index)
+                    .is_none_or(|grant| !std::ptr::eq(grant, matching.grant))
+                {
+                    return Err(KernelError::Internal(
+                        "nested grant selector changed the original slot".into(),
+                    ));
+                }
+                matching.grant = verified.scope().grants.get(matching.index).ok_or_else(|| {
+                    KernelError::Internal("nested grant is absent from the verified scope".into())
+                })?;
+            }
+            Ok(grants)
+        }) {
             Ok(grants) => grants,
             Err(error) => {
                 let denial = Denial::from_error(&error);
@@ -436,6 +473,8 @@ impl ChioKernel {
 
         self.reconcile_durable_admission_startup()?;
         let mut durable_admission = match self.begin_durable_tool_admission_for_transport(
+            snapshot,
+            authority.tenant,
             request,
             &matching_grants,
             security_context,
@@ -559,6 +598,8 @@ impl ChioKernel {
             runtime_admission_metadata,
         } = match self
             .select_nested_flow_grant(NestedFlowGrantSelection {
+                authority,
+                verified: &verified,
                 parent_context,
                 request,
                 extra_metadata: &extra_metadata,
@@ -681,6 +722,7 @@ impl ChioKernel {
         }
 
         if let Err(error) = self.validate_required_execution_nonce_for_admission(
+            snapshot,
             request,
             cap,
             durable_admission.as_ref(),
@@ -896,6 +938,7 @@ impl ChioKernel {
             .map_err(KernelError::from)
             .and_then(|time| {
                 self.reserve_admitted_dispatch_credentials(
+                    snapshot,
                     request,
                     dpop_required,
                     time.as_secs(),
@@ -974,6 +1017,8 @@ impl ChioKernel {
         let final_dispatch_admission = match readiness_result {
             Ok(readiness_waited) => revalidation_time.map_err(KernelError::from).and_then(|_| {
                 self.revalidate_immediately_before_dispatch(
+                    snapshot,
+                    &verified,
                     request,
                     durable_admission.as_ref(),
                     dpop_required,
@@ -994,38 +1039,39 @@ impl ChioKernel {
             }),
             Err(error) => Err(error),
         };
-        let mut verified_finding_admission = final_dispatch_admission
-            .as_ref()
-            .ok()
-            .cloned()
-            .unwrap_or_default();
-        if let Err(error) = final_dispatch_admission {
-            let mut reason = dispatch_admission_error_reason(&error);
-            if let Err(rollback_error) = credential_reservation.rollback_before_dispatch() {
-                reason = format!("{reason}; {rollback_error}");
+        let (mut verified_finding_admission, mut dispatch_verified) = match final_dispatch_admission
+        {
+            Ok(admission) => admission,
+            Err(error) => {
+                let mut reason = dispatch_admission_error_reason(&error);
+                if let Err(rollback_error) = credential_reservation.rollback_before_dispatch() {
+                    reason = format!("{reason}; {rollback_error}");
+                }
+                let denial = Denial::new(error.client_denial_code(), reason);
+                warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "immediate dispatch revalidation denied (nested flow)");
+                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
+                    self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
+                        request,
+                        denial: &denial,
+                        timestamp: revalidation_now_unix_ms / 1000,
+                        matched_grant_index,
+                        cap,
+                        budget_mutation: &budget_mutation,
+                        payment_authorization: None,
+                        durable_operation: durable_admission
+                            .as_ref()
+                            .map(DurableToolAdmission::operation),
+                        runtime_admission_metadata: error
+                            .denied_metadata(&runtime_admission_metadata),
+                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
+                        budget_lease_acquired,
+                    })
+                });
             }
-            let denial = Denial::new(error.client_denial_code(), reason);
-            warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "immediate dispatch revalidation denied (nested flow)");
-            return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
-                self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
-                    request,
-                    denial: &denial,
-                    timestamp: revalidation_now_unix_ms / 1000,
-                    matched_grant_index,
-                    cap,
-                    budget_mutation: &budget_mutation,
-                    payment_authorization: None,
-                    durable_operation: durable_admission
-                        .as_ref()
-                        .map(DurableToolAdmission::operation),
-                    runtime_admission_metadata: error.denied_metadata(&runtime_admission_metadata),
-                    verified_payee_binding: verified_governed_payee_binding.as_ref(),
-                    budget_lease_acquired,
-                })
-            });
-        }
+        };
         if let Some(admission) = durable_admission.as_mut() {
-            if let Err(error) = self.mark_durable_capture_pending(admission, now_unix_ms) {
+            if let Err(error) = self.mark_durable_capture_pending(snapshot, admission, now_unix_ms)
+            {
                 if !error.durable_commit_outcome_is_unknown() {
                     return Err(error);
                 }
@@ -1280,6 +1326,8 @@ impl ChioKernel {
             let post_payment_admission =
                 post_payment_time.map_err(KernelError::from).and_then(|_| {
                     self.revalidate_immediately_before_dispatch(
+                        snapshot,
+                        &verified,
                         request,
                         durable_admission.as_ref(),
                         dpop_required,
@@ -1300,37 +1348,43 @@ impl ChioKernel {
                         post_payment_now_unix_ms,
                     )
                 });
-            if let Ok(admission) = &post_payment_admission {
-                verified_finding_admission.clone_from(admission);
-            }
-            if let Err(error) = post_payment_admission {
-                let denial = Denial::new(
-                    error.client_denial_code(),
-                    dispatch_admission_error_reason(&error),
-                );
-                warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "post-payment dispatch revalidation denied (nested flow)");
-                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
-                    self.build_pre_dispatch_cleanup_deny_response_with_credentials(
-                        PreDispatchCleanupDeny {
-                            request,
-                            denial: &denial,
-                            timestamp: post_payment_now_unix_ms / 1000,
-                            matched_grant_index,
-                            cap,
-                            budget_mutation: &budget_mutation,
-                            payment_authorization: payment_authorization.as_ref(),
-                            durable_operation: durable_admission
-                                .as_ref()
-                                .map(DurableToolAdmission::operation),
-                            runtime_admission_metadata: error
-                                .denied_metadata(&runtime_admission_metadata),
-                            verified_payee_binding: verified_governed_payee_binding.as_ref(),
-                            budget_lease_acquired,
+            // Payment forces another check against the original selection.
+            // Replace the finding and full verification together.
+            (verified_finding_admission, dispatch_verified) = match post_payment_admission {
+                Ok(admission) => admission,
+                Err(error) => {
+                    let denial = Denial::new(
+                        error.client_denial_code(),
+                        dispatch_admission_error_reason(&error),
+                    );
+                    warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "post-payment dispatch revalidation denied (nested flow)");
+                    return self.with_pre_invocation_guard_output(
+                        &pre_invocation_guard_output,
+                        || {
+                            self.build_pre_dispatch_cleanup_deny_response_with_credentials(
+                                PreDispatchCleanupDeny {
+                                    request,
+                                    denial: &denial,
+                                    timestamp: post_payment_now_unix_ms / 1000,
+                                    matched_grant_index,
+                                    cap,
+                                    budget_mutation: &budget_mutation,
+                                    payment_authorization: payment_authorization.as_ref(),
+                                    durable_operation: durable_admission
+                                        .as_ref()
+                                        .map(DurableToolAdmission::operation),
+                                    runtime_admission_metadata: error
+                                        .denied_metadata(&runtime_admission_metadata),
+                                    verified_payee_binding: verified_governed_payee_binding
+                                        .as_ref(),
+                                    budget_lease_acquired,
+                                },
+                                PaymentCredentialDisposition::RetainedAfterAuthorization,
+                            )
                         },
-                        PaymentCredentialDisposition::RetainedAfterAuthorization,
-                    )
-                });
-            }
+                    );
+                }
+            };
         }
 
         if let Err(refusal) = self.start_session_request_dispatch(
@@ -1566,8 +1620,8 @@ impl ChioKernel {
         };
 
         let has_monetary_charge = budget_mutation.charge_result().is_some();
-        let prepared_post_effect = match self.prepare_post_effect(
-            crate::kernel::effect_obligation::PostEffectPreparation {
+        let prepared_post_effect = match self
+            .prepare_post_effect(crate::kernel::effect_obligation::PostEffectPreparation {
                 request,
                 matched_grant_index,
                 budget: &budget_mutation,
@@ -1577,8 +1631,27 @@ impl ChioKernel {
                 payee: verified_governed_payee_binding.as_ref(),
                 admission: durable_admission.as_ref(),
                 evaluation_started_at: now_unix_ms,
-            },
-        ) {
+            })
+            .and_then(|mut prepared| {
+                if durable_admission.is_none() {
+                    // This is the last ordinary boundary before the effect owner
+                    // takes custody. Session tenancy alone cannot establish subject
+                    // possession or produce a sealed native Allow.
+                    prepared.hold_native_allow();
+                    if !verified.same_verified_body(&dispatch_verified)
+                        || verified
+                            .scope()
+                            .grants
+                            .get(matched_grant_index)
+                            .is_none_or(|grant| !std::ptr::eq(grant, matched_grant))
+                    {
+                        return Err(KernelError::ReceiptSigningFailed(
+                            "nested dispatch changed its verified capability or grant".into(),
+                        ));
+                    }
+                }
+                Ok(prepared)
+            }) {
             Ok(prepared) => prepared,
             Err(error) => {
                 if let Some(admission) = durable_admission.as_ref() {

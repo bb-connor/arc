@@ -173,8 +173,15 @@ fn exercise_at(mode: ClaimMode, allowed: bool, now: u64) -> Option<String> {
         request.model_metadata.as_ref(),
     )
     .expect("matching");
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("begin")
         .expect("durable");
     let original = admission.operation().clone();
@@ -256,8 +263,11 @@ fn runtime_lease_panic_denies_swallowed_failure_and_preserves_recovery() {
         ..RecoveryState::default()
     };
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request).expect("matching"),
             now,

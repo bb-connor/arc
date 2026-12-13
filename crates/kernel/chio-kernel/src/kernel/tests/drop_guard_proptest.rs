@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::effect_obligation::{
     PostEffectInputs, PostEffectObligation, PostEffectPreparation,
 };
@@ -14,6 +15,7 @@ use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 
 pub(super) fn drop_owned_post_effect(
     kernel: &ChioKernel,
+    snapshot: &KernelAuthoritySnapshot,
     request: &ToolCallRequest,
     mutation: PreExecutionBudgetMutation,
     metadata: Option<serde_json::Value>,
@@ -21,6 +23,7 @@ pub(super) fn drop_owned_post_effect(
     block_on_async_tool_dispatch(scope_async_receipt_context(async {
         let now = kernel.read_authority_time()?.get();
         let mut credentials = kernel.reserve_dispatch_credentials(
+            snapshot,
             request,
             &request.capability,
             false,
@@ -123,6 +126,7 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
             make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
             300,
         );
+        let snapshot = kernel.authority_snapshot();
         let request = make_request_with_arguments(
             "req-chio-runtime-drop-proptest",
             &cap,
@@ -153,8 +157,14 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
         };
 
         if dispatch_started {
-            drop_owned_post_effect(&kernel, &request, budget_mutation, extra_metadata)
-                .map_err(|error| TestCaseError::fail(error.to_string()))?;
+            drop_owned_post_effect(
+                &kernel,
+                &snapshot,
+                &request,
+                budget_mutation,
+                extra_metadata,
+            )
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         } else {
             let guard = PostAdmissionDropGuard::new(
                 &kernel,

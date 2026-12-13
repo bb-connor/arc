@@ -8,6 +8,7 @@ use crate::budget_store::BudgetReverseHoldDecision;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::runtime::blocking_dispatch_deadline_exceeded as dispatch_deadline_exceeded;
 use crate::runtime::AbortOnDrop;
+use chio_kernel_core::VerifiedCapability;
 use chio_log_redact::redacted;
 
 use super::*;
@@ -723,6 +724,7 @@ impl ChioKernel {
     pub(crate) fn revalidate_immediately_before_dispatch(
         &self,
         snapshot: &KernelAuthoritySnapshot,
+        initial: &VerifiedCapability,
         request: &ToolCallRequest,
         durable_admission: Option<&DurableToolAdmission>,
         dpop_required: bool,
@@ -739,22 +741,42 @@ impl ChioKernel {
         revalidate_all: bool,
         now_unix_secs: u64,
         now_unix_ms: u64,
-    ) -> Result<VerifiedFindingDispatchAdmission, KernelError> {
+    ) -> Result<(VerifiedFindingDispatchAdmission, VerifiedCapability), KernelError> {
         self.validate_live_admission_authority_profile(durable_admission)?;
         if self.is_emergency_stopped() {
             return Err(KernelError::GuardDenied(
                 EMERGENCY_STOP_DENY_REASON.to_string(),
             ));
         }
-        self.verify_capability_full_pre_admit(
-            snapshot,
-            &request.capability,
-            request.federated_origin_kernel_id.as_deref(),
-            now_unix_secs,
-        )
-        .map_err(|reason| {
-            KernelError::GuardDenied(format!("capability revalidation failed: {reason}"))
-        })?;
+        let verified = self
+            .verify_capability_full_pre_admit(
+                snapshot,
+                &request.capability,
+                request.federated_origin_kernel_id.as_deref(),
+                now_unix_secs,
+            )
+            .map_err(|reason| {
+                KernelError::GuardDenied(format!("capability revalidation failed: {reason}"))
+            })?;
+        // Readiness and payment waits can advance the clock. The signed
+        // body must still match the one that authorized grant selection.
+        if !initial.same_verified_body(&verified) {
+            return Err(KernelError::GuardDenied(
+                "capability revalidation failed: verified body mismatch".to_string(),
+            ));
+        }
+        // Keep the exact admitted slot, even when two grants look alike.
+        // The fresh verification owns a separate copy of the same scope.
+        if initial
+            .scope()
+            .grants
+            .get(matched_grant_index)
+            .is_none_or(|grant| !std::ptr::eq(grant, matched_grant))
+        {
+            return Err(KernelError::GuardDenied(
+                "capability revalidation failed: selected grant mismatch".to_string(),
+            ));
+        }
         self.check_revocation(&request.capability)?;
         self.validate_delegation_admission(&request.capability)?;
         if dpop_required {
@@ -903,10 +925,13 @@ impl ChioKernel {
                     denial.prefixed("finding recovery dispatch revalidation failed"),
                 )
             })?;
-        Ok(VerifiedFindingDispatchAdmission {
-            purchase: verified_purchase,
-            recovery: verified_recovery,
-        })
+        Ok((
+            VerifiedFindingDispatchAdmission {
+                purchase: verified_purchase,
+                recovery: verified_recovery,
+            },
+            verified,
+        ))
     }
 
     /// Claim a finding-pool reservation at the final synchronous boundary

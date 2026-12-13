@@ -10,6 +10,7 @@ use super::*;
 
 mod async_evaluation_core;
 mod async_nonce_preflight;
+mod authority;
 mod caller_execution;
 mod delivery_preparation;
 mod dispatch_commit_failure;
@@ -26,6 +27,7 @@ mod return_recording;
 use native_capture_checkpoint::{NativeCaptureCheckpointContext, NativeCaptureCheckpointOutcome};
 mod sync_evaluation_wrapper;
 
+pub(in crate::kernel) use authority::EvaluationAuthority;
 pub use caller_execution::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
 
 /// Disposition of the pre-execution budget hold when a strict-nonce preflight

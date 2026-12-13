@@ -75,8 +75,15 @@ fn durable_admission_passes_opaque_supplemental_bytes_to_installed_verifier() {
     )
     .expect("matching grants");
 
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
         .expect("verified durable admission")
         .expect("covered durable admission");
 
@@ -154,8 +161,15 @@ fn startup_recovery_terminalizes_admission_before_budget_authorization() {
         request.model_metadata.as_ref(),
     )
     .expect("matching grants");
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
         .expect("begin durable admission")
         .expect("covered durable admission");
     assert_eq!(
@@ -190,18 +204,28 @@ fn startup_recovery_reverses_the_executable_hold_after_budget_authorization() {
     )
     .expect("matching grants");
     let now_unix_ms = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now_unix_ms)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now_unix_ms,
+        )
         .expect("begin durable admission")
         .expect("covered durable admission");
     let outcome = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now_unix_ms,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now_unix_ms,
         )
         .expect("executable hold authorization");
     assert!(matches!(outcome, BudgetAdmissionOutcome::Authorized { .. }));

@@ -4,8 +4,11 @@
 
 use super::*;
 use crate::admission_operation::dpop_claim::DpopReplayCredentialV1;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 pub(super) struct CredentialPreparationInput<'request> {
+    /// Refresh advances the trusted time while retaining this exact selection.
+    pub(super) snapshot: &'request KernelAuthoritySnapshot,
     pub(super) request: &'request ToolCallRequest,
     pub(super) cap: &'request CapabilityToken,
     pub(super) dpop_required: bool,
@@ -155,6 +158,7 @@ impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
 impl ChioKernel {
     pub(crate) fn prepare_dispatch_credentials<'kernel, 'request>(
         &'kernel self,
+        snapshot: &'request KernelAuthoritySnapshot,
         request: &'request ToolCallRequest,
         cap: &'request CapabilityToken,
         dpop_required: bool,
@@ -162,6 +166,7 @@ impl ChioKernel {
         durable_execution_nonce: bool,
     ) -> Result<PreparedDispatchCredentials<'kernel, 'request>, KernelError> {
         self.prepare_credentials(CredentialPreparationInput {
+            snapshot,
             request,
             cap,
             dpop_required,
@@ -178,6 +183,7 @@ impl ChioKernel {
         input: CredentialPreparationInput<'request>,
     ) -> Result<PreparedDispatchCredentials<'kernel, 'request>, KernelError> {
         let CredentialPreparationInput {
+            snapshot,
             request,
             cap,
             dpop_required,
@@ -207,7 +213,7 @@ impl ChioKernel {
 
         let execution_nonce = match execution_nonce_credential {
             ExecutionNonceCredential::ReplayStore => {
-                self.validate_execution_nonce_non_consuming(request, cap, now)?
+                self.validate_execution_nonce_non_consuming(snapshot, request, cap, now)?
             }
             ExecutionNonceCredential::DurableParticipant
             | ExecutionNonceCredential::NotPresented => None,

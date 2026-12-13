@@ -11,8 +11,15 @@ fn compensated_replay_retains_signer(cancelled: bool) -> TestResult {
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, 0)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            0,
+        )
         .map_err(|failure| *failure.error)?
         .ok_or("durable admission")?;
     let mut refusal = compensation_response();

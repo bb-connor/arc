@@ -279,7 +279,8 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
         "evaluate-only-admission-server",
     );
     let nonce_binding = binding_for_request(&capability, &request);
-    let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
     request.execution_nonce = Some(nonce.clone());
 
     let response = kernel.evaluate_tool_call(&request).await?;
@@ -289,7 +290,11 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
     assert!(
         matches!(
-            kernel.verify_presented_execution_nonce(&nonce, &nonce_binding),
+            kernel.verify_presented_execution_nonce_with_snapshot(
+                &snapshot,
+                &nonce,
+                &nonce_binding
+            ),
             Err(crate::execution_nonce::ExecutionNonceError::Replayed)
         ),
         "the forced pass must preserve the allow verdict and commit the nonce"

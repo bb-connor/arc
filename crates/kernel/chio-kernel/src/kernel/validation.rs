@@ -4,6 +4,7 @@
 //! verdict helpers, and budget charge/reconcile helpers. Governed-admission
 //! validation lives in `governed_validation.rs`.
 
+use chio_core_types::crypto::{AuthorityRole, KeyId};
 use chio_log_redact::redacted;
 
 use super::*;
@@ -49,6 +50,12 @@ mod price_oracle;
 mod revocation_trace;
 #[path = "validation/tool_output.rs"]
 mod tool_output;
+
+/// The authority selection and trusted time supplied by admission for this decision.
+pub(crate) struct BudgetDecisionContext<'a> {
+    pub(crate) snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub(crate) trusted_now_unix_ms: u64,
+}
 
 pub(crate) struct ReservedPrepayment {
     pub(crate) authorization: PaymentAuthorization,
@@ -249,8 +256,9 @@ impl ChioKernel {
         self.with_session_mut(session_id, |session| Ok(session.take_late_events()))
     }
 
+    /// Number of configured external Capability issuers in the current installation.
     pub fn ca_count(&self) -> usize {
-        self.config.ca_public_keys.len()
+        self.authority_snapshot().external_capability_issuer_count()
     }
 
     /// Whether the registered tool server declares this tool free of side
@@ -314,10 +322,11 @@ impl ChioKernel {
         })
     }
 
-    /// Classical local capability authority. The ordinary receipt signer is
-    /// available separately through [`Self::receipt_signing_public_key`].
-    pub fn public_key(&self) -> chio_core::PublicKey {
-        self.config.keypair.public_key()
+    /// Query the currently installed local signing identity for a role.
+    /// In-flight requests must use the snapshot captured at admission.
+    #[must_use]
+    pub fn key_id(&self, role: AuthorityRole) -> Option<KeyId> {
+        self.authority_snapshot().authorities().key_id(role)
     }
 
     /// Spec: PROTOCOL.md requires production kernels to route every
@@ -602,6 +611,8 @@ impl ChioKernel {
         chio_core::capability::attenuation::validate_delegation_chain(
             &cap.delegation_chain,
             Some(self.config.max_delegation_depth),
+            &cap.issuer,
+            cap.keys.as_ref(),
         )
         .map_err(|error| KernelError::DelegationInvalid(error.to_string()))?;
 
@@ -613,8 +624,8 @@ impl ChioKernel {
         if last_link.delegatee != cap.subject {
             return Err(KernelError::DelegationInvalid(format!(
                 "leaf capability subject {} does not match final delegation delegatee {}",
-                cap.subject.id().to_hex(),
-                last_link.delegatee.id().to_hex()
+                cap.subject.to_hex(),
+                last_link.delegatee.to_hex()
             )));
         }
 
@@ -665,11 +676,11 @@ impl ChioKernel {
         {
             let parent_scope = scope_from_capability_snapshot(parent_snapshot)?;
 
-            if parent_snapshot.subject_key != link.delegator.id().to_hex() {
+            if parent_snapshot.subject_key != link.delegator.to_hex() {
                 return Err(KernelError::DelegationInvalid(format!(
                     "delegation link {} delegator {} does not match parent capability subject {}",
                     index,
-                    link.delegator.id().to_hex(),
+                    link.delegator.to_hex(),
                     parent_snapshot.subject_key
                 )));
             }
@@ -705,7 +716,7 @@ impl ChioKernel {
             } else {
                 (
                     cap.id.clone(),
-                    cap.subject.id().to_hex(),
+                    cap.subject.to_hex(),
                     cap.scope.clone(),
                     cap.issued_at,
                     cap.expires_at,
@@ -713,11 +724,11 @@ impl ChioKernel {
                 )
             };
 
-            if child_subject_key != link.delegatee.id().to_hex() {
+            if child_subject_key != link.delegatee.to_hex() {
                 return Err(KernelError::DelegationInvalid(format!(
                     "delegation link {} delegatee {} does not match child capability subject {}",
                     index,
-                    link.delegatee.id().to_hex(),
+                    link.delegatee.to_hex(),
                     child_subject_key
                 )));
             }
@@ -759,12 +770,21 @@ impl ChioKernel {
         self.validate_delegation_issuance_freeze(cap, &last_link.capability_id, &ancestor_snapshots)
     }
 
-    fn local_budget_event_authority(&self) -> BudgetEventAuthority {
-        BudgetEventAuthority {
-            authority_id: format!("kernel:{}", self.config.keypair.public_key().id().to_hex()),
+    fn local_budget_event_authority(
+        &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+    ) -> Result<BudgetEventAuthority, KernelError> {
+        // Single-node events identify the kernel by its admitted Receipt slot.
+        let receipt_key_id = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
+            .key_id();
+        Ok(BudgetEventAuthority {
+            authority_id: format!("kernel:{receipt_key_id}"),
             lease_id: "single-node".to_string(),
             lease_epoch: 1,
-        }
+        })
     }
 
     pub(crate) fn budget_backend_receipt_metadata(&self) -> Result<serde_json::Value, KernelError> {
@@ -1060,13 +1080,17 @@ impl ChioKernel {
     /// Returns the matched grant index and the exact pre-execution budget mutation.
     pub(crate) fn check_and_increment_budget(
         &self,
+        context: BudgetDecisionContext<'_>,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         matching_grants: &[MatchingGrant<'_>],
         nonce_preflight: bool,
         mut durable_admission: Option<&mut DurableToolAdmission>,
-        trusted_now_unix_ms: u64,
     ) -> Result<BudgetAdmissionOutcome, KernelError> {
+        let BudgetDecisionContext {
+            snapshot,
+            trusted_now_unix_ms,
+        } = context;
         let mut saw_exhausted_budget = false;
         let mut eligible_grant_seen = false;
 
@@ -1160,7 +1184,7 @@ impl ChioKernel {
                             budget_hold_id.clone(),
                             format!("{budget_hold_id}:authorize"),
                             None,
-                            self.local_budget_event_authority(),
+                            self.local_budget_event_authority(snapshot)?,
                         )
                     };
 
@@ -1206,6 +1230,7 @@ impl ChioKernel {
                     None
                 } else {
                     self.cumulative_approval_request_for_grant(
+                        snapshot,
                         request,
                         matching,
                         durable_admission.as_deref(),
@@ -1348,6 +1373,7 @@ impl ChioKernel {
                             )
                         })?;
                         let proposal = self.ensure_cumulative_approval_proposal(
+                            snapshot,
                             request,
                             &required,
                             admission,
@@ -1360,6 +1386,7 @@ impl ChioKernel {
                             });
                         }
                         let authorized = self.authorize_cumulative_approval(
+                            snapshot,
                             request,
                             matching.index,
                             &required,

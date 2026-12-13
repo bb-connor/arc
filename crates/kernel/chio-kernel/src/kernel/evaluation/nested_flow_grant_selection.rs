@@ -5,10 +5,13 @@ use std::ops::ControlFlow;
 use super::evaluation_helpers::PreDispatchCleanupDeny;
 use super::*;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
+use crate::kernel::validation::BudgetDecisionContext;
 
 /// Inputs to nested-flow grant selection: the matching grants in specificity
 /// order and the admission state every candidate is validated against.
 pub(super) struct NestedFlowGrantSelection<'a> {
+    pub(super) authority: super::EvaluationAuthority<'a>,
+    pub(super) verified: &'a chio_kernel_core::VerifiedCapability,
     pub(super) parent_context: &'a OperationContext,
     pub(super) request: &'a ToolCallRequest,
     pub(super) extra_metadata: &'a Option<serde_json::Value>,
@@ -40,6 +43,8 @@ impl ChioKernel {
         selection: NestedFlowGrantSelection<'_>,
     ) -> Result<ControlFlow<ToolCallResponse, SelectedNestedFlowGrant>, KernelError> {
         let NestedFlowGrantSelection {
+            authority,
+            verified,
             parent_context,
             request,
             extra_metadata,
@@ -53,6 +58,7 @@ impl ChioKernel {
             durable_admission,
             session_roots,
         } = selection;
+        let snapshot = authority.snapshot.as_ref();
         let mut budget_error = None;
         let mut budget_error_metadata = None;
         let mut runtime_release_retained = false;
@@ -79,6 +85,7 @@ impl ChioKernel {
                 cap,
                 matching.grant,
                 GovernedValidationContext {
+                    snapshot,
                     parent_context: Some(parent_context),
                     now,
                 },
@@ -123,7 +130,7 @@ impl ChioKernel {
             let guard_result = self
                 .run_guards_within_budget(
                     request,
-                    &cap.scope,
+                    verified.scope(),
                     Some(session_roots),
                     Some(matching.index),
                     security_context,
@@ -218,30 +225,42 @@ impl ChioKernel {
             }
 
             match self.check_and_increment_budget(
+                BudgetDecisionContext {
+                    snapshot,
+                    trusted_now_unix_ms: now_unix_ms,
+                },
                 request,
                 cap,
                 std::slice::from_ref(matching),
                 self.execution_nonce_preflight_required(request),
                 durable_admission.as_mut(),
-                now_unix_ms,
             ) {
                 Ok(BudgetAdmissionOutcome::Authorized {
                     grant_index,
                     mutation,
                 }) => {
-                    if let Err(error) = self.reserve_validated_governed_approval(
-                        request,
-                        validated_governed_admission.as_ref(),
-                        durable_admission.as_mut(),
-                        now_unix_ms,
-                    ) {
+                    // An authorization for another slot cannot acquire this
+                    // candidate's governed reservation. Unwind the actual mutation.
+                    let reservation = if grant_index != matching.index {
+                        Err(KernelError::Internal(
+                            "nested budget authorization changed the selected grant".into(),
+                        ))
+                    } else {
+                        self.reserve_validated_governed_approval(
+                            request,
+                            validated_governed_admission.as_ref(),
+                            durable_admission.as_mut(),
+                            now_unix_ms,
+                        )
+                    };
+                    if let Err(error) = reservation {
                         let denial = Denial::from_error(&error);
                         return self
                             .build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
                                 request,
                                 denial: &denial,
                                 timestamp: now,
-                                matched_grant_index: grant_index,
+                                matched_grant_index: matching.index,
                                 cap,
                                 budget_mutation: mutation.as_ref(),
                                 payment_authorization: None,
@@ -283,6 +302,13 @@ impl ChioKernel {
                         ));
                         budget_error_metadata = runtime_admission_metadata;
                         runtime_release_retained = true;
+                        break;
+                    }
+                    if grant_index != matching.index {
+                        budget_error = Some(KernelError::Internal(
+                            "nested pending approval changed the selected grant".into(),
+                        ));
+                        budget_error_metadata = runtime_admission_metadata;
                         break;
                     }
                     return self

@@ -10,6 +10,8 @@ use crate::kernel::validation::ReservedPrepaymentFailure;
 /// passed, the pre-execution hold is reserved, and no execution nonce was
 /// presented on the request.
 pub(super) struct StrictNoncePreflight<'a> {
+    pub(super) authority: super::EvaluationAuthority<'a>,
+    pub(super) initial: &'a chio_kernel_core::VerifiedCapability,
     pub(super) request: &'a ToolCallRequest,
     pub(super) session_filesystem_roots: Option<&'a [String]>,
     pub(super) session_id: Option<&'a SessionId>,
@@ -39,6 +41,8 @@ impl ChioKernel {
         preflight: StrictNoncePreflight<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
         let StrictNoncePreflight {
+            authority,
+            initial,
             request,
             session_filesystem_roots,
             session_id,
@@ -113,6 +117,7 @@ impl ChioKernel {
 
         let governed_mustprepay = Self::is_governed_mustprepay_request(request);
         let mut credential_reservation = match self.reserve_admitted_caller_credentials(
+            authority.snapshot.as_ref(),
             request,
             dpop_required,
             now,
@@ -178,6 +183,8 @@ impl ChioKernel {
         let reserve_authorization_admission = match readiness_result {
             Ok(readiness_waited) => self
                 .revalidate_immediately_before_dispatch(
+                    authority.snapshot.as_ref(),
+                    initial,
                     request,
                     durable_admission.as_ref(),
                     dpop_required,

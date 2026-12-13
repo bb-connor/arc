@@ -61,7 +61,14 @@ fn runtime_selection_panic_is_denied_before_original_admission() {
     )
     .expect("matching grants");
     let result = catch_unwind(AssertUnwindSafe(|| {
-        kernel.begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        let snapshot = kernel.authority_snapshot();
+        kernel.begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
     }));
     assert!(
         result.is_ok(),

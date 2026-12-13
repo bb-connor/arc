@@ -1,4 +1,6 @@
 use super::*;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
 pub(super) struct MonetaryCostServer {
     pub(super) id: String,
     pub(super) reported_cost: Option<ToolInvocationCost>,
@@ -269,9 +271,17 @@ pub(super) fn make_monetary_grant(
 }
 
 pub(super) fn make_monetary_config() -> KernelConfig {
+    make_monetary_config_with_authorities(make_config().authorities)
+}
+
+pub(super) fn make_monetary_config_with_authorities(
+    authorities: Arc<crate::kernel::authorities::KernelAuthorities>,
+) -> KernelConfig {
     KernelConfig {
-        keypair: make_keypair(),
-        ca_public_keys: vec![],
+        authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "monetary-policy-hash".to_string(),
         allow_sampling: false,
@@ -324,33 +334,32 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(&parent_scope).unwrap(),
-    );
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: &child_a_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b_id = format!("cap-{prefix}-child-b");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: &child_b_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
     SiblingSumMonetaryFixture {
         kernel,
@@ -409,33 +418,32 @@ pub(super) fn make_sibling_sum_invocation_fixture(prefix: &str) -> SiblingSumInv
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    kernel.set_capability_trust_root(
-        kernel.config.keypair.public_key(),
-        scope_hash(&parent_scope).unwrap(),
-    );
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
     let child_a = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_a_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_a_kp.public_key(),
         child_scope: child_scope.clone(),
         id: &child_a_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling A");
     let child_b_id = format!("cap-{prefix}-child-b");
     let child_b = make_v2_delegated_child(V2DelegatedChildInput {
-        kernel: &kernel,
+        snapshot: &snapshot,
         parent: &parent,
-        parent_kp: &parent_kp,
-        child_kp: &child_b_kp,
-        parent_scope: &parent_scope,
+        delegator: &delegator,
+        delegatee: &child_b_kp.public_key(),
         child_scope,
         id: &child_b_id,
         share_bps: 4_000,
-    });
+    })
+    .expect("issue delegated sibling B");
 
     SiblingSumInvocationFixture {
         kernel,
@@ -939,7 +947,7 @@ pub(super) fn make_credit_bond(fixture: CreditBondFixture<'_>) -> SignedCreditBo
         generated_at: now.saturating_sub(1),
         filters: ExposureLedgerQuery {
             capability_id: Some(fixture.cap.id.clone()),
-            agent_subject: Some(fixture.cap.subject.id().to_hex()),
+            agent_subject: Some(fixture.cap.subject.to_hex()),
             tool_server: Some(fixture.server.to_string()),
             tool_name: Some(fixture.tool.to_string()),
             since: None,
@@ -1157,8 +1165,10 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     Arc<super::durable_admission::TestAdmissionOperationStore>,
 ) {
     let config = KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+        authorities: make_config().authorities,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: chio_core::crypto::sha256_hex(b"dpop-test-policy"),
         allow_sampling: false,

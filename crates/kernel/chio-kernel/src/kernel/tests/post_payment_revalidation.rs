@@ -289,8 +289,9 @@ async fn async_payment_mutation_is_revalidated_by_guard_before_dispatch(
         nonce_config.clone(),
         Box::new(InMemoryExecutionNonceStore::from_config(&nonce_config)),
     );
+    let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(mint_nonce_for_request(
-        &kernel,
+        &snapshot,
         &capability,
         &request,
         &nonce_config,
@@ -338,8 +339,9 @@ async fn nested_payment_mutation_is_revalidated_by_runtime_hook_before_dispatch(
         nonce_config.clone(),
         Box::new(InMemoryExecutionNonceStore::from_config(&nonce_config)),
     );
+    let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(mint_nonce_for_request(
-        &kernel,
+        &snapshot,
         &capability,
         &request,
         &nonce_config,

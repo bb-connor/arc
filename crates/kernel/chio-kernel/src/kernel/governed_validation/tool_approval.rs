@@ -51,11 +51,14 @@ impl ChioKernel {
         if self.governed_approvers.is_empty() {
             return Err(denied("approval roster is empty"));
         }
+        reject_retired_call_chain_proofs(request)?;
+        let snapshot = self.authority_snapshot();
         let now = self.read_authority_time()?.get() / 1000;
-        self.verify_capability_full_pre_admit(&request.capability, None, now)
+        let verified = self
+            .verify_capability_full_pre_admit(&snapshot, &request.capability, None, now)
             .map_err(|error| denied(&error))?;
         check_subject_binding(&request.capability, &request.agent_id)?;
-        if self.is_capability_revoked(&request.capability.id)? {
+        if self.is_capability_revoked(verified.id())? {
             return Err(denied("approval capability is revoked"));
         }
         for ancestor in &request.capability.delegation_chain {

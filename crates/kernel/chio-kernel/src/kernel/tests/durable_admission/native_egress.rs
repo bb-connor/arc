@@ -87,8 +87,13 @@ pub(super) fn fixture(
     let context = security_binding::context(&request, 1)?;
     let now = current_unix_timestamp_ms();
     let matching = security_binding::matching(&request)?;
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                context.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &matching,
             Some(&context),
@@ -100,15 +105,18 @@ pub(super) fn fixture(
     kernel.run_native_admission_preparation(&request, Some(&context), Some(&admission), now)?;
     kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     // Model a later independent join. The kernel must observe generation 7,
     // never reuse the original join's historical generation 1.
     store.native_egress.enable(7)?;

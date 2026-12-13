@@ -128,18 +128,28 @@ fn predispatch_payment_release_uses_the_durable_operation_reference() {
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("durable monetary admission")
         .expect("covered durable admission");
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )
         .expect("combined budget authorization")
         .into_authorized()
@@ -382,19 +392,29 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("durable monetary admission")
         .expect("covered durable admission");
 
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             &request,
             &capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )
         .expect("combined budget authorization")
         .into_authorized()
@@ -464,17 +484,26 @@ fn durable_monetary_lifecycle_uses_the_qualified_projection_store() {
     let original_operation = admission.operation().clone();
     drop(admission);
     let mut resumed = kernel
-        .begin_durable_tool_admission(&request, &matching, now + 3)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now + 3,
+        )
         .expect("resume durable monetary admission")
         .expect("covered resumed admission");
     let (_, replayed_mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now + 3,
+            },
             &request,
             &capability,
             &matching,
             false,
             Some(&mut resumed),
-            now + 3,
         )
         .expect("replay combined budget authorization")
         .into_authorized()

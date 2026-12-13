@@ -49,12 +49,25 @@ fn changed_runtime_selection_is_not_an_exact_retry(authority: &str, generation: 
     )
     .expect("matching grants");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let original = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("original admission")
         .expect("durable operation");
     select(&mut kernel, authority, generation);
-    let retry = kernel.begin_durable_tool_admission(&request, &matching, now);
+    let retry = kernel.begin_durable_tool_admission(
+        &snapshot,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+        &request,
+        &matching,
+        now,
+    );
     assert!(
         retry.is_err(),
         "changed runtime selection reused the original operation"
@@ -127,8 +140,15 @@ fn prepared_credentials_cannot_rebind_the_original_authority_profile() {
     )
     .expect("matching");
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
-        .begin_durable_tool_admission(&request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            now,
+        )
         .expect("begin")
         .expect("durable");
     let original = store

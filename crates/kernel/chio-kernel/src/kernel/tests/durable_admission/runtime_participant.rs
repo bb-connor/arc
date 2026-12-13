@@ -113,8 +113,15 @@ fn fixture() -> (ChioKernel, Arc<TestAdmissionOperationStore>, Arc<AtomicU64>) {
         request.model_metadata.as_ref(),
     )
     .expect("matching grants");
+    let snapshot = kernel.authority_snapshot();
     kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )
         .expect("begin")
         .expect("durable admission");
     // The in-memory double permits model attachment. Only the SQLite regressions

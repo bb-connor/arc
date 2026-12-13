@@ -361,8 +361,15 @@ fn pre_dispatch_compensation_refuses_when_kernel_and_runtime_clocks_both_fail() 
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    let snapshot = kernel.authority_snapshot();
     let _admission = kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )?
         .ok_or("durable admission")?;
     let original = store.operation();
     assert!(!original.state().is_terminal());

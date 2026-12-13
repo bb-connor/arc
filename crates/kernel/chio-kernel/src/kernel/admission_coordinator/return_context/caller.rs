@@ -4,8 +4,12 @@
 
 use super::*;
 use crate::admission_operation::{
-    AdmissionCallerDispatchContextV1, NativeCallerReleaseCustodyV1, CALLER_RETURN_CONTEXT_SCHEMA,
+    AdmissionCallerDispatchContextV1, AdmissionExecutionNonceReservationV1,
+    NativeCallerReleaseCustodyV1, CALLER_RETURN_CONTEXT_SCHEMA,
 };
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::receipt_identity::ReceiptTenant;
+use chio_core_types::crypto::{AuthorityRole, KeyId};
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -33,7 +37,7 @@ mod tests;
 #[serde(deny_unknown_fields)]
 struct CallerReturnWire {
     schema: String,
-    kernel_public_key: chio_core::PublicKey,
+    signer: KeyId,
     frozen_at_unix_ms: u64,
     operation_id: crate::admission_operation::AdmissionOperationId,
     request_binding_hash: AdmissionDigest,
@@ -55,20 +59,87 @@ struct CallerReturnWire {
     start_valid_until_unix_ms: u64,
 }
 
+// The store supplies a signature-checked reservation at its original observation
+// time. Neither the presented nonce nor the private frame may select a key.
+fn require_caller_selection(
+    snapshot: &KernelAuthoritySnapshot,
+    operation: &AdmissionOperationV1,
+    original: &RetainedToolAdmissionRequestV1,
+    reservation: &AdmissionExecutionNonceReservationV1,
+) -> Result<(), KernelError> {
+    operation.validate()?;
+    original
+        .validate_binding(operation.binding())
+        .map_err(durable_store_error)?;
+    reservation
+        .require_operation_bound_profile()
+        .map_err(durable_store_error)?;
+    // Corroborate the precise physical record attached at issuance. No nonce
+    // or authorization is re-signed to reproduce this stored digest.
+    let issuance = AdmissionDigest::try_new(
+        "execution_nonce_issuance_digest",
+        chio_core::crypto::sha256_hex(reservation.canonical_bytes()),
+    )?;
+    if operation.execution_nonce_issuance_digest() != Some(&issuance)
+        || operation.execution_nonce_id() != Some(reservation.nonce_id())
+        || reservation.issuer() != snapshot.dispatch_key()
+        || reservation.issuer().id() != snapshot.dispatch_id()
+        || snapshot.authorities().dispatch().role() != AuthorityRole::Dispatch
+        || snapshot.authorities().key_id(AuthorityRole::Dispatch) != Some(snapshot.dispatch_id())
+    {
+        return Err(invalid(
+            "caller nonce differs from the original Dispatch selection",
+        ));
+    }
+    let receipt = original.frozen_receipt_signing_identity().public_key();
+    if !snapshot
+        .authorities()
+        .slot_keys()
+        .any(|(role, key)| role == AuthorityRole::Receipt && key == receipt)
+    {
+        return Err(invalid(
+            "caller receipt identity differs from the original Receipt selection",
+        ));
+    }
+    Ok(())
+}
+
 impl ChioKernel {
-    /// Publication is derived only from the fenced physical original records.
+    /// Publication requires the authenticated admission snapshot and tenant,
+    /// plus the fenced physical original records. A restart lacking either
+    /// original input cannot reconstruct it from the current installation.
     /// The presented nonce is a selector, never a substitute for custody.
     pub(crate) fn committed_caller_authorization(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
         nonce: &crate::execution_nonce::SignedExecutionNonce,
         arguments: &serde_json::Value,
     ) -> Result<Option<crate::caller_delivery::SignedCallerDispatchAuthorizationV1>, KernelError>
     {
+        self.committed_caller_authorization_body(snapshot, tenant, nonce, arguments)?
+            .map(|body| {
+                crate::caller_delivery::SignedCallerDispatchAuthorizationV1::sign(body, snapshot)
+            })
+            .transpose()
+            .map_err(|error| invalid(error.to_string()))
+    }
+
+    /// Reconstruct only the expected body. Historical delivery must verify the
+    /// submitted signature independently and must never invoke a signer.
+    pub(super) fn committed_caller_authorization_body(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
+        nonce: &crate::execution_nonce::SignedExecutionNonce,
+        arguments: &serde_json::Value,
+    ) -> Result<Option<crate::caller_delivery::CallerDispatchAuthorizationBodyV1>, KernelError>
+    {
         use crate::caller_delivery::{
             CallerCommittedDispatchV1, CallerDispatchAuthorizationBodyV1,
-            CallerInvocationBindingV1, SignedCallerDispatchAuthorizationV1,
-            CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+            CallerInvocationBindingV1, CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
         };
+        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         let runtime = self.durable_runtime()?;
         let guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
@@ -81,6 +152,11 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller start original request is absent"))?;
+        if operation.binding().request_namespace_digest() != namespace.digest() {
+            return Err(invalid(
+                "caller start differs from the original authenticated namespace",
+            ));
+        }
         let reservation = custody::custody_call(|| {
             runtime.store.load_execution_nonce_reservation(
                 operation.binding().operation_id(),
@@ -89,10 +165,8 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller start original nonce is absent"))?;
-        if reservation.signed_nonce() != nonce
-            || reservation.issuer() != &self.receipt_signing_public_key()?
-            || operation.execution_nonce_id() != Some(reservation.nonce_id())
-        {
+        require_caller_selection(snapshot, &operation, &original, &reservation)?;
+        if reservation.signed_nonce() != nonce {
             return Err(invalid(
                 "caller start nonce differs from the original issuance",
             ));
@@ -181,7 +255,7 @@ impl ChioKernel {
             _live_owner: None,
         };
         drop(guard);
-        self.restore_caller_return_context(&admission, &frame, now)?;
+        self.restore_caller_return_context(snapshot, &admission, &frame, now)?;
         // Decode only after the private codec, physical custody, original
         // profile and signer checks have all succeeded.
         let wire: CallerReturnWire = chio_core::canonical::UntrustedJsonText::from_wire(
@@ -190,36 +264,37 @@ impl ChioKernel {
         )
         .and_then(|input| input.decode_signed())
         .map_err(crate::KernelError::from)?;
-        if wire.schema != CALLER_RETURN_CONTEXT_SCHEMA {
+        if wire.schema != CALLER_RETURN_CONTEXT_SCHEMA || wire.signer != snapshot.dispatch_id() {
             return Err(invalid("caller context cannot acquire start authority"));
         }
         let expires_at_unix_ms = expires_at_unix_ms.min(wire.start_deadline()?);
-        let body = CallerDispatchAuthorizationBodyV1 {
+        Ok(Some(CallerDispatchAuthorizationBodyV1 {
             schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
-            kernel_public_key: wire.kernel_public_key,
+            signer: snapshot.dispatch_id(),
             executor,
             invocation,
             committed,
             not_before_unix_ms: wire.frozen_at_unix_ms,
             expires_at_unix_ms,
-        };
-        SignedCallerDispatchAuthorizationV1::sign(body, &self.config.keypair)
-            .map(Some)
-            .map_err(|error| invalid(error.to_string()))
+        }))
     }
 
     pub(super) fn frame_caller_return_context(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         context: &DurableToolReturnContext,
         now: u64,
     ) -> Result<Option<AdmissionCallerDispatchContextV1>, KernelError> {
-        self.frame_caller_return_context_with_native(admission, request, context, now, None)
+        self.frame_caller_return_context_with_native(
+            snapshot, admission, request, context, now, None,
+        )
     }
 
     pub(in crate::kernel::admission_coordinator) fn frame_caller_return_context_with_native(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         context: &DurableToolReturnContext,
@@ -242,14 +317,27 @@ impl ChioKernel {
                 "caller snapshot cannot retain a live-only security release owner",
             ));
         }
+        let issued = admission
+            .issued_execution_nonce()
+            .ok_or_else(|| invalid("caller return context lost its original nonce"))?;
+        require_caller_selection(snapshot, &admission.operation, original, issued)?;
+        if request.execution_nonce.as_ref() != Some(issued.signed_nonce())
+            || &context.receipt_signing_identity != original.frozen_receipt_signing_identity()
+        {
+            return Err(invalid(
+                "caller return context changed its original credentials",
+            ));
+        }
         let wire = CallerReturnWire {
             start_valid_until_unix_ms: match native_custody.as_ref() {
                 Some(custody) => custody.valid_until_unix_ms(),
-                None => self.freeze_caller_start_deadline(admission, request, context, now)?,
+                None => {
+                    self.freeze_caller_start_deadline(snapshot, admission, request, context, now)?
+                }
             },
             schema: CALLER_RETURN_CONTEXT_SCHEMA.into(),
             native_custody,
-            kernel_public_key: self.config.keypair.public_key(),
+            signer: snapshot.dispatch_id(),
             receipt_signing_identity: context.receipt_signing_identity.clone(),
             participants: context.participants.clone(),
             participant_custody: context
@@ -283,13 +371,14 @@ impl ChioKernel {
                 .map_err(durable_store_error)?;
         // Reject an undecodable component before any capture is attempted.
         if !context.security_release_required {
-            self.decode_caller_return_context(admission, &frame, now)?;
+            self.decode_caller_return_context(snapshot, admission, &frame, now)?;
         }
         Ok(Some(frame))
     }
 
     pub(in crate::kernel::admission_coordinator) fn restore_caller_return_context(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         expected: &AdmissionCallerDispatchContextV1,
         now: u64,
@@ -320,11 +409,12 @@ impl ChioKernel {
         // Workload and federation validation may call participant code. The
         // exact physical frame has been read back; decode outside the sequencer.
         drop(mutation_guard);
-        self.decode_caller_return_context(admission, &retained, now)
+        self.decode_caller_return_context(snapshot, admission, &retained, now)
     }
 
     fn decode_caller_return_context(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         frame: &AdmissionCallerDispatchContextV1,
         observed_at_unix_ms: u64,
@@ -340,6 +430,7 @@ impl ChioKernel {
         )
         .map_err(durable_store_error)?;
         self.decode_caller_return_payload(
+            snapshot,
             admission,
             frame.kernel_context_json(),
             observed_at_unix_ms,
@@ -348,6 +439,7 @@ impl ChioKernel {
 
     fn decode_caller_return_payload(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         bytes: &[u8],
         observed_at_unix_ms: u64,
@@ -377,7 +469,8 @@ impl ChioKernel {
             || admission.operation.provider_attempt().is_some_and(
                 crate::admission_operation::ProviderAttemptBindingV1::is_native_caller_report,
             ) != wire.native_custody.is_some()
-            || wire.kernel_public_key != self.config.keypair.public_key()
+            || wire.signer != snapshot.dispatch_id()
+            || &wire.receipt_signing_identity != original.frozen_receipt_signing_identity()
             || wire.frozen_at_unix_ms == 0
             || wire.frozen_at_unix_ms > I_JSON_MAX_SAFE_INTEGER
             || wire.frozen_at_unix_ms > observed_at_unix_ms
@@ -388,6 +481,10 @@ impl ChioKernel {
                 "caller return component lost its admission binding",
             ));
         }
+        let issued = admission
+            .issued_execution_nonce()
+            .ok_or_else(|| invalid("caller decoding lost its original nonce"))?;
+        require_caller_selection(snapshot, &admission.operation, original, issued)?;
         {
             let custody = &wire.participant_custody;
             let retained = self.read_caller_participant_custody(

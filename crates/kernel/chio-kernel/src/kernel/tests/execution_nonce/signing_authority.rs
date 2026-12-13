@@ -1,20 +1,37 @@
-//! Execution nonces are signed by the receipt signing authority.
+//! Dispatch signs execution nonces independently of Receipt.
 
 use super::*;
 use crate::execution_nonce::SignedExecutionNonce;
-use chio_core::PublicKey;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 use chio_core_types::receipt::authoritative_spend::{
     is_authoritative_spend_receipt, PresentedNonceView,
 };
 
-fn assert_signed_by_receipt_authority(nonce: &SignedExecutionNonce, receipt_key: &PublicKey) {
-    assert!(nonce.verify_signed_by(receipt_key));
+fn selected_receipt_key(snapshot: &KernelAuthoritySnapshot) -> PublicKey {
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Receipt)
+        .expect("installed Receipt slot");
+    snapshot
+        .resolve(AuthorityRole::Receipt, &id)
+        .expect("selected Receipt pin")
+}
+
+fn assert_dispatch_only(nonce: &SignedExecutionNonce, snapshot: &KernelAuthoritySnapshot) {
+    let receipt = selected_receipt_key(snapshot);
+    let dispatch = snapshot.dispatch_key();
+    assert_ne!(receipt.id(), snapshot.dispatch_id());
+    assert_eq!(dispatch.id(), snapshot.dispatch_id());
+    assert!(nonce.verify_signed_by(dispatch));
+    assert!(!nonce.verify_signed_by(&receipt));
 }
 
 fn reconcile_is_authoritative() {
     let (kernel, agent_kp, cap, _cfg) = reconcile_kernel_and_cap();
-    let receipt_key = kernel.receipt_signing_public_key().unwrap();
     let request = reserve_request("req-signer-reconcile", &cap, &agent_kp);
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
     let authorized = kernel
         .authorize_tool_call_reserving_blocking_with_metadata(&request, None)
         .unwrap();
@@ -24,9 +41,10 @@ fn reconcile_is_authoritative() {
         "{:?}",
         authorized.reason
     );
-    assert_eq!(authorized.receipt.kernel_key, receipt_key);
+    assert_eq!(authorized.receipt.signer, receipt_key.id());
+    assert!(authorized.receipt.verify_signature(&receipt_key).unwrap());
     let nonce = *authorized.execution_nonce.clone().unwrap();
-    assert_signed_by_receipt_authority(&nonce, &receipt_key);
+    assert_dispatch_only(&nonce, &snapshot);
 
     let realized = ToolInvocationCost {
         units: 30,
@@ -37,37 +55,43 @@ fn reconcile_is_authoritative() {
         .reconcile_reserved_authorization_by_nonce(&nonce, &request.arguments, &realized)
         .unwrap();
     assert_eq!(reconciled.verdict, Verdict::Allow);
-    assert_eq!(reconciled.receipt.kernel_key, receipt_key);
+    assert_eq!(reconciled.receipt.signer, receipt_key.id());
+    assert!(reconciled.receipt.verify_signature(&receipt_key).unwrap());
 
-    let admitted = [receipt_key];
     assert_eq!(
-        is_authoritative_spend_receipt(&reconciled.receipt, &admitted, &nonce),
+        is_authoritative_spend_receipt(
+            &reconciled.receipt,
+            snapshot.as_ref(),
+            &snapshot.dispatch_id(),
+            &nonce
+        ),
         Ok(())
     );
 }
 
 fn ordinary_allow_nonce_is_signed() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
-    let receipt_key = kernel.receipt_signing_public_key().unwrap();
     let cap = kernel
         .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     let request = make_request("req-signer-allow", &cap, "read_file", "srv-a");
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-    assert_eq!(response.receipt.kernel_key, receipt_key);
+    assert_eq!(response.receipt.signer, receipt_key.id());
+    assert!(response.receipt.verify_signature(&receipt_key).unwrap());
     let nonce = *response.execution_nonce.clone().unwrap();
-    assert_signed_by_receipt_authority(&nonce, &receipt_key);
+    assert_dispatch_only(&nonce, &snapshot);
 
     let binding = binding_for_request(&cap, &request);
     kernel
-        .verify_presented_execution_nonce(&nonce, &binding)
+        .verify_presented_execution_nonce_with_snapshot(&snapshot, &nonce, &binding)
         .unwrap();
 }
 
 fn monetary_completion_nonce_is_signed() {
     let mut kernel = make_kernel(make_monetary_config());
-    let receipt_key = kernel.receipt_signing_public_key().unwrap();
     let agent_kp = Keypair::generate();
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
     let cfg = ExecutionNonceConfig {
@@ -84,11 +108,14 @@ fn monetary_completion_nonce_is_signed() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let request = reserve_request("req-signer-monetary", &cap, &agent_kp);
+    let snapshot = kernel.authority_snapshot();
+    let receipt_key = selected_receipt_key(&snapshot);
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-    assert_eq!(response.receipt.kernel_key, receipt_key);
+    assert_eq!(response.receipt.signer, receipt_key.id());
+    assert!(response.receipt.verify_signature(&receipt_key).unwrap());
     let nonce = response.execution_nonce.as_deref().unwrap();
-    assert_signed_by_receipt_authority(nonce, &receipt_key);
+    assert_dispatch_only(nonce, &snapshot);
 }
 
 fn strict_presented_nonce_is_admitted() {
@@ -98,14 +125,16 @@ fn strict_presented_nonce_is_admitted() {
         .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     let mut request = make_request("req-signer-strict", &cap, "read_file", "srv-a");
-    let nonce = mint_nonce_for_request(&kernel, &cap, &request, &cfg);
+    let snapshot = kernel.authority_snapshot();
+    let nonce = mint_nonce_for_request(&snapshot, &cap, &request, &cfg);
+    assert_dispatch_only(&nonce, &snapshot);
     request.execution_nonce = Some(nonce);
     let admitted = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(admitted.verdict, Verdict::Allow, "{:?}", admitted.reason);
 }
 
 #[test]
-fn classical_floor_signs_execution_nonces_with_the_receipt_authority() {
+fn execution_nonces_verify_with_dispatch_and_fail_with_receipt() {
     reconcile_is_authoritative();
     ordinary_allow_nonce_is_signed();
     monetary_completion_nonce_is_signed();

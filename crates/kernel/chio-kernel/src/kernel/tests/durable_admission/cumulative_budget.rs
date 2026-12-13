@@ -18,6 +18,7 @@ fn cumulative_approval_membership_does_not_change_operation_identity() {
         });
     request.capability = CapabilityToken::sign(body, &kernel.config.keypair)
         .expect("cumulative capability must sign");
+    let snapshot = kernel.authority_snapshot();
     let first = {
         let matching = [MatchingGrant {
             index: 0,
@@ -25,7 +26,13 @@ fn cumulative_approval_membership_does_not_change_operation_identity() {
             specificity: (0, 0, 0),
         }];
         kernel
-            .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+            .begin_durable_tool_admission(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                &request,
+                &matching,
+                current_unix_timestamp_ms(),
+            )
             .expect("prepare cumulative operation")
             .expect("cumulative admission must be durable")
     };
@@ -49,7 +56,13 @@ fn cumulative_approval_membership_does_not_change_operation_identity() {
             specificity: (0, 0, 0),
         }];
         kernel
-            .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+            .begin_durable_tool_admission(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                &request,
+                &matching,
+                current_unix_timestamp_ms(),
+            )
             .expect("resume cumulative operation")
             .expect("cumulative admission must remain durable")
     };
@@ -209,17 +222,27 @@ fn exercise_cumulative_approval(
             approved.model_metadata.as_ref(),
         )?;
         let now = current_unix_timestamp_ms();
+        let snapshot = kernel.authority_snapshot();
         let mut admission = kernel
-            .begin_durable_tool_admission(&approved, &matching, now)?
+            .begin_durable_tool_admission(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                &approved,
+                &matching,
+                now,
+            )?
             .expect("original cumulative admission");
         let (_, mutation) = kernel
             .check_and_increment_budget(
+                crate::kernel::validation::BudgetDecisionContext {
+                    snapshot: &snapshot,
+                    trusted_now_unix_ms: now,
+                },
                 &approved,
                 &approved.capability,
                 &matching,
                 false,
                 Some(&mut admission),
-                now,
             )?
             .into_authorized()?;
         let charge = mutation

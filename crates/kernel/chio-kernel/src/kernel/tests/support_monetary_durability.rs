@@ -1269,14 +1269,18 @@ fn predispatch_unwind_requires_confirmed_payment_release_status(
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    let snapshot = kernel.authority_snapshot();
     let (_, mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: current_unix_timestamp_ms(),
+            },
             &request,
             &capability,
             &matching,
             false,
             None,
-            current_unix_timestamp_ms(),
         )?
         .into_authorized()?;
     let authorization = PaymentAuthorization {

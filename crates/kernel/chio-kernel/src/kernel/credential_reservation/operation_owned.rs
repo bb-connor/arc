@@ -1,7 +1,9 @@
 //! Connect selected-grant admission to origin-bound DPoP and approval custody.
 //! Terminal treaty replay deliberately does not use this acquisition path.
+//! Preparation and refresh borrow the selection held by the original invocation.
 
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 impl ChioKernel {
     #[allow(
@@ -10,6 +12,7 @@ impl ChioKernel {
     )]
     pub(crate) fn run_pre_budget_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         security_context: Option<&SecurityInvocationContext>,
         metadata: Option<&serde_json::Value>,
@@ -45,6 +48,7 @@ impl ChioKernel {
             // Prepare all one-shot credentials before either the runtime hook
             // or approval participant can acquire this grant's replay markers.
             match self.prepare_dispatch_credentials(
+                snapshot,
                 request,
                 &request.capability,
                 dpop_required,
@@ -118,6 +122,7 @@ impl ChioKernel {
 
     pub(crate) fn reserve_admitted_dispatch_credentials(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         dpop_required: bool,
         now: u64,
@@ -125,6 +130,7 @@ impl ChioKernel {
         grant_index: usize,
     ) -> Result<DispatchCredentialReservation<'_>, KernelError> {
         self.prepare_dispatch_credentials(
+            snapshot,
             request,
             &request.capability,
             dpop_required,
@@ -136,6 +142,7 @@ impl ChioKernel {
 
     pub(crate) fn reserve_admitted_caller_credentials(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         dpop_required: bool,
         now: u64,
@@ -143,6 +150,7 @@ impl ChioKernel {
         grant_index: usize,
     ) -> Result<DispatchCredentialReservation<'_>, KernelError> {
         self.prepare_credentials(CredentialPreparationInput {
+            snapshot,
             request,
             cap: &request.capability,
             dpop_required,

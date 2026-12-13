@@ -15,6 +15,43 @@ use crate::budget_store::{
     BudgetAuthorizeHoldDecision, BudgetAuthorizeHoldRequest, BudgetReverseHoldRequest,
 };
 use crate::execution_nonce::SignedExecutionNonce;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
+
+// For retained operations the caller must supply the authenticated original
+// selection. Neither the wire issuer nor a current resolver can recover it.
+fn nonce_dispatch_key(snapshot: &KernelAuthoritySnapshot) -> Result<&PublicKey, KernelError> {
+    let key = snapshot.dispatch_key();
+    if snapshot.authorities().dispatch().role() != AuthorityRole::Dispatch
+        || snapshot.authorities().key_id(AuthorityRole::Dispatch) != Some(snapshot.dispatch_id())
+        || key.id() != snapshot.dispatch_id()
+    {
+        return Err(KernelError::DurableAdmission(
+            "operation nonce Dispatch selection is inconsistent".into(),
+        ));
+    }
+    Ok(key)
+}
+
+// The typed store result has already passed signature verification. Require
+// its operation-bound profile and original pin before reusing that evidence.
+// This check supplies neither a new verification time nor a new reservation.
+fn require_original_nonce_dispatch(
+    snapshot: &KernelAuthoritySnapshot,
+    issued: &AdmissionExecutionNonceReservationV1,
+) -> Result<(), KernelError> {
+    issued
+        .require_operation_bound_profile()
+        .map_err(durable_store_error)?;
+    if issued.issuer() != nonce_dispatch_key(snapshot)?
+        || issued.issuer().id() != snapshot.dispatch_id()
+    {
+        return Err(KernelError::DurableAdmission(
+            "operation nonce issuer differs from original Dispatch selection".into(),
+        ));
+    }
+    Ok(())
+}
 
 impl DurableToolAdmission {
     pub(crate) fn requires_execution_nonce(&self) -> bool {
@@ -53,10 +90,13 @@ impl DurableToolAdmission {
 }
 
 impl ChioKernel {
-    fn require_durable_nonce_signing_identity(&self) -> Result<(), KernelError> {
-        let identity = self.freeze_receipt_signing_identity()?;
-        let claimant =
-            crate::admission_operation::execution_nonce_coordinator_id(identity.public_key())?;
+    fn require_durable_nonce_signing_identity(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+    ) -> Result<(), KernelError> {
+        let claimant = crate::admission_operation::execution_nonce_coordinator_id(
+            nonce_dispatch_key(snapshot)?,
+        )?;
         if self.durable_runtime()?.claimant_id != claimant {
             return Err(KernelError::AdmissionRecovery(Box::new(
                 crate::admission_operation::AdmissionRecoveryError::Item {
@@ -72,6 +112,7 @@ impl ChioKernel {
     /// proposal binding time. This neither reacquires nor renews authority.
     pub(crate) fn verify_bound_execution_nonce_reservation(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &DurableToolAdmission,
         request: &ToolCallRequest,
         bound_at_unix_ms: u64,
@@ -121,7 +162,7 @@ impl ChioKernel {
             issued.canonical_bytes(),
             operation,
             original,
-            &self.receipt_signing_public_key()?,
+            snapshot,
             bound_at_unix_ms,
         )
         .map_err(durable_store_error)?;
@@ -134,6 +175,7 @@ impl ChioKernel {
     /// retain issuance, so both deny before any operation is begun.
     pub(super) fn durable_nonce_participant_required(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         capabilities: &AdmissionProjectionCapabilities,
     ) -> Result<bool, KernelError> {
         let Some(config) = self.execution_nonce_config.as_ref() else {
@@ -149,7 +191,7 @@ impl ChioKernel {
                 "admission store lacks the operation-owned execution nonce participant".to_owned(),
             ));
         }
-        self.require_durable_nonce_signing_identity()?;
+        self.require_durable_nonce_signing_identity(snapshot)?;
         Ok(true)
     }
 
@@ -159,6 +201,7 @@ impl ChioKernel {
     /// still live. Returns the verified issuance for execution requests.
     pub(super) fn route_durable_nonce_admission(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         operation: &AdmissionOperationV1,
         presented: Option<&SignedExecutionNonce>,
         trusted_now_unix_ms: u64,
@@ -184,6 +227,7 @@ impl ChioKernel {
                 "presented execution nonce does not match its retained issuance".to_owned(),
             ));
         }
+        require_original_nonce_dispatch(snapshot, &issued)?;
         // The issuance lifetime bounds the window between preflight and the
         // execution request that binds the nonce. Once the operation has left
         // `Prepared` the nonce is bound and the operation's own deadlines
@@ -384,10 +428,11 @@ impl ChioKernel {
     /// both inside its transaction.
     pub(crate) fn issue_durable_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<Box<SignedExecutionNonce>, KernelError> {
-        self.require_durable_nonce_signing_identity()?;
+        self.require_durable_nonce_signing_identity(snapshot)?;
         let config = self.execution_nonce_config.as_ref().ok_or_else(|| {
             KernelError::DurableAdmission(
                 "execution nonce configuration disappeared before issuance".to_owned(),
@@ -422,6 +467,7 @@ impl ChioKernel {
         if let Some(issued) =
             self.load_durable_nonce_issuance(&admission.operation, trusted_now_unix_ms)?
         {
+            require_original_nonce_dispatch(snapshot, &issued)?;
             require_live_nonce(issued.signed_nonce(), trusted_now_unix_ms).map_err(|_| {
                 KernelError::DurableAdmission(
                     "retained execution nonce expired; retry with a fresh request".to_owned(),
@@ -440,7 +486,7 @@ impl ChioKernel {
         let reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
             &expected,
             admission.retained_request()?,
-            self.receipt_signing_backend()?,
+            snapshot,
             config,
             trusted_now_unix_ms,
         )
@@ -487,6 +533,7 @@ impl ChioKernel {
     /// acknowledgement cannot reserve twice.
     pub(crate) fn reserve_durable_execution_nonce(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
@@ -496,6 +543,7 @@ impl ChioKernel {
                     .to_owned(),
             )
         })?;
+        require_original_nonce_dispatch(snapshot, &issued)?;
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
@@ -580,6 +628,7 @@ impl ChioKernel {
     /// with its exact signed issuance is required before using retained data.
     pub(crate) fn caller_reserved_original(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         nonce: &SignedExecutionNonce,
         trusted_now_unix_ms: u64,
     ) -> Result<
@@ -611,11 +660,8 @@ impl ChioKernel {
             .ok_or_else(|| {
                 KernelError::DurableAdmission("original caller nonce reservation is absent".into())
             })?;
-        original_nonce
-            .require_operation_bound_profile()
-            .map_err(durable_store_error)?;
+        require_original_nonce_dispatch(snapshot, &original_nonce)?;
         if original_nonce.signed_nonce() != nonce
-            || original_nonce.issuer() != &self.receipt_signing_public_key()?
             || operation.execution_nonce_id() != Some(original_nonce.nonce_id())
             || !operation
                 .provider_attempt()
@@ -634,19 +680,21 @@ impl ChioKernel {
 
     pub(crate) fn caller_reserved_request(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         nonce: &SignedExecutionNonce,
         trusted_now_unix_ms: u64,
     ) -> Result<ToolCallRequest, KernelError> {
-        let (_, original) = self.caller_reserved_original(nonce, trusted_now_unix_ms)?;
+        let (_, original) = self.caller_reserved_original(snapshot, nonce, trusted_now_unix_ms)?;
         Ok(original.request_for_revalidation().clone())
     }
 
     pub(crate) fn caller_reserved_tenant_id(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         nonce: &SignedExecutionNonce,
         trusted_now_unix_ms: u64,
     ) -> Result<Option<String>, KernelError> {
-        let (operation, _) = self.caller_reserved_original(nonce, trusted_now_unix_ms)?;
+        let (operation, _) = self.caller_reserved_original(snapshot, nonce, trusted_now_unix_ms)?;
         let binding = operation.binding().to_persisted();
         let tenant = binding.authenticated_tenant_id.as_str();
         Ok(
@@ -657,10 +705,11 @@ impl ChioKernel {
 
     pub(super) fn mark_durable_nonce_capture_pending(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
-        self.reserve_durable_execution_nonce(admission, trusted_now_unix_ms)?;
+        self.reserve_durable_execution_nonce(snapshot, admission, trusted_now_unix_ms)?;
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;

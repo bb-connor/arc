@@ -244,8 +244,13 @@ fn native_recovery_lease_panic_does_not_poison_the_mutation_sequencer(
     }));
     let context = security_binding::context(&request, 1)?;
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let admission = kernel
         .begin_durable_tool_admission_for_transport(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                context.as_v1().tenant_id().as_str(),
+            ),
             &request,
             &security_binding::matching(&request)?,
             Some(&context),
@@ -518,8 +523,13 @@ fn native_dispatch_retains_original_requirement_when_live_selection_is_absent(
                 }));
                 let context = security_binding::context(&request, 1)?;
                 let now = current_unix_timestamp_ms();
+                let snapshot = kernel.authority_snapshot();
                 let admission = kernel
                     .begin_durable_tool_admission_for_transport(
+                        &snapshot,
+                        crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                            context.as_v1().tenant_id().as_str(),
+                        ),
                         &request,
                         &security_binding::matching(&request)?,
                         Some(&context),
@@ -681,8 +691,13 @@ fn native_preparation_rejects_substituted_original_request_before_any_join(
         }));
         let context = security_binding::context(&request, 1)?;
         let now = current_unix_timestamp_ms();
+        let snapshot = kernel.authority_snapshot();
         let admission = kernel
             .begin_durable_tool_admission_for_transport(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
+                    context.as_v1().tenant_id().as_str(),
+                ),
                 &request,
                 &security_binding::matching(&request)?,
                 Some(&context),

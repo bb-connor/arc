@@ -339,21 +339,31 @@ fn committed_operation(
         request.model_metadata.as_ref(),
     )?;
     let now = current_unix_timestamp_ms();
+    let snapshot = kernel.authority_snapshot();
     let mut admission = kernel
-        .begin_durable_tool_admission(request, &matching, now)
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            request,
+            &matching,
+            now,
+        )
         .map_err(|failure| *failure.error)?
         .ok_or_else(|| KernelError::Internal("test requires durable admission".into()))?;
     let (_, mut mutation) = kernel
         .check_and_increment_budget(
+            crate::kernel::validation::BudgetDecisionContext {
+                snapshot: &snapshot,
+                trusted_now_unix_ms: now,
+            },
             request,
             &request.capability,
             &matching,
             false,
             Some(&mut admission),
-            now,
         )?
         .into_authorized()?;
-    kernel.mark_durable_capture_pending(&mut admission, now)?;
+    kernel.mark_durable_capture_pending(&snapshot, &mut admission, now)?;
     kernel.freeze_and_commit_durable_dispatch(
         &mut admission,
         &request.capability,
@@ -481,8 +491,15 @@ fn compensation_refuses_financial_metadata_outside_the_original_grants() -> Test
             request.model_metadata.as_ref(),
         )?;
         let now = current_unix_timestamp_ms();
+        let snapshot = kernel.authority_snapshot();
         let admission = kernel
-            .begin_durable_tool_admission(&request, &matching, now)
+            .begin_durable_tool_admission(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                &request,
+                &matching,
+                now,
+            )
             .map_err(|failure| *failure.error)?
             .ok_or("missing admission")?;
         let mut refusal = compensation_response();

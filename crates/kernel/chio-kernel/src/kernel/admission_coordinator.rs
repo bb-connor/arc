@@ -96,6 +96,7 @@ use start_failure::AdmissionStartFailure;
 mod refusal;
 pub(crate) use refusal::DurableRefusalResponse;
 
+use super::receipt_identity::ReceiptTenant;
 use super::*;
 use crate::admission_operation::{
     qualified_lease, verified_outcome_unknown_after_dispatch_projection,
@@ -561,12 +562,14 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         trusted_now_unix_ms: u64,
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         self.begin_durable_tool_admission_for_transport(
             snapshot,
+            tenant,
             request,
             matching_grants,
             None,
@@ -579,6 +582,7 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         security_context: Option<&SecurityInvocationContext>,
@@ -747,7 +751,7 @@ impl ChioKernel {
             }
             let projection_capabilities = runtime.store.admission_projection_capabilities();
             let nonce_participant =
-                self.durable_nonce_participant_required(&projection_capabilities)?;
+                self.durable_nonce_participant_required(snapshot, &projection_capabilities)?;
             let observer_required = self.settlement_observer.is_some();
             if !projection_capabilities.operation_terminal
                 || !projection_capabilities.tool_outcome
@@ -771,7 +775,7 @@ impl ChioKernel {
                 });
             receipt_disposition = None;
             let signing_identity = self.freeze_receipt_signing_identity()?;
-            let namespace = self.authenticated_receipt_namespace(&request.request_id)?;
+            let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
             let replay_key = crate::admission_operation::AdmissionReplayKey {
                 request_namespace_digest: namespace.digest().clone(),
                 request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
@@ -1649,11 +1653,16 @@ impl ChioKernel {
 
     pub(crate) fn mark_durable_capture_pending(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         admission: &mut DurableToolAdmission,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
         if admission.requires_execution_nonce() {
-            return self.mark_durable_nonce_capture_pending(admission, trusted_now_unix_ms);
+            return self.mark_durable_nonce_capture_pending(
+                snapshot,
+                admission,
+                trusted_now_unix_ms,
+            );
         }
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;

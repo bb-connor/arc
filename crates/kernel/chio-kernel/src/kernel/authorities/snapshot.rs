@@ -162,6 +162,16 @@ impl KernelAuthoritySnapshot {
         Ok(())
     }
 
+    /// The current set includes the local slot even when explicitly listed
+    /// as an issuer. Verification history and scope roots are separate.
+    pub(crate) fn external_capability_issuer_count(&self) -> usize {
+        let local = self.authorities.capability.id;
+        self.current_issuers
+            .iter()
+            .filter(|id| **id != local)
+            .count()
+    }
+
     /// Resolve for live admission. A key retained only to check historic
     /// evidence is deliberately absent from the current issuer set.
     #[must_use]
@@ -221,4 +231,46 @@ impl fmt::Debug for KernelAuthoritySnapshot {
             .field("authorities", &self.authorities)
             .finish_non_exhaustive()
     }
+}
+
+#[test]
+fn external_issuer_count_excludes_local_alias_and_history_after_rotation(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::kernel::authorities::LocalRootSeed;
+    use chio_core_types::crypto::{Keypair, Signer};
+
+    let first_slots = Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+        [63; 32],
+    ))?);
+    let next_slots = Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+        [64; 32],
+    ))?);
+    let first_local = first_slots.capability().public_key()?;
+    let next_local = next_slots.capability().public_key()?;
+    let external = Keypair::generate().public_key();
+    let first_issuers =
+        KeySet::from_untrusted_keys([first_local.clone(), next_local.clone(), external.clone()])?;
+    let first = KernelAuthoritySnapshot::new(first_slots, &BTreeMap::new(), &first_issuers)?;
+    assert_eq!(first.external_capability_issuer_count(), 2);
+
+    // An external issuer becomes the new local slot. Both retired keys
+    // remain resolvable for verification but no external issuer is active.
+    let history = BTreeMap::from([(
+        AuthorityRole::Capability,
+        KeySet::from_untrusted_keys([first_local.clone(), external.clone()])?,
+    )]);
+    let next = first.next(
+        next_slots,
+        &history,
+        &KeySet::from_untrusted_keys([next_local])?,
+    )?;
+    for pin in [first_local, external] {
+        assert_eq!(
+            next.resolve(AuthorityRole::Capability, &pin.id()),
+            Some(pin)
+        );
+    }
+    assert_eq!(next.external_capability_issuer_count(), 0);
+    assert_eq!(first.external_capability_issuer_count(), 2);
+    Ok(())
 }

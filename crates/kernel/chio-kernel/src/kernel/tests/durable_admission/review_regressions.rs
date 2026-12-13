@@ -863,8 +863,15 @@ fn an_unrelated_cumulative_grant_does_not_withdraw_an_exempt_admission() {
             request.model_metadata.as_ref(),
         )
         .expect("matching grant");
+        let snapshot = kernel.authority_snapshot();
         kernel
-            .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())
+            .begin_durable_tool_admission(
+                &snapshot,
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+                &request,
+                &matching,
+                current_unix_timestamp_ms(),
+            )
             .map(|admission| admission.is_none())
             .map_err(|failure| *failure.error)
     };

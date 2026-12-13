@@ -2,7 +2,9 @@
 //! callback. Only the original finalization pipeline may release the output.
 use super::*;
 use crate::caller_delivery::{SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
+use crate::kernel::receipt_identity::ReceiptTenant;
 
 impl ChioKernel {
     /// Accept the configured executor's original report, including after nonce
@@ -154,5 +156,63 @@ impl ChioKernel {
             );
             self.finalize_durable_tool_return(&mut admission, &request, &returned)
         })
+    }
+}
+
+impl ChioKernel {
+    /// Historical authentication only. Requires the independently retained
+    /// snapshot and tenant of this operation, never the current selection.
+    fn verify_original_caller_report(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
+        admission: &DurableToolAdmission,
+        frame: &AdmissionCallerDispatchContextV1,
+        authorization: &SignedCallerDispatchAuthorizationV1,
+        report: &SignedCallerDeliveryReportV1,
+    ) -> Result<(), KernelError> {
+        let operation = admission.operation();
+        let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
+        if operation.binding().request_namespace_digest() != namespace.digest()
+            || operation.binding().operation_id()
+                != &authorization.authorization.invocation.operation_id
+        {
+            return Err(invalid(
+                "caller report does not match the original operation namespace",
+            ));
+        }
+        let nonce = admission
+            .issued_nonce()
+            .ok_or_else(|| invalid("caller report original nonce is absent"))?;
+        let request = admission
+            .retained_request
+            .as_ref()
+            .ok_or_else(|| invalid("caller report original request is absent"))?
+            .request_for_revalidation();
+        let expected = self
+            .committed_caller_authorization_body(snapshot, tenant, nonce, &request.arguments)?
+            .ok_or_else(|| invalid("caller report preceded dispatch commitment"))?;
+        if authorization.authorization != expected
+            || operation.binding().request_binding_hash()
+                != &expected.invocation.request_binding_hash
+            || operation.execution_nonce_id() != Some(&expected.committed.execution_nonce_id)
+            || operation.budget_hold_id() != Some(&expected.committed.budget_hold_id)
+            || operation.dispatch_commit() != Some(&expected.committed.dispatch_commit)
+            || frame.digest() != &expected.committed.frozen_context_digest
+        {
+            return Err(invalid(
+                "caller report authorization differs from original commitment",
+            ));
+        }
+        // The report verifier checks the submitted authorization historically
+        // under Dispatch, then checks the report under the original executor.
+        report
+            .verify(
+                authorization,
+                snapshot,
+                &expected.executor,
+                &expected.invocation,
+            )
+            .map_err(|error| invalid(error.to_string()))
     }
 }

@@ -6,7 +6,30 @@ use chio_core::session::{
     OperationContext, RequestId, SessionAnchorReference, SessionOperation, ToolCallOperation,
 };
 use chio_kernel::SessionOperationResponse;
+use chio_kernel_core::ReceiptSigningError;
 use chio_store_sqlite::SqliteReceiptStore;
+
+fn receipt_signing_message(error: ReceiptSigningError) -> String {
+    match error {
+        ReceiptSigningError::RoleMismatch { role } => {
+            format!("receipt signer is bound to role {role}, not receipt")
+        }
+        ReceiptSigningError::SignerKeyMismatch => {
+            "kernel signing key does not match receipt body kernel_key".to_string()
+        }
+        ReceiptSigningError::ContentHashMismatch {
+            recomputed,
+            claimed,
+        } => format!(
+            "receipt content_hash mismatch: body claimed {claimed} but signer \
+             recomputed {recomputed} over the canonical content (WYSIWYS refused)"
+        ),
+        ReceiptSigningError::AdmissionMismatch => {
+            "receipt body does not match verified admission".to_string()
+        }
+        ReceiptSigningError::SigningFailed(reason) => reason,
+    }
+}
 
 fn sqlite_kernel(
     keypair: &Keypair,
@@ -14,7 +37,11 @@ fn sqlite_kernel(
     invocations: &Arc<AtomicU64>,
 ) -> Result<(ChioKernel, PublicKey), Box<dyn Error>> {
     let config = kernel_config(keypair.clone());
-    let pin = config.authorities.receipt()?.public_key()?;
+    let pin = config
+        .authorities
+        .receipt()?
+        .public_key()
+        .map_err(receipt_signing_message)?;
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
     kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(receipts)?))?;
     kernel.register_tool_server(Box::new(MutationServer {

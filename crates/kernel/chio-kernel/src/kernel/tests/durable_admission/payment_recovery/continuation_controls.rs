@@ -109,6 +109,8 @@ fn review_target_retained_finalization_does_not_mint_fresh_execution_nonce() -> 
     let (mut kernel, request, store, invocations, calls) =
         payment_fixture("review-retained-payment-nonce", false);
     calls.capture_pending.store(true, Ordering::SeqCst);
+    let snapshot = kernel.authority_snapshot();
+    let generation = snapshot.generation();
     let first = kernel.evaluate_tool_call_blocking(&request);
     assert!(
         matches!(&first, Err(KernelError::AdmissionRecovery(failure))
@@ -129,8 +131,17 @@ fn review_target_retained_finalization_does_not_mint_fresh_execution_nonce() -> 
         &request.arguments,
         request.model_metadata.as_ref(),
     )?;
+    let after_evaluation = kernel.authority_snapshot();
+    assert!(std::sync::Arc::ptr_eq(&snapshot, &after_evaluation));
+    assert_eq!(after_evaluation.generation(), generation);
     let mut original = kernel
-        .begin_durable_tool_admission(&request, &matching, current_unix_timestamp_ms())?
+        .begin_durable_tool_admission(
+            &snapshot,
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            &request,
+            &matching,
+            current_unix_timestamp_ms(),
+        )?
         .ok_or("checked original finalizing admission")?;
     // Startup enters this same historical finalizer without the fresh-admission
     // nonce route. The original validated return did not contain a nonce.
