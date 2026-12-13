@@ -496,9 +496,7 @@ pub(crate) fn bond_snapshot_body(
         block_hash: format!("0x{HEX64}"),
         finality_policy: "confirmations>=64".to_string(),
         observed_finality: FindingObservedFinality::Confirmations { depth: 96 },
-        identity_registry_record: "registry/operators/venue-42".to_string(),
-        operator_key_hash: HEX64_ALT.to_string(),
-        operator_key_epoch: 3,
+        operator_key_id: keypair(51).id(),
         observed_at: 1_750_090_000,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
