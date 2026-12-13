@@ -1,9 +1,13 @@
+use chio_core_types::crypto::AuthorityRole;
+
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum GovernanceAuthorizationError {
     #[error("unsupported schema: {0}")]
     UnsupportedSchema(String),
     #[error("invalid authorization artifact: {0}")]
     InvalidArtifact(String),
+    #[error("unresolved signer for {role:?}")]
+    UnresolvedSigner { role: AuthorityRole },
     #[error("authorization signature is invalid")]
     InvalidSignature,
     #[error("capability lease is expired or unknown: {0}")]
@@ -12,8 +16,6 @@ pub enum GovernanceAuthorizationError {
     LeaseNotYetValid(String),
     #[error("capability lease scope digest mismatch")]
     ScopeDigestMismatch,
-    #[error("governance receipt is required for destructive steps")]
-    GovernanceReceiptRequired,
     #[error("governance receipt is not yet valid: {0}")]
     GovernanceReceiptNotYetValid(String),
     #[error("governance receipt workflow mismatch")]

@@ -1,10 +1,10 @@
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
-    audit_epoch_precommitment_sha256, compute_snapshot_id, signed_envelope_sha256,
-    verify_signed_authority_status, FindingAuditRoundAuthorization, FindingAuthorityStatus,
-    FindingChallengeVerdict, FindingError, FindingObservedFinality, FindingPenaltyCalculation,
-    FindingRecipePhaseKind, FindingReplayPredicateResult,
-    FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    audit_epoch_precommitment_sha256, compute_snapshot_id, verify_signed_authority_status,
+    FindingAuditRoundAuthorization, FindingAuthorityStatus, FindingChallengeVerdict, FindingError,
+    FindingObservedFinality, FindingPenaltyCalculation, FindingRecipePhaseKind,
+    FindingReplayPredicateResult, FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1,
+    FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -105,14 +105,14 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
 
     let epoch = audit_epoch_body()?;
     (epoch.validate())?;
-    let signed_epoch = SignedExportEnvelope::sign(epoch, &audit_authority)?;
+    let signed_epoch = signed_audit_epoch(epoch, &audit_authority)?;
     documents.push(("audit-epoch", canonical_document(&signed_epoch)?));
 
     let authorization = FindingAuditRoundAuthorization {
         schema: FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1.to_string(),
-        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.body)?,
-        authorized_at: signed_epoch.body.committed_at - 100,
-        expires_at: signed_epoch.body.committed_at + 100,
+        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.statement.body)?,
+        authorized_at: signed_epoch.statement.body.committed_at - 100,
+        expires_at: signed_epoch.statement.body.committed_at + 100,
     };
     (authorization.validate())?;
     documents.push((
@@ -123,7 +123,7 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
         )?)?,
     ));
 
-    let report = audit_report_body(&signed_envelope_sha256(&signed_epoch)?)?;
+    let report = audit_report_body(&signed_epoch.statement.body_ref()?.to_hex())?;
     (report.validate())?;
     documents.push((
         "audit-report",
@@ -154,7 +154,7 @@ fn every_challenge_family_round_trips_its_registered_schema() -> TestResult {
 #[test]
 fn authority_status_round_trips_registered_schema_and_external_pin() -> TestResult {
     let status_authority = keypair(51);
-    let role_key = keypair(52).public_key();
+    let role_key = keypair(52).id();
     let signed = SignedExportEnvelope::sign(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
@@ -168,12 +168,21 @@ fn authority_status_round_trips_registered_schema_and_external_pin() -> TestResu
         &status_authority,
     )?;
 
-    verify_signed_authority_status(&signed, &status_authority.public_key())?;
+    verify_signed_authority_status(&signed, &status_authority.id(), &*crate::support::KEYS)?;
+    assert!(matches!(
+        verify_signed_authority_status(
+            &signed,
+            &status_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     validate_family_schema("authority-status", &canonical_document(&signed)?)?;
     assert_eq!(
         refusal(verify_signed_authority_status(
             &signed,
-            &keypair(53).public_key()
+            &keypair(53).id(),
+            &*crate::support::KEYS
         )),
         FindingError::AuthorityMismatch("authority_status")
     );

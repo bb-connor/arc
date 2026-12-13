@@ -101,21 +101,41 @@ fn enforcement_signs_and_verifies_under_the_finalization_authority() -> TestResu
     let evaluator = keypair(43);
 
     let signed = SignedExportEnvelope::sign(enforcement_body()?, &finalization_authority)?;
-    (verify_signed_challenge_enforcement(&signed, &finalization_authority.public_key()))?;
+    (verify_signed_challenge_enforcement(
+        &signed,
+        &finalization_authority.id(),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_challenge_enforcement(
+            &signed,
+            &finalization_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     // Role separation: the evaluator key cannot authorize enforcement.
     let forged = SignedExportEnvelope::sign(enforcement_body()?, &evaluator)?;
     assert_eq!(
-        verify_signed_challenge_enforcement(&forged, &finalization_authority.public_key()),
+        verify_signed_challenge_enforcement(
+            &forged,
+            &finalization_authority.id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("challenge_enforcement"))
     );
 
     let mut misbound = enforcement_body()?;
-    misbound.finalization_key = keypair(45).public_key();
+    misbound.finalization_key = keypair(45).id();
     misbound.enforcement_id = compute_enforcement_id(&misbound)?;
     let misbound = SignedExportEnvelope::sign(misbound, &finalization_authority)?;
     assert_eq!(
-        verify_signed_challenge_enforcement(&misbound, &finalization_authority.public_key()),
+        verify_signed_challenge_enforcement(
+            &misbound,
+            &finalization_authority.id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch(
             "challenge_enforcement.finalization_key"
         ))
@@ -255,9 +275,17 @@ fn bond_snapshot_signs_and_conforms_to_its_schema() -> TestResult {
     let interloper = keypair(9);
 
     let signed = SignedExportEnvelope::sign(bond_snapshot_body(&seller)?, &observer)?;
-    (verify_signed_finalized_bond_snapshot(&signed, &observer.public_key()))?;
+    (verify_signed_finalized_bond_snapshot(&signed, &observer.id(), &*crate::support::KEYS))?;
+    assert!(matches!(
+        verify_signed_finalized_bond_snapshot(
+            &signed,
+            &observer.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
-        verify_signed_finalized_bond_snapshot(&signed, &interloper.public_key()),
+        verify_signed_finalized_bond_snapshot(&signed, &interloper.id(), &*crate::support::KEYS),
         Err(FindingError::AuthorityMismatch("finalized_bond_snapshot"))
     );
 

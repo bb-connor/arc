@@ -10,12 +10,11 @@
 
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core_types::receipt::metadata::FindingDelivery;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::profile::FindingChallengeVerifierProfile;
 use crate::types::{Finding, FindingEvidenceClass, FindingGuaranteeClass};
 use crate::validate::{
@@ -137,9 +136,9 @@ pub struct FindingVerifierReport {
     /// cleared.
     pub report_id: String,
     pub finding_id: String,
-    pub finding_artifact_sha256: String,
+    pub finding_artifact_ref: SignedBodyRef,
     pub verifier_profile_id: String,
-    pub verifier_profile_envelope_sha256: String,
+    pub verifier_profile_ref: SignedBodyRef,
     pub verifier_implementation_id: String,
     pub resolved_evidence_bundle_sha256: String,
     /// Exact canonical replay-recipe input bytes independently rechecked by
@@ -196,7 +195,7 @@ pub struct FindingVerifierReport {
     pub backing_allocation_id: Option<String>,
     /// Verifier authority that must sign the enclosing envelope; the
     /// deployment pin and the profile's named report signer must agree.
-    pub verifier_authority: PublicKey,
+    pub verifier_authority: KeyId,
     pub verifier_key_epoch: u64,
     pub evaluation_time: u64,
 }
@@ -211,12 +210,9 @@ impl FindingVerifierReport {
         }
         require_hex64(&self.report_id, "report_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_hex64(&self.finding_artifact_sha256, "finding_artifact_sha256")?;
+
         require_hex64(&self.verifier_profile_id, "verifier_profile_id")?;
-        require_hex64(
-            &self.verifier_profile_envelope_sha256,
-            "verifier_profile_envelope_sha256",
-        )?;
+
         require_bounded_id(
             &self.verifier_implementation_id,
             "verifier_implementation_id",
@@ -285,7 +281,6 @@ impl FindingVerifierReport {
                 return Err(FindingError::MissingEntry("backing_allocation_id"));
             }
         }
-        require_ed25519(&self.verifier_authority, "verifier_authority")?;
         require_nonzero(self.verifier_key_epoch, "verifier_key_epoch")?;
         require_i_json_u64(self.evaluation_time, "evaluation_time")?;
         if self.evaluation_time == 0 {
@@ -328,13 +323,19 @@ pub fn compute_report_id(report: &FindingVerifierReport) -> Result<String, Findi
 /// authority.
 pub fn verify_signed_verifier_report(
     signed: &SignedFindingVerifierReport,
-    pinned_verifier_authority: &PublicKey,
+    pinned_verifier_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.verifier_authority != *pinned_verifier_authority {
         return Err(FindingError::AuthorityMismatch("verifier_report"));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_verifier_authority, "verifier_report")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_verifier_authority,
+        "verifier_report",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingVerifierReport {

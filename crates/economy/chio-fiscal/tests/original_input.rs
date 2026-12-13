@@ -5,7 +5,16 @@ use std::error::Error;
 fn original_fiscal_readers_preserve_native_causes() {
     let bytes = br#"{"private-marker":1,"private-marker":2}"#;
     let errors: Vec<Box<dyn Error>> = vec![
-        match VerifiedFiscalCharter::from_canonical_bytes(bytes) {
+        match VerifiedFiscalCharter::from_canonical_bytes(
+            bytes,
+            &chio_fiscal::FiscalEnrollment::new(
+                std::sync::Arc::new(
+                    chio_core_types::crypto::DisjointRoleKeys::from_pins([])
+                        .unwrap_or_else(|_| panic!("empty pins refused")),
+                ),
+                [],
+            ),
+        ) {
             Err(error) => Box::new(error),
             Ok(_) => panic!("ambiguous charter accepted"),
         },

@@ -16,8 +16,11 @@
 
 use chio_core_types::canonical::CanonicalBytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{verify_wrapped_bytes, Keypair, PublicKey, Signature};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{
+    registered_wrapper_schema_role, sign_wrapped_bytes, verify_wrapped_bytes, KeyId,
+    RoleKeyResolver, RoleSigner, Signature,
+};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
 use crate::validate::{
@@ -53,7 +56,7 @@ pub fn derive_audit_seed_commitment(revealed_seed: &str) -> String {
 
 #[derive(Serialize)]
 struct AuditSeedWitnessStatement<'a> {
-    audit_authority: &'a PublicKey,
+    audit_authority: &'a KeyId,
     epoch_index: u64,
     eligible_snapshot_digest: &'a str,
     eligible_snapshot_at: u64,
@@ -68,7 +71,7 @@ struct AuditSeedWitnessStatement<'a> {
 /// already committed snapshot digest prevents the venue from selecting or
 /// weighting listings after learning the seed commitment.
 fn audit_seed_witness_body(
-    audit_authority: &PublicKey,
+    audit_authority: &KeyId,
     epoch_index: u64,
     eligible_snapshot_digest: &str,
     seed_commitment: &str,
@@ -89,8 +92,8 @@ fn audit_seed_witness_body(
 /// Witness signature over the signing wrapper of the seed statement under
 /// `chio.finding.audit-seed-witness.v1`.
 pub fn sign_audit_seed_witness(
-    witness: &Keypair,
-    audit_authority: &PublicKey,
+    witness: &RoleSigner,
+    audit_authority: &KeyId,
     epoch_index: u64,
     eligible_snapshot_digest: &str,
     seed_commitment: &str,
@@ -105,8 +108,8 @@ pub fn sign_audit_seed_witness(
         eligible_snapshot_at,
         seed_witnessed_at,
     )?;
-    witness
-        .sign_wrapped(AUDIT_SEED_WITNESS_SCHEMA, &body)
+    sign_wrapped_bytes(witness, AUDIT_SEED_WITNESS_SCHEMA, &body)
+        .map(|outcome| outcome.signature)
         .map_err(|_| FindingError::Signing)
 }
 
@@ -121,7 +124,7 @@ pub struct FindingAuditEpoch {
     pub epoch_index: u64,
     /// The externally pinned signer of the enclosing epoch envelope. The
     /// witness statement binds its commitment to this exact authority.
-    pub audit_authority: PublicKey,
+    pub audit_authority: KeyId,
     /// Time the independently trusted witness generated and committed the
     /// seed. This must be strictly after the eligible snapshot was fixed.
     pub seed_witnessed_at: u64,
@@ -129,26 +132,30 @@ pub struct FindingAuditEpoch {
     /// witness generated the seed.
     pub eligible_snapshot_at: u64,
     /// Independently pinned randomness-witness key.
-    pub seed_witness: PublicKey,
-    /// Witness signature produced by [`sign_audit_seed_witness`].
-    pub seed_witness_signature: Signature,
+    pub seed_witness: KeyId,
     /// Digest of the eligible listing snapshot this round samples from.
     pub eligible_snapshot_digest: String,
     pub eligible_listing_count: u64,
-    pub fee_schedule_envelope_sha256: String,
+    pub fee_schedule_ref: SignedBodyRef,
     /// Commitment to the randomness, never the randomness itself.
     pub seed_commitment: String,
     pub selection_algorithm_id: String,
     /// The published audit rate in basis points.
     pub published_rate_bps: u64,
     pub available_budget: MonetaryAmount,
-    /// Digest of the governance authorization for this round.
-    pub authorization_digest: String,
+    /// Signed reference to the governance authorization for this round.
+    pub authorization_ref: SignedBodyRef,
     pub committed_at: u64,
 }
 
 /// Venue-signed envelope for the epoch.
-pub type SignedFindingAuditEpoch = SignedExportEnvelope<FindingAuditEpoch>;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignedFindingAuditEpoch {
+    pub statement: SignedExportEnvelope<FindingAuditEpoch>,
+    /// Detached evidence for the exact witness statement reconstructed from the epoch.
+    pub seed_witness_signature: Signature,
+}
 
 impl FindingAuditEpoch {
     pub fn validate(&self) -> Result<(), FindingError> {
@@ -157,8 +164,6 @@ impl FindingAuditEpoch {
         }
         require_hex64(&self.audit_epoch_id, "audit_epoch_id")?;
         require_i_json_u64(self.epoch_index, "epoch_index")?;
-        crate::envelope::require_ed25519(&self.audit_authority, "audit_epoch")?;
-        crate::envelope::require_ed25519(&self.seed_witness, "audit_seed_witness")?;
         if self.audit_authority == self.seed_witness {
             return Err(FindingError::InvalidField("seed_witness"));
         }
@@ -169,10 +174,7 @@ impl FindingAuditEpoch {
         }
         require_hex64(&self.eligible_snapshot_digest, "eligible_snapshot_digest")?;
         require_nonzero(self.eligible_listing_count, "eligible_listing_count")?;
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "fee_schedule_envelope_sha256",
-        )?;
+
         require_hex64(&self.seed_commitment, "seed_commitment")?;
         require_bounded_id(&self.selection_algorithm_id, "selection_algorithm_id")?;
         require_nonzero(self.published_rate_bps, "published_rate_bps")?;
@@ -181,20 +183,26 @@ impl FindingAuditEpoch {
         }
         require_nonzero(self.available_budget.units, "available_budget")?;
         require_currency(&self.available_budget.currency, "available_budget.currency")?;
-        require_hex64(&self.authorization_digest, "authorization_digest")?;
+
         require_nonzero(self.committed_at, "committed_at")?;
         if self.seed_witnessed_at > self.committed_at {
             return Err(FindingError::InvalidField("committed_at"));
         }
-        self.verify_integrity_embedded_key()?;
         self.verify_audit_epoch_id()
     }
 
-    /// Verify the independently pinned seed witness embedded in this body.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<(), FindingError> {
+    fn verify_witness(
+        &self,
+        signature: &Signature,
+        pin: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), FindingError> {
+        let role = registered_wrapper_schema_role(AUDIT_SEED_WITNESS_SCHEMA)
+            .ok_or(FindingError::UnresolvedSigner("audit_seed_witness"))?;
+        let key = keys
+            .resolve(role, pin)
+            .filter(|k| k.id() == *pin)
+            .ok_or(FindingError::UnresolvedSigner("audit_seed_witness"))?;
         let body = audit_seed_witness_body(
             &self.audit_authority,
             self.epoch_index,
@@ -203,14 +211,7 @@ impl FindingAuditEpoch {
             self.eligible_snapshot_at,
             self.seed_witnessed_at,
         )?;
-        if verify_wrapped_bytes(
-            &self.seed_witness,
-            AUDIT_SEED_WITNESS_SCHEMA,
-            &body,
-            &self.seed_witness_signature,
-        )
-        .is_ok()
-        {
+        if verify_wrapped_bytes(&key, AUDIT_SEED_WITNESS_SCHEMA, &body, signature).is_ok() {
             Ok(())
         } else {
             Err(FindingError::EnvelopeSignatureInvalid("audit_seed_witness"))
@@ -241,17 +242,28 @@ pub fn compute_audit_epoch_id(epoch: &FindingAuditEpoch) -> Result<String, Findi
 /// Verify a signed epoch against the externally pinned audit authority.
 pub fn verify_signed_audit_epoch(
     signed: &SignedFindingAuditEpoch,
-    pinned_audit_authority: &PublicKey,
-    pinned_seed_witness: &PublicKey,
+    pinned_audit_authority: &KeyId,
+    pinned_seed_witness: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
-    signed.body.validate()?;
-    if signed.body.audit_authority != *pinned_audit_authority {
+    signed.statement.body.validate()?;
+    if signed.statement.body.audit_authority != *pinned_audit_authority {
         return Err(FindingError::AuthorityMismatch("audit_epoch"));
     }
-    if signed.body.seed_witness != *pinned_seed_witness {
+    if signed.statement.body.seed_witness != *pinned_seed_witness {
         return Err(FindingError::AuthorityMismatch("audit_seed_witness"));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_audit_authority, "audit_epoch")
+    signed.statement.body.verify_witness(
+        &signed.seed_witness_signature,
+        pinned_seed_witness,
+        keys,
+    )?;
+    crate::envelope::verify_pinned_envelope(
+        &signed.statement,
+        pinned_audit_authority,
+        "audit_epoch",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingAuditEpoch {

@@ -38,10 +38,10 @@ fn challenge_authorization_union_rejects_cross_branch_members() -> TestResult {
     let challenger = keypair(41);
     let challenge = buyer_digest_mismatch_challenge(&challenger)?;
     let mut value: Value = serde_json::to_value(&challenge)?;
-    value["authorization"]["buyer_submission"]["audit_epoch_envelope_sha256"] = json!(HEX64);
+    value["authorization"]["buyer_submission"]["audit_epoch_ref"] = json!(HEX64);
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value.clone())).to_string(),
-    "unknown field `audit_epoch_envelope_sha256`, expected one of `challenger`, `dispute_fee_terminal`, `dispute_lock_ref`, `standing`"
+    "unknown field `audit_epoch_ref`, expected one of `challenger`, `dispute_fee_terminal`, `dispute_lock_ref`, `standing`"
 );
 
     let venue = venue_replay_challenge()?;
@@ -49,28 +49,28 @@ fn challenge_authorization_union_rejects_cross_branch_members() -> TestResult {
     value["authorization"]["venue_audit"]["challenger"] = json!(HEX64);
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
-    "unknown field `challenger`, expected one of `audit_epoch_envelope_sha256`, `selection_digest`, `authorization_digest`"
+    "unknown field `challenger`, expected one of `audit_epoch_ref`, `selection_digest`, `authorization_ref`"
 );
 
     let mut value: Value = serde_json::to_value(&venue)?;
     value["authorization"]["venue_audit"]["dispute_lock_ref"] = json!({
         "lock_id": "dispute-lock-42",
         "class": "dispute",
-        "fee_schedule_envelope_sha256": HEX64,
+        "fee_schedule_ref": HEX64,
         "amount": { "units": 1, "currency": "USD" },
         "expiry": 1,
     });
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
-    "unknown field `dispute_lock_ref`, expected one of `audit_epoch_envelope_sha256`, `selection_digest`, `authorization_digest`"
+    "unknown field `dispute_lock_ref`, expected one of `audit_epoch_ref`, `selection_digest`, `authorization_ref`"
 );
 
     // Both branches at once is not a union.
     let mut value: Value = serde_json::to_value(&challenge)?;
     value["authorization"]["venue_audit"] = json!({
-        "audit_epoch_envelope_sha256": HEX64,
+        "audit_epoch_ref": HEX64,
         "selection_digest": HEX64_ALT,
-        "authorization_digest": HEX64_THIRD,
+        "authorization_ref": HEX64_THIRD,
     });
     assert_eq!(
         refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
@@ -84,30 +84,30 @@ fn challenge_evidence_union_rejects_cross_class_members() -> TestResult {
     let challenger = keypair(41);
     let challenge = buyer_digest_mismatch_challenge(&challenger)?;
     let mut value: Value = serde_json::to_value(&challenge)?;
-    value["evidence"]["digest_mismatch"]["purchase_record_envelope_sha256"] = json!(HEX64);
+    value["evidence"]["digest_mismatch"]["purchase_record_ref"] = json!(HEX64);
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
-    "unknown field `purchase_record_envelope_sha256`, expected one of `failed_delivery_envelope_sha256`, `deny_receipt_ref`, `deny_checkpoint_ref`"
+    "unknown field `purchase_record_ref`, expected one of `failed_delivery_ref`, `deny_receipt_ref`, `deny_checkpoint_ref`"
 );
 
     let mut value: Value = serde_json::to_value(&challenge)?;
     value["evidence"]["digest_mismatch"]["recipe_preimage"] = json!("{}");
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
-    "unknown field `recipe_preimage`, expected one of `failed_delivery_envelope_sha256`, `deny_receipt_ref`, `deny_checkpoint_ref`"
+    "unknown field `recipe_preimage`, expected one of `failed_delivery_ref`, `deny_receipt_ref`, `deny_checkpoint_ref`"
 );
 
     let venue = venue_replay_challenge()?;
     let mut value: Value = serde_json::to_value(&venue)?;
-    value["evidence"]["replay_contradiction"]["failed_delivery_envelope_sha256"] = json!(HEX64);
+    value["evidence"]["replay_contradiction"]["failed_delivery_ref"] = json!(HEX64);
     assert_eq!(
     refusal(serde_json::from_value::<FindingChallenge>(value)).to_string(),
-    "unknown field `failed_delivery_envelope_sha256`, expected one of `reproduction`, `recipe_preimage`, `purchase_record_envelope_sha256`"
+    "unknown field `failed_delivery_ref`, expected one of `reproduction`, `recipe_preimage`, `purchase_record_ref`"
 );
 
     let mut value: Value = serde_json::to_value(&venue)?;
     value["evidence"]["digest_mismatch"] = json!({
-        "failed_delivery_envelope_sha256": HEX64,
+        "failed_delivery_ref": HEX64,
         "deny_receipt_ref": { "receipt_id": "deny-receipt-42", "receipt_sha256": HEX64 },
         "deny_checkpoint_ref": {
             "checkpoint_ref": "checkpoints/venue-wedge/9001",
@@ -130,8 +130,8 @@ fn challenge_schema_closes_both_unions() -> TestResult {
     validate_family_schema("challenge", &value)?;
 
     let mut cross_authorization = value.clone();
-    cross_authorization["body"]["authorization"]["buyer_submission"]
-        ["audit_epoch_envelope_sha256"] = json!(HEX64);
+    cross_authorization["body"]["authorization"]["buyer_submission"]["audit_epoch_ref"] =
+        json!(HEX64);
     assert_family_schema_rejects(
         "challenge",
         &cross_authorization,
@@ -140,15 +140,14 @@ fn challenge_schema_closes_both_unions() -> TestResult {
 
     let mut both_branches = value.clone();
     both_branches["body"]["authorization"]["venue_audit"] = json!({
-        "audit_epoch_envelope_sha256": HEX64,
+        "audit_epoch_ref": HEX64,
         "selection_digest": HEX64_ALT,
-        "authorization_digest": HEX64_THIRD,
+        "authorization_ref": HEX64_THIRD,
     });
     assert_family_schema_rejects("challenge", &both_branches, "two authorization branches")?;
 
     let mut cross_evidence = value.clone();
-    cross_evidence["body"]["evidence"]["digest_mismatch"]["purchase_record_envelope_sha256"] =
-        json!(HEX64);
+    cross_evidence["body"]["evidence"]["digest_mismatch"]["purchase_record_ref"] = json!(HEX64);
     assert_family_schema_rejects(
         "challenge",
         &cross_evidence,
@@ -164,7 +163,7 @@ fn challenge_schema_closes_both_unions() -> TestResult {
             "checkpoint_ref": "checkpoints/venue-wedge/9001",
             "checkpoint_sha256": HEX64_ALT,
         },
-        "purchase_record_envelope_sha256": HEX64_ALT,
+        "purchase_record_ref": HEX64_ALT,
     });
     assert_family_schema_rejects("challenge", &both_classes, "two evidence branches")?;
 
@@ -206,7 +205,7 @@ fn challenge_requires_standing_matching_its_evidence_class() -> TestResult {
             &challenger,
             FindingChallengeStanding::FinalizedPurchase {
                 purchase_key: HEX64.to_string(),
-                purchase_record_envelope_sha256: HEX64_THIRD.to_string(),
+                purchase_record_ref: crate::refs::reference(HEX64_THIRD),
             },
         ),
         evidence_invalid_evidence(),
@@ -443,21 +442,45 @@ fn challenge_signing_binds_the_challenger_or_the_pinned_audit_authority() -> Tes
 
     let signed =
         SignedExportEnvelope::sign(buyer_digest_mismatch_challenge(&challenger)?, &challenger)?;
-    (verify_signed_challenge(&signed, &audit_authority.public_key()))?;
+    (verify_signed_challenge(
+        &signed,
+        &audit_authority.id(),
+        Some(&challenger.id()),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_challenge(
+            &signed,
+            &audit_authority.id(),
+            Some(&challenger.id()),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
 
     let forged =
         SignedExportEnvelope::sign(buyer_digest_mismatch_challenge(&challenger)?, &interloper)?;
     assert_eq!(
-        verify_signed_challenge(&forged, &audit_authority.public_key()),
+        verify_signed_challenge(
+            &forged,
+            &audit_authority.id(),
+            Some(&challenger.id()),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("challenge"))
     );
 
     let audit = SignedExportEnvelope::sign(venue_replay_challenge()?, &audit_authority)?;
-    (verify_signed_challenge(&audit, &audit_authority.public_key()))?;
+    (verify_signed_challenge(&audit, &audit_authority.id(), None, &*crate::support::KEYS))?;
 
     let buyer_signed_audit = SignedExportEnvelope::sign(venue_replay_challenge()?, &challenger)?;
     assert_eq!(
-        verify_signed_challenge(&buyer_signed_audit, &audit_authority.public_key()),
+        verify_signed_challenge(
+            &buyer_signed_audit,
+            &audit_authority.id(),
+            None,
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("challenge"))
     );
     Ok(())

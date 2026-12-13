@@ -35,10 +35,9 @@
 //! - Replay observation: the unsigned [`FindingReplayObservation`]
 //!   preimage.
 //!
-//! Every family follows one grammar: a `FINDING_*_SCHEMA_V1` identifier, a
-//! content-addressed `compute_*_id`, a `Signed*` envelope alias, and a
-//! fail-closed `verify_signed_*` entry point that checks exact canonical
-//! bytes before trusting any field.
+//! Verify signer IDs against independent pins and role enrollment before
+//! relying on statement references. Body validation alone authenticates no
+//! authority. Audit epochs also require detached randomness evidence.
 
 #![forbid(unsafe_code)]
 
@@ -127,7 +126,7 @@ pub use challenge_outcome::{
     FINDING_CHALLENGE_OUTCOME_SCHEMA_V1, MAX_OUTCOME_CHALLENGED_RECEIPTS,
     MAX_OUTCOME_OBSERVATION_DIGESTS,
 };
-pub use envelope::{signed_envelope_sha256, verify_pinned_envelope};
+pub use envelope::verify_pinned_envelope;
 pub use failed_delivery::{
     compute_failed_delivery_id, verify_signed_failed_delivery, FindingFailedDelivery,
     FindingHoldReleaseTerminal, SignedFindingFailedDelivery, FINDING_FAILED_DELIVERY_SCHEMA_V1,
@@ -190,12 +189,11 @@ pub use reveal::{finding_payload_sha256, finding_reveal_envelope, FindingRevealE
 pub use status::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input,
     compute_status_epoch_id, decode_signed_status_epoch_b64, decode_status_proof_input_b64,
-    parse_signed_status_epoch, parse_status_proof_input, status_epoch_envelope_sha256,
-    verify_signed_status_epoch, verify_status_proof_input, FindingStatusEpoch,
-    FindingStatusFreshnessPolicy, FindingStatusInclusionProofInput,
-    FindingStatusNonInclusionProofInput, FindingStatusOperatorAuthorization,
-    FindingStatusOperatorRole, FindingStatusProofInput, FindingStatusValue,
-    SignedFindingStatusEpoch, FINDING_STATUS_EPOCH_SCHEMA_V1,
+    parse_signed_status_epoch, parse_status_proof_input, verify_signed_status_epoch,
+    verify_status_proof_input, FindingStatusEpoch, FindingStatusFreshnessPolicy,
+    FindingStatusInclusionProofInput, FindingStatusNonInclusionProofInput,
+    FindingStatusOperatorAuthorization, FindingStatusOperatorRole, FindingStatusProofInput,
+    FindingStatusValue, SignedFindingStatusEpoch, FINDING_STATUS_EPOCH_SCHEMA_V1,
     FINDING_STATUS_OPERATOR_AUTHORIZATION_SCHEMA_V1, FINDING_STATUS_PROOF_INPUT_SCHEMA_V1,
     MAX_FINDING_STATUS_ANCHOR_REFS, MAX_FINDING_STATUS_ENCODED_BYTES,
     MAX_FINDING_STATUS_EPOCH_BYTES, MAX_FINDING_STATUS_PROOF_BYTES,
@@ -216,7 +214,7 @@ pub use types::{
     FINDING_SCHEMA_V1,
 };
 pub use validate::{
-    compute_finding_id, sign_finding, sign_finding_with_backend, verify_finding,
-    verify_finding_signature, FindingError, MAX_FINDING_ARTIFACT_ITEMS,
-    MAX_FINDING_EVIDENCE_RECEIPTS, MAX_FINDING_IDENTIFIER_BYTES, MAX_FINDING_TEXT_BYTES,
+    compute_finding_id, sign_finding, verify_finding, verify_finding_signature, FindingError,
+    MAX_FINDING_ARTIFACT_ITEMS, MAX_FINDING_EVIDENCE_RECEIPTS, MAX_FINDING_IDENTIFIER_BYTES,
+    MAX_FINDING_TEXT_BYTES,
 };

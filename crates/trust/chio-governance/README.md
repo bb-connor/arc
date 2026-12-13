@@ -6,18 +6,22 @@ case result; workflow callers use separate lease and receipt checks.
 
 ## Usage
 
-Sign and verify a scoped lease with a deterministic fixture key. A deployment
+Sign and verify a scoped lease with a local test key. A deployment
 must additionally pin the signer and bind issuer and subject to its own policy.
 
 ```rust
-use chio_governance::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+use std::sync::Arc;
 use chio_governance::lease::{
     CapabilityLeaseArtifact, CapabilityLeaseActionClass, SignedCapabilityLease,
     CAPABILITY_LEASE_SCHEMA_V1, verify_capability_lease,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let signer = Keypair::from_seed(&[11; 32]);
+    let key = Arc::new(Keypair::generate());
+    let role = AuthorityRole::Capability;
+    let keys = DisjointRoleKeys::from_pins([(role, key.public_key())])?;
+    let signer = RoleSigner::new(role, key);
     let scope = "a".repeat(64);
     let lease = SignedCapabilityLease::sign(CapabilityLeaseArtifact {
         schema: CAPABILITY_LEASE_SCHEMA_V1.into(),
@@ -26,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         action_class: CapabilityLeaseActionClass::ScopedObservation,
         issued_at_unix_ms: 1_000, expires_at_unix_ms: 2_000,
     }, &signer)?;
-    verify_capability_lease(&lease, 1_500, Some(scope))?;
+    verify_capability_lease(&lease, &keys, &scope, 1_500)?;
     Ok(())
 }
 ```
@@ -34,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Guarantees
 
 - `verify_capability_lease` checks schema, required fields, signature, lifetime,
-  and an optional expected scope digest. Expiration is exclusive.
+  and a required expected scope digest. Expiration is exclusive.
 - `verify_destructive_authorization` adds exact lease, workflow, and step-hash
   matching to receipt signature and lifetime checks.
 - `evaluate_generic_governance_case` checks signed artifacts and case bindings.
@@ -46,8 +50,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The artifact and evaluation APIs are implemented. They perform no persistence,
 revocation lookup, global arbitration, or automatic sanction propagation.
-Envelope verification uses its carried signer key; external authority pinning
-and applying the result to current admission state belong to the caller.
+Supply a resolver scoped to the expected authority for this operation.
+An envelope carries only a signer ID. Missing and wrong-role pins fail verification.
+Reject evaluations with findings before applying admission policy.
 
 ## Related
 

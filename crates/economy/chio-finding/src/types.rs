@@ -4,7 +4,7 @@
 
 use chio_core_types::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 
 /// Signed information-good artifact.
@@ -107,13 +107,11 @@ pub struct Finding {
     pub license_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_hint_ref: Option<String>,
-    /// Producing agent subject. Malformed encodings reject during typed
-    /// deserialization. The raw schema plus `Finding::validate` enforce the
-    /// canonical bare Ed25519 form and reject weak keys.
-    pub issuer: PublicKey,
+    /// Producing agent Subject key id.
+    pub issuer: KeyId,
     pub issued_at: u64,
     pub expires_at: u64,
-    /// Lowercase-hex Ed25519 signature over the canonical body with
+    /// Canonical sig1. signature over the canonical body with
     /// `signature` cleared, verifiable against `issuer`. Empty string =
     /// unsigned draft; published artifacts are signed. Inline signature
     /// (disclosure-family precedent, SignedLineageSubgraph) so the

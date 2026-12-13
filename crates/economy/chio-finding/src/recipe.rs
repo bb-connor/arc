@@ -93,7 +93,7 @@ impl FindingRecipeEnvironment {
 pub struct FindingPreRunTemplate {
     pub topic: String,
     pub context_sha256: String,
-    pub verifier_profile_envelope_sha256: String,
+    pub verifier_profile_ref: SignedBodyRef,
     pub runner_server: String,
     pub runner_tool: String,
     pub runner_manifest_sha256: String,
@@ -108,10 +108,7 @@ impl FindingPreRunTemplate {
     pub fn validate(&self) -> Result<(), FindingError> {
         require_non_empty(&self.topic, "template.topic")?;
         require_hex64(&self.context_sha256, "template.context_sha256")?;
-        require_hex64(
-            &self.verifier_profile_envelope_sha256,
-            "template.verifier_profile_envelope_sha256",
-        )?;
+
         require_non_empty(&self.runner_server, "template.runner_server")?;
         require_non_empty(&self.runner_tool, "template.runner_tool")?;
         require_hex64(
@@ -152,9 +149,9 @@ impl FindingPreRunTemplate {
 pub struct FindingReplayRecipeInput {
     pub schema: String,
     pub decision_rule_ref: String,
-    /// Envelope digest of the ALREADY admitted verifier profile; the
+    /// Signed body reference of the ALREADY admitted verifier profile; the
     /// recipe commits the profile, never the reverse.
-    pub verifier_profile_envelope_sha256: String,
+    pub verifier_profile_ref: SignedBodyRef,
     /// Finding context and payload commitments.
     pub context_sha256: String,
     pub payload_sha256: String,
@@ -186,10 +183,7 @@ impl FindingReplayRecipeInput {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_non_empty(&self.decision_rule_ref, "decision_rule_ref")?;
-        require_hex64(
-            &self.verifier_profile_envelope_sha256,
-            "verifier_profile_envelope_sha256",
-        )?;
+
         require_hex64(&self.context_sha256, "context_sha256")?;
         require_hex64(&self.payload_sha256, "payload_sha256")?;
         require_non_empty(&self.runner_server, "runner_server")?;

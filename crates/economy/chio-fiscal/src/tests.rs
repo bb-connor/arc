@@ -1,5 +1,3 @@
-use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_test_support::prelude::*;
 
@@ -9,8 +7,66 @@ use crate::fee_schedule::{
     OpenMarketCollateralReferenceKind, OpenMarketEconomicsScope, OpenMarketFeeScheduleIssueRequest,
 };
 
-fn key(seed: u8) -> Keypair {
-    Keypair::from_seed(&[seed; 32])
+use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
+use chio_core_types::receipt::lineage::SignedBodyRef;
+use std::sync::Arc;
+
+pub(super) fn key(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
+}
+
+pub(super) fn id(seed: u8) -> KeyId {
+    Keypair::from_seed(&[seed; 32]).public_key().id()
+}
+
+pub(super) fn keys() -> Arc<DisjointRoleKeys> {
+    static KEYS: std::sync::OnceLock<Arc<DisjointRoleKeys>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        Arc::new(
+            DisjointRoleKeys::from_pins((1..=10).map(|seed| {
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&[seed; 32]).public_key(),
+                )
+            }))
+            .test_unwrap(),
+        )
+    })
+    .clone()
+}
+
+fn verify_fixture(signed: SignedFiscalCharter) -> Result<VerifiedFiscalCharter, FiscalError> {
+    static ENROLLMENT: std::sync::OnceLock<FiscalEnrollment> = std::sync::OnceLock::new();
+    let enrollment = ENROLLMENT.get_or_init(|| {
+        let genesis = charter_builder()
+            .sign(&key(9))
+            .test_unwrap()
+            .body_ref()
+            .test_unwrap();
+        let mut pins = vec![genesis];
+        for (issuer, previous) in [
+            (9, genesis),
+            (10, genesis),
+            (9, SignedBodyRef::from_hex(&"1".repeat(64)).test_unwrap()),
+        ] {
+            let mut next = charter_builder();
+            next.sequence = 2;
+            next.predecessor_charter_ref = Some(previous);
+            next.issuer_key_id = id(issuer);
+            pins.push(
+                next.sign(&key(issuer))
+                    .test_unwrap()
+                    .body_ref()
+                    .test_unwrap(),
+            );
+        }
+        FiscalEnrollment::new(keys(), pins)
+    });
+    VerifiedFiscalCharter::verify(signed, enrollment)
 }
 
 fn charter_builder() -> FiscalCharterBuilder {
@@ -23,7 +79,7 @@ fn charter_builder() -> FiscalCharterBuilder {
             FiscalDomain::DecisionPremiumBasisPoints,
             FiscalDomain::MarketplaceDiscountPerHundred,
         ],
-        signer_keys: vec![key(2).public_key(), key(1).public_key()],
+        signer_keys: vec![id(2), id(1)],
         approval_threshold: 2,
         timelock_seconds: 10,
         proposal_ttl_seconds: 30,
@@ -31,13 +87,14 @@ fn charter_builder() -> FiscalCharterBuilder {
         issued_at: 10,
         expires_at: 100,
         issued_by: "operator.example".to_string(),
+        issuer_key_id: id(9),
         sequence: 1,
-        predecessor_charter_digest: None,
+        predecessor_charter_ref: None,
     }
 }
 
 fn verified_charter() -> VerifiedFiscalCharter {
-    VerifiedFiscalCharter::verify(charter_builder().sign(&key(9)).test_unwrap()).test_unwrap()
+    verify_fixture(charter_builder().sign(&key(9)).test_unwrap()).test_unwrap()
 }
 
 fn usd(units: u64) -> MonetaryAmount {
@@ -135,11 +192,32 @@ fn builders_produce_deterministic_ids_and_canonical_vectors() {
 }
 
 #[test]
-fn signer_key_id_hashes_raw_public_key_bytes() {
-    let public_key = key(3).public_key();
-    let key_id = fiscal_signer_key_id(&public_key).test_unwrap();
-    assert_eq!(key_id, sha256_hex(public_key.ed25519_bytes().test_unwrap()));
-    assert_ne!(key_id, sha256_hex(public_key.to_hex().as_bytes()));
+fn signer_set_with_a_repeated_key_id_is_refused() {
+    let mut builder = charter_builder();
+    builder.signer_keys.push(id(1));
+    assert_eq!(
+        builder.build_body().err(),
+        Some(FiscalError::InvalidField("signer_set.unique"))
+    );
+}
+
+#[test]
+fn unpinned_charter_is_refused() {
+    let signed = charter_builder().sign(&key(9)).test_unwrap();
+    assert_eq!(
+        VerifiedFiscalCharter::verify(signed.clone(), &FiscalEnrollment::new(keys(), [])).err(),
+        Some(FiscalError::UnpinnedCharter)
+    );
+    let wrong = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        Keypair::from_seed(&[9; 32]).public_key(),
+    )])
+    .test_unwrap();
+    let pins = FiscalEnrollment::new(Arc::new(wrong), [signed.body_ref().test_unwrap()]);
+    assert_eq!(
+        VerifiedFiscalCharter::verify(signed, &pins).err(),
+        Some(FiscalError::UnresolvedSigner)
+    );
 }
 
 #[test]
@@ -147,7 +225,7 @@ fn signed_artifacts_verify_and_strictly_decode_canonical_bytes() {
     let charter = verified_charter();
     let charter_bytes = charter.canonical_bytes().test_unwrap();
     assert_eq!(
-        VerifiedFiscalCharter::from_canonical_bytes(&charter_bytes)
+        VerifiedFiscalCharter::from_canonical_bytes(&charter_bytes, &charter.enrollment)
             .test_unwrap()
             .body()
             .charter_id,
@@ -165,7 +243,7 @@ fn signed_artifacts_verify_and_strictly_decode_canonical_bytes() {
     let mut noncanonical = charter_bytes;
     noncanonical.push(b'\n');
     assert!(matches!(
-        VerifiedFiscalCharter::from_canonical_bytes(&noncanonical),
+        VerifiedFiscalCharter::from_canonical_bytes(&noncanonical,&charter.enrollment),
         Err(FiscalError::Input(source))
             if source.code() == "urn:chio:error:attest:signed-json-noncanonical"
     ));
@@ -178,7 +256,7 @@ fn strict_charter_rejects_unsorted_duplicate_and_misbound_signers() {
     let mut unsorted_domains = valid.clone();
     unsorted_domains.governed_domains.reverse();
     assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(unsorted_domains)),
+        verify_fixture(resign_charter(unsorted_domains)),
         Err(FiscalError::InvalidField("governed_domains.order"))
     ));
 
@@ -187,14 +265,14 @@ fn strict_charter_rejects_unsorted_duplicate_and_misbound_signers() {
         .governed_domains
         .insert(1, duplicate_domain.governed_domains[0]);
     assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(duplicate_domain)),
+        verify_fixture(resign_charter(duplicate_domain)),
         Err(FiscalError::InvalidField("governed_domains.order"))
     ));
 
     let mut unsorted_signers = valid.clone();
     unsorted_signers.signer_set.reverse();
     assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(unsorted_signers)),
+        verify_fixture(resign_charter(unsorted_signers)),
         Err(FiscalError::InvalidField("signer_set.order"))
     ));
 
@@ -203,16 +281,13 @@ fn strict_charter_rejects_unsorted_duplicate_and_misbound_signers() {
         .signer_set
         .insert(1, duplicate_signer.signer_set[0].clone());
     assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(duplicate_signer)),
-        Err(FiscalError::InvalidField("signer_set.public_key_unique"))
+        verify_fixture(resign_charter(duplicate_signer)),
+        Err(FiscalError::InvalidField("signer_set.key_id_unique"))
     ));
 
     let mut wrong_key_id = valid;
-    wrong_key_id.signer_set[0].key_id = "0".repeat(64);
-    assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(wrong_key_id)),
-        Err(FiscalError::InvalidField("signer_set.key_id_binding"))
-    ));
+    wrong_key_id.signer_set[0].key_id = id(5);
+    assert!(wrong_key_id.validate().is_err());
 }
 
 #[test]
@@ -250,7 +325,8 @@ fn charter_rejects_invalid_threshold_durations_expiry_and_lineage() {
         },
         {
             let mut value = charter_builder();
-            value.predecessor_charter_digest = Some("1".repeat(64));
+            value.predecessor_charter_ref =
+                Some(SignedBodyRef::from_hex(&"1".repeat(64)).test_unwrap());
             value
         },
     ];
@@ -356,7 +432,7 @@ fn schedule_rejects_domain_charter_expiry_and_currency_mismatch() {
 
     let schedule = verified_tier_schedule(&charter);
     let mut wrong_charter = schedule.body().clone();
-    wrong_charter.charter_digest = "1".repeat(64);
+    wrong_charter.charter_ref = SignedBodyRef::from_hex(&"1".repeat(64)).test_unwrap();
     assert!(matches!(
         VerifiedFiscalSchedule::verify(resign_schedule(wrong_charter), &charter, None),
         Err(FiscalError::InvalidCharterBinding)
@@ -400,9 +476,9 @@ fn schedule_rejects_lineage_gaps_and_cross_domain_predecessors() {
 
     let mut successor_builder = charter_builder();
     successor_builder.sequence = 2;
-    successor_builder.predecessor_charter_digest = Some(charter.digest().to_string());
+    successor_builder.predecessor_charter_ref = Some(charter.body_ref());
     let successor_charter =
-        VerifiedFiscalCharter::verify(successor_builder.sign(&key(9)).test_unwrap()).test_unwrap();
+        verify_fixture(successor_builder.sign(&key(9)).test_unwrap()).test_unwrap();
     let replacement = schedule_builder(FiscalDomain::TierLimits, tier_params())
         .sign_rotation_replacement(&successor_charter, &predecessor, &key(9))
         .test_unwrap();
@@ -420,9 +496,9 @@ fn schedule_rejects_lineage_gaps_and_cross_domain_predecessors() {
 
     let mut unrelated_builder = charter_builder();
     unrelated_builder.sequence = 2;
-    unrelated_builder.predecessor_charter_digest = Some("1".repeat(64));
-    let unrelated =
-        VerifiedFiscalCharter::verify(unrelated_builder.sign(&key(9)).test_unwrap()).test_unwrap();
+    unrelated_builder.predecessor_charter_ref =
+        Some(SignedBodyRef::from_hex(&"1".repeat(64)).test_unwrap());
+    let unrelated = verify_fixture(unrelated_builder.sign(&key(9)).test_unwrap()).test_unwrap();
     assert!(matches!(
         schedule_builder(FiscalDomain::TierLimits, tier_params())
             .build_rotation_replacement(&unrelated, &predecessor),
@@ -433,18 +509,15 @@ fn schedule_rejects_lineage_gaps_and_cross_domain_predecessors() {
 fn schedule_refusal(
     builder: FiscalScheduleBuilder,
     charter: &VerifiedFiscalCharter,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Option<FiscalError> {
     let signed = builder.sign(charter, None, signer).test_unwrap();
-    assert!(matches!(
-        signed.verify_signature(&signer.public_key()),
-        Ok(true)
-    ));
+    assert!(signed.clone().verify(keys().as_ref()).is_ok());
     VerifiedFiscalSchedule::verify(signed, charter, None).err()
 }
 
 #[test]
-fn schedule_must_be_issued_by_the_current_charter_issuer() {
+fn schedule_signed_by_a_key_other_than_the_pinned_charter_issuer_is_refused() {
     let charter = verified_charter();
     let builder = || schedule_builder(FiscalDomain::TierLimits, tier_params());
 
@@ -471,9 +544,9 @@ fn schedule_signed_by_the_previous_charter_issuer_refuses_after_rotation() {
     let charter = verified_charter();
     let mut successor_builder = charter_builder();
     successor_builder.sequence = 2;
-    successor_builder.predecessor_charter_digest = Some(charter.digest().to_string());
-    let successor =
-        VerifiedFiscalCharter::verify(successor_builder.sign(&key(10)).test_unwrap()).test_unwrap();
+    successor_builder.predecessor_charter_ref = Some(charter.body_ref());
+    successor_builder.issuer_key_id = id(10);
+    let successor = verify_fixture(successor_builder.sign(&key(10)).test_unwrap()).test_unwrap();
     let builder = || schedule_builder(FiscalDomain::TierLimits, tier_params());
 
     assert_eq!(
@@ -528,7 +601,7 @@ fn unknown_schema_self_id_and_signature_tamper_fail_closed() {
     let mut unknown = valid.clone();
     unknown.schema = "chio.fiscal.charter.v9".to_string();
     assert!(matches!(
-        VerifiedFiscalCharter::verify(resign_charter(unknown)),
+        verify_fixture(resign_charter(unknown)),
         Err(FiscalError::UnknownSchema(_))
     ));
 
@@ -536,7 +609,7 @@ fn unknown_schema_self_id_and_signature_tamper_fail_closed() {
     bad_id.charter_id = "0".repeat(64);
     let bad_id = SignedFiscalCharter::sign(bad_id, &key(9)).test_unwrap();
     assert!(matches!(
-        VerifiedFiscalCharter::verify(bad_id),
+        verify_fixture(bad_id),
         Err(FiscalError::InvalidSelfId)
     ));
 
@@ -545,7 +618,7 @@ fn unknown_schema_self_id_and_signature_tamper_fail_closed() {
         .test_unwrap()
         .signature;
     assert!(matches!(
-        VerifiedFiscalCharter::verify(bad_signature),
+        verify_fixture(bad_signature),
         Err(FiscalError::InvalidSignature)
     ));
 
@@ -584,4 +657,39 @@ fn open_market_params_refuse_the_renamed_body_field() {
     let restored: FiscalParams =
         serde_json::from_value(serde_json::to_value(&params).test_unwrap()).test_unwrap();
     assert_eq!(restored, params);
+}
+
+#[test]
+fn charter_resigned_by_an_unpinned_key_is_refused_even_with_an_identical_body() {
+    let pinned = verified_charter();
+    let other = SignedFiscalCharter::sign(pinned.body().clone(), &key(8)).test_unwrap();
+    assert_ne!(other.body_ref().test_unwrap(), pinned.body_ref());
+    assert_eq!(
+        VerifiedFiscalCharter::verify(other, &pinned.enrollment).err(),
+        Some(FiscalError::InvalidCharterBinding)
+    );
+    let mut changed = charter_builder();
+    changed.approval_threshold = 1;
+    assert_eq!(
+        VerifiedFiscalCharter::verify(changed.sign(&key(9)).test_unwrap(), &pinned.enrollment)
+            .err(),
+        Some(FiscalError::UnpinnedCharter)
+    );
+}
+
+#[test]
+fn charter_re_signed_by_another_key_is_a_different_charter() {
+    let pinned = verified_charter();
+    let mut other = charter_builder();
+    other.issuer_key_id = id(8);
+    assert_eq!(
+        other.clone().sign(&key(9)).err(),
+        Some(FiscalError::InvalidCharterBinding)
+    );
+    let other = other.sign(&key(8)).test_unwrap();
+    assert_ne!(other.body.charter_id, pinned.body().charter_id);
+    assert_eq!(
+        VerifiedFiscalCharter::verify(other, &pinned.enrollment).err(),
+        Some(FiscalError::UnpinnedCharter)
+    );
 }

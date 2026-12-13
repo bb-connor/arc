@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use chio_core_types::canonical_json_bytes;
 use chio_core_types::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core_types::crypto::{
-    sha256_hex, sign_wrapped, verify_wrapped, Keypair, Signature, SigningAlgorithm, SigningBackend,
+    sha256_hex, sign_wrapped_for_identity, KeyId, RoleKeyResolver, RoleSigner, Signature, Signer,
 };
-use chio_core_types::CanonicalBytes;
 
 use crate::types::{Finding, FindingEvidenceClass, FindingGuaranteeClass, FINDING_SCHEMA_V1};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 
 const I_JSON_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
@@ -29,10 +29,6 @@ pub enum FindingError {
     IJsonIntegerOutOfRange(&'static str),
     #[error("runtime_assurance_tier must be omitted when assurance is none")]
     NonCanonicalRuntimeAssuranceTier,
-    #[error("finding issuer must use Ed25519")]
-    UnsupportedIssuerAlgorithm,
-    #[error("finding issuer must not be a weak Ed25519 key")]
-    WeakIssuerKey,
     #[error("currency must be a three-letter uppercase ISO 4217-style code: {0}")]
     InvalidCurrency(&'static str),
     #[error("deterministic_replay findings require replay_recipe_sha256")]
@@ -61,8 +57,8 @@ pub enum FindingError {
     MissingEntry(&'static str),
     #[error("value must be nonzero: {0}")]
     NonZeroRequired(&'static str),
-    #[error("authority key rejected (algorithm or weak-key): {0}")]
-    InvalidAuthorityKey(&'static str),
+    #[error("no enrolled signer for the required role: {0}")]
+    UnresolvedSigner(&'static str),
     #[error("envelope signer does not match the pinned authority: {0}")]
     AuthorityMismatch(&'static str),
     #[error("envelope signature invalid: {0}")]
@@ -246,12 +242,6 @@ impl Finding {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.finding_id, "finding_id")?;
-        if self.issuer.algorithm() != SigningAlgorithm::Ed25519 {
-            return Err(FindingError::UnsupportedIssuerAlgorithm);
-        }
-        if self.issuer.is_weak_ed25519() {
-            return Err(FindingError::WeakIssuerKey);
-        }
         require_i_json_u64(self.evidence_cost.units, "evidence_cost.units")?;
         require_i_json_u64(self.issued_at, "issued_at")?;
         require_i_json_u64(self.expires_at, "expires_at")?;
@@ -344,86 +334,64 @@ pub fn compute_finding_id(finding: &Finding) -> Result<String, FindingError> {
 
 /// Sign the finding inline: the signature covers the signing wrapper of the
 /// canonical body with `signature` cleared, under `chio.finding.v1`. The signer must be the artifact's issuer.
-pub fn sign_finding(mut finding: Finding, keypair: &Keypair) -> Result<Finding, FindingError> {
-    if finding.issuer != keypair.public_key() {
+pub fn sign_finding(mut finding: Finding, signer: &RoleSigner) -> Result<Finding, FindingError> {
+    let key = signer.public_key().map_err(|_| FindingError::Signing)?;
+    if finding.issuer != key.id() {
         return Err(FindingError::Signing);
     }
     finding.signature.clear();
     finding.validate()?;
-    let signature = CanonicalBytes::from_serializable(&finding)
-        .and_then(|canonical| keypair.sign_wrapped(FINDING_SCHEMA_V1, &canonical))
+    let (outcome, _) = sign_wrapped_for_identity(signer, &key, FINDING_SCHEMA_V1, &finding)
         .map_err(|_| FindingError::Signing)?;
-    finding.signature = signature.to_hex();
+    finding.signature = outcome.signature.to_text();
     Ok(finding)
 }
 
-/// Sign a finding through an external or platform signing backend.
-pub fn sign_finding_with_backend(
-    mut finding: Finding,
-    backend: &dyn SigningBackend,
-) -> Result<Finding, FindingError> {
-    let backend_key = backend.public_key().map_err(|_| FindingError::Signing)?;
-    if backend_key.algorithm() != SigningAlgorithm::Ed25519
-        || backend_key.is_weak_ed25519()
-        || finding.issuer != backend_key
-    {
-        return Err(FindingError::Signing);
-    }
-    finding.signature.clear();
-    finding.validate()?;
-    let (outcome, _) =
-        sign_wrapped(backend, FINDING_SCHEMA_V1, &finding).map_err(|_| FindingError::Signing)?;
-    finding.signature = outcome.signature.to_hex();
-    Ok(finding)
+// Reuse the registered export verification and reference algorithm without
+// exposing a second wire encoding for a Finding. Only the signature is cleared.
+#[derive(Clone, serde::Serialize)]
+#[serde(transparent)]
+struct InlineStatement(Finding);
+
+impl SignedExportPayload for InlineStatement {
+    const SCHEMA_ID: &'static str = FINDING_SCHEMA_V1;
 }
 
-pub(crate) fn is_hex128(value: &str) -> bool {
-    value.len() == 128
-        && value
-            .chars()
-            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
-}
-
-/// Verify the inline signature against the embedded issuer, fail-closed.
-/// The exact-encoding precheck matters:
-/// `Signature::from_hex` tolerates `0x` and algorithm prefixes that the
-/// registered JSON schema rejects, and the signature field is cleared
-/// before canonical verification, so without this check an alternate
-/// encoding would verify here while failing the `chio.finding.v1`
-/// schema - publish would accept artifacts the schema refuses.
-pub fn verify_finding_signature(finding: &Finding) -> Result<(), FindingError> {
-    if !is_hex128(&finding.signature) {
-        return Err(FindingError::SignatureInvalid);
+/// Verify the inline signature under the independently enrolled issuer.
+pub fn verify_finding_signature(
+    finding: &Finding,
+    pinned_issuer: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignedBodyRef, FindingError> {
+    if finding.issuer != *pinned_issuer {
+        return Err(FindingError::AuthorityMismatch("finding"));
     }
     let signature =
-        Signature::from_hex(&finding.signature).map_err(|_| FindingError::SignatureInvalid)?;
+        Signature::from_text(&finding.signature).map_err(|_| FindingError::SignatureInvalid)?;
     let mut body = finding.clone();
-    body.signature = String::new();
-    verify_wrapped(&finding.issuer, FINDING_SCHEMA_V1, &body, &signature)
-        .map_err(|_| FindingError::SignatureInvalid)
+    body.signature.clear();
+    SignedExportEnvelope {
+        body: InlineStatement(body),
+        signer: *pinned_issuer,
+        signature,
+    }
+    .verify(keys)
+    .map(|verified| verified.body_ref())
+    .map_err(|error| match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => {
+            FindingError::UnresolvedSigner("finding")
+        }
+        _ => FindingError::SignatureInvalid,
+    })
 }
 
-/// Verify artifact integrity for an already-deserialized finding:
-/// structural invariants, content-address binding, and the embedded issuer
-/// signature.
-///
-/// This does not authenticate evidence receipts or checkpoints, bind the
-/// issuer to evidence lineage, verify bond/status/pricing references, check
-/// wall-clock liveness, or establish the truth of the guarantee/evidence
-/// classes. Market and trust decisions must perform those checks
-/// separately.
-///
-/// IMPORTANT: this operates on an ALREADY-DESERIALIZED
-/// `Finding` and reserializes canonically to check the signature and id.
-/// It is NOT a substitute for validating the raw request JSON against the
-/// registered `chio.finding.v1` schema: `PublicKey::from_hex` tolerates
-/// `0x`/uppercase and `Option` fields accept explicit `null`, so an
-/// artifact whose only deviation is `issuer: "0x.."` or
-/// `runtime_assurance_tier: null` would pass here (canonicalized to the
-/// accepted form) while failing the schema. The publish boundary MUST
-/// run `chio-spec-validate` against the raw bytes BEFORE deserializing
-/// and calling this.
-pub fn verify_finding(finding: &Finding) -> Result<(), FindingError> {
+/// Verify structure, content id and issuer signature. The caller still
+/// checks raw schema, evidence, standing and freshness independently.
+pub fn verify_finding(
+    finding: &Finding,
+    pinned_issuer: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignedBodyRef, FindingError> {
     finding.validate()?;
-    verify_finding_signature(finding)
+    verify_finding_signature(finding, pinned_issuer, keys)
 }

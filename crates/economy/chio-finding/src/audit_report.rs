@@ -3,7 +3,7 @@
 //!
 //! The report reveals the seed its epoch committed, names the listings the
 //! selection algorithm produced from it, and accounts for every one of them
-//! with either a signed attempt-envelope digest or a recorded miss. A round
+//! with either a signed attempt reference or a recorded miss. A round
 //! that reports only its successes is not an enforceable rate, so misses are
 //! first-class members with their own reasons rather than an absence.
 //!
@@ -12,13 +12,13 @@
 //! from the revealed seed, so a venue cannot pick the seed after seeing
 //! which listings it would select.
 
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::audit_epoch::{derive_audit_seed_commitment, SignedFindingAuditEpoch};
-use crate::envelope::signed_envelope_sha256;
+
 use crate::validate::{require_hex64, require_non_empty, require_nonzero, FindingError};
 
 /// Venue-signed audit round result.
@@ -44,16 +44,15 @@ pub struct FindingAuditReport {
     /// Content-addressed: sha256 of the canonical body with
     /// `audit_report_id` cleared.
     pub audit_report_id: String,
-    /// Digest of the exact signed epoch ENVELOPE this round executed.
-    pub audit_epoch_envelope_sha256: String,
+    /// Signed epoch statement for this round.
+    pub audit_epoch_ref: SignedBodyRef,
     /// The seed whose commitment the epoch published.
     pub revealed_seed: String,
     pub selected_finding_ids: Vec<String>,
-    /// SHA-256 digests of the exact signed challenge envelopes used as audit
-    /// attempts. These are envelope identities, not kernel receipt ids.
-    pub attempt_envelope_sha256s: Vec<String>,
+    /// Signed challenge statements used as audit attempts.
+    pub attempt_refs: Vec<SignedBodyRef>,
     pub missed_attempts: Vec<FindingMissedAudit>,
-    pub outcome_envelope_digests: Vec<String>,
+    pub outcome_refs: Vec<SignedBodyRef>,
     pub reported_at: u64,
 }
 
@@ -66,10 +65,7 @@ impl FindingAuditReport {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.audit_report_id, "audit_report_id")?;
-        require_hex64(
-            &self.audit_epoch_envelope_sha256,
-            "audit_epoch_envelope_sha256",
-        )?;
+
         require_hex64(&self.revealed_seed, "revealed_seed")?;
         if self.selected_finding_ids.len() > MAX_AUDIT_SELECTION {
             return Err(FindingError::SizeLimitExceeded("selected_finding_ids"));
@@ -81,14 +77,13 @@ impl FindingAuditReport {
                 return Err(FindingError::DuplicateEntry("selected_finding_ids[]"));
             }
         }
-        if self.attempt_envelope_sha256s.len() > MAX_AUDIT_SELECTION {
-            return Err(FindingError::SizeLimitExceeded("attempt_envelope_sha256s"));
+        if self.attempt_refs.len() > MAX_AUDIT_SELECTION {
+            return Err(FindingError::SizeLimitExceeded("attempt_refs"));
         }
         let mut attempts = BTreeSet::new();
-        for envelope_sha256 in &self.attempt_envelope_sha256s {
-            require_hex64(envelope_sha256, "attempt_envelope_sha256s[]")?;
-            if !attempts.insert(envelope_sha256.as_str()) {
-                return Err(FindingError::DuplicateEntry("attempt_envelope_sha256s[]"));
+        for attempt in &self.attempt_refs {
+            if !attempts.insert(attempt) {
+                return Err(FindingError::DuplicateEntry("attempt_refs[]"));
             }
         }
         if self.missed_attempts.len() > self.selected_finding_ids.len() {
@@ -107,17 +102,16 @@ impl FindingAuditReport {
         }
         // Every selection is accounted for: a round that recorded no miss
         // for a selected listing owes at least one signed attempt envelope.
-        if missed.len() < selected.len() && self.attempt_envelope_sha256s.is_empty() {
-            return Err(FindingError::MissingEntry("attempt_envelope_sha256s"));
+        if missed.len() < selected.len() && self.attempt_refs.is_empty() {
+            return Err(FindingError::MissingEntry("attempt_refs"));
         }
-        if self.outcome_envelope_digests.len() > MAX_AUDIT_SELECTION {
-            return Err(FindingError::SizeLimitExceeded("outcome_envelope_digests"));
+        if self.outcome_refs.len() > MAX_AUDIT_SELECTION {
+            return Err(FindingError::SizeLimitExceeded("outcome_refs"));
         }
         let mut outcomes = BTreeSet::new();
-        for digest in &self.outcome_envelope_digests {
-            require_hex64(digest, "outcome_envelope_digests[]")?;
-            if !outcomes.insert(digest.as_str()) {
-                return Err(FindingError::DuplicateEntry("outcome_envelope_digests[]"));
+        for digest in &self.outcome_refs {
+            if !outcomes.insert(digest) {
+                return Err(FindingError::DuplicateEntry("outcome_refs[]"));
             }
         }
         require_nonzero(self.reported_at, "reported_at")?;
@@ -148,20 +142,20 @@ pub fn compute_audit_report_id(report: &FindingAuditReport) -> Result<String, Fi
 /// Verify that a report belongs to a signed epoch and that its revealed
 /// seed reproduces that epoch's commitment.
 ///
-/// Both halves matter: the envelope digest proves which round was executed,
-/// and the reproduced commitment proves the randomness was fixed before the
-/// selection rather than chosen to fit it.
+/// This compares commitments only. Verify both signatures and the detached
+/// witness before relying on the binding.
 pub fn verify_audit_report_epoch_binding(
     report: &FindingAuditReport,
     epoch: &SignedFindingAuditEpoch,
 ) -> Result<(), FindingError> {
-    let expected_envelope = signed_envelope_sha256(epoch)?;
-    if expected_envelope != report.audit_epoch_envelope_sha256 {
-        return Err(FindingError::ArtifactIdMismatch(
-            "audit_epoch_envelope_sha256",
-        ));
+    let expected_ref = epoch
+        .statement
+        .body_ref()
+        .map_err(|_| FindingError::Canonicalization)?;
+    if expected_ref != report.audit_epoch_ref {
+        return Err(FindingError::ArtifactIdMismatch("audit_epoch_ref"));
     }
-    if derive_audit_seed_commitment(&report.revealed_seed) != epoch.body.seed_commitment {
+    if derive_audit_seed_commitment(&report.revealed_seed) != epoch.statement.body.seed_commitment {
         return Err(FindingError::ArtifactIdMismatch("revealed_seed"));
     }
     Ok(())
@@ -170,10 +164,11 @@ pub fn verify_audit_report_epoch_binding(
 /// Verify a signed report against the externally pinned audit authority.
 pub fn verify_signed_audit_report(
     signed: &SignedFindingAuditReport,
-    pinned_audit_authority: &PublicKey,
+    pinned_audit_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
-    crate::envelope::verify_pinned_envelope(signed, pinned_audit_authority, "audit_report")
+    crate::envelope::verify_pinned_envelope(signed, pinned_audit_authority, "audit_report", keys)
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingAuditReport {

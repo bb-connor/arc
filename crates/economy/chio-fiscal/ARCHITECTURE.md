@@ -31,7 +31,7 @@ parameters; `support` centralizes lifecycle digest and validation helpers.
 
 `FiscalCharterBuilder` normalizes domains and signer order, derives a canonical
 content ID, and validates fields before signing. Charter verification validates
-the body, checks its envelope signature, and computes the envelope digest.
+the body, verifies the enrolled issuer and checks the pinned signed body reference.
 Schedule builders bind to the verified charter; schedule verification checks
 parameters, charter binding, predecessor sequence, signature, and size.
 
@@ -41,8 +41,8 @@ verification checks membership, approval uniqueness and ordering, threshold,
 timelock, validity, retained admission state, and the target's lineage.
 
 A verified continuity advance is committed through the anchor's expected
-checkpoint digest. The acknowledgement must verify and equal the exact next
-signed checkpoint. Recovery reads the anchor and applies the same comparison.
+checkpoint reference. The acknowledgement must verify and match the next
+checkpoint reference, including its signer. Recovery reads the anchor and applies the same comparison.
 Only a verified commit can yield `VerifiedFiscalActivationAuthority` for
 activation history.
 
@@ -53,15 +53,21 @@ or a typed denial reason.
 
 ## Trust and invariants
 
-Signer IDs hash raw Ed25519, P-256, or P-384 public-key bytes; hybrid signer keys
-are rejected by `fiscal_signer_key_id`. Charter fields require nonempty domains
+The core schema registry selects the signing role. FiscalEnrollment holds an
+independently supplied resolver and approved charter references. Each reference
+binds schema, signer KeyId and canonical body. Proposal targets, activation
+approvals and rotation schedules travel as detached evidence. Verification
+checks the signed references or ordered approval set digest and verifies each
+nested signature. Changing signature bytes cannot create another vote.
+
+Charter fields require nonempty domains
 and signers, unique ordered keys, a nonzero achievable approval threshold,
 positive durations, valid sequence/predecessor shape, and the expected self ID.
 Parameter validation enforces domain-specific ordering, range, and currency
 rules, including finite nonnegative insurance behavioral thresholds.
 
-`VerifiedFiscalCharter::verify` checks the embedded signature. It does not
-establish that the signer is an externally trusted governing operator.
+`VerifiedFiscalCharter::verify` checks the enrolled signature against the issuer
+ID and requires an approved statement reference.
 `FiscalGenesisPolicy::validate` supplies genesis-authority pinning. Likewise,
 a signed schedule has no activation authority until lifecycle and continuity
 requirements are satisfied.
@@ -82,8 +88,7 @@ cannot reopen bootstrap fallback.
 
 `chio-core-types` provides canonical JSON, signatures, monetary amounts, and
 signed envelopes. `chio-listing` supplies namespace normalization and listing
-actor/admission classifications for market scopes. Hex decoding supports
-classical prefixed key formats; Serde and `thiserror` model wire data and errors.
+actor/admission classifications for market scopes. Serde and `thiserror` model wire data and errors.
 `chio-test-support` supplies test assertions. No Cargo features are declared.
 
 ## Verification

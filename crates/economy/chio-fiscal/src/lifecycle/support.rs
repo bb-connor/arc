@@ -1,4 +1,5 @@
 use chio_core_types::crypto::{canonical_json_bytes, sha256_hex};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::Serialize;
 
@@ -66,22 +67,30 @@ pub(super) fn canonical_digest<T: Serialize>(value: &T) -> Result<String, Fiscal
         .map_err(|error| FiscalError::Canonicalization(error.to_string()))
 }
 
-pub(super) fn signed_envelope_digest<T: Serialize>(
+pub(super) fn statement_ref<T: chio_core_types::receipt::lineage::SignedExportPayload + Clone>(
     signed: &SignedExportEnvelope<T>,
-) -> Result<String, FiscalError> {
-    canonical_digest(signed)
+) -> Result<SignedBodyRef, FiscalError> {
+    signed
+        .body_ref()
+        .map_err(|e| FiscalError::Canonicalization(e.to_string()))
 }
 
-pub(super) fn verify_envelope<T>(signed: &SignedExportEnvelope<T>) -> Result<(), FiscalError>
+pub(super) fn verify_envelope<T>(
+    signed: &SignedExportEnvelope<T>,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
+) -> Result<SignedBodyRef, FiscalError>
 where
     T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
 {
-    if !signed
-        .verify_signature(&signed.signer_key)
-        .map_err(|error| FiscalError::Canonicalization(error.to_string()))?
-    {
-        return Err(FiscalError::InvalidSignature);
-    }
+    let verified = signed
+        .clone()
+        .verify(keys)
+        .map_err(crate::fiscal::verification_error)?;
+    check_size(signed)?;
+    Ok(verified.body_ref())
+}
+
+pub(super) fn check_size<T: Serialize>(signed: &T) -> Result<(), FiscalError> {
     let bytes = canonical_json_bytes(signed)
         .map_err(|error| FiscalError::Canonicalization(error.to_string()))?;
     if bytes.is_empty() || bytes.len() > MAX_SIGNED_LIFECYCLE_BYTES {

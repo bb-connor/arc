@@ -10,27 +10,20 @@
 //! verifier report has no indeterminate member and is deliberately not
 //! reused here.
 //!
-//! The body binds the exact signed challenge ENVELOPE digest. A digest over
-//! the challenge body alone is a different identity: it omits the signer and
-//! the signature, so it would let an unsigned or differently signed body
-//! claim the same outcome. Only the envelope digest is accepted.
-//!
-//! `outcome_id` derives from a domain-separated preimage over the whole
-//! canonical body with only `outcome_id` cleared. The envelope signature
-//! lives outside the body and is therefore excluded by construction, which
-//! is what lets the penalty lane bind `reference_id` to this id and `sha256`
-//! to the envelope digest as two independent facts.
+//! The challenge reference commits to its schema, signer and canonical body.
+//! The domain-separated outcome id excludes the enclosing signature.
+//! Both signatures require independent verification.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{PublicKey, SigningAlgorithm};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::challenge::{
     FindingChallengeAuthorizationKind, FindingChallengeEvidenceKind, SignedFindingChallenge,
 };
-use crate::envelope::signed_envelope_sha256;
+
 use crate::profile::FindingPredicate;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_i_json_u64, require_non_empty,
@@ -357,8 +350,8 @@ pub struct FindingChallengeOutcome {
     /// Derived from the domain-separated canonical body; see
     /// [`derive_outcome_id`].
     pub outcome_id: String,
-    /// Digest of the exact signed challenge ENVELOPE, never of its body.
-    pub challenge_envelope_sha256: String,
+    /// Signed challenge statement reference.
+    pub challenge_ref: SignedBodyRef,
     pub finding_id: String,
     pub listing_id: String,
     pub backing_allocation_id: String,
@@ -366,9 +359,9 @@ pub struct FindingChallengeOutcome {
     /// Exact signed audit-epoch envelope authorized by the challenge.
     /// Present only for venue-audit outcomes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audit_epoch_envelope_sha256: Option<String>,
+    pub audit_epoch_ref: Option<SignedBodyRef>,
     pub evidence_kind: FindingChallengeEvidenceKind,
-    pub verifier_profile_envelope_sha256: String,
+    pub verifier_profile_ref: SignedBodyRef,
     pub evidence_bundle_digest: String,
     pub verdict: FindingChallengeVerdict,
     pub facet: FindingChallengeFacet,
@@ -384,11 +377,11 @@ pub struct FindingChallengeOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub penalty_calculation: Option<FindingPenaltyCalculation>,
     /// Stable identity and exact historical key policy that authorized this
-    /// evaluator signature. The durable outcome-envelope digest pins these
+    /// evaluator signature. The durable outcome reference pins these
     /// fields after adjudication, allowing later stages to re-resolve the
     /// policy even after the deployment rotates to a newer evaluator key.
     pub evaluator_authority_id: String,
-    pub evaluator_key: PublicKey,
+    pub evaluator_key: KeyId,
     pub evaluator_key_epoch: u64,
     pub evaluator_valid_from: u64,
     pub evaluator_valid_until: u64,
@@ -405,21 +398,16 @@ impl FindingChallengeOutcome {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.outcome_id, "outcome_id")?;
-        require_hex64(&self.challenge_envelope_sha256, "challenge_envelope_sha256")?;
+
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
         require_hex64(&self.backing_allocation_id, "backing_allocation_id")?;
-        match (self.authorization, &self.audit_epoch_envelope_sha256) {
-            (FindingChallengeAuthorizationKind::VenueAudit, Some(digest)) => {
-                require_hex64(digest, "audit_epoch_envelope_sha256")?;
-            }
+        match (self.authorization, &self.audit_epoch_ref) {
+            (FindingChallengeAuthorizationKind::VenueAudit, Some(_)) => {}
             (FindingChallengeAuthorizationKind::BuyerSubmission, None) => {}
-            _ => return Err(FindingError::InvalidField("audit_epoch_envelope_sha256")),
+            _ => return Err(FindingError::InvalidField("audit_epoch_ref")),
         }
-        require_hex64(
-            &self.verifier_profile_envelope_sha256,
-            "verifier_profile_envelope_sha256",
-        )?;
+
         require_hex64(&self.evidence_bundle_digest, "evidence_bundle_digest")?;
         if self.facet.kind() != self.evidence_kind {
             return Err(FindingError::InvalidField("facet"));
@@ -436,11 +424,6 @@ impl FindingChallengeOutcome {
             }
         }
         require_bounded_id(&self.evaluator_authority_id, "evaluator_authority_id")?;
-        if self.evaluator_key.algorithm() != SigningAlgorithm::Ed25519
-            || self.evaluator_key.is_weak_ed25519()
-        {
-            return Err(FindingError::InvalidField("evaluator_key"));
-        }
         require_nonzero(self.evaluator_key_epoch, "evaluator_key_epoch")?;
         require_i_json_u64(self.evaluator_valid_from, "evaluator_valid_from")?;
         require_nonzero(self.evaluator_valid_until, "evaluator_valid_until")?;
@@ -497,23 +480,18 @@ pub fn derive_outcome_id(outcome: &FindingChallengeOutcome) -> Result<String, Fi
     Ok(chio_core_types::crypto::sha256_hex(&preimage))
 }
 
-/// Verify that an outcome binds the exact signed challenge envelope.
-///
-/// The comparison is against the digest of the COMPLETE envelope. A digest
-/// over the challenge body alone is a different identity and fails here,
-/// which is what keeps an unsigned body from claiming a signed challenge's
-/// outcome.
+/// Compare statement references only. Verify both signatures and pins separately.
 pub fn verify_outcome_challenge_binding(
     outcome: &FindingChallengeOutcome,
     challenge: &SignedFindingChallenge,
 ) -> Result<(), FindingError> {
-    let expected = signed_envelope_sha256(challenge)?;
-    if expected == outcome.challenge_envelope_sha256 {
+    let expected = challenge
+        .body_ref()
+        .map_err(|_| FindingError::Canonicalization)?;
+    if expected == outcome.challenge_ref {
         Ok(())
     } else {
-        Err(FindingError::ArtifactIdMismatch(
-            "challenge_envelope_sha256",
-        ))
+        Err(FindingError::ArtifactIdMismatch("challenge_ref"))
     }
 }
 
@@ -522,7 +500,8 @@ pub fn verify_outcome_challenge_binding(
 /// as a venue, purchase, or enforcement authority is rejected here.
 pub fn verify_signed_challenge_outcome(
     signed: &SignedFindingChallengeOutcome,
-    pinned_evaluator_authority: &PublicKey,
+    pinned_evaluator_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.evaluator_key != *pinned_evaluator_authority {
@@ -530,7 +509,12 @@ pub fn verify_signed_challenge_outcome(
             "challenge_outcome.evaluator_key",
         ));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_evaluator_authority, "challenge_outcome")
+    crate::envelope::verify_pinned_envelope(
+        signed,
+        pinned_evaluator_authority,
+        "challenge_outcome",
+        keys,
+    )
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingChallengeOutcome {

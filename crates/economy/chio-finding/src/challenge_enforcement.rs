@@ -21,12 +21,12 @@
 //! settlement choke point applies the operator policy allowlist on top.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::RoleKeyResolver;
+use chio_core_types::crypto::{sha256_hex, KeyId};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::envelope::require_ed25519;
 use crate::finalized_bond_snapshot::FindingVaultReference;
 use crate::validate::{
     require_bounded_id, require_currency, require_hex64, require_nonzero, require_window,
@@ -126,9 +126,9 @@ pub struct FindingChallengeEnforcement {
     pub finding_id: String,
     pub listing_id: String,
     pub outcome_id: String,
-    pub outcome_envelope_sha256: String,
-    pub penalty_envelope_sha256: String,
-    pub bond_snapshot_envelope_sha256: String,
+    pub outcome_ref: SignedBodyRef,
+    pub penalty_ref: SignedBodyRef,
+    pub bond_snapshot_ref: SignedBodyRef,
     pub purchase_snapshot_digest: String,
     pub deterministic_allocation_digest: String,
     pub seller_allocation_id: String,
@@ -142,7 +142,7 @@ pub struct FindingChallengeEnforcement {
     /// penalty envelope. Recovery verifies the retained penalty under this
     /// policy after deployment rotation.
     pub penalty_authority_id: String,
-    pub penalty_key: PublicKey,
+    pub penalty_key: KeyId,
     pub penalty_key_epoch: u64,
     pub penalty_valid_from: u64,
     pub penalty_valid_until: u64,
@@ -151,7 +151,7 @@ pub struct FindingChallengeEnforcement {
     /// Recovery resolves this policy after deployment rotation instead of
     /// verifying an old enforcement under the current key.
     pub finalization_authority_id: String,
-    pub finalization_key: PublicKey,
+    pub finalization_key: KeyId,
     pub finalization_key_epoch: u64,
     pub finalization_valid_from: u64,
     pub finalization_valid_until: u64,
@@ -172,12 +172,7 @@ impl FindingChallengeEnforcement {
         require_hex64(&self.finding_id, "finding_id")?;
         require_bounded_id(&self.listing_id, "listing_id")?;
         require_hex64(&self.outcome_id, "outcome_id")?;
-        require_hex64(&self.outcome_envelope_sha256, "outcome_envelope_sha256")?;
-        require_hex64(&self.penalty_envelope_sha256, "penalty_envelope_sha256")?;
-        require_hex64(
-            &self.bond_snapshot_envelope_sha256,
-            "bond_snapshot_envelope_sha256",
-        )?;
+
         require_hex64(&self.purchase_snapshot_digest, "purchase_snapshot_digest")?;
         require_hex64(
             &self.deterministic_allocation_digest,
@@ -190,7 +185,6 @@ impl FindingChallengeEnforcement {
         self.validate_destinations()?;
         self.validate_effect_intents()?;
         require_bounded_id(&self.penalty_authority_id, "penalty_authority_id")?;
-        require_ed25519(&self.penalty_key, "penalty_key")?;
         require_nonzero(self.penalty_key_epoch, "penalty_key_epoch")?;
         require_window(
             self.penalty_valid_from,
@@ -203,7 +197,6 @@ impl FindingChallengeEnforcement {
             "penalty_revocation_status_ref",
         )?;
         require_bounded_id(&self.finalization_authority_id, "finalization_authority_id")?;
-        require_ed25519(&self.finalization_key, "finalization_key")?;
         require_nonzero(self.finalization_key_epoch, "finalization_key_epoch")?;
         require_window(
             self.finalization_valid_from,
@@ -303,7 +296,8 @@ pub fn compute_enforcement_id(
 /// enforcement.
 pub fn verify_signed_challenge_enforcement(
     signed: &SignedFindingChallengeEnforcement,
-    pinned_finalization_authority: &PublicKey,
+    pinned_finalization_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.finalization_key != *pinned_finalization_authority {
@@ -315,6 +309,7 @@ pub fn verify_signed_challenge_enforcement(
         signed,
         pinned_finalization_authority,
         "challenge_enforcement",
+        keys,
     )
 }
 

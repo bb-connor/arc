@@ -1,13 +1,14 @@
-use chio_core_types::crypto::{canonical_json_bytes, Keypair};
+use chio_core_types::crypto::{canonical_json_bytes, KeyId, RoleSigner};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
-use crate::{fiscal_signer_key_id, FiscalDomain, FiscalError};
+use crate::{FiscalDomain, FiscalError};
 
 use super::proposal::FiscalGenesisPolicy;
 use super::support::{
     all_fiscal_domains, canonical_digest, lifecycle_digest, require_digest, require_positive,
-    require_text, signed_envelope_digest, verify_envelope, MAX_SIGNED_LIFECYCLE_BYTES,
+    require_text, verify_envelope, MAX_SIGNED_LIFECYCLE_BYTES,
 };
 
 pub const FISCAL_RUNTIME_READINESS_SCHEMA: &str = "chio.fiscal.consumer-readiness.v1";
@@ -133,7 +134,7 @@ pub struct FiscalRuntimeReadiness {
     pub runtime_registry_digest: String,
     pub ready_domains: Vec<FiscalDomain>,
     pub attested_at: u64,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
 }
 
@@ -148,7 +149,7 @@ struct FiscalRuntimeReadinessIdPreimage<'a> {
     runtime_registry_digest: &'a str,
     ready_domains: &'a [FiscalDomain],
     attested_at: u64,
-    signer_key_id: &'a str,
+    signer_key_id: &'a KeyId,
     signer_key_epoch: u64,
 }
 
@@ -185,7 +186,7 @@ impl FiscalRuntimeReadinessBuilder {
     pub fn sign(
         self,
         policy: &FiscalGenesisPolicy,
-        keypair: &Keypair,
+        signer: &RoleSigner,
     ) -> Result<SignedFiscalRuntimeReadiness, FiscalError> {
         let runtime_registry_digest = self.runtime_registry.digest()?;
         let mut body = FiscalRuntimeReadiness {
@@ -198,11 +199,11 @@ impl FiscalRuntimeReadinessBuilder {
             runtime_registry_digest,
             ready_domains: all_fiscal_domains().to_vec(),
             attested_at: self.attested_at,
-            signer_key_id: fiscal_signer_key_id(&keypair.public_key())?,
+            signer_key_id: crate::fiscal::signer_id(signer)?,
             signer_key_epoch: policy.anchor_signer_key_epoch,
         };
         body.readiness_id = body.expected_id()?;
-        SignedFiscalRuntimeReadiness::sign(body, keypair)
+        SignedFiscalRuntimeReadiness::sign(body, signer)
             .map_err(|error| FiscalError::Canonicalization(error.to_string()))
     }
 }
@@ -210,7 +211,7 @@ impl FiscalRuntimeReadinessBuilder {
 #[derive(Debug, Clone)]
 pub struct VerifiedFiscalRuntimeReadiness {
     signed: SignedFiscalRuntimeReadiness,
-    digest: String,
+    digest: SignedBodyRef,
     runtime_registry: FiscalRuntimeAdapterRegistry,
 }
 
@@ -219,6 +220,7 @@ impl VerifiedFiscalRuntimeReadiness {
         signed: SignedFiscalRuntimeReadiness,
         policy: &FiscalGenesisPolicy,
         runtime_registry: FiscalRuntimeAdapterRegistry,
+        keys: &dyn chio_core_types::crypto::RoleKeyResolver,
     ) -> Result<Self, FiscalError> {
         let runtime_registry_digest = runtime_registry.digest()?;
         let body = &signed.body;
@@ -237,14 +239,13 @@ impl VerifiedFiscalRuntimeReadiness {
             || body.genesis_policy_digest != policy.digest()?
             || body.runtime_registry_digest != runtime_registry_digest
             || body.ready_domains.as_slice() != all_fiscal_domains()
-            || body.signer_key_id != policy.anchor_signer_key_id
+            || body.signer_key_id != policy.anchor_authority_key
             || body.signer_key_epoch != policy.anchor_signer_key_epoch
-            || signed.signer_key != policy.anchor_authority_key
+            || signed.signer != policy.anchor_authority_key
         {
             return Err(FiscalError::InvalidField("readiness.binding"));
         }
-        verify_envelope(&signed)?;
-        let digest = signed_envelope_digest(&signed)?;
+        let digest = verify_envelope(&signed, keys)?;
         Ok(Self {
             signed,
             digest,
@@ -256,10 +257,11 @@ impl VerifiedFiscalRuntimeReadiness {
         bytes: &[u8],
         policy: &FiscalGenesisPolicy,
         runtime_registry: FiscalRuntimeAdapterRegistry,
+        keys: &dyn chio_core_types::crypto::RoleKeyResolver,
     ) -> Result<Self, FiscalError> {
         let signed: SignedFiscalRuntimeReadiness =
             crate::input::canonical(bytes, MAX_SIGNED_LIFECYCLE_BYTES)?;
-        Self::verify(signed, policy, runtime_registry)
+        Self::verify(signed, policy, runtime_registry, keys)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, FiscalError> {
@@ -278,8 +280,8 @@ impl VerifiedFiscalRuntimeReadiness {
     }
 
     #[must_use]
-    pub fn digest(&self) -> &str {
-        &self.digest
+    pub fn body_ref(&self) -> SignedBodyRef {
+        self.digest
     }
 
     #[must_use]

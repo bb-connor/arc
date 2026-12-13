@@ -1,19 +1,18 @@
 //! Integration coverage for the finding artifact family.
 
+mod support;
 use std::error::Error;
 use std::path::PathBuf;
+use support::Subject;
 
 use chio_core_types::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core_types::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_finding::{
-    compute_finding_id,
-    crypto::{Ed25519Backend, Keypair, PublicKey},
-    Finding, FindingError, FindingEvidenceClass, FindingGuaranteeClass,
-    MAX_FINDING_EVIDENCE_RECEIPTS, MAX_FINDING_IDENTIFIER_BYTES, MAX_FINDING_TEXT_BYTES,
+    compute_finding_id, crypto::KeyId, Finding, FindingError, FindingEvidenceClass,
+    FindingGuaranteeClass, MAX_FINDING_EVIDENCE_RECEIPTS, MAX_FINDING_IDENTIFIER_BYTES,
+    MAX_FINDING_TEXT_BYTES,
 };
-use chio_finding::{
-    sign_finding, sign_finding_with_backend, verify_finding, verify_finding_signature,
-};
+use chio_finding::{sign_finding, verify_finding, verify_finding_signature};
 use serde_json::{json, Value};
 
 const I_JSON_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
@@ -58,7 +57,7 @@ fn recompute_finding_id(finding: &mut Finding) {
 
 /// The committed golden finding re-issued under `issuer`, with an empty
 /// `finding_id` and signature; not yet valid.
-fn draft_finding_with_issuer(issuer: PublicKey) -> Finding {
+fn draft_finding_with_issuer(issuer: KeyId) -> Finding {
     let mut finding: Finding = match serde_json::from_str(GOLDEN_FIXTURE_RAW) {
         Ok(finding) => finding,
         Err(err) => panic!("golden finding fixture parses: {err}"),
@@ -70,13 +69,13 @@ fn draft_finding_with_issuer(issuer: PublicKey) -> Finding {
 }
 
 /// Fully constructed finding: draft plus its content-addressed id.
-fn base_finding(issuer: &Keypair) -> Finding {
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+fn base_finding(issuer: &Subject) -> Finding {
+    let mut finding = draft_finding_with_issuer(issuer.id());
     recompute_finding_id(&mut finding);
     finding
 }
 
-fn assert_size_limit(issuer: &Keypair, field: &'static str, mutate: impl FnOnce(&mut Finding)) {
+fn assert_size_limit(issuer: &Subject, field: &'static str, mutate: impl FnOnce(&mut Finding)) {
     let mut finding = base_finding(issuer);
     mutate(&mut finding);
     recompute_finding_id(&mut finding);
@@ -87,8 +86,8 @@ fn assert_size_limit(issuer: &Keypair, field: &'static str, mutate: impl FnOnce(
 }
 
 fn signed_asserted_finding_without_receipts() -> Result<Finding, FindingError> {
-    let issuer = Keypair::from_seed(&[10_u8; 32]);
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(10);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.guarantee_class = FindingGuaranteeClass::Asserted;
     finding.evidence_class = FindingEvidenceClass::Asserted;
     finding.runtime_assurance_tier = None;
@@ -100,13 +99,13 @@ fn signed_asserted_finding_without_receipts() -> Result<Finding, FindingError> {
 
 #[test]
 fn valid_finding_passes_validation() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     assert!(base_finding(&issuer).validate().is_ok());
 }
 
 #[test]
 fn wrong_schema_is_rejected() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let mut finding = base_finding(&issuer);
     finding.schema = "chio.finding.v999".to_string();
     assert!(matches!(
@@ -117,8 +116,8 @@ fn wrong_schema_is_rejected() {
 
 #[test]
 fn empty_finding_id_is_rejected() {
-    let issuer = Keypair::generate();
-    let draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let draft = draft_finding_with_issuer(issuer.id());
     assert!(matches!(
         draft.validate(),
         Err(FindingError::MalformedDigest("finding_id"))
@@ -127,7 +126,7 @@ fn empty_finding_id_is_rejected() {
 
 #[test]
 fn stale_finding_id_is_rejected() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let mut finding = base_finding(&issuer);
     finding.descriptor.topic = "repo:backbay/chio#other-topic".to_string();
     assert!(matches!(
@@ -138,8 +137,8 @@ fn stale_finding_id_is_rejected() {
 
 #[test]
 fn malformed_payload_digest_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.payload_sha256 = "not-hex".to_string();
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -150,8 +149,8 @@ fn malformed_payload_digest_is_rejected() {
 
 #[test]
 fn deterministic_replay_requires_recipe() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.replay_recipe_sha256 = None;
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -162,8 +161,8 @@ fn deterministic_replay_requires_recipe() {
 
 #[test]
 fn expiry_must_follow_issuance() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.expires_at = draft.issued_at;
     recompute_finding_id(&mut draft);
     assert!(draft.validate().is_err());
@@ -171,8 +170,8 @@ fn expiry_must_follow_issuance() {
 
 #[test]
 fn invalid_currency_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.evidence_cost.currency = "usd".to_string();
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -183,8 +182,8 @@ fn invalid_currency_is_rejected() {
 
 #[test]
 fn non_asserted_evidence_requires_receipts() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.evidence_receipt_ids.clear();
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -195,8 +194,8 @@ fn non_asserted_evidence_requires_receipts() {
 
 #[test]
 fn blank_evidence_receipt_id_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.evidence_receipt_ids = vec![String::new()];
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -207,8 +206,8 @@ fn blank_evidence_receipt_id_is_rejected() {
 
 #[test]
 fn duplicate_evidence_receipt_ids_are_rejected() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.evidence_receipt_ids = vec!["r-1".to_string(), "r-1".to_string()];
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -219,7 +218,7 @@ fn duplicate_evidence_receipt_ids_are_rejected() {
 
 #[test]
 fn oversized_finding_fields_are_rejected() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let oversized_id = "r".repeat(MAX_FINDING_IDENTIFIER_BYTES + 1);
     let oversized_text = "t".repeat(MAX_FINDING_TEXT_BYTES + 1);
 
@@ -259,8 +258,8 @@ fn oversized_finding_fields_are_rejected() {
 
 #[test]
 fn attested_guarantee_requires_receipts_even_with_asserted_evidence_class() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.guarantee_class = FindingGuaranteeClass::MeteredAttested;
     draft.evidence_class = FindingEvidenceClass::Asserted;
     draft.evidence_receipt_ids.clear();
@@ -273,8 +272,8 @@ fn attested_guarantee_requires_receipts_even_with_asserted_evidence_class() {
 
 #[test]
 fn non_none_runtime_tier_requires_receipts() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     // Fully asserted otherwise, but claiming Verified runtime with no
     // receipts is an unbacked attestation-quality signal.
     draft.guarantee_class = FindingGuaranteeClass::Asserted;
@@ -290,8 +289,8 @@ fn non_none_runtime_tier_requires_receipts() {
 
 #[test]
 fn blank_intent_commitment_reference_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut draft = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut draft = draft_finding_with_issuer(issuer.id());
     draft.intent_commitment_receipt_id = Some(String::new());
     recompute_finding_id(&mut draft);
     assert!(matches!(
@@ -302,7 +301,7 @@ fn blank_intent_commitment_reference_is_rejected() {
 
 #[test]
 fn unknown_json_fields_are_rejected() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let mut value = match serde_json::to_value(base_finding(&issuer)) {
         Ok(value) => value,
         Err(err) => panic!("finding serialization failed: {err}"),
@@ -315,53 +314,56 @@ fn unknown_json_fields_are_rejected() {
 
 #[test]
 fn signed_finding_roundtrip_verifies() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let finding = base_finding(&issuer);
     let signed = match sign_finding(finding, &issuer) {
         Ok(signed) => signed,
         Err(err) => panic!("signing failed: {err}"),
     };
-    assert!(!signed.signature.is_empty());
-    assert!(verify_finding_signature(&signed).is_ok());
+    assert!(signed.signature.starts_with("sig1."));
+    assert!(verify_finding_signature(&signed, &issuer.id(), &*crate::support::KEYS).is_ok());
     assert!(signed.validate().is_ok());
-    assert!(verify_finding(&signed).is_ok());
+    assert!(verify_finding(&signed, &issuer.id(), &*crate::support::KEYS).is_ok());
 }
 
 #[test]
-fn signing_backend_preserves_the_finding_wire_contract() {
-    let issuer = Keypair::from_seed(&[42_u8; 32]);
-    let finding = base_finding(&issuer);
-    let local = match sign_finding(finding.clone(), &issuer) {
-        Ok(local) => local,
-        Err(error) => panic!("local finding should sign: {error}"),
-    };
-    let backend = Ed25519Backend::new(issuer);
-    let external = match sign_finding_with_backend(finding, &backend) {
-        Ok(external) => external,
-        Err(error) => panic!("backend finding should sign over the same bytes: {error}"),
-    };
-
-    assert_eq!(external, local);
-    assert!(verify_finding(&external).is_ok());
+fn finding_requires_a_pinned_enrolled_issuer() -> TestResult {
+    let issuer = Subject::new(42);
+    let signed = sign_finding(base_finding(&issuer), &issuer)?;
+    assert!(verify_finding(&signed, &Subject::new(9).id(), &*crate::support::KEYS).is_err());
+    let wrong_role = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::FindingPool,
+        chio_core_types::crypto::Keypair::from_seed(&[42; 32]).public_key(),
+    )])?;
+    assert_eq!(
+        verify_finding(&signed, &issuer.id(), &wrong_role),
+        Err(FindingError::UnresolvedSigner("finding"))
+    );
+    let repeated = sign_finding(signed.clone(), &issuer)?;
+    assert_eq!(
+        verify_finding(&signed, &issuer.id(), &*crate::support::KEYS)?,
+        verify_finding(&repeated, &issuer.id(), &*crate::support::KEYS)?
+    );
+    Ok(())
 }
 
 #[test]
 fn tampered_signed_finding_fails_verification() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let mut signed = match sign_finding(base_finding(&issuer), &issuer) {
         Ok(signed) => signed,
         Err(err) => panic!("signing failed: {err}"),
     };
     signed.expires_at += 1;
     assert!(matches!(
-        verify_finding_signature(&signed),
+        verify_finding_signature(&signed, &issuer.id(), &*crate::support::KEYS),
         Err(FindingError::SignatureInvalid)
     ));
 }
 
 #[test]
-fn non_canonical_signature_encodings_are_rejected() {
-    let issuer = Keypair::generate();
+fn finding_signature_text_must_be_sig1() {
+    let issuer = Subject::new(42);
     let signed = match sign_finding(base_finding(&issuer), &issuer) {
         Ok(signed) => signed,
         Err(err) => panic!("signing failed: {err}"),
@@ -369,21 +371,21 @@ fn non_canonical_signature_encodings_are_rejected() {
     let mut uppercase = signed.clone();
     uppercase.signature = uppercase.signature.to_uppercase();
     assert!(matches!(
-        verify_finding_signature(&uppercase),
+        verify_finding_signature(&uppercase, &issuer.id(), &*crate::support::KEYS),
         Err(FindingError::SignatureInvalid)
     ));
     let mut prefixed = signed;
     prefixed.signature = format!("0x{}", prefixed.signature);
     assert!(matches!(
-        verify_finding_signature(&prefixed),
+        verify_finding_signature(&prefixed, &issuer.id(), &*crate::support::KEYS),
         Err(FindingError::SignatureInvalid)
     ));
 }
 
 #[test]
 fn signing_requires_the_issuer_key() {
-    let issuer = Keypair::generate();
-    let other = Keypair::generate();
+    let issuer = Subject::new(42);
+    let other = Subject::new(9);
     assert!(matches!(
         sign_finding(base_finding(&issuer), &other),
         Err(FindingError::Signing)
@@ -392,8 +394,8 @@ fn signing_requires_the_issuer_key() {
 
 #[test]
 fn i_json_maximum_values_are_accepted() {
-    let issuer = Keypair::generate();
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.evidence_cost.units = I_JSON_MAX_SAFE_INTEGER;
     finding.issued_at = I_JSON_MAX_SAFE_INTEGER - 1;
     finding.expires_at = I_JSON_MAX_SAFE_INTEGER;
@@ -403,8 +405,8 @@ fn i_json_maximum_values_are_accepted() {
 
 #[test]
 fn evidence_cost_above_i_json_maximum_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.evidence_cost.units = I_JSON_MAX_SAFE_INTEGER + 1;
     recompute_finding_id(&mut finding);
     assert!(matches!(
@@ -415,8 +417,8 @@ fn evidence_cost_above_i_json_maximum_is_rejected() {
 
 #[test]
 fn issued_at_above_i_json_maximum_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.issued_at = I_JSON_MAX_SAFE_INTEGER + 1;
     finding.expires_at = I_JSON_MAX_SAFE_INTEGER + 2;
     recompute_finding_id(&mut finding);
@@ -428,8 +430,8 @@ fn issued_at_above_i_json_maximum_is_rejected() {
 
 #[test]
 fn expires_at_above_i_json_maximum_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.expires_at = I_JSON_MAX_SAFE_INTEGER + 1;
     recompute_finding_id(&mut finding);
     assert!(matches!(
@@ -440,8 +442,8 @@ fn expires_at_above_i_json_maximum_is_rejected() {
 
 #[test]
 fn explicit_none_runtime_tier_is_rejected() {
-    let issuer = Keypair::generate();
-    let mut finding = draft_finding_with_issuer(issuer.public_key());
+    let issuer = Subject::new(42);
+    let mut finding = draft_finding_with_issuer(issuer.id());
     finding.runtime_assurance_tier = Some(RuntimeAssuranceTier::None);
     recompute_finding_id(&mut finding);
     assert!(matches!(
@@ -451,44 +453,15 @@ fn explicit_none_runtime_tier_is_rejected() {
 }
 
 #[test]
-fn non_ed25519_issuer_is_rejected() {
-    let mut sec1 = [0_u8; 65];
-    sec1[0] = 0x04;
-    let issuer = match PublicKey::from_p256_sec1(&sec1) {
-        Ok(issuer) => issuer,
-        Err(err) => panic!("P-256 test key construction failed: {err}"),
-    };
-    let mut finding = draft_finding_with_issuer(issuer);
-    recompute_finding_id(&mut finding);
-    assert!(matches!(
-        finding.validate(),
-        Err(FindingError::UnsupportedIssuerAlgorithm)
-    ));
-}
-
-#[test]
-fn weak_identity_issuer_cannot_forge_a_finding() {
-    // The compressed Edwards identity is a weak, low-order public key.
-    // With loose Ed25519 verification, R=identity and S=0 verifies for
-    // almost every message without possession of a private key.
-    let issuer_hex = format!("01{}", "00".repeat(31));
-    let issuer = match PublicKey::from_hex(&issuer_hex) {
-        Ok(issuer) => issuer,
-        Err(err) => panic!("weak Ed25519 test key construction failed: {err}"),
-    };
-    let mut finding = draft_finding_with_issuer(issuer);
-    recompute_finding_id(&mut finding);
-    finding.signature = format!("01{}", "00".repeat(63));
-
-    assert!(matches!(
-        verify_finding(&finding),
-        Err(FindingError::WeakIssuerKey)
-    ));
+fn malformed_issuer_id_is_rejected() {
+    for bad in ["0".repeat(63), "A".repeat(64), "0".repeat(66)] {
+        assert!(serde_json::from_value::<KeyId>(json!(bad)).is_err());
+    }
 }
 
 #[test]
 fn signing_rejects_stale_finding_id() {
-    let issuer = Keypair::generate();
+    let issuer = Subject::new(42);
     let mut finding = base_finding(&issuer);
     finding.descriptor.topic = "repo:backbay/chio#different-question".to_string();
     assert!(matches!(
@@ -504,7 +477,7 @@ fn golden_verified_fix_fixture_validates() -> TestResult {
     validate_finding_schema(&value)?;
     let finding: Finding = serde_json::from_str(GOLDEN_FIXTURE_RAW)?;
     assert_eq!(strict_canonical, canonical_json_bytes(&finding)?);
-    verify_finding(&finding)?;
+    verify_finding(&finding, &Subject::new(9).id(), &*crate::support::KEYS)?;
     Ok(())
 }
 
@@ -632,6 +605,6 @@ fn schema_accepts_fully_asserted_finding_without_receipts() -> TestResult {
     assert!(finding.runtime_assurance_tier.is_none());
     assert!(finding.evidence_receipt_ids.is_empty());
     validate_finding_schema(&serde_json::to_value(&finding)?)?;
-    verify_finding(&finding)?;
+    verify_finding(&finding, &Subject::new(10).id(), &*crate::support::KEYS)?;
     Ok(())
 }

@@ -14,13 +14,13 @@ references are illustrative; verification below checks the artifact itself.
 ```rust
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_finding::{
-    compute_finding_id, crypto::Keypair, finding_payload_sha256, sign_finding,
+    compute_finding_id, crypto::{KeyId, RoleSigner, RoleKeyResolver}, finding_payload_sha256, sign_finding,
     verify_finding,
     Finding, FindingDescriptor, FindingEvidenceClass, FindingGuaranteeClass,
     FindingOutcomeClass, FINDING_SCHEMA_V1,
 };
 
-let issuer = Keypair::from_seed(&[7; 32]);
+fn example(issuer: &RoleSigner, pin: KeyId, keys: &dyn RoleKeyResolver) -> Result<(), Box<dyn std::error::Error>> {
 let mut draft = Finding {
     schema: FINDING_SCHEMA_V1.into(),
     finding_id: String::new(),
@@ -43,29 +43,32 @@ let mut draft = Finding {
     status_feed_ref: "status/example".into(),
     license_ref: None,
     price_hint_ref: None,
-    issuer: issuer.public_key(),
+    issuer: pin,
     issued_at: 100,
     expires_at: 200,
     signature: String::new(),
 };
 draft.finding_id = compute_finding_id(&draft)?;
-let signed = sign_finding(draft, &issuer)?;
-verify_finding(&signed)?;
+let signed = sign_finding(draft, issuer)?;
+verify_finding(&signed, &pin, keys)?;
 assert_eq!(signed.finding_id.len(), 64);
-# Ok::<(), Box<dyn std::error::Error>>(())
+Ok(())
+}
 ```
 
 ## Guarantees
 
 - `Finding::validate` checks the schema, bounded fields, safe integers,
   currency, unique receipt references, class prerequisites, validity-window
-  shape, Ed25519 issuer strength, and content-addressed identity.
+  shape and content-addressed identity.
 - `compute_finding_id` derives the identifier; `sign_finding` validates and
   binds it into the inline signature. `verify_finding` checks that signature
   with strict verification.
-- `verify_pinned_envelope` requires a non-weak Ed25519 authority key and an
-  identical embedded signer. Family verifiers add their body checks; seller
-  authorization and market terms derive their signer from the body.
+- `verify_pinned_envelope` checks an independently configured signer ID
+  and verifies through the resolver for the registered schema role.
+  Seller authorization and terms also bind the issuer and seller fields.
+- Profile and admission carry separate reservation and purchase record
+  policies. A record signature proves neither consent nor purchase standing.
 - `verify_status_proof_input` checks a sparse proof against its authenticated
   epoch, feed authorization, and supplied freshness policy.
 

@@ -14,6 +14,7 @@
 //! first giving it a status-proof store, which is a feature and not a
 //! refactor.
 
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use core::fmt;
 
 /// Sticky local status recorded for a finding on one feed.
@@ -48,7 +49,7 @@ pub struct FindingStatusFloorFacts {
     /// The map epoch the floor stands at.
     pub map_epoch: u64,
     /// The operator authorization the floor was advanced under.
-    pub operator_authorization_sha256: String,
+    pub operator_authorization_ref: SignedBodyRef,
 }
 
 /// What a profile knows about the stored proof at the floor epoch.
@@ -71,7 +72,7 @@ pub struct FindingStatusAdmissionRequest<'a> {
     pub max_epoch_age_secs: u64,
     /// The operator authorization the caller's governance pins, when the
     /// caller pins one.
-    pub expected_operator_authorization_sha256: Option<&'a str>,
+    pub expected_operator_authorization_ref: Option<&'a SignedBodyRef>,
     /// When the caller's authenticated operator standing was observed,
     /// when the caller carries one.
     pub operator_status_observed_at: Option<u64>,
@@ -223,8 +224,8 @@ pub fn decide_finding_status<S: FindingStatusSource>(
                 FindingStatusRefusal::FloorMissing,
             ))?;
     if request
-        .expected_operator_authorization_sha256
-        .is_some_and(|expected| floor.operator_authorization_sha256 != expected)
+        .expected_operator_authorization_ref
+        .is_some_and(|expected| floor.operator_authorization_ref != *expected)
     {
         return Err(FindingStatusAdmissionError::Refused(
             FindingStatusRefusal::OperatorNotBound,
@@ -279,7 +280,7 @@ mod tests {
     #[derive(Default)]
     struct Facts {
         sticky: Option<FindingStickyStatus>,
-        floor: Option<(u64, String)>,
+        floor: Option<(u64, SignedBodyRef)>,
         proof: Option<FindingStatusProofFacts>,
         epoch_generated_at: Option<u64>,
         read_failure: Option<&'static str>,
@@ -298,7 +299,7 @@ mod tests {
                 .as_ref()
                 .map(|(map_epoch, authorization)| FindingStatusFloorFacts {
                     map_epoch: *map_epoch,
-                    operator_authorization_sha256: authorization.clone(),
+                    operator_authorization_ref: *authorization,
                 }))
         }
 
@@ -314,9 +315,16 @@ mod tests {
         }
     }
 
+    fn authorization_ref(digit: &str) -> SignedBodyRef {
+        match SignedBodyRef::from_hex(&digit.repeat(64)) {
+            Ok(reference) => reference,
+            Err(error) => panic!("invalid test authorization reference {error}"),
+        }
+    }
+
     fn live_facts() -> Facts {
         Facts {
-            floor: Some((7, "a".repeat(64))),
+            floor: Some((7, authorization_ref("a"))),
             proof: Some(FindingStatusProofFacts {
                 kind: FindingStatusProofKind::NonInclusion,
                 checked_at: 1_000,
@@ -331,7 +339,7 @@ mod tests {
         FindingStatusAdmissionRequest {
             trusted_now,
             max_epoch_age_secs: 600,
-            expected_operator_authorization_sha256: None,
+            expected_operator_authorization_ref: None,
             operator_status_observed_at: None,
         }
     }
@@ -379,7 +387,7 @@ mod tests {
             ..live_facts()
         };
         let pinned = FindingStatusAdmissionRequest {
-            expected_operator_authorization_sha256: Some(&"b".repeat(64)),
+            expected_operator_authorization_ref: Some(&authorization_ref("b")),
             ..request(1_100)
         };
         assert_eq!(

@@ -2,10 +2,9 @@ use chio_core_types::canonical_json_bytes;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     audit_epoch_precommitment_sha256, compute_audit_report_id, derive_audit_seed_commitment,
-    signed_envelope_sha256, verify_audit_report_epoch_binding, verify_signed_audit_epoch,
-    verify_signed_audit_report, verify_signed_audit_round_authorization,
-    FindingAuditRoundAuthorization, FindingError, FindingMissedAudit, FindingRecipePhaseKind,
-    FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1,
+    verify_audit_report_epoch_binding, verify_signed_audit_epoch, verify_signed_audit_report,
+    verify_signed_audit_round_authorization, FindingAuditRoundAuthorization, FindingError,
+    FindingMissedAudit, FindingRecipePhaseKind, FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1,
 };
 use serde_json::{json, Value};
 
@@ -28,13 +27,13 @@ fn audit_seed_commitment_reproduces_in_both_directions() -> TestResult {
     (epoch.validate())?;
     assert_eq!(epoch.seed_commitment, commitment);
 
-    let signed_epoch = SignedExportEnvelope::sign(epoch, &audit_authority)?;
-    let epoch_envelope_sha256 = signed_envelope_sha256(&signed_epoch)?;
-    let report = audit_report_body(&epoch_envelope_sha256)?;
+    let signed_epoch = signed_audit_epoch(epoch, &audit_authority)?;
+    let epoch_ref = signed_epoch.statement.body_ref()?.to_hex();
+    let report = audit_report_body(&epoch_ref)?;
     (report.validate())?;
     (verify_audit_report_epoch_binding(&report, &signed_epoch))?;
 
-    let mut wrong_seed = audit_report_body(&epoch_envelope_sha256)?;
+    let mut wrong_seed = audit_report_body(&epoch_ref)?;
     wrong_seed.revealed_seed = HEX64.to_string();
     wrong_seed.audit_report_id = compute_audit_report_id(&wrong_seed)?;
     assert_eq!(
@@ -46,9 +45,7 @@ fn audit_seed_commitment_reproduces_in_both_directions() -> TestResult {
     wrong_epoch.audit_report_id = compute_audit_report_id(&wrong_epoch)?;
     assert_eq!(
         verify_audit_report_epoch_binding(&wrong_epoch, &signed_epoch),
-        Err(FindingError::ArtifactIdMismatch(
-            "audit_epoch_envelope_sha256"
-        ))
+        Err(FindingError::ArtifactIdMismatch("audit_epoch_ref"))
     );
     Ok(())
 }
@@ -88,7 +85,7 @@ fn audit_epoch_integer_bounds_match_the_registered_schema() -> TestResult {
             Err(FindingError::IJsonIntegerOutOfRange(field)),
             "Rust validation must enforce the same I-JSON bound as the schema for {field}"
         );
-        let value = serde_json::to_value(SignedExportEnvelope::sign(epoch, &audit_authority)?)?;
+        let value = serde_json::to_value(signed_audit_epoch(epoch, &audit_authority)?)?;
         assert_family_schema_rejects("audit-epoch", &value, field)?;
     }
     Ok(())
@@ -105,16 +102,16 @@ fn audit_report_accounts_for_every_selection() -> TestResult {
     );
 
     let mut no_attempts = audit_report_body(HEX64)?;
-    no_attempts.attempt_envelope_sha256s.clear();
+    no_attempts.attempt_refs.clear();
     no_attempts.audit_report_id = compute_audit_report_id(&no_attempts)?;
     assert_eq!(
         no_attempts.validate(),
-        Err(FindingError::MissingEntry("attempt_envelope_sha256s"))
+        Err(FindingError::MissingEntry("attempt_refs"))
     );
 
     // Every selection missed is a complete account with no attempts.
     let mut all_missed = audit_report_body(HEX64)?;
-    all_missed.attempt_envelope_sha256s.clear();
+    all_missed.attempt_refs.clear();
     all_missed.missed_attempts.push(FindingMissedAudit {
         finding_id: HEX64.to_string(),
         reason: "runner unavailable for the whole window".to_string(),
@@ -139,25 +136,37 @@ fn audit_artifacts_sign_and_conform_to_their_schemas() -> TestResult {
     let governance_authority = keypair(44);
     let interloper = keypair(9);
 
-    let signed_epoch = SignedExportEnvelope::sign(audit_epoch_body()?, &audit_authority)?;
+    let signed_epoch = signed_audit_epoch(audit_epoch_body()?, &audit_authority)?;
     (verify_signed_audit_epoch(
         &signed_epoch,
-        &audit_authority.public_key(),
-        &seed_witness.public_key(),
+        &audit_authority.id(),
+        &seed_witness.id(),
+        &*crate::support::KEYS,
     ))?;
+    assert!(matches!(
+        verify_signed_audit_epoch(
+            &signed_epoch,
+            &audit_authority.id(),
+            &seed_witness.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
         verify_signed_audit_epoch(
             &signed_epoch,
-            &interloper.public_key(),
-            &seed_witness.public_key(),
+            &interloper.id(),
+            &seed_witness.id(),
+            &*crate::support::KEYS
         ),
         Err(FindingError::AuthorityMismatch("audit_epoch"))
     );
     assert_eq!(
         verify_signed_audit_epoch(
             &signed_epoch,
-            &audit_authority.public_key(),
-            &interloper.public_key(),
+            &audit_authority.id(),
+            &interloper.id(),
+            &*crate::support::KEYS
         ),
         Err(FindingError::AuthorityMismatch("audit_seed_witness"))
     );
@@ -165,18 +174,18 @@ fn audit_artifacts_sign_and_conform_to_their_schemas() -> TestResult {
     validate_family_schema("audit-epoch", &epoch_value)?;
 
     let mut seeded = epoch_value.clone();
-    seeded["body"]["revealed_seed"] = json!(SEED);
+    seeded["statement"]["body"]["revealed_seed"] = json!(SEED);
     assert_family_schema_rejects("audit-epoch", &seeded, "seed inside the precommitment")?;
 
     let mut over_rate = epoch_value;
-    over_rate["body"]["published_rate_bps"] = json!(10_001);
+    over_rate["statement"]["body"]["published_rate_bps"] = json!(10_001);
     assert_family_schema_rejects("audit-epoch", &over_rate, "rate above one hundred percent")?;
 
     let authorization = FindingAuditRoundAuthorization {
         schema: FINDING_AUDIT_ROUND_AUTHORIZATION_SCHEMA_V1.to_string(),
-        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.body)?,
-        authorized_at: signed_epoch.body.committed_at - 100,
-        expires_at: signed_epoch.body.committed_at + 100,
+        epoch_precommitment_sha256: audit_epoch_precommitment_sha256(&signed_epoch.statement.body)?,
+        authorized_at: signed_epoch.statement.body.committed_at - 100,
+        expires_at: signed_epoch.statement.body.committed_at + 100,
     };
     (authorization.validate())?;
     let mut invalid_authorization = authorization.clone();
@@ -188,10 +197,23 @@ fn audit_artifacts_sign_and_conform_to_their_schemas() -> TestResult {
     let signed_authorization = SignedExportEnvelope::sign(authorization, &governance_authority)?;
     (verify_signed_audit_round_authorization(
         &signed_authorization,
-        &governance_authority.public_key(),
+        &governance_authority.id(),
+        &*crate::support::KEYS,
     ))?;
+    assert!(matches!(
+        verify_signed_audit_round_authorization(
+            &signed_authorization,
+            &governance_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     assert_eq!(
-        verify_signed_audit_round_authorization(&signed_authorization, &interloper.public_key(),),
+        verify_signed_audit_round_authorization(
+            &signed_authorization,
+            &interloper.id(),
+            &*crate::support::KEYS
+        ),
         Err(FindingError::AuthorityMismatch("audit_round_authorization"))
     );
     let authorization_value = serde_json::to_value(&signed_authorization)?;
@@ -205,10 +227,22 @@ fn audit_artifacts_sign_and_conform_to_their_schemas() -> TestResult {
         "expiry above the I-JSON maximum",
     )?;
 
-    let epoch_envelope_sha256 = signed_envelope_sha256(&signed_epoch)?;
+    let epoch_ref = signed_epoch.statement.body_ref()?.to_hex();
     let signed_report =
-        SignedExportEnvelope::sign(audit_report_body(&epoch_envelope_sha256)?, &audit_authority)?;
-    (verify_signed_audit_report(&signed_report, &audit_authority.public_key()))?;
+        SignedExportEnvelope::sign(audit_report_body(&epoch_ref)?, &audit_authority)?;
+    (verify_signed_audit_report(
+        &signed_report,
+        &audit_authority.id(),
+        &*crate::support::KEYS,
+    ))?;
+    assert!(matches!(
+        verify_signed_audit_report(
+            &signed_report,
+            &audit_authority.id(),
+            &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,
+        ),
+        Err(chio_finding::FindingError::UnresolvedSigner(_))
+    ));
     let report_value: Value = serde_json::to_value(&signed_report)?;
     validate_family_schema("audit-report", &report_value)?;
 
@@ -307,5 +341,40 @@ fn market_penalty_schema_mirrors_the_frozen_camel_case_shape() -> TestResult {
     let mut no_evidence = value;
     no_evidence["body"]["evidenceRefs"] = json!([]);
     assert_family_schema_rejects("market-penalty", &no_evidence, "empty evidence refs")?;
+    Ok(())
+}
+
+#[test]
+fn audit_seed_witness_signed_by_an_unpinned_key_is_refused() -> TestResult {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+    let audit = keypair(42);
+    let witness = keypair(43);
+    let mut epoch = signed_audit_epoch(audit_epoch_body()?, &audit)?;
+    let keys = &*crate::support::KEYS;
+    verify_signed_audit_epoch(&epoch, &audit.id(), &witness.id(), keys)?;
+    let audit_only = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Subject,
+        Keypair::from_seed(&[42; 32]).public_key(),
+    )])?;
+    assert_eq!(
+        verify_signed_audit_epoch(&epoch, &audit.id(), &witness.id(), &audit_only),
+        Err(FindingError::UnresolvedSigner("audit_seed_witness"))
+    );
+    let reference = epoch.statement.body_ref()?;
+    let body = &epoch.statement.body;
+    epoch.seed_witness_signature = chio_finding::sign_audit_seed_witness(
+        &keypair(9),
+        &audit.id(),
+        body.epoch_index,
+        &body.eligible_snapshot_digest,
+        &body.seed_commitment,
+        body.eligible_snapshot_at,
+        body.seed_witnessed_at,
+    )?;
+    assert_eq!(epoch.statement.body_ref()?, reference);
+    assert_eq!(
+        verify_signed_audit_epoch(&epoch, &audit.id(), &witness.id(), keys),
+        Err(FindingError::EnvelopeSignatureInvalid("audit_seed_witness"))
+    );
     Ok(())
 }

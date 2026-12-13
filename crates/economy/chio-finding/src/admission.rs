@@ -2,7 +2,7 @@
 //! search, bid, and later purchase accept as the ONLY qualification of a
 //! finding listing.
 //!
-//! Admission binds every exact constituent envelope by digest, both
+//! Admission binds each signed constituent by statement reference, both
 //! governance-pinned pool identities, the community-fund destination, and
 //! the purchase/failed-delivery authorities BEFORE any sale. Its body
 //! venue identity and its envelope signer must both equal the externally
@@ -11,11 +11,10 @@
 //! never carries it.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::profile::FindingAuthorityKeyPolicy;
 use crate::purchase_record::validate_evm_payout_destination;
 use crate::validate::{
@@ -41,7 +40,7 @@ pub enum FindingFeeEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct FindingFeeTerminalBinding {
-    pub fee_schedule_envelope_sha256: String,
+    pub fee_schedule_ref: SignedBodyRef,
     pub event: FindingFeeEvent,
     pub payer: String,
     pub amount: MonetaryAmount,
@@ -53,10 +52,6 @@ pub struct FindingFeeTerminalBinding {
 
 impl FindingFeeTerminalBinding {
     fn validate(&self) -> Result<(), FindingError> {
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "fee_terminals[].fee_schedule_envelope_sha256",
-        )?;
         if let FindingFeeEvent::ParticipationEpoch { epoch_index } = &self.event {
             crate::validate::require_i_json_u64(*epoch_index, "fee_terminals[].event.epoch_index")?;
         }
@@ -108,35 +103,38 @@ pub struct FindingAdmission {
     pub admission_id: String,
     /// Venue authority; must sign the enclosing envelope and equal the
     /// externally configured venue key.
-    pub venue: PublicKey,
+    pub venue: KeyId,
     pub venue_id: String,
     pub finding_id: String,
-    pub finding_artifact_sha256: String,
-    pub seller_authorization_envelope_sha256: String,
+    pub finding_artifact_ref: SignedBodyRef,
+    pub seller_authorization_ref: SignedBodyRef,
     pub listing_id: String,
-    pub listing_envelope_sha256: String,
+    pub listing_ref: SignedBodyRef,
     pub server_id: String,
     pub metadata_url: String,
-    pub pricing_hint_envelope_sha256: String,
+    pub pricing_hint_ref: SignedBodyRef,
     /// `finding:<finding_id>` exactly.
     pub capability_scope: String,
     pub publisher_operator_id: String,
     pub payee_destination: String,
-    pub fee_schedule_envelope_sha256: String,
+    pub fee_schedule_ref: SignedBodyRef,
     pub verifier_report_id: String,
-    pub verifier_report_envelope_sha256: String,
-    pub terms_envelope_sha256: String,
-    pub profile_envelope_sha256: String,
+    pub verifier_report_ref: SignedBodyRef,
+    pub terms_ref: SignedBodyRef,
+    pub profile_ref: SignedBodyRef,
     /// Publication plus the first participation epoch at minimum.
     pub fee_terminals: Vec<FindingFeeTerminalBinding>,
     pub backing_allocation_id: String,
-    pub backing_envelope_sha256: String,
+    pub backing_ref: SignedBodyRef,
     pub audit_pool: FindingPoolBinding,
     pub challenge_administration_pool: FindingPoolBinding,
     pub community_fund_destination: String,
     pub status_feed_operator_ref: String,
     /// Purchase and failed-delivery authority roles, pinned before any
     /// sale, snapshot included.
+    /// FindingPool reservation signer, independent of the Subject record signer.
+    pub reservation_authority: FindingAuthorityKeyPolicy,
+    /// Configured Subject purchase record authority. This pin conveys no buyer or payer consent.
     pub purchase_authority: FindingAuthorityKeyPolicy,
     pub failed_delivery_authority: FindingAuthorityKeyPolicy,
     pub issued_at: u64,
@@ -154,39 +152,23 @@ impl FindingAdmission {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.admission_id, "admission_id")?;
-        require_ed25519(&self.venue, "venue")?;
         require_bounded_id(&self.venue_id, "venue_id")?;
         require_hex64(&self.finding_id, "finding_id")?;
-        require_hex64(&self.finding_artifact_sha256, "finding_artifact_sha256")?;
-        require_hex64(
-            &self.seller_authorization_envelope_sha256,
-            "seller_authorization_envelope_sha256",
-        )?;
+
         require_bounded_id(&self.listing_id, "listing_id")?;
-        require_hex64(&self.listing_envelope_sha256, "listing_envelope_sha256")?;
+
         require_bounded_id(&self.server_id, "server_id")?;
         require_bounded_id(&self.metadata_url, "metadata_url")?;
-        require_hex64(
-            &self.pricing_hint_envelope_sha256,
-            "pricing_hint_envelope_sha256",
-        )?;
+
         let expected_scope = format!("finding:{}", self.finding_id);
         if self.capability_scope != expected_scope {
             return Err(FindingError::InvalidField("capability_scope"));
         }
         require_bounded_id(&self.publisher_operator_id, "publisher_operator_id")?;
         require_bounded_id(&self.payee_destination, "payee_destination")?;
-        require_hex64(
-            &self.fee_schedule_envelope_sha256,
-            "fee_schedule_envelope_sha256",
-        )?;
+
         require_hex64(&self.verifier_report_id, "verifier_report_id")?;
-        require_hex64(
-            &self.verifier_report_envelope_sha256,
-            "verifier_report_envelope_sha256",
-        )?;
-        require_hex64(&self.terms_envelope_sha256, "terms_envelope_sha256")?;
-        require_hex64(&self.profile_envelope_sha256, "profile_envelope_sha256")?;
+
         if self.fee_terminals.is_empty() {
             return Err(FindingError::MissingEntry("fee_terminals"));
         }
@@ -220,7 +202,7 @@ impl FindingAdmission {
             return Err(FindingError::MissingEntry("fee_terminals[].event"));
         }
         require_hex64(&self.backing_allocation_id, "backing_allocation_id")?;
-        require_hex64(&self.backing_envelope_sha256, "backing_envelope_sha256")?;
+
         self.audit_pool.validate("audit_pool")?;
         self.challenge_administration_pool
             .validate("challenge_administration_pool")?;
@@ -237,7 +219,10 @@ impl FindingAdmission {
         validate_evm_payout_destination(&self.community_fund_destination)
             .map_err(|_| FindingError::InvalidField("community_fund_destination"))?;
         require_bounded_id(&self.status_feed_operator_ref, "status_feed_operator_ref")?;
-        self.purchase_authority.validate("purchase_authority")?;
+        crate::profile::validate_purchase_pins(
+            &self.reservation_authority,
+            &self.purchase_authority,
+        )?;
         self.failed_delivery_authority
             .validate("failed_delivery_authority")?;
         require_window(self.issued_at, self.expires_at, "issued_at", "expires_at")?;
@@ -267,13 +252,14 @@ pub fn compute_admission_id(admission: &FindingAdmission) -> Result<String, Find
 
 /// Verify a signed admission against the externally configured venue
 /// authority: body venue, envelope signer, and pinned key must all agree,
-/// and the signature must verify strictly. Constituent digest resolution,
+/// and the signature must verify strictly. Constituent reference resolution,
 /// collateral liveness, fee currency, and the earliest-expiry bound are
 /// surface obligations on top of this.
 pub fn verify_signed_admission(
     signed: &SignedFindingAdmission,
-    pinned_venue_authority: &PublicKey,
+    pinned_venue_authority: &KeyId,
     expected_venue_id: &str,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     if signed.body.venue != *pinned_venue_authority {
@@ -282,7 +268,7 @@ pub fn verify_signed_admission(
     if signed.body.venue_id != expected_venue_id {
         return Err(FindingError::AuthorityMismatch("admission"));
     }
-    crate::envelope::verify_pinned_envelope(signed, pinned_venue_authority, "admission")
+    crate::envelope::verify_pinned_envelope(signed, pinned_venue_authority, "admission", keys)
 }
 
 impl chio_core_types::receipt::lineage::SignedExportPayload for FindingAdmission {

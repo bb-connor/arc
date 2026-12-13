@@ -11,11 +11,10 @@
 //! slashed amounts are carved out of the locked amount, so their sum can
 //! never exceed it, and all three share one currency.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::require_ed25519;
 use crate::validate::{
     require_bounded_id, require_chain_hash, require_currency, require_hex64, require_i_json_u64,
     require_nonzero, FindingError,
@@ -77,7 +76,7 @@ pub struct FindingFinalizedBondSnapshot {
     pub chain_id: String,
     pub vault_contract: String,
     pub vault_id: String,
-    pub seller: PublicKey,
+    pub seller: KeyId,
     pub allocation_id: String,
     pub locked_amount: u64,
     pub held_amount: u64,
@@ -106,7 +105,6 @@ impl FindingFinalizedBondSnapshot {
         }
         require_hex64(&self.snapshot_id, "snapshot_id")?;
         self.vault().validate()?;
-        require_ed25519(&self.seller, "seller")?;
         require_hex64(&self.allocation_id, "allocation_id")?;
         require_nonzero(self.locked_amount, "locked_amount")?;
         require_i_json_u64(self.locked_amount, "locked_amount")?;
@@ -185,13 +183,15 @@ pub fn compute_snapshot_id(
 /// signing authority, so the pin is the only thing that authorizes it.
 pub fn verify_signed_finalized_bond_snapshot(
     signed: &SignedFindingFinalizedBondSnapshot,
-    pinned_settlement_observer: &PublicKey,
+    pinned_settlement_observer: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), FindingError> {
     signed.body.validate()?;
     crate::envelope::verify_pinned_envelope(
         signed,
         pinned_settlement_observer,
         "finalized_bond_snapshot",
+        keys,
     )
 }
 

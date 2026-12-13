@@ -64,8 +64,8 @@ pub struct FindingReplayObservation {
     pub schema: String,
     /// Canonical digest of the committed `chio.finding.replay-recipe-input.v1`.
     pub recipe_digest: String,
-    /// Envelope digest of the admitted challenge-verifier profile.
-    pub verifier_profile_digest: String,
+    /// Signed body reference of the admitted challenge-verifier profile.
+    pub verifier_profile_ref: SignedBodyRef,
     /// Which committed phase this observation covers.
     pub phase_id: FindingRecipePhaseKind,
     pub runner_manifest_digest: String,
@@ -87,7 +87,7 @@ impl FindingReplayObservation {
             return Err(FindingError::UnsupportedSchema(self.schema.clone()));
         }
         require_hex64(&self.recipe_digest, "recipe_digest")?;
-        require_hex64(&self.verifier_profile_digest, "verifier_profile_digest")?;
+
         require_hex64(&self.runner_manifest_digest, "runner_manifest_digest")?;
         require_hex64(
             &self.resolved_input_bundle_digest,
