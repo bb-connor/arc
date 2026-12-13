@@ -72,23 +72,32 @@ impl Record {
     pub(super) fn validate(
         &self,
         connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), AdmissionOperationStoreError> {
         let initialized =
             super::super::records::load_metadata(connection, self.authority.as_str())?
                 .ok_or_else(|| invalid("native output initialization is absent"))?;
-        self.validate_initialized(connection, &initialized)
+        self.validate_initialized(connection, &initialized, authorities)
     }
 
     fn validate_initialized(
         &self,
         connection: &Connection,
         initialized: &SecurityParticipantStateInitialization,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), AdmissionOperationStoreError> {
         if self.authority != initialized.authority {
             return Err(invalid("native history initialization authority differs"));
         }
         let operation = AdmissionOperationV1::from_persisted(self.operation.clone())?;
-        contract::require_original(connection, &operation, initialized, &self.intent, false)?;
+        contract::require_original(
+            connection,
+            &operation,
+            initialized,
+            &self.intent,
+            false,
+            authorities,
+        )?;
         self.intent
             .validate_resolution(&self.request, &self.result)?;
         if self.schema != Self::format(self.declassification.is_some())
@@ -168,8 +177,9 @@ pub(in crate::admission_operation_store::security_participant_state) fn load(
     connection: &Connection,
     authority: &str,
     sequence: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<Record>, AdmissionOperationStoreError> {
-    load_inner(connection, authority, sequence, None)
+    load_inner(connection, authority, sequence, None, authorities)
 }
 
 // The caller has just verified this initialization in the same read snapshot.
@@ -178,12 +188,14 @@ pub(in crate::admission_operation_store::security_participant_state) fn load_ini
     connection: &Connection,
     initialized: &SecurityParticipantStateInitialization,
     sequence: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<Record>, AdmissionOperationStoreError> {
     load_inner(
         connection,
         initialized.authority.as_str(),
         sequence,
         Some(initialized),
+        authorities,
     )
 }
 
@@ -192,6 +204,7 @@ fn load_inner(
     authority: &str,
     sequence: u64,
     initialized: Option<&SecurityParticipantStateInitialization>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<Record>, AdmissionOperationStoreError> {
     let bytes: Option<Option<Vec<u8>>> = connection.query_row(
         "SELECT CASE WHEN typeof(canonical_record) = 'blob' AND length(canonical_record) BETWEEN 1 AND 16777216
@@ -234,8 +247,8 @@ fn load_inner(
         return Err(invalid("native output relational history differs"));
     }
     match initialized {
-        Some(initialized) => record.validate_initialized(connection, initialized)?,
-        None => record.validate(connection)?,
+        Some(initialized) => record.validate_initialized(connection, initialized, authorities)?,
+        None => record.validate(connection, authorities)?,
     }
     Ok(Some(record))
 }
@@ -243,6 +256,7 @@ fn load_inner(
 pub(in crate::admission_operation_store::security_participant_state) fn load_operation(
     connection: &Connection,
     operation: &AdmissionOperationId,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<Record>, AdmissionOperationStoreError> {
     let located: Option<(Option<String>,i64)> = connection.query_row(
         "SELECT CASE WHEN length(CAST(security_authority_id AS BLOB)) BETWEEN 1 AND 512 THEN security_authority_id END, sequence
@@ -256,6 +270,7 @@ pub(in crate::admission_operation_store::security_participant_state) fn load_ope
         connection,
         &authority,
         u64::try_from(sequence).map_err(invalid)?,
+        authorities,
     )?
     .ok_or_else(|| invalid("native output index has no record"))?;
     if record.intent.operation_id() != operation {

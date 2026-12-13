@@ -200,8 +200,11 @@ impl SqliteAdmissionOperationStore {
                 .ok_or_else(|| invalid("native egress head is absent"))?
                 .digest()?
         };
-        let (mut current_rows, mut current_bytes) =
-            super::super::history::ordered::latest_totals(&tx, &actual)?;
+        let (mut current_rows, mut current_bytes) = super::super::history::ordered::latest_totals(
+            &tx,
+            &actual,
+            self.original_authorities(),
+        )?;
         let before = footprint(&tx)?;
         let observed_at = super::super::observed_time(&tx, decision_at, &self.serving_owner)?;
         if let NativeEgressCommand::CommitDeclassified { grant, .. } = &command {

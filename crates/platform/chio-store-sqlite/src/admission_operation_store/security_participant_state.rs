@@ -2,6 +2,7 @@
 //! The initialized projection remains inactive and cannot serve invocations.
 
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 #[cfg(feature = "admission-test-support")]
 mod catalog_scan_test_support;
@@ -123,7 +124,8 @@ impl SqliteAdmissionOperationStore {
         {
             return Err(invalid("native initialization source binding mismatch"));
         }
-        if let Some(existing) = records::load(&tx, authority.as_str())? {
+        if let Some(existing) = records::load(&tx, authority.as_str(), self.original_authorities())?
+        {
             if existing.expectation_id() != expectation {
                 return Err(invalid("native initialization generation conflict"));
             }
@@ -136,7 +138,7 @@ impl SqliteAdmissionOperationStore {
         storage::admit_operation(&tx, false, true)?;
         cutpoint(2)?;
         records::insert(&tx, &record)?;
-        records::verify_all(&tx)?;
+        records::verify_all(&tx, self.original_authorities())?;
         cutpoint(3)?;
         self.serving_owner
             .append_global_commit(&tx, MUTATION_KIND, PROJECTION_KIND, authority.as_str(), 1)
@@ -169,8 +171,8 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         observed_time(&tx, trusted_now_unix_ms, &self.serving_owner)?;
-        verify_coverage(&tx).map_err(map_owner_error)?;
-        let record = records::load(&tx, authority.as_str())?;
+        verify_coverage(&tx, self.original_authorities()).map_err(map_owner_error)?;
+        let record = records::load(&tx, authority.as_str(), self.original_authorities())?;
         if record
             .as_ref()
             .is_some_and(|record| record.fence.store_uuid != fence.store_uuid)

@@ -48,6 +48,7 @@ impl SqliteAdmissionOperationStore {
         super::security_participant_state::verify_recovery_initialization(
             &tx,
             &deployment.native_authority,
+            self.original_authorities(),
         )?;
         let scope = protected_scope_key(&deployment.scope)?;
         let key = current_key(&scope);

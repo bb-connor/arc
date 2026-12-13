@@ -3,7 +3,7 @@
 
 use super::*;
 use chio_kernel::admission_operation::{
-    AdmissionCallerBudgetShare, RetainedToolAdmissionRequestV1,
+    AdmissionCallerBudgetShare, OriginalAdmissionAuthorities, RetainedToolAdmissionRequestV1,
 };
 
 pub(super) const SCHEMA: &str = include_str!("caller_budget/schema.sql");
@@ -181,7 +181,13 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, now, &self.serving_owner)?;
-        let shares = read_indexed(&transaction, parent_id, limit, now)?;
+        let shares = read_indexed(
+            &transaction,
+            parent_id,
+            limit,
+            now,
+            self.original_authorities(),
+        )?;
         transaction.commit().map_err(sqlite_error)?;
         Ok(shares)
     }
@@ -194,8 +200,9 @@ fn read_indexed(
     parent_id: &AdmissionIdentifier,
     limit: usize,
     now: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Vec<AdmissionCallerBudgetShare>, AdmissionOperationStoreError> {
-    let history = CheckedHistoryScope::new(transaction);
+    let history = CheckedHistoryScope::new(transaction, authorities);
     let mut statement = transaction.prepare(CANDIDATES_SQL).map_err(sqlite_error)?;
     let mut rows = statement
         .query([parent_id.as_str()])
@@ -239,8 +246,9 @@ pub(super) fn read_by_full_scan(
     transaction: &Transaction<'_>,
     parent_id: &AdmissionIdentifier,
     now: u64,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Vec<AdmissionCallerBudgetShare>, AdmissionOperationStoreError> {
-    let history = CheckedHistoryScope::new(transaction);
+    let history = CheckedHistoryScope::new(transaction, authorities);
     let mut statement = transaction
         .prepare(
             "SELECT operation_id FROM admission_operations

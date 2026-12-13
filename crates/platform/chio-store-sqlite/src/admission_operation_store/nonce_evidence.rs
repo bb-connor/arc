@@ -28,10 +28,15 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, now, &self.serving_owner)?;
-        let result = if let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? {
+        let authorities = self.original_authorities();
+        let result = if let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, authorities)?
+        {
             stored.verify_decision_time(now)?;
-            let reserved = execution_nonce::verify_reservation(&transaction, &stored.operation)?;
-            let issued = execution_nonce::issuance::verify(&transaction, &stored.operation)?;
+            let reserved =
+                execution_nonce::verify_reservation(&transaction, &stored.operation, authorities)?;
+            let issued =
+                execution_nonce::issuance::verify(&transaction, &stored.operation, authorities)?;
             match reserved.as_ref().or(issued.as_ref()) {
                 Some(checked) => {
                     let reserved_at = if reserved.is_some() {

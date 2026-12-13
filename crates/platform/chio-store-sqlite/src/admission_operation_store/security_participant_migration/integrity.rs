@@ -1,6 +1,7 @@
 //! One-to-one linkage to the global rollback anchor. These local callbacks
 //! never invoke the global verifier that is currently resolving them.
 use crate::serving_owner::SqliteServingOwnerError;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 use super::{records, Connection, PROJECTION_KIND};
 
@@ -28,8 +29,9 @@ pub(crate) fn security_participant_projection_reference(
 
 pub(crate) fn verify_security_participant_migration_coverage(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
-    super::super::security_participant_state::verify_archive_coverage(connection)?;
+    super::super::security_participant_state::verify_archive_coverage(connection, authorities)?;
     let records = records::verify_all(connection).map_err(invalid)?;
     let local_count: usize = records.iter().map(|record| record.events.len()).sum();
     if global_count(connection)? != i64::try_from(local_count).map_err(invalid)? {
@@ -77,8 +79,9 @@ pub(crate) fn verify_security_participant_migration_coverage(
 
 pub(crate) fn verify_security_participant_migration_pristine(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
-    super::super::security_participant_state::verify_pristine(connection)?;
+    super::super::security_participant_state::verify_pristine(connection, authorities)?;
     if !records::verify_all(connection).map_err(invalid)?.is_empty() {
         return Err(invalid("migration state is not pristine"));
     }

@@ -125,6 +125,7 @@ impl SqliteAdmissionOperationStore {
         super::security_participant_state::verify_recovery_initialization(
             &tx,
             &value.native_authority,
+            self.original_authorities(),
         )?;
         if let Some(current) = records::load_owned(&tx, &key, &scope)? {
             let old: NativeSemanticInstallation = current.decode_payload()?;
@@ -189,6 +190,7 @@ impl SqliteAdmissionOperationStore {
         super::security_participant_state::verify_recovery_initialization(
             &tx,
             &value.native_authority,
+            self.original_authorities(),
         )?;
         require_history(&tx, &value)?;
         require_routes(&tx, &value)?;

@@ -84,7 +84,8 @@ impl SqliteAdmissionOperationStore {
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         observed_time(&tx, trusted_now_unix_ms, &self.serving_owner)?;
         storage::verify_coverage(&tx)?;
-        let Some(stored) = load_by_operation_id_tx(&tx, operation_id)? else {
+        let Some(stored) = load_by_operation_id_tx(&tx, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;

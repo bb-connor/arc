@@ -88,7 +88,9 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;
@@ -115,7 +117,9 @@ impl SqliteAdmissionOperationStore {
         let transaction = self.begin_read(&mut connection)?;
         verify_active_owner(&transaction, &self.serving_owner, Some(fence))?;
         verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
-        let Some(stored) = load_by_operation_id_tx(&transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(&transaction, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;

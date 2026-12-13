@@ -7,6 +7,7 @@ pub(super) fn require_original(
     initialized: &SecurityParticipantStateInitialization,
     intent: &NativeSecurityOutputJoinRequestV1,
     require_payload: bool,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     operation.validate()?;
     if operation.state() != AdmissionOperationState::Finalizing
@@ -53,16 +54,20 @@ pub(super) fn require_original(
         {
             let frame = super::super::super::caller_dispatch_context::load(connection, operation)?
                 .ok_or_else(|| invalid("native caller output lost physical release custody"))?;
-            let nonce =
-                super::super::super::execution_nonce::verify_reservation(connection, operation)?
-                    .ok_or_else(|| invalid("native caller output lost physical nonce issuance"))?;
+            let (nonce, authority) =
+                super::super::super::execution_nonce::verify_reservation_with_authority(
+                    connection,
+                    operation,
+                    authorities,
+                )?
+                .ok_or_else(|| invalid("native caller output lost physical nonce issuance"))?;
             let custody = raw
                 .caller_delivery_evidence
                 .as_ref()
                 .ok_or_else(|| {
                     invalid("native caller output requires private signed delivery evidence")
                 })?
-                .validate_native_original(operation, &original, &nonce, &frame)
+                .validate_native_original(&authority, operation, &original, &nonce, &frame)
                 .map_err(invalid)?;
             if raw.security_invocation_context.as_ref() != Some(custody.security_context()) {
                 return Err(invalid(

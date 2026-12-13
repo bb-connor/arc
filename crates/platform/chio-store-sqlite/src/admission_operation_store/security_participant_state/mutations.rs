@@ -185,7 +185,8 @@ impl SqliteAdmissionOperationStore {
                 .ok_or_else(|| invalid("native mutation head absent"))?
                 .digest()?
         };
-        let (mut current_rows, mut current_bytes) = history::ordered::latest_totals(&tx, &actual)?;
+        let (mut current_rows, mut current_bytes) =
+            history::ordered::latest_totals(&tx, &actual, self.original_authorities())?;
         // Resolve every inherited label in this same write transaction, before
         // minting the affine mutation owner. No partial snapshot or raw writer
         // escapes. The common mutator still validates epoch and membership.

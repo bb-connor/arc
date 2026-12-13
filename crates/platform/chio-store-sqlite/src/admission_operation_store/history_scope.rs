@@ -4,13 +4,22 @@ use std::cell::RefCell;
 
 pub(super) struct CheckedHistoryScope<'a> {
     connection: &'a Connection,
+    authorities: &'a dyn OriginalAdmissionAuthorities,
     checked_head: RefCell<Option<commit_chain::AdmissionCommitHead>>,
 }
 
 impl<'a> CheckedHistoryScope<'a> {
-    pub(super) fn new(connection: &'a Connection) -> Self {
+    pub(super) fn original_authorities(&self) -> &dyn OriginalAdmissionAuthorities {
+        self.authorities
+    }
+
+    pub(super) fn new(
+        connection: &'a Connection,
+        authorities: &'a dyn OriginalAdmissionAuthorities,
+    ) -> Self {
         Self {
             connection,
+            authorities,
             checked_head: RefCell::new(None),
         }
     }
@@ -20,9 +29,11 @@ impl<'a> CheckedHistoryScope<'a> {
     pub(super) fn from_verified_chain(
         connection: &'a Connection,
         head: commit_chain::AdmissionCommitHead,
+        authorities: &'a dyn OriginalAdmissionAuthorities,
     ) -> Self {
         Self {
             connection,
+            authorities,
             checked_head: RefCell::new(Some(head)),
         }
     }

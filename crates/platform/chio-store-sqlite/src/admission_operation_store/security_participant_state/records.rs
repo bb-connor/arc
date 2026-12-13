@@ -104,11 +104,12 @@ fn validate_bounds(connection: &Connection) -> Result<bool, AdmissionOperationSt
 pub(super) fn load(
     connection: &Connection,
     authority: &str,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<SecurityParticipantStateInitialization>, AdmissionOperationStoreError> {
     let record = load_metadata(connection, authority)?;
     if let Some(record) = &record {
         let source = security_participant_migration::load_imported_source(connection, authority)?;
-        super::history::verify_rows(connection, &source, record)?;
+        super::history::verify_rows(connection, &source, record, authorities)?;
     }
     Ok(record)
 }
@@ -198,6 +199,7 @@ fn load_bounded(
 
 pub(in crate::admission_operation_store) fn verify_all(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Vec<SecurityParticipantStateInitialization>, AdmissionOperationStoreError> {
     if !validate_bounds(connection)? {
         return Ok(Vec::new());
@@ -214,7 +216,7 @@ pub(in crate::admission_operation_store) fn verify_all(
             let record = load_bounded(connection, &key)?
                 .ok_or_else(|| invalid("native initialization disappeared"))?;
             let source = security_participant_migration::load_imported_source(connection, &key)?;
-            super::history::verify_rows(connection, &source, &record)?;
+            super::history::verify_rows(connection, &source, &record, authorities)?;
             Ok(record)
         })
         .collect()

@@ -29,8 +29,12 @@ impl SqliteAdmissionOperationStore {
                 &self.serving_owner,
             )?,
         )?;
-        let stored = load_by_operation_id_tx(&transaction, command.operation_id())?
-            .ok_or(AdmissionOperationStoreError::NotFound)?;
+        let stored = load_by_operation_id_tx(
+            &transaction,
+            command.operation_id(),
+            self.original_authorities(),
+        )?
+        .ok_or(AdmissionOperationStoreError::NotFound)?;
         execution_nonce::qualify_generic_command(&stored.operation, command)?;
         ensure_no_reserved_terminal_stage(&transaction, command.operation_id())?;
         qualify_generic_channel_command(&transaction, &stored.operation, command)?;
