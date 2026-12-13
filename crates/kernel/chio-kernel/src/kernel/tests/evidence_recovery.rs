@@ -14,9 +14,11 @@ use chio_core::crypto::{AuthorityRole, KeyId, RoleSigner, Signer};
 use chio_core::receipt::kinds::{
     BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
-use chio_core::receipt::signing::ReceiptSigningHandle;
+use chio_core::receipt::signing::{ReceiptSigningHandle, CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY};
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
+
+type CommitmentRead = Box<dyn FnOnce(&str, bool) + Send>;
 
 #[derive(Default)]
 struct StoreState {
@@ -25,6 +27,8 @@ struct StoreState {
     children: Mutex<Vec<ChildRequestReceipt>>,
     child_append_calls: AtomicU64,
     append_calls: AtomicU64,
+    lose_first_write: AtomicBool,
+    after_commitment_read: Mutex<Option<CommitmentRead>>,
     barrier_open: AtomicBool,
     panic_after_append: AtomicBool,
 }
@@ -55,6 +59,14 @@ impl ReceiptStore for RecoverableStore {
         ))
     }
     fn append_chio_receipt(&self, receipt: &ChioReceipt) -> Result<(), ReceiptStoreError> {
+        // Only the absent-prior case loses both the write and its acknowledgement.
+        if self.0.lose_first_write.swap(false, Ordering::SeqCst) {
+            self.0.append_calls.fetch_add(1, Ordering::SeqCst);
+            return Err(ReceiptStoreError::Timeout {
+                operation: "lost append acknowledgement".into(),
+                timeout_ms: 1,
+            });
+        }
         // Commit to the exact original envelope before reporting the lost
         // acknowledgement. Readback never re-derives this from the lookup row.
         let canonical = chio_core::canonical::canonical_json_bytes(receipt)
@@ -129,14 +141,20 @@ impl ReceiptStore for RecoverableStore {
         &self,
         id: &str,
     ) -> Result<Option<RetainedReceiptCommitment>, ReceiptStoreError> {
-        Ok(self
+        let commitment = self
             .0
             .commitments
             .lock()
             .unwrap()
             .iter()
             .find(|entry| entry.receipt_id == id)
-            .cloned())
+            .cloned();
+        // Invoke once, after the read and outside the store's locks.
+        let callback = self.0.after_commitment_read.lock().unwrap().take();
+        if let Some(callback) = callback {
+            callback(id, commitment.is_some());
+        }
+        Ok(commitment)
     }
 }
 
@@ -421,6 +439,33 @@ fn valid_signatures_cannot_rebind_recovery_to_another_evaluation_tenant_subject_
     let (_kernel, evidence, state) = fixture_with_backend(backend.clone());
     let signer = RoleSigner::new(AuthorityRole::Receipt, backend);
     let body = evidence.receipt.body();
+    // Signing consumes the input id as the nonce and replaces it with the
+    // derived id. Restore the exact input so only the named field varies.
+    let nonce = evidence
+        .receipt
+        .metadata
+        .as_ref()
+        .unwrap()
+        .get(CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY)
+        .and_then(serde_json::Value::as_str)
+        .unwrap();
+    assert_eq!(nonce, "post-effect-fixture");
+    let resign = |mut candidate: ChioReceiptBody| {
+        candidate.id = nonce.to_owned();
+        ChioReceipt::sign_with_handle(
+            candidate,
+            &signer,
+            ReceiptSigningHandle::from_content(&serde_json::Value::Null).unwrap(),
+        )
+        .unwrap()
+    };
+    let unchanged = resign(body.clone());
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(&unchanged.body()).unwrap(),
+        chio_core::canonical::canonical_json_bytes(&body).unwrap()
+    );
+    assert!(unchanged.verify_signature(evidence.original.key()).unwrap());
+    evidence.original.verify_receipt(&unchanged).unwrap();
     let mut evaluation = body.clone();
     evaluation.metadata.as_mut().unwrap()["receipt_context"]["evaluation_id"] =
         serde_json::json!("different-evaluation");
@@ -431,12 +476,17 @@ fn valid_signatures_cannot_rebind_recovery_to_another_evaluation_tenant_subject_
     let mut grant = body;
     grant.metadata.as_mut().unwrap()["attribution"]["grant_index"] = serde_json::json!(0);
     for changed in [evaluation, tenant, subject, grant] {
-        let other = ChioReceipt::sign_with_handle(
-            changed,
-            &signer,
-            ReceiptSigningHandle::from_content(&serde_json::Value::Null).unwrap(),
-        )
-        .unwrap();
+        let other = resign(changed);
+        assert_eq!(
+            other
+                .metadata
+                .as_ref()
+                .unwrap()
+                .get(CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY)
+                .and_then(serde_json::Value::as_str),
+            Some(nonce)
+        );
+        assert_ne!(other.id, evidence.receipt.id);
         assert!(other.verify_signature(evidence.original.key()).unwrap());
         assert!(evidence.original.verify_receipt(&other).is_err());
     }
@@ -655,6 +705,19 @@ fn retain_unsigned<T>(
     dispatch: &DropFixture,
     before_drop: impl FnOnce() -> T,
 ) -> (String, T) {
+    with_post_effect_inputs(kernel, dispatch, |owner, inputs| {
+        let obligation = PostEffectObligation::enter(owner, inputs);
+        let transition = before_drop();
+        drop(obligation);
+        transition
+    })
+}
+
+fn with_post_effect_inputs<T>(
+    kernel: &ChioKernel,
+    dispatch: &DropFixture,
+    finish: impl for<'a> FnOnce(&'a ChioKernel, PostEffectInputs<'a>) -> T,
+) -> (String, T) {
     block_on_async_tool_dispatch(scope_async_receipt_context(async {
         let snapshot = &dispatch.snapshot;
         let request = &dispatch.request;
@@ -707,7 +770,7 @@ fn retain_unsigned<T>(
             admission: None,
             evaluation_started_at: now.get(),
         })?;
-        let obligation = PostEffectObligation::enter(
+        let transition = finish(
             kernel,
             PostEffectInputs {
                 snapshot,
@@ -731,14 +794,26 @@ fn retain_unsigned<T>(
                 prepared,
             },
         );
-        let transition = before_drop();
-        drop(obligation);
         Ok((evaluation_id, transition))
     }))
     .unwrap()
 }
 
 fn assert_recovered_drop(kernel: &ChioKernel, dispatch: &DropFixture, evaluation_id: &str) {
+    assert_recovered_cancellation(
+        kernel,
+        dispatch,
+        evaluation_id,
+        "CHIO-KERNEL-POST-EFFECT-DROP",
+    );
+}
+
+fn assert_recovered_cancellation(
+    kernel: &ChioKernel,
+    dispatch: &DropFixture,
+    evaluation_id: &str,
+    expected_code: &str,
+) {
     let receipts = kernel.receipt_log();
     assert_eq!(receipts.len(), 1);
     let receipt = receipts.get(0).unwrap();
@@ -763,7 +838,7 @@ fn assert_recovered_drop(kernel: &ChioKernel, dispatch: &DropFixture, evaluation
         metadata
             .pointer("/chio_runtime/post_effect_fault/code")
             .and_then(serde_json::Value::as_str),
-        Some("CHIO-KERNEL-POST-EFFECT-DROP")
+        Some(expected_code)
     );
     assert_eq!(
         metadata
@@ -842,6 +917,14 @@ struct RecoveringSigner {
     calls: AtomicU64,
 }
 
+fn counting_signer() -> Arc<RecoveringSigner> {
+    Arc::new(RecoveringSigner {
+        backend: Arc::new(make_keypair()),
+        ready: AtomicBool::new(true),
+        calls: AtomicU64::new(0),
+    })
+}
+
 impl chio_core::crypto::Signer for RecoveringSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         self.backend.public_key()
@@ -897,13 +980,6 @@ fn unsigned_fault_waits_for_original_receipt_slot_across_rotation() {
     use chio_core_types::crypto::{KeySet, RoleKeyResolver};
     use std::collections::BTreeMap;
 
-    let counting_signer = || {
-        Arc::new(RecoveringSigner {
-            backend: Arc::new(make_keypair()),
-            ready: AtomicBool::new(true),
-            calls: AtomicU64::new(0),
-        })
-    };
     let original = counting_signer();
     let replacement = counting_signer();
     let peers = RecoveryPeers::new();
@@ -964,6 +1040,233 @@ fn unsigned_fault_waits_for_original_receipt_slot_across_rotation() {
     assert_eq!(replacement.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state.append_calls.load(Ordering::SeqCst), 1);
     assert_recovered_drop(&kernel, &dispatch, &evaluation_id);
+}
+
+// Submit a pre-signed terminal for this exact evaluation. Only the entered
+// obligation owns cancellation authority. The separate verification binding
+// checks the fixture's denial before the real commit and failure handoff.
+fn submit_unknown_terminal(
+    kernel: &ChioKernel,
+    dispatch: &DropFixture,
+    signer: &Arc<RecoveringSigner>,
+) -> (String, ChioReceipt) {
+    use crate::kernel::responses::{PreparedResponse, ReceiptRecordMode};
+
+    with_post_effect_inputs(kernel, dispatch, |owner, inputs| {
+        let admission = inputs.prepared.ordinary_binding().unwrap().clone();
+        let verified = inputs.verified;
+        let request = inputs.request;
+        let original = RecoveryBinding::new(
+            inputs.snapshot,
+            verified,
+            request,
+            inputs.parent_context,
+            &admission,
+            Some(TENANT.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(original.key().as_bytes(), dispatch.pin.as_bytes());
+        let obligation = PostEffectObligation::enter(owner, inputs);
+        let receipt = signed_evidence(
+            original,
+            verified.subject(),
+            verified.issuer(),
+            verified.evaluated_at(),
+            &admission,
+            ToolCallAction::from_parameters(request.arguments.clone()).unwrap(),
+            &RoleSigner::new(AuthorityRole::Receipt, signer.clone()),
+        )
+        .receipt;
+        let Some(Decision::Deny { reason, .. }) = &receipt.decision else {
+            panic!("expected the signed terminal denial");
+        };
+        let prepared = PreparedResponse::terminal(
+            ToolCallResponse {
+                request_id: request.request_id.clone(),
+                verdict: Verdict::Deny,
+                output: None,
+                reason: Some(reason.clone()),
+                terminal_state: OperationTerminalState::Completed,
+                receipt: receipt.clone(),
+                execution_nonce: None,
+                denial_code: None,
+            },
+            ReceiptRecordMode::WithFederation,
+        );
+        let Err(KernelError::ReceiptAppendOutcomeUnknown { receipt_id, source }) =
+            obligation.commit_terminal_for_test(prepared).deliver()
+        else {
+            panic!("the prior terminal must reach an uncertain append");
+        };
+        assert_eq!(receipt_id, receipt.id);
+        assert!(matches!(
+            *source,
+            KernelError::ReceiptPersistence(ReceiptStoreError::Timeout {
+                operation,
+                timeout_ms: 1,
+            }) if operation == "lost append acknowledgement"
+        ));
+        receipt
+    })
+}
+
+fn assert_only_retained_terminal(state: &StoreState, receipt: &ChioReceipt) {
+    let canonical = chio_core::canonical::canonical_json_bytes(receipt).unwrap();
+    let retained = state.receipts.lock().unwrap();
+    let [stored] = retained.as_slice() else {
+        panic!("expected exactly one retained terminal");
+    };
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(stored).unwrap(),
+        canonical
+    );
+    drop(retained);
+    let commitments = state.commitments.lock().unwrap();
+    let [commitment] = commitments.as_slice() else {
+        panic!("expected exactly one terminal commitment");
+    };
+    assert_eq!(commitment.receipt_id, receipt.id);
+    assert_eq!(
+        commitment.receipt_sha256,
+        chio_core::crypto::sha256_hex(&canonical)
+    );
+}
+
+#[test]
+fn unknown_terminal_found_on_readback_never_signs_its_cancellation() {
+    let original = counting_signer();
+    let (kernel, dispatch, state) = drop_fixture(original.clone());
+    let (sent, received) = std::sync::mpsc::sync_channel(1);
+    *state.after_commitment_read.lock().unwrap() = Some(Box::new(move |id, present| {
+        sent.send((id.to_owned(), present)).unwrap();
+    }));
+    let before = original.calls.load(Ordering::SeqCst);
+    let (_, prior) = submit_unknown_terminal(&kernel, &dispatch, &original);
+    let first = kernel.await_post_effect_evidence();
+    let calls = original.calls.load(Ordering::SeqCst);
+    let projected = kernel.receipt_log().len();
+    state.barrier_open.store(true, Ordering::SeqCst);
+    wait_for_post_effect_evidence(&kernel);
+
+    assert!(matches!(
+        first,
+        Err(KernelError::PostEffectEvidencePending { buffered: 1 })
+    ));
+    assert_eq!(calls, before + 1); // Only the submitted denial.
+    assert_eq!(projected, 0);
+    assert_eq!(original.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(state.append_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(received.try_recv().unwrap(), (prior.id.clone(), true));
+    assert_only_retained_terminal(&state, &prior);
+    let receipts = kernel.receipt_log();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(receipts.get(0).unwrap()).unwrap(),
+        chio_core::canonical::canonical_json_bytes(&prior).unwrap()
+    );
+}
+
+#[test]
+fn unknown_terminal_absent_on_readback_waits_for_original_slot_after_callback_rotation() {
+    use chio_core_types::crypto::{KeySet, RoleKeyResolver};
+    use std::collections::BTreeMap;
+
+    let original = counting_signer();
+    let replacement = counting_signer();
+    let peers = RecoveryPeers::new();
+    let (kernel, _, state, dispatch) = fixture_parts(original.clone(), &peers);
+    let kernel = Arc::new(kernel);
+    let weak = Arc::downgrade(&kernel);
+    let selected = Arc::clone(&dispatch.snapshot);
+    let candidate = peers.with_receipt(replacement.clone());
+    let replacement_pin = replacement.public_key().unwrap();
+    assert_ne!(replacement_pin.id(), dispatch.pin.id());
+    let history = BTreeMap::from([(
+        AuthorityRole::Receipt,
+        KeySet::from_untrusted_keys([dispatch.pin.clone()]).unwrap(),
+    )]);
+    let (sent, received) = std::sync::mpsc::sync_channel(1);
+    // Rotate *inside* readback, after the commit lookup and before the
+    // worker can try the prepared cancellation. The old key still verifies.
+    *state.after_commitment_read.lock().unwrap() = Some(Box::new(move |id, present| {
+        let rotated = weak
+            .upgrade()
+            .unwrap()
+            .reload_authorities(
+                &selected,
+                candidate,
+                &history,
+                &KeySet::default(),
+                selected.capability_trust_roots(),
+            )
+            .unwrap();
+        sent.send((id.to_owned(), present, rotated)).unwrap();
+    }));
+    state.lose_first_write.store(true, Ordering::SeqCst);
+    let before = original.calls.load(Ordering::SeqCst);
+    let (evaluation_id, prior) = submit_unknown_terminal(&kernel, &dispatch, &original);
+    state.barrier_open.store(true, Ordering::SeqCst);
+    let (id, present, rotated) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    let first = kernel.await_post_effect_evidence();
+    let old_calls = original.calls.load(Ordering::SeqCst);
+    let new_calls = replacement.calls.load(Ordering::SeqCst);
+    let appends = state.append_calls.load(Ordering::SeqCst);
+    let retained = state.receipts.lock().unwrap().len();
+    let projected = kernel.receipt_log().len();
+    let restored = kernel
+        .reload_authorities(
+            &rotated,
+            Arc::clone(&dispatch.slots),
+            &BTreeMap::new(),
+            &KeySet::default(),
+            dispatch.snapshot.capability_trust_roots(),
+        )
+        .unwrap();
+    assert_eq!(id, prior.id);
+    assert!(!present);
+    assert!(rotated.matches_active_key(AuthorityRole::Receipt, &replacement_pin));
+    assert!(!rotated.matches_active_key(AuthorityRole::Receipt, &dispatch.pin));
+    let historical = rotated
+        .resolve(AuthorityRole::Receipt, &dispatch.pin.id())
+        .unwrap();
+    assert_eq!(historical.as_bytes(), dispatch.pin.as_bytes());
+    assert!(matches!(
+        first,
+        Err(KernelError::PostEffectEvidencePending { buffered: 1 })
+    ));
+    assert_eq!(old_calls, before + 1); // Only the submitted denial.
+    assert_eq!(new_calls, 0);
+    assert_eq!(appends, 1);
+    assert_eq!(retained, 0);
+    assert_eq!(projected, 0);
+    assert!(restored.matches_active_key(AuthorityRole::Receipt, &dispatch.pin));
+    wait_for_post_effect_evidence(&kernel);
+    assert_eq!(original.calls.load(Ordering::SeqCst), old_calls + 1);
+    assert_eq!(replacement.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(state.append_calls.load(Ordering::SeqCst), 2);
+    assert_recovered_cancellation(
+        &kernel,
+        &dispatch,
+        &evaluation_id,
+        "CHIO-KERNEL-RECEIPT-APPEND-OUTCOME-UNKNOWN",
+    );
+    let receipts = kernel.receipt_log();
+    let cancellation = receipts.get(0).unwrap();
+    assert_ne!(cancellation.id, prior.id);
+    assert_only_retained_terminal(&state, cancellation);
+    let metadata = cancellation.metadata.as_ref().unwrap();
+    assert_eq!(
+        metadata
+            .pointer("/chio_runtime/post_effect_fault/step")
+            .and_then(serde_json::Value::as_str),
+        Some("append")
+    );
+    assert_eq!(
+        metadata
+            .pointer("/chio_runtime/post_effect_fault/original_receipt_id")
+            .and_then(serde_json::Value::as_str),
+        Some(prior.id.as_str())
+    );
 }
 
 #[test]

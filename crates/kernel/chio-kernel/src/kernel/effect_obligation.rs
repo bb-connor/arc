@@ -301,6 +301,19 @@ impl<'a> PostEffectObligation<'a> {
         }
     }
 
+    // Exercise the production append, including its unknown-result handoff,
+    // without turning a test verdict into a native issuance capability.
+    #[cfg(test)]
+    pub(in crate::kernel) fn commit_terminal_for_test(
+        self,
+        prepared: PreparedResponse,
+    ) -> Discharged<'a> {
+        match self.commit_terminal_receipt(prepared, false, None) {
+            Ok(done) => done,
+            Err(failed) => failed.obligation.fail(failed.error, failed.original),
+        }
+    }
+
     fn commit_terminal_receipt(
         mut self,
         prepared: PreparedResponse,
