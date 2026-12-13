@@ -3,7 +3,9 @@
 mod native;
 
 use super::*;
-use crate::kernel::receipt_identity::{with_identity_disposition, IdentityDisposition};
+use crate::kernel::receipt_identity::{
+    with_identity_disposition, IdentityDisposition, ReceiptTenant,
+};
 use crate::kernel::responses::PreparedResponse;
 use native::NativeAllowCustody;
 
@@ -76,6 +78,7 @@ impl DischargeBinding {
 
 pub(in crate::kernel) struct PreparedPostEffect {
     native_allow: NativeAllowCustody,
+    pub(super) original: RecoveryBinding,
     pub(super) binding: DischargeBinding,
     pub(super) evaluation_timestamp: u64,
     pub(super) fault: Option<PreparedFaultReceipt>,
@@ -83,6 +86,10 @@ pub(in crate::kernel) struct PreparedPostEffect {
 }
 
 pub(in crate::kernel) struct PostEffectPreparation<'a> {
+    pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub tenant: ReceiptTenant<'a>,
+    pub verified: &'a chio_kernel_core::VerifiedCapability,
+    pub parent: Option<&'a OperationContext>,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
     pub budget: &'a PreExecutionBudgetMutation,
@@ -101,7 +108,15 @@ impl ChioKernel {
     ) -> Result<PreparedPostEffect, KernelError> {
         let action = ToolCallAction::from_parameters(input.request.arguments.clone())
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
-        let namespace = self.receipt_request_namespace_digest(&input.request.request_id)?;
+        let namespace = self
+            .receipt_namespace_for_tenant(input.snapshot, input.tenant)?
+            .digest()
+            .as_str()
+            .to_owned();
+        let tenant_id = match input.tenant {
+            ReceiptTenant::LocalSystem => None,
+            ReceiptTenant::Authenticated(id) => Some(id.to_owned()),
+        };
         if input.admission.is_some_and(|admission| {
             admission
                 .operation()
@@ -130,8 +145,19 @@ impl ChioKernel {
             parameter_hash: action.parameter_hash.clone(),
             grant_index: input.matched_grant_index,
         };
+        // Validate and retain verification material before taking custody of
+        // a dispatched effect. No reload or authority recovery from a receipt.
+        let original = RecoveryBinding::new(
+            input.snapshot,
+            input.verified,
+            input.request,
+            input.parent,
+            &binding,
+            tenant_id.clone(),
+        )?;
         if input.admission.is_some() {
             return Ok(PreparedPostEffect {
+                original,
                 native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
                 evaluation_timestamp: input.evaluation_started_at / 1_000,
@@ -167,12 +193,13 @@ impl ChioKernel {
             input.payee,
         )?;
         let canonical_content = b"null".to_vec();
-        let signing_identity = self.freeze_receipt_signing_identity()?;
+        let signer = original.key().id();
         let mut body = self.with_pre_invocation_guard_output(input.evidence, || {
             self.prepare_receipt_body(
                 ReceiptParams {
                     request_id: Some(&input.request.request_id),
                     capability_id: &input.request.capability.id,
+                    subject: Some(input.verified.subject()),
                     tool_name: &input.request.tool_name,
                     server_id: &input.request.server_id,
                     decision: Decision::Cancelled {
@@ -190,11 +217,17 @@ impl ChioKernel {
                     ),
                     timestamp: 0,
                     trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-                    tenant_id: None,
+                    tenant_id: tenant_id.clone(),
                 },
-                signing_identity.public_key().clone(),
+                signer,
+                Some(input.verified),
             )
         })?;
+        if body.tenant_id != tenant_id {
+            return Err(KernelError::ReceiptSigningFailed(
+                "reserved fault tenant differs from the original admission".into(),
+            ));
+        }
         body.evidence = input.evidence.evidence.clone();
         let bytes = chio_core::canonical::canonical_json_bytes(&body)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
@@ -208,6 +241,7 @@ impl ChioKernel {
             std::num::NonZeroUsize::new(bytes).ok_or(KernelError::PostEffectEvidenceCapacity)?;
         let slot = self.acquire_post_effect_evidence_slot(bytes)?;
         Ok(PreparedPostEffect {
+            original,
             native_allow: NativeAllowCustody::Open,
             binding,
             evaluation_timestamp: input.evaluation_started_at / 1_000,

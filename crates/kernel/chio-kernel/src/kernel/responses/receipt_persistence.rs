@@ -269,6 +269,7 @@ impl ChioKernel {
     /// receipt state is durable.
     pub(crate) fn record_chio_receipt_with_federation(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -294,7 +295,7 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)?;
+        self.finish_record_chio_receipt(original, receipt, committed)?;
         self.apply_federation_cosign_for_admitted_request_with_snapshot(
             request,
             receipt,
@@ -337,22 +338,24 @@ impl ChioKernel {
 
     pub(super) fn record_chio_receipt_with_mode(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
         mode: ReceiptRecordMode,
     ) -> Result<(), KernelError> {
         match mode {
             ReceiptRecordMode::WithFederation => {
-                self.record_chio_receipt_with_federation(request, receipt)
+                self.record_chio_receipt_with_federation(original, request, receipt)
             }
             ReceiptRecordMode::LocalOnly => {
-                self.record_chio_receipt_for_admitted_request_local_only(request, receipt)
+                self.record_chio_receipt_for_admitted_request_local_only(original, request, receipt)
             }
         }
     }
 
     fn record_chio_receipt_for_admitted_request_local_only(
         &self,
+        original: &KernelAuthoritySnapshot,
         _request: &crate::runtime::ToolCallRequest,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
@@ -361,10 +364,14 @@ impl ChioKernel {
         // runtime-admission deny path does not co-sign because the deny
         // decision is locally authoritative and may have been triggered
         // before any federation peer was contacted.
-        self.record_chio_receipt(receipt)
+        self.record_chio_receipt(original, receipt)
     }
 
-    pub(crate) fn record_chio_receipt(&self, receipt: &ChioReceipt) -> Result<(), KernelError> {
+    pub(crate) fn record_chio_receipt(
+        &self,
+        original: &KernelAuthoritySnapshot,
+        receipt: &ChioReceipt,
+    ) -> Result<(), KernelError> {
         let trace_transition = self.lock_receipt_publication(false)?;
         let committed = self.record_chio_receipt_during_trace_transition(
             receipt,
@@ -373,7 +380,7 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt(original, receipt, committed)
     }
 
     /// Persist an internal audit receipt without presenting it to the
@@ -391,7 +398,7 @@ impl ChioKernel {
             false,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt_without_settlement(receipt, committed)
     }
 
     /// Project an internal audit receipt once, using retained durable history
@@ -411,7 +418,7 @@ impl ChioKernel {
             true,
         )?;
         drop(trace_transition);
-        self.finish_record_chio_receipt(receipt, committed)
+        self.finish_record_chio_receipt_without_settlement(receipt, committed)
     }
 
     fn record_chio_receipt_during_trace_transition(
@@ -539,9 +546,45 @@ impl ChioKernel {
 
     pub(in crate::kernel) fn finish_record_chio_receipt(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &ChioReceipt,
         committed: ReceiptCommit,
     ) -> Result<(), KernelError> {
+        let Some((receipt_id, visible_at_ms)) = self.finish_receipt_trace(receipt, committed)?
+        else {
+            return Ok(());
+        };
+        crate::kernel::security_dispatch::receipt_delivery(
+            &receipt_id,
+            ReceiptDeliveryStep::Settlement,
+            || self.finish_receipt_settlement(original, receipt, visible_at_ms),
+        )
+    }
+
+    /// Audit publication has no authority to claim a settlement attempt.
+    pub(in crate::kernel) fn finish_record_chio_receipt_without_settlement(
+        &self,
+        receipt: &ChioReceipt,
+        committed: ReceiptCommit,
+    ) -> Result<(), KernelError> {
+        if let Some((receipt_id, _)) = self.finish_receipt_trace(receipt, committed)? {
+            return Err(KernelError::DeliveryFailedAfterReceipt {
+                receipt_id,
+                step: ReceiptDeliveryStep::Settlement,
+                source: Box::new(KernelError::Internal(
+                    "audit receipt unexpectedly scheduled settlement".into(),
+                )),
+            });
+        }
+        Ok(())
+    }
+
+    /// Deliver the trace before returning any settlement work seeded by append.
+    fn finish_receipt_trace(
+        &self,
+        receipt: &ChioReceipt,
+        committed: ReceiptCommit,
+    ) -> Result<Option<(String, u64)>, KernelError> {
         let ReceiptCommit {
             receipt_id,
             projected,
@@ -549,7 +592,7 @@ impl ChioKernel {
             settlement_visible_at_ms,
         } = committed;
         if !projected {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(source_sequence) =
             trace_source_sequence.map_err(|source| KernelError::DeliveryFailedAfterReceipt {
@@ -570,22 +613,16 @@ impl ChioKernel {
                 },
             )?;
         }
-        crate::kernel::security_dispatch::receipt_delivery(
-            &receipt_id,
-            ReceiptDeliveryStep::Settlement,
-            || self.finish_receipt_settlement(receipt, settlement_visible_at_ms),
-        )
+        Ok(settlement_visible_at_ms.map(|visible_at_ms| (receipt_id, visible_at_ms)))
     }
 
     fn finish_receipt_settlement(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &ChioReceipt,
-        settlement_visible_at_ms: Option<u64>,
+        next_visible_at_ms: u64,
     ) -> Result<(), KernelError> {
         let Some(runtime) = self.settlement_observer.as_ref() else {
-            return Ok(());
-        };
-        let Some(next_visible_at_ms) = settlement_visible_at_ms else {
             return Ok(());
         };
         let claim_now_ms = self.read_authority_time()?.get().max(next_visible_at_ms);
@@ -607,7 +644,7 @@ impl ChioKernel {
             receipt_id: claim.receipt_id.clone(),
             row_version: claim.row_version,
         };
-        let status = self.run_settlement_observer(receipt, &idempotency_key);
+        let status = self.run_settlement_observer(original, receipt, &idempotency_key);
         runtime.record_claimed_status(
             &claim,
             &status,
@@ -753,12 +790,13 @@ impl ChioKernel {
     /// When the store is serving, persist durably as usual.
     pub(crate) fn record_failclosed_deny_receipt(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &ChioReceipt,
     ) -> Result<(), KernelError> {
         if self.receipt_store_serving_closed() {
             self.append_chio_receipt_to_local_log(receipt.clone());
             return Ok(());
         }
-        self.record_chio_receipt(receipt)
+        self.record_chio_receipt(original, receipt)
     }
 }

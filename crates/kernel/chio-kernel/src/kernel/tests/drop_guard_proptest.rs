@@ -40,6 +40,10 @@ pub(super) fn drop_owned_post_effect(
         )?;
         credentials.retain_if_dropped()?;
         let prepared = kernel.prepare_post_effect(PostEffectPreparation {
+            snapshot,
+            verified: &verified,
+            tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            parent: None,
             request,
             matched_grant_index: 0,
             budget: &mutation,

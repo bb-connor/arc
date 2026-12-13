@@ -78,9 +78,8 @@ impl ChioKernel {
     ) -> Result<EvidenceSlot, KernelError> {
         let resources = EvidenceRecoveryResources {
             clock: self.authority_clock(),
-            signer: Arc::clone(&self.signing_authority.backend),
-            child_keypair: Arc::new(self.config.keypair.clone()),
-            signing_identity: self.freeze_receipt_signing_identity()?,
+            // Each retained record carries its own original verification
+            // binding. Recovery workers have no signing capability.
             store: self.receipt_store.clone(),
             log: Arc::clone(&self.receipt_log),
             child_log: Arc::clone(&self.child_receipt_log),

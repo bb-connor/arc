@@ -1998,6 +1998,10 @@ impl ChioKernel {
             ))
         } else {
             self.prepare_post_effect(crate::kernel::effect_obligation::PostEffectPreparation {
+                snapshot,
+                verified: &final_verified,
+                tenant: authority.tenant,
+                parent: None,
                 request,
                 matched_grant_index,
                 budget: &budget_mutation,

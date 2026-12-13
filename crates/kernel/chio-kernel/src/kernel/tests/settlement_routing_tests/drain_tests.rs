@@ -5,7 +5,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn seed(harness: &RecordingHarness, count: u64) -> TestResult {
     for sequence in 0..count {
-        let receipt = positive_receipt(&harness.keypair, sequence);
+        let receipt = positive_receipt(selected_receipt(&harness.original), sequence);
         harness
             .store
             .append_chio_receipt_with_pending_observation_and_timeout(
@@ -140,6 +140,143 @@ fn trust(harness: &mut RecordingHarness, keys: Vec<chio_core::crypto::PublicKey>
     Ok(())
 }
 
+fn historical_receipt(key: &Keypair, sequence: u64) -> ChioReceipt {
+    let slot = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key.clone()));
+    positive_receipt(
+        ReceiptSigner::new(&slot).expect("historical Receipt role"),
+        sequence,
+    )
+}
+
+#[test]
+fn fresh_observation_uses_the_original_receipt_slot_across_rotation() -> TestResult {
+    let mut harness = recording_harness(
+        ClaimMode::Claim,
+        RouteMode::Contract,
+        HookBehavior::Accepted,
+    );
+    let original = Arc::clone(&harness.original);
+    let first = positive_receipt(selected_receipt(&original), 51);
+    seed_receipt(&harness, &first)?;
+    let candidate = make_config();
+    let old_pin = receipt_pin(original.authorities());
+    let new_pin = receipt_pin(&candidate.authorities);
+    assert_ne!(old_pin.id(), new_pin.id());
+    assert_eq!(first.signer, old_pin.id());
+    trust(&mut harness, vec![old_pin, new_pin.clone()])?;
+    let replacement = harness.kernel.reload_authorities(
+        &original,
+        Arc::clone(&candidate.authorities),
+        &candidate.verify_only_keys,
+        &candidate.capability_issuers,
+        &candidate.capability_trust_roots,
+    )?;
+    assert!(Arc::ptr_eq(
+        &replacement,
+        &harness.kernel.authority_snapshot()
+    ));
+    assert_eq!(replacement.generation(), original.generation() + 1);
+    let second = positive_receipt(selected_receipt(&replacement), 52);
+    assert_eq!(second.signer, new_pin.id());
+    seed_receipt(&harness, &second)?;
+
+    let observe = |snapshot: &KernelAuthoritySnapshot, receipt: &ChioReceipt| {
+        harness.kernel.run_settlement_observer(
+            snapshot,
+            receipt,
+            &chio_settle::SettlementIdempotencyKey {
+                receipt_id: receipt.id.clone(),
+                row_version: 1,
+            },
+        )
+    };
+    // Both keys are eligible for drain. Neither may replace the other's
+    // selected Receipt key on an in-flight observation.
+    for status in [observe(&original, &second), observe(&replacement, &first)] {
+        assert!(
+            matches!(status, SettlementObserverStatus::HookFailed { reason, .. }
+            if reason.code() == SettlementFailureCode::UntrustedReceiptSigner)
+        );
+    }
+    assert_eq!(harness.hook.calls(), 0);
+    for status in [observe(&original, &first), observe(&replacement, &second)] {
+        assert!(matches!(
+            status,
+            SettlementObserverStatus::Observed {
+                outcome: SettlementOutcome::Accepted { .. }
+            }
+        ));
+    }
+    assert_eq!(harness.hook.calls(), 2);
+    Ok(())
+}
+
+#[test]
+fn inline_claim_after_rotation_completes_once_with_the_original_receipt() -> TestResult {
+    let mut harness = recording_harness(
+        ClaimMode::Claim,
+        RouteMode::Contract,
+        HookBehavior::Accepted,
+    );
+    let original = Arc::clone(&harness.original);
+    let old_pin = receipt_pin(original.authorities());
+    let receipt = positive_receipt(selected_receipt(&original), 53);
+    let signed_bytes = chio_core::canonical::canonical_json_bytes(&receipt)?;
+    assert_eq!(receipt.signer, old_pin.id());
+
+    let candidate = make_config();
+    let new_pin = receipt_pin(&candidate.authorities);
+    assert_ne!(old_pin.id(), new_pin.id());
+    trust(&mut harness, vec![old_pin.clone(), new_pin.clone()])?;
+    let replacement = harness.kernel.reload_authorities(
+        &original,
+        Arc::clone(&candidate.authorities),
+        &candidate.verify_only_keys,
+        &candidate.capability_issuers,
+        &candidate.capability_trust_roots,
+    )?;
+    assert!(Arc::ptr_eq(
+        &replacement,
+        &harness.kernel.authority_snapshot()
+    ));
+    // Remove the old key from drain trust before append. Only the retained
+    // request snapshot can now authenticate the in-flight receipt.
+    trust(&mut harness, vec![new_pin])?;
+    harness.kernel.record_chio_receipt(&original, &receipt)?;
+
+    assert_eq!(harness.hook.calls(), 1);
+    {
+        let state = harness.store.state();
+        assert_eq!(state.plain_appends, 0);
+        assert_eq!(state.atomic_appends, 1);
+        assert_eq!(state.claim_calls, 1);
+        assert!(state.receipt_queryable_at_claim);
+        assert!(state.receipt_queryable_at_hook);
+        assert_eq!(state.route_calls, 1);
+        assert_eq!(state.inputs, [SettlementRoutingInput::Accepted]);
+        assert!(state.attempts.is_empty());
+    }
+
+    let drain = harness.kernel.drain_settlement_attempts(1)?;
+    assert_eq!(drain.completed, 0);
+    assert_eq!(drain.lost_leases, 0);
+    assert_eq!(harness.hook.calls(), 1);
+    let state = harness.store.state();
+    assert_eq!(state.claim_calls, 1);
+    assert_eq!(state.route_calls, 1);
+    assert_eq!(state.receipts.len(), 1);
+    let retained = state
+        .receipts
+        .get(&receipt.id)
+        .ok_or("missing original receipt")?;
+    assert!(retained.verify_signature(&old_pin)?);
+    assert_eq!(
+        chio_core::canonical::canonical_json_bytes(retained)?,
+        signed_bytes
+    );
+    Ok(())
+}
+
 #[test]
 fn drain_accepts_explicit_historical_key_but_fresh_observation_refuses_it() -> TestResult {
     let mut harness = recording_harness(
@@ -148,11 +285,15 @@ fn drain_accepts_explicit_historical_key_but_fresh_observation_refuses_it() -> T
         HookBehavior::Accepted,
     );
     let historical = Keypair::from_seed(&[112; 32]);
-    let receipt = positive_receipt(&historical, 1);
+    let receipt = historical_receipt(&historical, 1);
     seed_receipt(&harness, &receipt)?;
-    let keys = vec![harness.keypair.public_key(), historical.public_key()];
+    let keys = vec![
+        receipt_pin(harness.original.authorities()),
+        historical.public_key(),
+    ];
     trust(&mut harness, keys)?;
     let fresh = harness.kernel.run_settlement_observer(
+        &harness.original,
         &receipt,
         &chio_settle::SettlementIdempotencyKey {
             receipt_id: receipt.id.clone(),
@@ -184,7 +325,7 @@ fn drain_refuses_historical_signer_without_explicit_trust() -> TestResult {
     );
     seed_receipt(
         &harness,
-        &positive_receipt(&Keypair::from_seed(&[113; 32]), 1),
+        &historical_receipt(&Keypair::from_seed(&[113; 32]), 1),
     )?;
     assert_eq!(harness.kernel.drain_settlement_attempts(1)?.completed, 1);
     assert_eq!(harness.hook.calls(), 0);
@@ -203,10 +344,10 @@ fn drain_trust_replacement_does_not_retain_the_previous_signer() -> TestResult {
         HookBehavior::Accepted,
     );
     let historical = Keypair::from_seed(&[114; 32]);
-    let current = harness.keypair.public_key();
+    let current = receipt_pin(harness.original.authorities());
     trust(&mut harness, vec![current.clone(), historical.public_key()])?;
     trust(&mut harness, vec![current])?;
-    seed_receipt(&harness, &positive_receipt(&historical, 1))?;
+    seed_receipt(&harness, &historical_receipt(&historical, 1))?;
     assert_eq!(harness.kernel.drain_settlement_attempts(1)?.completed, 1);
     assert_eq!(harness.hook.calls(), 0);
     assert!(
@@ -224,9 +365,9 @@ fn drain_trusted_historical_key_does_not_accept_an_invalid_signature() -> TestRe
         HookBehavior::Accepted,
     );
     let historical = Keypair::from_seed(&[115; 32]);
-    let current = harness.keypair.public_key();
+    let current = receipt_pin(harness.original.authorities());
     trust(&mut harness, vec![current, historical.public_key()])?;
-    let mut receipt = positive_receipt(&historical, 1);
+    let mut receipt = historical_receipt(&historical, 1);
     // A valid signature from the trusted key, over unrelated JWS bytes.
     let format = chio_core::crypto::ExemptFormat::JwsSigningInput;
     let unrelated = b"eyJhbGciOiJNTC1EU0EtODcifQ.bm90IHRoZSByZWNlaXB0IHNpZ25pbmcgYm9keQ";

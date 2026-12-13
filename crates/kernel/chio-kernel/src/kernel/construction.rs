@@ -1363,23 +1363,30 @@ impl ChioKernel {
             .map(crate::settlement_routing::SettlementObserverRuntime::hook)
     }
 
-    /// Invoke the registered settlement hook against a
-    /// freshly signed receipt. The receipt is observer-only relative
-    /// to this call: callers MUST pass a receipt that has already been
-    /// signed and stored, and the returned status NEVER feeds back
-    /// into the dispatch path.
+    /// Observe a signed, stored receipt under the request's original Receipt
+    /// slot. Rotation and the drain trust set cannot change that selection.
+    /// The observer's status never feeds back into dispatch.
     #[must_use]
-    pub fn run_settlement_observer(
+    pub(super) fn run_settlement_observer(
         &self,
+        original: &KernelAuthoritySnapshot,
         receipt: &chio_core::receipt::body::ChioReceipt,
         idempotency_key: &chio_settle::SettlementIdempotencyKey,
     ) -> settlement_observer::SettlementObserverStatus {
+        // An absent slot gives the verifier no trusted signer.
+        let pins = original
+            .authorities()
+            .slot_keys()
+            .find_map(|(role, key)| {
+                (role == AuthorityRole::Receipt).then_some(std::slice::from_ref(key))
+            })
+            .unwrap_or(&[]);
         settlement_observer::run_observer(
             self.settlement_observer
                 .as_ref()
                 .map(crate::settlement_routing::SettlementObserverRuntime::hook_ref),
             receipt,
-            &[self.public_key()],
+            pins,
             idempotency_key,
         )
     }

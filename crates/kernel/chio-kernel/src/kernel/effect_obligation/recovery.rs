@@ -6,9 +6,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use chio_core::crypto::{sha256_hex, Signer};
-use chio_core::receipt::signing::ReceiptSigningHandle;
+use chio_core::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
 use chio_core::PublicKey;
+use chio_kernel_core::VerifiedCapability;
 use chio_security_types::clock::Clock;
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -54,7 +54,147 @@ pub(in crate::kernel) enum PendingChildReceipt {
     Signed(ChildRequestReceipt),
 }
 
+/// Immutable verification evidence from one evaluation. The queue retains
+/// the original public selection without signing or restart authority.
+pub(in crate::kernel) struct RecoveryBinding {
+    key: PublicKey,
+    subject: KeyId,
+    tenant_id: Option<String>,
+    admission: super::DischargeBinding,
+    request: chio_core::Hash,
+    parent: Option<(crate::SessionId, crate::RequestId)>,
+}
+
+impl RecoveryBinding {
+    fn mismatch() -> KernelError {
+        KernelError::ReceiptSigningFailed(
+            "post-effect evidence differs from the original admission or Receipt selection".into(),
+        )
+    }
+
+    pub(in crate::kernel) fn new(
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &VerifiedCapability,
+        request: &crate::ToolCallRequest,
+        parent: Option<&crate::OperationContext>,
+        admission: &super::DischargeBinding,
+        tenant_id: Option<String>,
+    ) -> Result<Self, KernelError> {
+        let issuer = snapshot
+            .current_capability_issuer(&verified.issuer())
+            .ok_or_else(Self::mismatch)?;
+        if !verified.matches_verified_token_body(&request.capability)
+            || !request
+                .capability
+                .verify_signature(&issuer)
+                .map_err(|_| Self::mismatch())?
+        {
+            return Err(Self::mismatch());
+        }
+        // A verify-only entry must never substitute for the installed slot.
+        let role = AuthorityRole::Receipt;
+        let id = snapshot
+            .authorities()
+            .key_id(role)
+            .ok_or_else(Self::mismatch)?;
+        let key = snapshot.resolve(role, &id).ok_or_else(Self::mismatch)?;
+        if key.id() != id
+            || !snapshot.authorities().slot_keys().any(|(slot, pin)| {
+                slot == role && pin.id() == id && pin.as_bytes() == key.as_bytes()
+            })
+        {
+            return Err(Self::mismatch());
+        }
+        Ok(Self {
+            key,
+            subject: verified.subject(),
+            tenant_id,
+            admission: admission.clone(),
+            request: Self::request_digest(
+                &request.request_id,
+                verified.id(),
+                &request.server_id,
+                &request.tool_name,
+                &request.arguments,
+            )?,
+            parent: parent.map(|context| (context.session_id.clone(), context.request_id.clone())),
+        })
+    }
+
+    fn request_digest(
+        request_id: &str,
+        capability_id: &str,
+        server: &str,
+        tool: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<chio_core::Hash, KernelError> {
+        let bytes =
+            chio_core::canonical_json_bytes(&(request_id, capability_id, server, tool, arguments))
+                .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+        Ok(chio_core::sha256(&bytes))
+    }
+
+    pub(in crate::kernel) fn key(&self) -> &PublicKey {
+        &self.key
+    }
+
+    fn matches_key(&self, key: &PublicKey) -> bool {
+        self.key.id() == key.id() && self.key.as_bytes() == key.as_bytes()
+    }
+
+    pub(in crate::kernel) fn verify_receipt(
+        &self,
+        receipt: &ChioReceipt,
+    ) -> Result<(), KernelError> {
+        self.admission.validate_receipt(receipt)?;
+        if receipt.tenant_id != self.tenant_id
+            || receipt.signer != self.key.id()
+            || !receipt
+                .verify_signature_for_subject(&self.key, &self.subject)
+                .map_err(|_| Self::mismatch())?
+            || !receipt.action.verify_hash().map_err(|_| Self::mismatch())?
+        {
+            return Err(Self::mismatch());
+        }
+        let request_id = receipt
+            .metadata
+            .as_ref()
+            .and_then(|value| value.pointer("/receipt_context/request_id"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(Self::mismatch)?;
+        if self.request
+            != Self::request_digest(
+                request_id,
+                &receipt.capability_id,
+                &receipt.tool_server,
+                &receipt.tool_name,
+                &receipt.action.parameters,
+            )?
+        {
+            return Err(Self::mismatch());
+        }
+        Ok(())
+    }
+
+    pub(in crate::kernel) fn verify_child(
+        &self,
+        child: &ChildRequestReceipt,
+    ) -> Result<(), KernelError> {
+        if !self.parent.as_ref().is_some_and(|(session, parent)| {
+            session == &child.session_id && parent == &child.parent_request_id
+        }) || !self.matches_key(&child.kernel_key)
+            || !child
+                .verify_signature(&self.key)
+                .map_err(|_| Self::mismatch())?
+        {
+            return Err(Self::mismatch());
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::kernel) struct PendingPostEffectRecord {
+    pub original: RecoveryBinding,
     pub evidence: PendingPostEffectEvidence,
     pub child_receipts: Vec<PendingChildReceipt>,
     pub unknown_child: Option<UnknownChildAppend>,
@@ -67,6 +207,7 @@ struct ReceiptIdentity {
 }
 
 struct BufferedRecord {
+    original: RecoveryBinding,
     evidence: PendingPostEffectEvidence,
     children: VecDeque<PendingChildReceipt>,
     unknown_child: Option<UnknownChildAppend>,
@@ -150,6 +291,7 @@ impl EvidenceQueue {
         // the capacity reserved when this worker was created.
         self.pending.fetch_add(1, Ordering::Release);
         records.push_back(BufferedRecord {
+            original: pending.original,
             evidence: pending.evidence,
             children: pending.child_receipts.into(),
             unknown_child: pending.unknown_child,
@@ -217,9 +359,6 @@ impl Drop for WorkerExit {
 
 pub(super) struct EvidenceRecoveryResources {
     pub clock: Arc<dyn Clock>,
-    pub signer: Arc<dyn Signer>,
-    pub child_keypair: Arc<chio_core::Keypair>,
-    pub signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
     pub store: Option<Arc<dyn ReceiptStore>>,
     pub log: Arc<Mutex<ReceiptLog>>,
     pub child_log: Arc<Mutex<ChildReceiptLog>>,
@@ -282,10 +421,7 @@ impl EvidenceRecovery {
                 _ => false,
             }
         }
-        Arc::ptr_eq(&self.resources.signer, &next.signer)
-            && self.resources.child_keypair.public_key() == next.child_keypair.public_key()
-            && self.resources.signing_identity == next.signing_identity
-            && Arc::ptr_eq(&self.resources.trace_sequence, &next.trace_sequence)
+        Arc::ptr_eq(&self.resources.trace_sequence, &next.trace_sequence)
             && same(&self.resources.store, &next.store)
             && same(&self.resources.trace_observer, &next.trace_observer)
             && self.resources.append_budget == next.append_budget
@@ -437,12 +573,13 @@ impl EvidenceRecoveryResources {
         &self,
         record: &mut BufferedRecord,
     ) -> Result<Option<(ChioReceipt, Option<u64>)>, KernelError> {
-        self.flush_children(record)?;
+        let original = &record.original;
+        self.flush_children(original, &mut record.children, &mut record.unknown_child)?;
         if matches!(record.evidence, PendingPostEffectEvidence::ChildrenOnly) {
             return Ok(None);
         }
         if let Some(identity) = record.submitted.as_ref() {
-            if let Some(receipt) = self.resolve_submitted(identity)? {
+            if let Some(receipt) = self.resolve_submitted(original, identity)? {
                 let sequence = self.project(&receipt)?;
                 return Ok(Some((receipt, sequence)));
             }
@@ -455,11 +592,14 @@ impl EvidenceRecoveryResources {
             ..
         } = &record.evidence
         {
-            if let Some(receipt) = self.resolve_submitted(&ReceiptIdentity {
-                id: receipt_id.clone(),
-                sha256: receipt_sha256.clone(),
-                key: kernel_key.clone(),
-            })? {
+            if let Some(receipt) = self.resolve_submitted(
+                original,
+                &ReceiptIdentity {
+                    id: receipt_id.clone(),
+                    sha256: receipt_sha256.clone(),
+                    key: kernel_key.clone(),
+                },
+            )? {
                 let sequence = self.project(&receipt)?;
                 return Ok(Some((receipt, sequence)));
             }
@@ -469,30 +609,20 @@ impl EvidenceRecoveryResources {
             PendingPostEffectEvidence::Signed { receipt } => receipt.clone(),
             PendingPostEffectEvidence::Unsigned { fault }
             | PendingPostEffectEvidence::Unknown { fault, .. } => {
-                if &fault.body.kernel_key != self.signing_identity.public_key() {
-                    return Err(KernelError::ReceiptSigningFailed(
-                        "fault receipt does not name the retained signing identity".into(),
-                    ));
+                if fault.body.tenant_id != original.tenant_id
+                    || fault.body.signer != original.key().id()
+                    || fault.body.subject != Some(original.subject)
+                {
+                    return Err(RecoveryBinding::mismatch());
                 }
-                let mut body = fault.body.clone();
-                body.timestamp = self.clock.read()?.unix_millis().as_secs();
-                crate::kernel::signing_authority::sign_receipt_with_handle(
-                    body,
-                    Arc::clone(&self.signer),
-                    ReceiptSigningHandle::from_content_preimage(fault.canonical_content.clone()),
-                )
-                .map_err(|error| KernelError::ReceiptSigningFailed(format!("{error:?}")))?
+                // A verification binding cannot sign. Keep the reservation
+                // and original bytes with the existing bounded retry owner.
+                return Err(KernelError::ReceiptSigningFailed(
+                    "post-effect fault requires the original admission signing authority".into(),
+                ));
             }
         };
-        if receipt.kernel_key != *self.signing_identity.public_key()
-            || !receipt
-                .verify_signature(self.signing_identity.public_key())
-                .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
-        {
-            return Err(KernelError::ReceiptSigningFailed(
-                "retained fault receipt violates its admitted signing policy".into(),
-            ));
-        }
+        original.verify_receipt(&receipt)?;
         let canonical = chio_core::canonical::canonical_json_bytes(&receipt)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
         let observation = if self.store.is_some() && self.settlement_observation {
@@ -505,9 +635,9 @@ impl EvidenceRecoveryResources {
         let identity = ReceiptIdentity {
             id: receipt.id.clone(),
             sha256: sha256_hex(&canonical),
-            key: receipt.kernel_key.clone(),
+            key: original.key().clone(),
         };
-        // Keep the exact signed fault across an ambiguous append. A retry may
+        // Keep the exact signed receipt across an ambiguous append. A retry may
         // reuse it only after a completed barrier proves it absent.
         record.evidence = PendingPostEffectEvidence::Signed {
             receipt: receipt.clone(),
@@ -530,8 +660,12 @@ impl EvidenceRecoveryResources {
 
     fn resolve_submitted(
         &self,
+        original: &RecoveryBinding,
         expected: &ReceiptIdentity,
     ) -> Result<Option<ChioReceipt>, KernelError> {
+        if !original.matches_key(&expected.key) {
+            return Err(RecoveryBinding::mismatch());
+        }
         let store = self.store.as_ref().ok_or_else(|| {
             KernelError::Internal("unknown append has no authoritative receipt store".into())
         })?;
@@ -543,12 +677,12 @@ impl EvidenceRecoveryResources {
             (Some(receipt), Some(commitment)) => {
                 let canonical = chio_core::canonical::canonical_json_bytes(&receipt)
                     .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+                original.verify_receipt(&receipt)?;
                 if receipt.id != expected.id
-                    || receipt.kernel_key != expected.key
                     || sha256_hex(&canonical) != expected.sha256
                     || commitment.receipt_id != expected.id
                     || commitment.receipt_sha256 != expected.sha256
-                    || commitment.kernel_key != expected.key
+                    || !original.matches_key(&commitment.kernel_key)
                 {
                     return Err(KernelError::Internal(
                         "retained receipt conflicts with submitted evidence".into(),
@@ -562,27 +696,38 @@ impl EvidenceRecoveryResources {
         }
     }
 
-    fn flush_children(&self, record: &mut BufferedRecord) -> Result<(), KernelError> {
-        while let Some(pending) = record.children.front_mut() {
-            if let PendingChildReceipt::Unsigned(body) = pending {
-                if record.unknown_child.is_some() {
-                    return Err(KernelError::Internal(
-                        "unknown child append lacks its signed evidence".into(),
+    fn flush_children(
+        &self,
+        original: &RecoveryBinding,
+        children: &mut VecDeque<PendingChildReceipt>,
+        unknown_child: &mut Option<UnknownChildAppend>,
+    ) -> Result<(), KernelError> {
+        while let Some(pending) = children.front() {
+            let child = match pending {
+                PendingChildReceipt::Signed(child) => child,
+                PendingChildReceipt::Unsigned(body) => {
+                    if unknown_child.is_some() {
+                        return Err(KernelError::Internal(
+                            "unknown child append lacks its signed evidence".into(),
+                        ));
+                    }
+                    if !original.matches_key(&body.kernel_key) {
+                        return Err(RecoveryBinding::mismatch());
+                    }
+                    return Err(KernelError::ReceiptSigningFailed(
+                        "post-effect child requires the original Receipt signer".into(),
                     ));
                 }
-                let mut body = body.clone();
-                body.timestamp = self.clock.read()?.unix_millis().as_secs();
-                let receipt = ChildRequestReceipt::sign(body, &self.child_keypair)
-                    .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
-                *pending = PendingChildReceipt::Signed(receipt);
-            }
-            let PendingChildReceipt::Signed(child) = pending else {
-                return Err(KernelError::Internal(
-                    "child evidence remains unsigned".into(),
-                ));
             };
-            if let Some(unknown) = record.unknown_child.as_ref() {
-                if unknown.receipt_id != child.id {
+            original.verify_child(child)?;
+            let canonical = chio_core::canonical::canonical_json_bytes(child)
+                .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+            let digest = sha256_hex(&canonical);
+            if let Some(unknown) = unknown_child.as_ref() {
+                if unknown.receipt_id != child.id
+                    || !original.matches_key(&unknown.kernel_key)
+                    || unknown.receipt_sha256 != digest
+                {
                     return Err(KernelError::Internal(
                         "unknown child append does not match retained queue".into(),
                     ));
@@ -592,10 +737,10 @@ impl EvidenceRecoveryResources {
                 })?;
                 store.flush_receipt_writes_with_timeout(self.append_budget)?;
                 if let Some(existing) = store.load_retained_child_receipt(&child.id)? {
+                    original.verify_child(&existing)?;
                     let canonical = chio_core::canonical::canonical_json_bytes(&existing)
                         .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
                     if existing.id != unknown.receipt_id
-                        || existing.kernel_key != unknown.kernel_key
                         || sha256_hex(&canonical) != unknown.receipt_sha256
                     {
                         return Err(KernelError::Internal(
@@ -603,31 +748,29 @@ impl EvidenceRecoveryResources {
                         ));
                     }
                     self.project_child(&existing)?;
-                    record.unknown_child = None;
-                    record.children.pop_front();
+                    *unknown_child = None;
+                    children.pop_front();
                     continue;
                 }
                 // This lookup covers complete retained history and follows a
                 // completed write barrier. Unsupported stores never reach here.
-                record.unknown_child = None;
+                *unknown_child = None;
             }
             if let Some(store) = self.store.as_ref() {
-                let canonical = chio_core::canonical::canonical_json_bytes(child)
-                    .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
-                record.unknown_child = Some(UnknownChildAppend {
+                *unknown_child = Some(UnknownChildAppend {
                     receipt_id: child.id.clone(),
-                    receipt_sha256: sha256_hex(&canonical),
-                    kernel_key: child.kernel_key.clone(),
+                    receipt_sha256: digest,
+                    kernel_key: original.key().clone(),
                 });
                 store.append_child_receipt_with_timeout(child, self.append_budget)?;
             }
             // Keep submission identity through projection. A projection error
             // must not turn a committed child into a fresh append attempt.
             self.project_child(child)?;
-            record.unknown_child = None;
-            record.children.pop_front();
+            *unknown_child = None;
+            children.pop_front();
         }
-        if record.unknown_child.is_some() {
+        if unknown_child.is_some() {
             return Err(KernelError::Internal(
                 "unknown child append is missing retained evidence".into(),
             ));

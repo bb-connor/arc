@@ -399,7 +399,7 @@ impl ChioKernel {
         corroborate()?;
         let receipt = self.build_and_sign_receipt(snapshot, Some(verified), params)?;
 
-        self.record_chio_receipt(&receipt)?;
+        self.record_chio_receipt(snapshot, &receipt)?;
         Ok(receipt)
     }
 

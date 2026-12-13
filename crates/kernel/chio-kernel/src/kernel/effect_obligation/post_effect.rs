@@ -47,37 +47,21 @@ fn flush_children(obligation: &mut PostEffectObligation<'_>) -> Result<(), PostE
             KernelError::Internal("post-effect owner lost its child custody".into()),
         )
     })?;
-    while !parts.children.is_empty() {
-        if let Some(PendingChildReceipt::Unsigned(body)) = parts.children.first() {
-            let now = obligation
-                .kernel
-                .read_authority_time()
-                .map_err(|error| failure("child_receipt_flush", error.into()))?;
-            let body = ChildRequestReceiptBody {
-                timestamp: now.as_secs(),
-                ..body.clone()
-            };
-            let signed = ChildRequestReceipt::sign(body, &obligation.kernel.config.keypair)
-                .map_err(|error| {
-                    failure(
-                        "child_receipt_flush",
-                        KernelError::ReceiptSigningFailed(error.to_string()),
-                    )
-                })?;
-            let first = parts.children.first_mut().ok_or_else(|| {
-                failure(
-                    "child_receipt_flush",
-                    KernelError::Internal("child evidence queue lost its first entry".into()),
-                )
-            })?;
-            *first = PendingChildReceipt::Signed(signed);
-        }
-        let Some(PendingChildReceipt::Signed(receipt)) = parts.children.first() else {
+    while let Some(child) = parts.children.first() {
+        let PendingChildReceipt::Signed(receipt) = child else {
+            // Retain the unsigned body until the original Receipt slot has a
+            // typed child signer for this schema.
             return Err(failure(
                 "child_receipt_flush",
-                KernelError::Internal("child evidence was not signed".into()),
+                KernelError::ReceiptSigningFailed(
+                    "original child receipt signing authority unavailable".into(),
+                ),
             ));
         };
+        let original = &parts.inputs.prepared.original;
+        original
+            .verify_child(receipt)
+            .map_err(|error| failure("child_receipt_flush", error))?;
         let canonical = chio_core::canonical::canonical_json_bytes(receipt).map_err(|error| {
             failure(
                 "child_receipt_flush",
@@ -87,7 +71,7 @@ fn flush_children(obligation: &mut PostEffectObligation<'_>) -> Result<(), PostE
         let unknown = UnknownChildAppend {
             receipt_id: receipt.id.clone(),
             receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
-            kernel_key: receipt.kernel_key.clone(),
+            kernel_key: original.key().clone(),
         };
         let write = obligation
             .kernel
@@ -217,6 +201,10 @@ fn prepare_ordinary(
             KernelError::Internal("post-effect owner lost its preparation custody".into()),
         )
     })?;
+    // Refuse before any ordinary response builder can request a signature.
+    parts
+        .original_binding()
+        .map_err(|error| failure("receipt_binding", error))?;
     let inputs = &mut parts.inputs;
     // Ordinary value finalization keeps the admission-time receipt timestamp.
     let now = inputs.prepared.evaluation_timestamp;

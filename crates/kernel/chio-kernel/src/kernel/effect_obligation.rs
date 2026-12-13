@@ -15,14 +15,13 @@ pub(super) mod recovery;
 pub(super) mod runtime;
 
 use evidence::EvidenceSlot;
-use preparation::fault_response;
 pub(in crate::kernel) use preparation::{
     DischargeBinding, PostEffectPreparation, PreparedPostEffect,
 };
 use publication::{ReceiptAppendFailure, ReceiptCommit};
 use recovery::{
     PendingChildReceipt, PendingPostEffectEvidence, PendingPostEffectRecord, PreparedFaultReceipt,
-    UnknownChildAppend,
+    RecoveryBinding, UnknownChildAppend,
 };
 
 pub(in crate::kernel) type ObservedToolReturn =
@@ -318,14 +317,21 @@ impl<'a> PostEffectObligation<'a> {
             }));
         };
         let capability = &parts.inputs.request.capability;
-        let binding = &self.binding;
-        if let Err(error) = binding.validate_receipt(receipt) {
-            return Err(Box::new(Undischarged {
-                obligation: self,
-                error: PostEffectError::at("receipt_binding", error),
-                original: None,
-            }));
-        }
+        let key = match self.binding.validate_receipt(receipt).and_then(|()| {
+            let original = &parts.inputs.prepared.original;
+            original.verify_receipt(receipt)?;
+            Ok(original.key().clone())
+        }) {
+            Ok(key) => key,
+            Err(error) => {
+                return Err(Box::new(Undischarged {
+                    obligation: self,
+                    error: PostEffectError::at("receipt_binding", error),
+                    original: None,
+                }));
+            }
+        };
+        // Recovery must match the physical signed receipt, including its signature.
         let canonical = match chio_core::canonical::canonical_json_bytes(receipt) {
             Ok(canonical) => canonical,
             Err(error) => {
@@ -342,7 +348,7 @@ impl<'a> PostEffectObligation<'a> {
         let original = UnknownAppend {
             id: receipt.id.clone(),
             sha256: chio_core::crypto::sha256_hex(&canonical),
-            key: receipt.kernel_key.clone(),
+            key,
         };
         let transition = match kernel.lock_receipt_publication(false) {
             Ok(transition) => transition,
@@ -436,7 +442,7 @@ impl<'a> PostEffectObligation<'a> {
             self.submitted.clone_from(&original);
         }
         if self.binding.operation_id.is_some() {
-            let Some(mut parts) = self.parts.take() else {
+            let Some(parts) = self.parts.take() else {
                 return self.ownership_failure("durable_fault_handoff");
             };
             let binding = parts.inputs.prepared.binding.clone();
@@ -484,7 +490,7 @@ impl<'a> PostEffectObligation<'a> {
                     }
                 }
             }
-            buffer_durable_children(self.kernel, &mut parts);
+            parts.buffer_durable_children(self.kernel);
             tracing::warn!(request_id = %binding.request_id, step, code = %code,
                 audit_fault = "durable_post_effect_reconciliation", "durable saga retains terminal ownership");
             return Discharged {
@@ -506,8 +512,6 @@ impl<'a> PostEffectObligation<'a> {
         let Some(fault) = parts.inputs.prepared.fault.as_mut() else {
             return self.ownership_failure("reserved_fault_template");
         };
-        let deferred_error =
-            step == "credential_commit" || matches!(&source, KernelError::Clock(_));
         if step == "credential_commit" {
             fault.body.decision = Some(Decision::Cancelled {
                 reason: "dispatch credential commit failed after tool execution".into(),
@@ -530,49 +534,14 @@ impl<'a> PostEffectObligation<'a> {
             })),
         );
         if original.is_none() && parts.children.is_empty() {
-            let signed = self
-                .kernel
-                .read_authority_time()
-                .map_err(KernelError::from)
-                .and_then(|now| {
-                    fault.body.timestamp = now.as_secs();
-                    fault.observe_fault_timestamp(now.get());
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        crate::kernel::signing_authority::sign_receipt_with_handle(
-                            fault.body.clone(),
-                            Arc::clone(&self.kernel.signing_authority.backend),
-                            chio_core::receipt::signing::ReceiptSigningHandle::from_content_preimage(
-                                fault.canonical_content.clone(),
-                            ),
-                        )
-                        .map_err(|_| {
-                            KernelError::ReceiptSigningFailed(
-                                "post-effect fault signing failed".into(),
-                            )
-                        })
-                    }))
-                    .map_err(|_| {
-                        KernelError::ReceiptSigningFailed(
-                            "post-effect fault signer panicked".into(),
-                        )
-                    })?
-                });
-            if let Ok(receipt) = signed {
-                let prepared = fault_response(receipt, &parts.inputs.request.request_id);
-                match self.commit_terminal_receipt(
-                    prepared,
-                    false,
-                    deferred_error.then_some(source),
-                ) {
-                    Ok(discharged) => return discharged,
-                    Err(failed) => {
-                        return failed
-                            .obligation
-                            .buffer(failed.original, *failed.error.source)
-                    }
-                }
+            if let Ok(now) = self.kernel.read_authority_time() {
+                fault.body.timestamp = now.as_secs();
+                fault.observe_fault_timestamp(now.get());
             }
         }
+        // A verified cancellation cannot consume an Allow permit or use
+        // subjectless signing. Keep the fault and any uncertain append under
+        // their existing evidence reservation until recovery can resolve them.
         self.buffer(original, source)
     }
 
@@ -597,14 +566,7 @@ impl<'a> PostEffectObligation<'a> {
             },
             None => PendingPostEffectEvidence::Unsigned { fault },
         };
-        self.kernel.buffer_post_effect_evidence(
-            slot,
-            PendingPostEffectRecord {
-                evidence,
-                child_receipts: parts.children,
-                unknown_child: parts.unknown_child,
-            },
-        );
+        parts.buffer_pending(self.kernel, slot, evidence);
         Discharged {
             kernel: self.kernel,
             delivery: Some(Delivery::Buffered(Box::new(source))),
@@ -625,22 +587,34 @@ fn take_reserved_fault(
     }
 }
 
-fn buffer_durable_children(kernel: &ChioKernel, parts: &mut ObligationParts<'_>) {
-    if !parts.children.is_empty() {
-        if let Some(slot) = parts.inputs.prepared.slot.take() {
-            kernel.buffer_post_effect_evidence(
-                slot,
-                PendingPostEffectRecord {
-                    evidence: PendingPostEffectEvidence::ChildrenOnly,
-                    child_receipts: std::mem::take(&mut parts.children),
-                    unknown_child: parts.unknown_child.take(),
-                },
-            );
-        } else {
-            tracing::warn!(request_id = %parts.inputs.request.request_id,
-                child_receipts = parts.children.len(),
-                audit_fault = "post_effect_child_evidence_slot_missing",
-                "retained child evidence has no reserved recovery capacity");
+impl ObligationParts<'_> {
+    fn buffer_pending(
+        self: Box<Self>,
+        kernel: &ChioKernel,
+        slot: EvidenceSlot,
+        evidence: PendingPostEffectEvidence,
+    ) {
+        kernel.buffer_post_effect_evidence(
+            slot,
+            PendingPostEffectRecord {
+                original: self.inputs.prepared.original,
+                evidence,
+                child_receipts: self.children,
+                unknown_child: self.unknown_child,
+            },
+        );
+    }
+
+    fn buffer_durable_children(mut self: Box<Self>, kernel: &ChioKernel) {
+        if !self.children.is_empty() {
+            if let Some(slot) = self.inputs.prepared.slot.take() {
+                self.buffer_pending(kernel, slot, PendingPostEffectEvidence::ChildrenOnly);
+            } else {
+                tracing::warn!(request_id = %self.inputs.request.request_id,
+                    child_receipts = self.children.len(),
+                    audit_fault = "post_effect_child_evidence_slot_missing",
+                    "retained child evidence has no reserved recovery capacity");
+            }
         }
     }
 }
@@ -651,11 +625,12 @@ impl Drop for PostEffectObligation<'_> {
             return;
         };
         // Transfer reserved capacity before invoking any infrastructure or host
-        // callback. The supervised owner attempts the prebuilt fault receipt.
+        // callback. The supervised owner retains the original evidence.
         let guarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if self.binding.operation_id.is_some() {
-                buffer_durable_children(self.kernel, &mut parts);
-                tracing::warn!(request_id = %parts.inputs.request.request_id,
+                let request = parts.inputs.request;
+                parts.buffer_durable_children(self.kernel);
+                tracing::warn!(request_id = %request.request_id,
                     audit_fault = "durable_post_effect_reconciliation_pending",
                     "dropped evaluation retains its original durable saga and reservations");
             } else if let Some((slot, fault)) = take_reserved_fault(&mut parts) {
@@ -668,14 +643,7 @@ impl Drop for PostEffectObligation<'_> {
                     },
                     None => PendingPostEffectEvidence::Unsigned { fault },
                 };
-                self.kernel.buffer_post_effect_evidence(
-                    slot,
-                    PendingPostEffectRecord {
-                        evidence,
-                        child_receipts: std::mem::take(&mut parts.children),
-                        unknown_child: parts.unknown_child.take(),
-                    },
-                );
+                parts.buffer_pending(self.kernel, slot, evidence);
             } else {
                 tracing::warn!(request_id = %parts.inputs.request.request_id,
                     fault_template_reserved = parts.inputs.prepared.fault.is_some(),
@@ -725,8 +693,11 @@ impl<'a> Discharged<'a> {
                         &transition,
                     );
                 drop(transition);
-                self.kernel
-                    .finish_record_chio_receipt(prepared.receipt(), committed)?;
+                self.kernel.finish_record_chio_receipt(
+                    parts.inputs.snapshot,
+                    prepared.receipt(),
+                    committed,
+                )?;
                 if matches!(
                     prepared.record_mode(),
                     crate::kernel::responses::ReceiptRecordMode::WithFederation
