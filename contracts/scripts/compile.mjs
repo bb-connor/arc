@@ -68,6 +68,59 @@ export function clearArtifacts(dir) {
   fs.mkdirSync(dir);
 }
 
+// Solidity keys immutableReferences by AST node number. Parsing an unrelated
+// file first can renumber those nodes. Give each root a fresh compilation and
+// let solc resolve its imports from the same snapshot. Keep the raw IDs.
+export function compileSourceUnits(solc, sources) {
+  const result = Object.create(null);
+  const warnings = new Set();
+  function readImport(name) {
+    if (!Object.hasOwn(sources, name)) return { error: "Unknown Solidity source " + name };
+    return { contents: sources[name].content };
+  }
+
+  for (const name of Object.keys(sources).sort()) {
+    const input = {
+      language: "Solidity",
+      sources: { [name]: sources[name] },
+      settings: {
+        optimizer: { enabled: true, runs: 200 },
+        evmVersion: "paris",
+        outputSelection: {
+          [name]: {
+            "*": [
+              "abi",
+              "evm.bytecode.object",
+              "evm.deployedBytecode.object",
+              "evm.deployedBytecode.immutableReferences",
+              "metadata",
+            ],
+          },
+        },
+      },
+    };
+    const output = JSON.parse(solc.compile(JSON.stringify(input), { import: readImport }));
+    const errors = [];
+    for (const diagnostic of output.errors ?? []) {
+      const line = diagnostic.severity + ": " + diagnostic.formattedMessage;
+      if (diagnostic.severity === "error") errors.push(line);
+      else if (!warnings.has(line)) {
+        console.warn(line);
+        warnings.add(line);
+      }
+    }
+    if (errors.length) throw new Error(errors.join("\n"));
+    if (!Object.hasOwn(output.sources ?? {}, name)) {
+      throw new Error("Missing compiler output for " + name);
+    }
+    for (const [source, contracts] of Object.entries(output.contracts ?? {})) {
+      if (source !== name) throw new Error("Unexpected compiler output for " + source);
+      result[name] = contracts;
+    }
+  }
+  return result;
+}
+
 async function compile() {
   const { keccak256 } = await import("ethers");
   const { default: solc } = await import("solc");
@@ -89,44 +142,9 @@ async function compile() {
     ]),
   );
 
-  const input = {
-    language: "Solidity",
-    sources,
-    settings: {
-      optimizer: { enabled: true, runs: 200 },
-      evmVersion: "paris",
-      outputSelection: {
-        "*": {
-          "*": [
-            "abi",
-            "evm.bytecode.object",
-            "evm.deployedBytecode.object",
-            "evm.deployedBytecode.immutableReferences",
-            "metadata",
-          ],
-        },
-      },
-    },
-  };
+  const output = compileSourceUnits(solc, sources);
 
-  const output = JSON.parse(solc.compile(JSON.stringify(input)));
-  if (output.errors) {
-    let hasError = false;
-    for (const error of output.errors) {
-      const line = `${error.severity}: ${error.formattedMessage}`;
-      if (error.severity === "error") {
-        hasError = true;
-        console.error(line);
-      } else {
-        console.warn(line);
-      }
-    }
-    if (hasError) {
-      process.exit(1);
-    }
-  }
-
-  for (const [sourceName, contracts] of Object.entries(output.contracts ?? {})) {
+  for (const [sourceName, contracts] of Object.entries(output)) {
     if (!Object.hasOwn(sources, sourceName)) throw new Error("Unknown output source " + sourceName);
     for (const [contractName, artifact] of Object.entries(contracts)) {
       if (!/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(contractName)) {
