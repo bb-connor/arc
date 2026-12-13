@@ -16,19 +16,21 @@ pub struct PinnedEpoch {
 pub struct PinnedPeer {
     /// `did:chio` identifier of the kernel.
     pub kernel_id: String,
-    /// Pinned passport public key.
+    /// Pinned ExemptDsse passport public key.
     pub public_key: PublicKey,
+    /// Independent Receipt public key for this peer when it hosts an invocation.
+    pub receipt_public_key: PublicKey,
     /// Signed ladder manifest reference accepted during trust establishment.
     pub ladder_manifest_ref: Option<LadderManifestRef>,
 }
 
 impl PinnedPeer {
-    /// SHA-256 fingerprint of the pinned passport public key, hex-lowercase.
+    /// Suite key ID of the pinned ExemptDsse public key.
     /// MUST match `KernelIdentity::passport_key_fingerprint` from the
     /// envelope predicate (spec §7 step 8).
     #[must_use]
-    pub fn fingerprint(&self) -> Keyid {
-        Keyid::from_public_key(&self.public_key)
+    pub fn fingerprint(&self) -> KeyId {
+        self.public_key.id()
     }
 }
 
@@ -90,18 +92,18 @@ impl ReceiptStore for InMemoryReceiptStore {
 // Step 9: RevocationOracle
 // ---------------------------------------------------------------------------
 
-/// Step 9 surface: is a passport key revoked at the pinned epoch?
+/// Checks both ExemptDsse passports and the host Receipt key at the pinned epoch.
 /// `true` means non-revoked (allowed); `false` triggers
 /// `peer.revoked_at_epoch`.
 pub trait RevocationOracle: Send + Sync {
-    fn is_active_at_epoch(&self, fingerprint: &Keyid, epoch_height: u64) -> bool;
+    fn is_active_at_epoch(&self, fingerprint: &KeyId, epoch_height: u64) -> bool;
 }
 
 /// Test-only revocation oracle that lets fixtures explicitly mark a
 /// fingerprint revoked. Used by the conformance test for step 9.
 #[derive(Debug, Clone, Default)]
 pub struct DenyListRevocationOracle {
-    revoked: HashSet<String>,
+    revoked: HashSet<KeyId>,
 }
 
 impl DenyListRevocationOracle {
@@ -109,14 +111,14 @@ impl DenyListRevocationOracle {
         Self::default()
     }
 
-    pub fn revoke(&mut self, fingerprint: &Keyid) {
-        self.revoked.insert(fingerprint.0.clone());
+    pub fn revoke(&mut self, fingerprint: &KeyId) {
+        self.revoked.insert(*fingerprint);
     }
 }
 
 impl RevocationOracle for DenyListRevocationOracle {
-    fn is_active_at_epoch(&self, fingerprint: &Keyid, _epoch_height: u64) -> bool {
-        !self.revoked.contains(&fingerprint.0)
+    fn is_active_at_epoch(&self, fingerprint: &KeyId, _epoch_height: u64) -> bool {
+        !self.revoked.contains(fingerprint)
     }
 }
 

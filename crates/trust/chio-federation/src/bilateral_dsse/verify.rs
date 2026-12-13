@@ -10,14 +10,16 @@ use super::*;
 /// 4. `predicate_type` is `PREDICATE_TYPE_BILATERAL`.
 /// 5. `signatures` carries exactly two entries. Their array order is not
 ///    security-relevant; signatures are matched by `keyid`.
-/// 6. Each required `keyid` matches the SHA-256 of the corresponding
+/// 6. Each required `keyid` is the suite key ID of the corresponding
 ///    public key the verifier was given (`peer.unpinned_or_keyid_mismatch`).
-/// 7. Each signature, base64-decoded, is a valid Ed25519 signature over
+/// 7. Each signature, base64-decoded, is a valid ML-DSA-87 signature over
 ///    the recomputed DSSE PAE bytes (`signature.server_*_invalid`).
+/// 8. The embedded receipt verifies under the independently pinned Receipt key.
 pub fn verify_dsse_envelope(
     envelope: &DsseEnvelope,
     org_a_public_key: &PublicKey,
     org_b_public_key: &PublicKey,
+    receipt_public_key: &PublicKey,
 ) -> Result<DsseStatement, BilateralCoSigningError> {
     if envelope.payload_type != PAYLOAD_TYPE_IN_TOTO {
         return Err(BilateralCoSigningError::CanonicalJson(format!(
@@ -68,26 +70,23 @@ pub fn verify_dsse_envelope(
         )));
     }
 
-    let org_a_keyid = Keyid::from_public_key(org_a_public_key);
-    let org_b_keyid = Keyid::from_public_key(org_b_public_key);
+    require_independent_keys(org_a_public_key, org_b_public_key, receipt_public_key)?;
+    verify_signatures(
+        envelope,
+        &statement,
+        &statement_bytes,
+        org_a_public_key,
+        org_b_public_key,
+    )?;
 
-    // Bind verified keyids to the predicate's declared
-    // `passport_key_fingerprint` for both tool servers. Without this
-    // check, a signer could produce a validly signed envelope whose
-    // predicate names different passport fingerprints, and downstream
-    // peer-pinning and verification steps would act on identities that were
-    // never verified.
-    if statement.predicate.tool_server_a.passport_key_fingerprint != org_a_keyid {
-        return Err(BilateralCoSigningError::OrgASignatureInvalid);
-    }
-    if statement.predicate.tool_server_b.passport_key_fingerprint != org_b_keyid {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
+    verify_embedded_receipt(&statement, receipt_public_key)?;
+    Ok(statement)
+}
 
-    if org_a_keyid == org_b_keyid {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-
+fn verify_embedded_receipt(
+    statement: &DsseStatement,
+    receipt_public_key: &PublicKey,
+) -> Result<(), BilateralCoSigningError> {
     let embedded_receipt = decode_embedded_receipt(&statement.predicate)?;
     if embedded_receipt.id != statement.predicate.invocation_id {
         return Err(BilateralCoSigningError::CanonicalJson(format!(
@@ -101,15 +100,7 @@ pub fn verify_dsse_envelope(
             statement.predicate.tool_name, embedded_receipt.tool_name
         )));
     }
-    if embedded_receipt.kernel_key != *org_b_public_key {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-    let receipt_signature_valid = embedded_receipt
-        .verify_integrity_embedded_key()
-        .map_err(|e| BilateralCoSigningError::CanonicalJson(e.to_string()))?;
-    if !receipt_signature_valid {
-        return Err(BilateralCoSigningError::ReceiptMismatch);
-    }
+    verify_host_receipt(&embedded_receipt, receipt_public_key)?;
     let embedded_receipt_digest = receipt_body_digest_hex(&embedded_receipt)?;
     if statement.subject[0].digest.sha256 != embedded_receipt_digest {
         return Err(BilateralCoSigningError::CanonicalJson(format!(
@@ -121,48 +112,68 @@ pub fn verify_dsse_envelope(
         validate_treaty_receipt_refs(treaty, &embedded_receipt)?;
     }
 
-    let pae_bytes = pae(&envelope.payload_type, &statement_bytes);
+    Ok(())
+}
 
-    let sig_a = signature_for_keyid(&envelope.signatures, org_a_keyid.as_str())
-        .ok_or(BilateralCoSigningError::OrgASignatureInvalid)?;
-    let sig_b = signature_for_keyid(&envelope.signatures, org_b_keyid.as_str())
-        .ok_or(BilateralCoSigningError::OrgBSignatureInvalid)?;
-
-    let sig_a_bytes = decode_ed25519_signature(&sig_a.sig)
-        .ok_or(BilateralCoSigningError::OrgASignatureInvalid)?;
-    let sig_b_bytes = decode_ed25519_signature(&sig_b.sig)
-        .ok_or(BilateralCoSigningError::OrgBSignatureInvalid)?;
-
-    let sig_a_struct = Signature::from_bytes(&sig_a_bytes);
-    let sig_b_struct = Signature::from_bytes(&sig_b_bytes);
-
-    // Spec §7 step 11.
-    if chio_core_types::crypto::verify_exempt(
-        org_a_public_key,
-        chio_core_types::crypto::ExemptFormat::DssePae,
-        &pae_bytes,
-        &sig_a_struct,
-    )
-    .is_err()
+/// Check exactly the signed statement, including the PAE decimal lengths,
+/// before an origin agrees to sign a host-authenticated request.
+pub(crate) fn verify_cosigning_request(
+    request: &DsseCoSigningRequest,
+    origin: &PublicKey,
+    host: &PublicKey,
+    receipt: &PublicKey,
+) -> Result<(), BilateralCoSigningError> {
+    let malformed = || {
+        BilateralCoSigningError::CanonicalJson("dsse.malformed: invalid bilateral PAE".to_string())
+    };
+    let bytes = request
+        .pae_bytes
+        .splitn(5, |byte| *byte == b' ')
+        .nth(4)
+        .ok_or_else(malformed)?;
+    let statement: DsseStatement =
+        chio_core_types::canonical::UntrustedJsonText::from_wire(bytes, 4 * 1024 * 1024)
+            .and_then(|input| input.decode_canonical())
+            .map_err(|_| malformed())?;
+    if request.pae_bytes != pae(PAYLOAD_TYPE_IN_TOTO, bytes)
+        || statement.statement_type != STATEMENT_TYPE_V1
+    {
+        return Err(malformed());
+    }
+    let pred = &statement.predicate;
+    let [subject] = statement.subject.as_slice() else {
+        return Err(malformed());
+    };
+    if subject.name != receipt_subject_name(&pred.invocation_id)
+        || !is_sha256_hex(&subject.digest.sha256)
+    {
+        return Err(malformed());
+    }
+    if pred.tool_server_a.kernel_id != request.org_a_kernel_id
+        || pred.tool_server_a.passport_key_fingerprint != origin.id()
     {
         return Err(BilateralCoSigningError::OrgASignatureInvalid);
     }
-    // Spec §7 step 12.
-    if chio_core_types::crypto::verify_exempt(
-        org_b_public_key,
-        chio_core_types::crypto::ExemptFormat::DssePae,
-        &pae_bytes,
-        &sig_b_struct,
-    )
-    .is_err()
+    if pred.tool_server_b.kernel_id != request.org_b_kernel_id
+        || pred.tool_server_b.passport_key_fingerprint != host.id()
     {
         return Err(BilateralCoSigningError::OrgBSignatureInvalid);
     }
-
-    Ok(statement)
+    match statement.predicate_type.as_str() {
+        PREDICATE_TYPE_BILATERAL => {
+            validate_signature_slice_predicate(pred)?;
+            verify_embedded_receipt(&statement, receipt)
+        }
+        PREDICATE_TYPE_CHIO_BILATERAL_INVOCATION => validate_chio_predicate(pred, false),
+        _ => Err(BilateralCoSigningError::UnsupportedSchema(
+            statement.predicate_type,
+        )),
+    }
 }
 
-/// Verify a strict Chio bilateral invocation DSSE envelope.
+/// Verify the two PAE signatures under independently trusted ExemptDsse keys.
+/// This profile carries a subject digest. Use the invocation verifier to
+/// resolve the corresponding receipt and verify it under its Receipt pin.
 pub fn verify_chio_bilateral_dsse_envelope(
     envelope: &DsseEnvelope,
     org_a_public_key: &PublicKey,
@@ -171,16 +182,7 @@ pub fn verify_chio_bilateral_dsse_envelope(
     verify_chio_bilateral_dsse_envelope_inner(envelope, org_a_public_key, org_b_public_key, false)
 }
 
-pub(crate) fn verify_chio_bilateral_dsse_envelope_with_frost(
-    envelope: &DsseEnvelope,
-    org_a_public_key: &PublicKey,
-    org_b_public_key: &PublicKey,
-    _authorization: &crate::frost::VerifiedFrostAuthorization,
-) -> Result<DsseStatement, BilateralCoSigningError> {
-    verify_chio_bilateral_dsse_envelope_inner(envelope, org_a_public_key, org_b_public_key, true)
-}
-
-fn verify_chio_bilateral_dsse_envelope_inner(
+pub(crate) fn verify_chio_bilateral_dsse_envelope_inner(
     envelope: &DsseEnvelope,
     org_a_public_key: &PublicKey,
     org_b_public_key: &PublicKey,
@@ -229,57 +231,94 @@ fn verify_chio_bilateral_dsse_envelope_inner(
         )));
     }
 
-    let org_a_keyid = Keyid::from_public_key(org_a_public_key);
-    let org_b_keyid = Keyid::from_public_key(org_b_public_key);
-    if org_a_public_key == org_b_public_key || org_a_keyid == org_b_keyid {
+    verify_signatures(
+        envelope,
+        &statement,
+        &statement_bytes,
+        org_a_public_key,
+        org_b_public_key,
+    )?;
+    Ok(statement)
+}
+
+pub(crate) fn require_independent_keys(
+    org_a: &PublicKey,
+    org_b: &PublicKey,
+    receipt: &PublicKey,
+) -> Result<(), BilateralCoSigningError> {
+    if org_a.id() == org_b.id() || org_a.id() == receipt.id() || org_b.id() == receipt.id() {
+        return Err(BilateralCoSigningError::CanonicalJson(
+            "strict Chio requires independent Org A and Org B signer keys and a separate Receipt key".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_host_receipt(
+    receipt: &ChioReceipt,
+    pinned: &PublicKey,
+) -> Result<(), BilateralCoSigningError> {
+    if receipt.signer != pinned.id() {
+        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
+    }
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)
+        .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?;
+    if !receipt
+        .verify_signature(pinned)
+        .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
+        || !receipt
+            .action
+            .verify_hash()
+            .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
+    {
+        return Err(BilateralCoSigningError::ReceiptMismatch);
+    }
+    Ok(())
+}
+
+fn verify_signatures(
+    envelope: &DsseEnvelope,
+    statement: &DsseStatement,
+    bytes: &[u8],
+    org_a: &PublicKey,
+    org_b: &PublicKey,
+) -> Result<(), BilateralCoSigningError> {
+    if org_a.id() == org_b.id() {
         return Err(BilateralCoSigningError::CanonicalJson(
             "strict Chio requires independent Org A and Org B signer keys".to_string(),
         ));
     }
     require_unique_signature_keyids(&envelope.signatures)?;
-    if statement.predicate.tool_server_a.passport_key_fingerprint != org_a_keyid {
-        return Err(BilateralCoSigningError::OrgASignatureInvalid);
+    let message = pae(&envelope.payload_type, bytes);
+    for (identity, key, error) in [
+        (
+            &statement.predicate.tool_server_a,
+            org_a,
+            BilateralCoSigningError::OrgASignatureInvalid,
+        ),
+        (
+            &statement.predicate.tool_server_b,
+            org_b,
+            BilateralCoSigningError::OrgBSignatureInvalid,
+        ),
+    ] {
+        if identity.passport_key_fingerprint != key.id() {
+            return Err(error);
+        }
+        let Some(signature) = envelope
+            .signatures
+            .iter()
+            .find(|entry| entry.keyid == key.id())
+            .and_then(|entry| decode_signature(&entry.sig))
+        else {
+            return Err(error);
+        };
+        verify_exempt(key, ExemptFormat::DssePae, &message, &signature).map_err(|_| error)?;
     }
-    if statement.predicate.tool_server_b.passport_key_fingerprint != org_b_keyid {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-
-    let pae_bytes = pae(&envelope.payload_type, &statement_bytes);
-    let sig_a = signature_for_keyid(&envelope.signatures, org_a_keyid.as_str())
-        .ok_or(BilateralCoSigningError::OrgASignatureInvalid)?;
-    let sig_b = signature_for_keyid(&envelope.signatures, org_b_keyid.as_str())
-        .ok_or(BilateralCoSigningError::OrgBSignatureInvalid)?;
-    let sig_a_bytes = decode_ed25519_signature(&sig_a.sig)
-        .ok_or(BilateralCoSigningError::OrgASignatureInvalid)?;
-    let sig_b_bytes = decode_ed25519_signature(&sig_b.sig)
-        .ok_or(BilateralCoSigningError::OrgBSignatureInvalid)?;
-    let sig_a_struct = Signature::from_bytes(&sig_a_bytes);
-    let sig_b_struct = Signature::from_bytes(&sig_b_bytes);
-    if chio_core_types::crypto::verify_exempt(
-        org_a_public_key,
-        chio_core_types::crypto::ExemptFormat::DssePae,
-        &pae_bytes,
-        &sig_a_struct,
-    )
-    .is_err()
-    {
-        return Err(BilateralCoSigningError::OrgASignatureInvalid);
-    }
-    if chio_core_types::crypto::verify_exempt(
-        org_b_public_key,
-        chio_core_types::crypto::ExemptFormat::DssePae,
-        &pae_bytes,
-        &sig_b_struct,
-    )
-    .is_err()
-    {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-
-    Ok(statement)
+    Ok(())
 }
 
-fn validate_signature_slice_predicate(
+pub(super) fn validate_signature_slice_predicate(
     pred: &BilateralPredicate,
 ) -> Result<(), BilateralCoSigningError> {
     if pred.schema.as_deref() != Some(PREDICATE_BODY_SCHEMA) {
@@ -305,24 +344,11 @@ fn validate_signature_slice_predicate(
             "predicate.schema_invalid: receipt_canonical_json is required".to_string(),
         ));
     }
+    validate_extension_hashes(pred)?;
     require_non_empty_schema_string("invocation_id", &pred.invocation_id)?;
     require_non_empty_schema_string("tool_name", &pred.tool_name)?;
     require_non_empty_schema_string("tool_server_a.kernel_id", &pred.tool_server_a.kernel_id)?;
     require_non_empty_schema_string("tool_server_b.kernel_id", &pred.tool_server_b.kernel_id)?;
-    if pred.tool_server_a.alg != "ed25519" {
-        return Err(BilateralCoSigningError::OrgASignatureInvalid);
-    }
-    if pred.tool_server_b.alg != "ed25519" {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-    if !is_sha256_hex(pred.tool_server_a.passport_key_fingerprint.as_str())
-        || !is_sha256_hex(pred.tool_server_b.passport_key_fingerprint.as_str())
-    {
-        return Err(BilateralCoSigningError::CanonicalJson(
-            "predicate.schema_invalid: passport_key_fingerprint is not 64 lowercase hex"
-                .to_string(),
-        ));
-    }
     match pred.co_sign.as_str() {
         "bilateral_required" | "bilateral_if_cross_org" => {}
         _ => {
@@ -517,7 +543,7 @@ pub(super) fn validate_treaty_receipt_refs(
     Ok(())
 }
 
-fn validate_chio_predicate(
+pub(super) fn validate_chio_predicate(
     pred: &BilateralPredicate,
     allow_n_of_m: bool,
 ) -> Result<(), BilateralCoSigningError> {
@@ -533,24 +559,11 @@ fn validate_chio_predicate(
                 .to_string(),
         ));
     }
+    validate_extension_hashes(pred)?;
     require_non_empty_schema_string("invocation_id", &pred.invocation_id)?;
     require_non_empty_schema_string("tool_name", &pred.tool_name)?;
     require_non_empty_schema_string("tool_server_a.kernel_id", &pred.tool_server_a.kernel_id)?;
     require_non_empty_schema_string("tool_server_b.kernel_id", &pred.tool_server_b.kernel_id)?;
-    if pred.tool_server_a.alg != "ed25519" {
-        return Err(BilateralCoSigningError::OrgASignatureInvalid);
-    }
-    if pred.tool_server_b.alg != "ed25519" {
-        return Err(BilateralCoSigningError::OrgBSignatureInvalid);
-    }
-    if !is_sha256_hex(pred.tool_server_a.passport_key_fingerprint.as_str())
-        || !is_sha256_hex(pred.tool_server_b.passport_key_fingerprint.as_str())
-    {
-        return Err(BilateralCoSigningError::CanonicalJson(
-            "predicate.schema_invalid: passport_key_fingerprint is not 64 lowercase hex"
-                .to_string(),
-        ));
-    }
     let tool_args_hash = pred.tool_args_hash.as_ref().ok_or_else(|| {
         BilateralCoSigningError::CanonicalJson(
             "predicate.schema_invalid: tool_args_hash is required".to_string(),
@@ -644,6 +657,20 @@ fn decode_embedded_receipt(
     Ok(receipt)
 }
 
+fn validate_extension_hashes(pred: &BilateralPredicate) -> Result<(), BilateralCoSigningError> {
+    if let Some(scope) = pred
+        .capability_lease_ref
+        .as_ref()
+        .and_then(|lease| lease.scope_digest.as_ref())
+    {
+        validate_hash_record(scope, "capability_lease_ref.scope_digest")?;
+    }
+    if let Some(governance) = &pred.governance_receipt_ref {
+        validate_hash_record(&governance.digest, "governance_receipt_ref.digest")?;
+    }
+    Ok(())
+}
+
 fn validate_hash_record(record: &HashRecord, field: &str) -> Result<(), BilateralCoSigningError> {
     if record.alg != "sha256" {
         return Err(BilateralCoSigningError::CanonicalJson(format!(
@@ -686,21 +713,14 @@ fn is_sha256_hex(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn decode_ed25519_signature(b64: &str) -> Option<[u8; 64]> {
-    let bytes = BASE64_STANDARD.decode(b64.as_bytes()).ok()?;
-    if bytes.len() != 64 {
+fn decode_signature(b64: &str) -> Option<Signature> {
+    // Bound allocation before decoding. DSSE uses padded RFC 4648 standard
+    // Base64 of the suite signature bytes.
+    if b64.len() != SIGNATURE_LEN.div_ceil(3) * 4 {
         return None;
     }
-    let mut out = [0u8; 64];
-    out.copy_from_slice(&bytes);
-    Some(out)
-}
-
-fn signature_for_keyid<'a>(
-    signatures: &'a [DsseSignature],
-    keyid: &str,
-) -> Option<&'a DsseSignature> {
-    signatures.iter().find(|signature| signature.keyid == keyid)
+    let bytes = BASE64_STANDARD.decode(b64).ok()?;
+    Signature::from_bytes(&bytes).ok()
 }
 
 fn require_unique_signature_keyids(
@@ -708,7 +728,7 @@ fn require_unique_signature_keyids(
 ) -> Result<(), BilateralCoSigningError> {
     let mut seen = BTreeSet::new();
     for signature in signatures {
-        if !seen.insert(signature.keyid.as_str()) {
+        if !seen.insert(signature.keyid) {
             return Err(BilateralCoSigningError::CanonicalJson(format!(
                 "dsse.malformed: duplicate signature keyid {}",
                 signature.keyid

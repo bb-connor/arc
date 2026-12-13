@@ -58,7 +58,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, PublicKey};
 use chio_core_types::receipt::body::ChioReceipt;
 use sha2::{Digest, Sha256};
 
@@ -66,7 +66,7 @@ use crate::bilateral::BilateralCoSigningError;
 use crate::bilateral_dsse::{
     receipt_subject_name, require_policy_evaluation_allow_admission,
     verify_chio_bilateral_dsse_envelope, verify_dsse_envelope, BilateralPredicate,
-    CapabilityLeaseRef, DsseEnvelope, DsseStatement, GovernanceReceiptRef, Keyid, TreatyBindingRef,
+    CapabilityLeaseRef, DsseEnvelope, DsseStatement, GovernanceReceiptRef, TreatyBindingRef,
     PAYLOAD_TYPE_IN_TOTO, PREDICATE_BODY_SCHEMA, PREDICATE_TYPE_BILATERAL,
     PREDICATE_TYPE_CHIO_BILATERAL_INVOCATION, STATEMENT_TYPE_V1, VALID_CROSS_ORG_VISIBILITY,
 };

@@ -12,10 +12,13 @@
 //! [`crate::bilateral_verifier::verify_bilateral_cosign_invocation`] over a
 //! [`crate::bilateral_dsse::DsseEnvelope`].
 
-use chio_core_types::crypto::{Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::{
+    verify_exempt, AuthorityRole, ExemptFormat, PublicKey, RoleSigner, Signature, Signer,
+    SigningMessage,
+};
 use chio_core_types::receipt::body::ChioReceipt;
 
-use crate::bilateral_dsse::{BilateralPredicateExtensions, DsseEnvelope};
+use crate::bilateral_dsse::{BilateralPredicateExtensions, DsseEnvelope, ToolHostSigningKeys};
 
 pub const BILATERAL_DSSE_COSIGNING_SCHEMA: &str = "chio.bilateral.dsse-cosigning.v1";
 
@@ -151,19 +154,62 @@ pub trait BilateralCoSigningProtocol: Send + Sync {
     ) -> Result<DsseCoSigningResponse, BilateralCoSigningError>;
 }
 
+/// Reject the role before even asking the signer for its identity.
+pub(super) fn select_dsse_key(signer: &RoleSigner) -> Result<PublicKey, BilateralCoSigningError> {
+    if signer.role() != AuthorityRole::ExemptDsse {
+        return Err(BilateralCoSigningError::PeerRejected(
+            "bilateral signing requires ExemptDsse".to_string(),
+        ));
+    }
+    signer.public_key().map_err(|_| {
+        BilateralCoSigningError::TransportFailure("DSSE signer identity unavailable".to_string())
+    })
+}
+
+/// Check the identity selected for the statement across the signing operation.
+/// An atomic outcome naming a newly rotated key cannot sign for the old pin.
+pub(super) fn sign_pae(
+    signer: &RoleSigner,
+    selected: &PublicKey,
+    bytes: &[u8],
+) -> Result<Signature, BilateralCoSigningError> {
+    if select_dsse_key(signer)? != *selected {
+        return Err(BilateralCoSigningError::PeerRejected(
+            "DSSE signer changed".to_string(),
+        ));
+    }
+    let message = SigningMessage::exempt(ExemptFormat::DssePae, bytes).map_err(|_| {
+        BilateralCoSigningError::CanonicalJson("dsse.malformed: invalid PAE".to_string())
+    })?;
+    let outcome = signer.sign(message).map_err(|_| {
+        BilateralCoSigningError::TransportFailure("DSSE signing failed".to_string())
+    })?;
+    if outcome.public_key != *selected
+        || verify_exempt(selected, ExemptFormat::DssePae, bytes, &outcome.signature).is_err()
+    {
+        return Err(BilateralCoSigningError::PeerRejected(
+            "invalid DSSE signer outcome".to_string(),
+        ));
+    }
+    Ok(outcome.signature)
+}
+
 /// In-process reference implementation of [`BilateralCoSigningProtocol`].
 ///
-/// Holds the origin kernel's signing keypair directly, so tests and
+/// Holds the origin kernel's ExemptDsse signer, so tests and
 /// single-host integration environments can exercise the co-signing path
 /// without an actual mTLS transport. Production deployments should wrap
 /// the remote kernel behind an attested RPC client instead.
 pub struct InProcessCoSigner {
     origin_kernel_id: String,
-    origin_keypair: Keypair,
+    origin_signer: RoleSigner,
+    origin_public_key: PublicKey,
     /// Expected public key of the tool-host kernel (Org B). The origin
     /// kernel verifies Org B's signature against this key before it is
     /// willing to co-sign.
     tool_host_public_key: PublicKey,
+    /// Independently provisioned Receipt pin for the host.
+    tool_host_receipt_key: PublicKey,
 }
 
 impl core::fmt::Debug for InProcessCoSigner {
@@ -177,14 +223,23 @@ impl core::fmt::Debug for InProcessCoSigner {
 impl InProcessCoSigner {
     pub fn new(
         origin_kernel_id: impl Into<String>,
-        origin_keypair: Keypair,
+        origin_signer: RoleSigner,
         tool_host_public_key: PublicKey,
-    ) -> Self {
-        Self {
+        tool_host_receipt_key: PublicKey,
+    ) -> Result<Self, BilateralCoSigningError> {
+        let origin_public_key = select_dsse_key(&origin_signer)?;
+        crate::bilateral_dsse::require_independent_keys(
+            &origin_public_key,
+            &tool_host_public_key,
+            &tool_host_receipt_key,
+        )?;
+        Ok(Self {
             origin_kernel_id: origin_kernel_id.into(),
-            origin_keypair,
+            origin_signer,
+            origin_public_key,
             tool_host_public_key,
-        }
+            tool_host_receipt_key,
+        })
     }
 
     pub fn origin_kernel_id(&self) -> &str {
@@ -192,7 +247,7 @@ impl InProcessCoSigner {
     }
 
     pub fn origin_public_key(&self) -> PublicKey {
-        self.origin_keypair.public_key()
+        self.origin_public_key.clone()
     }
 }
 
@@ -211,9 +266,9 @@ impl BilateralCoSigningProtocol for InProcessCoSigner {
                 request.org_a_kernel_id.clone(),
             ));
         }
-        if chio_core_types::crypto::verify_exempt(
+        if verify_exempt(
             &self.tool_host_public_key,
-            chio_core_types::crypto::ExemptFormat::DssePae,
+            ExemptFormat::DssePae,
             &request.pae_bytes,
             &request.org_b_signature,
         )
@@ -222,13 +277,17 @@ impl BilateralCoSigningProtocol for InProcessCoSigner {
             return Err(BilateralCoSigningError::OrgBSignatureInvalid);
         }
 
-        let backend = Ed25519Backend::new(self.origin_keypair.clone());
-        let signature = backend
-            .sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-                chio_core_types::crypto::ExemptFormat::DssePae,
-                &request.pae_bytes,
-            ))
-            .map_err(|e| BilateralCoSigningError::TransportFailure(e.to_string()))?;
+        crate::bilateral_dsse::verify_cosigning_request(
+            request,
+            &self.origin_public_key,
+            &self.tool_host_public_key,
+            &self.tool_host_receipt_key,
+        )?;
+        let signature = sign_pae(
+            &self.origin_signer,
+            &self.origin_public_key,
+            &request.pae_bytes,
+        )?;
         Ok(DsseCoSigningResponse {
             schema: BILATERAL_DSSE_COSIGNING_SCHEMA.to_string(),
             org_a_signature: signature,
@@ -259,7 +318,7 @@ pub fn co_sign_with_origin(
     origin_kernel_id: &str,
     origin_public_key: &PublicKey,
     tool_host_kernel_id: &str,
-    tool_host_keypair: &Keypair,
+    tool_host_keys: ToolHostSigningKeys<'_>,
     receipt: &ChioReceipt,
     cosigner: &dyn BilateralCoSigningProtocol,
     tool_name: &str,
@@ -268,7 +327,7 @@ pub fn co_sign_with_origin(
     crate::bilateral_dsse::sign_dsse_envelope_with_cosigner(
         receipt,
         origin_public_key,
-        tool_host_keypair,
+        tool_host_keys,
         origin_kernel_id,
         tool_host_kernel_id,
         tool_name,
@@ -286,8 +345,8 @@ pub struct LocalBilateralInvocationFixtureRequest<'a> {
     pub origin_public_key: &'a PublicKey,
     /// `did:chio` identifier of the tool-host kernel (Org B).
     pub tool_host_kernel_id: &'a str,
-    /// Tool-host kernel's signing keypair.
-    pub tool_host_keypair: &'a Keypair,
+    /// Tool-host ExemptDsse signer and the independent Receipt pin.
+    pub tool_host_keys: ToolHostSigningKeys<'a>,
     /// Receipt the agent produced for the invocation. The envelope subject
     /// binds the canonical-JSON of this body.
     pub receipt: ChioReceipt,
@@ -353,7 +412,7 @@ pub fn execute_local_bilateral_invocation_fixture(
     let dsse_envelope = crate::bilateral_dsse::sign_dsse_envelope_with_cosigner(
         &request.receipt,
         request.origin_public_key,
-        request.tool_host_keypair,
+        request.tool_host_keys,
         request.origin_kernel_id,
         request.tool_host_kernel_id,
         request.tool_name,

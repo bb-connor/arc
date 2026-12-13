@@ -170,12 +170,7 @@ pub fn verify_treaty_bound_chio_bilateral_invocation(
 fn require_unique_review_signature_keyids(envelope: &DsseEnvelope) -> Result<(), VerifierError> {
     let mut seen = HashSet::new();
     for signature in &envelope.signatures {
-        if signature.keyid.is_empty() {
-            return Err(VerifierError::DsseMalformed(
-                "strict treaty DSSE signature keyid must be non-empty".to_string(),
-            ));
-        }
-        if !seen.insert(signature.keyid.as_str()) {
+        if !seen.insert(signature.keyid) {
             return Err(VerifierError::DsseMalformed(format!(
                 "strict treaty DSSE duplicate signature keyid {}",
                 signature.keyid

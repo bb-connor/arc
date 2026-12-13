@@ -1,6 +1,6 @@
 use super::error::map_bilateral_error;
 use super::support::{
-    canonical_json_string, is_sha256_hex, receipt_canonical_digest_hex, validate_hash_record,
+    canonical_json_string, receipt_canonical_digest_hex, validate_hash_record,
     validate_policy_verdict, validate_verdict_string,
 };
 use super::treaty::{
@@ -8,6 +8,7 @@ use super::treaty::{
     validate_treaty_binding_ref_for_review, validate_treaty_receipt_refs_match_resolved_receipt,
 };
 use super::*;
+use crate::quorum_cert::{QuorumAuthorizationRef, VerifiedQuorumAuthorization};
 
 pub fn verify_chio_bilateral_invocation(
     envelope: &DsseEnvelope,
@@ -16,18 +17,20 @@ pub fn verify_chio_bilateral_invocation(
     verify_chio_bilateral_invocation_inner(envelope, config, None)
 }
 
-pub fn verify_chio_bilateral_invocation_with_frost(
+/// Consume a verified authorization for the exact host-selected action.
+pub fn verify_chio_bilateral_invocation_with_quorum(
     envelope: &DsseEnvelope,
     config: &ChioBilateralVerifierConfig<'_, '_>,
-    authorization: &crate::frost::VerifiedFrostAuthorization,
+    authorization: VerifiedQuorumAuthorization,
+    expected_action: &ExpectedQuorumAction<'_>,
 ) -> Result<VerifiedBilateralCoSignInvocation, VerifierError> {
-    verify_chio_bilateral_invocation_inner(envelope, config, Some(authorization))
+    verify_chio_bilateral_invocation_inner(envelope, config, Some((authorization, expected_action)))
 }
 
 fn verify_chio_bilateral_invocation_inner(
     envelope: &DsseEnvelope,
     config: &ChioBilateralVerifierConfig<'_, '_>,
-    frost_authorization: Option<&crate::frost::VerifiedFrostAuthorization>,
+    quorum: Option<(VerifiedQuorumAuthorization, &ExpectedQuorumAction<'_>)>,
 ) -> Result<VerifiedBilateralCoSignInvocation, VerifierError> {
     if envelope.payload_type != crate::bilateral_dsse::PAYLOAD_TYPE_IN_TOTO {
         return Err(VerifierError::DsseMalformed(format!(
@@ -72,11 +75,11 @@ fn verify_chio_bilateral_invocation_inner(
                 pred.tool_server_a.kernel_id
             ))
         })?;
-    if pinned_a.fingerprint().0 != pred.tool_server_a.passport_key_fingerprint.0 {
+    if pinned_a.fingerprint() != pred.tool_server_a.passport_key_fingerprint {
         return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(format!(
             "tool_server_a fingerprint mismatch: pinned={} predicate={}",
-            pinned_a.fingerprint().0,
-            pred.tool_server_a.passport_key_fingerprint.0
+            pinned_a.fingerprint(),
+            pred.tool_server_a.passport_key_fingerprint
         )));
     }
     let pinned_b = config
@@ -89,53 +92,28 @@ fn verify_chio_bilateral_invocation_inner(
                 pred.tool_server_b.kernel_id
             ))
         })?;
-    if pinned_b.fingerprint().0 != pred.tool_server_b.passport_key_fingerprint.0 {
+    if pinned_b.fingerprint() != pred.tool_server_b.passport_key_fingerprint {
         return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(format!(
             "tool_server_b fingerprint mismatch: pinned={} predicate={}",
-            pinned_b.fingerprint().0,
-            pred.tool_server_b.passport_key_fingerprint.0
+            pinned_b.fingerprint(),
+            pred.tool_server_b.passport_key_fingerprint
         )));
     }
 
-    let statement = match frost_authorization {
-        Some(authorization) => {
-            crate::bilateral_dsse::verify_chio_bilateral_dsse_envelope_with_frost(
-                envelope,
-                &pinned_a.public_key,
-                &pinned_b.public_key,
-                authorization,
-            )
-        }
-        None => verify_chio_bilateral_dsse_envelope(
-            envelope,
-            &pinned_a.public_key,
-            &pinned_b.public_key,
-        ),
-    }
+    check_peer_roles(pinned_a, pinned_b)?;
+    let statement = crate::bilateral_dsse::verify_chio_bilateral_dsse_envelope_inner(
+        envelope,
+        &pinned_a.public_key,
+        &pinned_b.public_key,
+        quorum.is_some(),
+    )
     .map_err(map_bilateral_error)?;
     let pred = &statement.predicate;
 
     require_fresh_ladder_manifest(config.base, &pred.tool_server_a.kernel_id, "tool_server_a")?;
     require_fresh_ladder_manifest(config.base, &pred.tool_server_b.kernel_id, "tool_server_b")?;
 
-    if !config.base.revocation_oracle.is_active_at_epoch(
-        &pinned_a.fingerprint(),
-        config.base.pinned_epoch.epoch_height,
-    ) {
-        return Err(VerifierError::PeerRevokedAtEpoch(format!(
-            "tool_server_a {} revoked at epoch {}",
-            pred.tool_server_a.kernel_id, config.base.pinned_epoch.epoch_height
-        )));
-    }
-    if !config.base.revocation_oracle.is_active_at_epoch(
-        &pinned_b.fingerprint(),
-        config.base.pinned_epoch.epoch_height,
-    ) {
-        return Err(VerifierError::PeerRevokedAtEpoch(format!(
-            "tool_server_b {} revoked at epoch {}",
-            pred.tool_server_b.kernel_id, config.base.pinned_epoch.epoch_height
-        )));
-    }
+    check_revocation(config.base, pinned_a, pinned_b)?;
 
     let resolved_receipt = config
         .base
@@ -147,24 +125,12 @@ fn verify_chio_bilateral_invocation_inner(
                 pred.invocation_id
             ))
         })?;
-    let resolved_receipt_signature_valid = resolved_receipt
-        .verify_integrity_embedded_key()
-        .map_err(|e| VerifierError::SubjectDigestMismatch(format!("receipt signature: {e}")))?;
-    if !resolved_receipt_signature_valid {
-        return Err(VerifierError::SubjectDigestMismatch(
-            "resolved receipt signature is invalid".to_string(),
-        ));
-    }
+    verify_resolved_receipt(&resolved_receipt, &pinned_b.receipt_public_key)?;
     if pred.tool_name != resolved_receipt.tool_name {
         return Err(VerifierError::SubjectDigestMismatch(format!(
             "predicate tool_name {:?} != resolved receipt tool_name {:?}",
             pred.tool_name, resolved_receipt.tool_name
         )));
-    }
-    if resolved_receipt.kernel_key != pinned_b.public_key {
-        return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(
-            "resolved receipt kernel_key does not match pinned tool_server_b key".to_string(),
-        ));
     }
     if pred.receipt_canonical_json.is_some() {
         return Err(VerifierError::PredicateSchemaInvalid(
@@ -389,36 +355,84 @@ fn verify_chio_bilateral_invocation_inner(
             ));
         }
     }
-    let frost_authorization =
-        bind_frost_authorization_to_predicate(pred, frost_authorization, config)?;
+    let quorum_authorization =
+        bind_quorum_authorization_to_predicate(pred, quorum, config.base.pinned_epoch)?;
     Ok(VerifiedBilateralCoSignInvocation {
         statement,
         resolved_receipt,
         resolved_lease,
         resolved_governance_receipt,
         joint_verdict,
-        frost_authorization,
+        quorum_authorization,
     })
 }
 
-fn bind_frost_authorization_to_predicate(
+fn check_peer_roles(a: &PinnedPeer, b: &PinnedPeer) -> Result<(), VerifierError> {
+    let receipt_ids = [a.receipt_public_key.id(), b.receipt_public_key.id()];
+    if receipt_ids.contains(&a.fingerprint()) || receipt_ids.contains(&b.fingerprint()) {
+        return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(
+            "an ExemptDsse passport key overlaps a pinned Receipt key".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_revocation(
+    config: &VerifierConfig<'_>,
+    origin: &PinnedPeer,
+    host: &PinnedPeer,
+) -> Result<(), VerifierError> {
+    let epoch = config.pinned_epoch.epoch_height;
+    for (role, kernel, id) in [
+        ("tool_server_a", &origin.kernel_id, origin.fingerprint()),
+        ("tool_server_b", &host.kernel_id, host.fingerprint()),
+        (
+            "tool_server_b Receipt",
+            &host.kernel_id,
+            host.receipt_public_key.id(),
+        ),
+    ] {
+        if !config.revocation_oracle.is_active_at_epoch(&id, epoch) {
+            return Err(VerifierError::PeerRevokedAtEpoch(format!(
+                "{role} {kernel} revoked at epoch {epoch}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn verify_resolved_receipt(receipt: &ChioReceipt, pinned: &PublicKey) -> Result<(), VerifierError> {
+    if receipt.signer != pinned.id() {
+        return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(
+            "resolved receipt signer does not match the pinned tool_server_b Receipt key"
+                .to_string(),
+        ));
+    }
+    crate::bilateral_dsse::verify_host_receipt(receipt, pinned).map_err(|_| {
+        VerifierError::SubjectDigestMismatch(
+            "resolved receipt signature or action is invalid".to_string(),
+        )
+    })
+}
+
+pub(super) fn bind_quorum_authorization_to_predicate(
     predicate: &BilateralPredicate,
-    authorization: Option<&crate::frost::VerifiedFrostAuthorization>,
-    config: &ChioBilateralVerifierConfig<'_, '_>,
-) -> Result<Option<crate::frost::VerifiedFrostAuthorization>, VerifierError> {
+    authorization: Option<(VerifiedQuorumAuthorization, &ExpectedQuorumAction<'_>)>,
+    epoch: PinnedEpoch,
+) -> Result<Option<QuorumAuthorizationRef>, VerifierError> {
     match predicate.co_sign.as_str() {
         "bilateral_required" | "bilateral_if_cross_org" => {
             if authorization.is_some() {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "verified FROST authorization supplied for a non-n_of_m predicate".to_string(),
+                    "verified quorum authorization supplied for a non-n_of_m predicate".to_string(),
                 ));
             }
             Ok(None)
         }
         "n_of_m" => {
-            let authorization = authorization.ok_or_else(|| {
+            let (authorization, expected) = authorization.ok_or_else(|| {
                 VerifierError::PredicateSchemaInvalid(
-                    "co_sign n_of_m requires VerifiedFrostAuthorization".to_string(),
+                    "co_sign n_of_m requires VerifiedQuorumAuthorization".to_string(),
                 )
             })?;
             let treaty = predicate.treaty_binding_ref.as_ref().ok_or_else(|| {
@@ -427,35 +441,53 @@ fn bind_frost_authorization_to_predicate(
                 )
             })?;
             if predicate.consistency_model != "quorum-required"
-                || predicate.consistency_anchor.as_deref() != Some("frost-quorum")
+                || predicate.consistency_anchor.as_deref() != Some("quorum-certificate")
             {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "co_sign n_of_m requires quorum-required consistency anchored by frost-quorum"
+                    "co_sign n_of_m requires quorum-required consistency anchored by quorum-certificate"
                         .to_string(),
                 ));
             }
             if authorization.ladder_action_class() != treaty.action_class_id {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "verified FROST action class does not match treaty action class".to_string(),
+                    "verified quorum action class does not match treaty action class".to_string(),
                 ));
             }
             if authorization.scope_id() != treaty.treaty_id {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "verified FROST scope does not match treaty id".to_string(),
+                    "verified quorum scope does not match treaty id".to_string(),
                 ));
             }
             if authorization.resource_id() != predicate.invocation_id {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "verified FROST resource does not match invocation id".to_string(),
+                    "verified quorum resource does not match invocation id".to_string(),
                 ));
             }
-            let now = config.base.pinned_epoch.now_unix_ms / 1_000;
+            if expected.treaty_id != treaty.treaty_id
+                || expected.invocation_id != predicate.invocation_id
+                || expected.request_sha256.to_hex() != treaty.request_sha256
+            {
+                return Err(VerifierError::PredicateSchemaInvalid(
+                    "quorum action is for another invocation, treaty or request".to_string(),
+                ));
+            }
+            if authorization.domain() != expected.domain {
+                return Err(VerifierError::PredicateSchemaInvalid(
+                    "verified quorum domain does not match invocation".to_string(),
+                ));
+            }
+            if authorization.action_digest() != expected.action_digest {
+                return Err(VerifierError::PredicateSchemaInvalid(
+                    "verified quorum action digest does not match invocation".to_string(),
+                ));
+            }
+            let now = epoch.now_unix_ms / 1_000;
             if !authorization.is_current_at(now) {
                 return Err(VerifierError::PredicateSchemaInvalid(
-                    "verified FROST authorization is not current at the pinned epoch".to_string(),
+                    "verified quorum authorization is not current at the pinned epoch".to_string(),
                 ));
             }
-            Ok(Some(authorization.clone()))
+            Ok(Some(authorization.into_reference()))
         }
         other => Err(VerifierError::PredicateSchemaInvalid(format!(
             "co_sign {other:?} is unsupported"
@@ -565,11 +597,11 @@ pub fn verify_bilateral_cosign_invocation(
                 pred.tool_server_a.kernel_id
             ))
         })?;
-    if pinned_a.fingerprint().0 != pred.tool_server_a.passport_key_fingerprint.0 {
+    if pinned_a.fingerprint() != pred.tool_server_a.passport_key_fingerprint {
         return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(format!(
             "tool_server_a fingerprint mismatch: pinned={} predicate={}",
-            pinned_a.fingerprint().0,
-            pred.tool_server_a.passport_key_fingerprint.0
+            pinned_a.fingerprint(),
+            pred.tool_server_a.passport_key_fingerprint
         )));
     }
     let pinned_b = config
@@ -581,37 +613,26 @@ pub fn verify_bilateral_cosign_invocation(
                 pred.tool_server_b.kernel_id
             ))
         })?;
-    if pinned_b.fingerprint().0 != pred.tool_server_b.passport_key_fingerprint.0 {
+    if pinned_b.fingerprint() != pred.tool_server_b.passport_key_fingerprint {
         return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(format!(
             "tool_server_b fingerprint mismatch: pinned={} predicate={}",
-            pinned_b.fingerprint().0,
-            pred.tool_server_b.passport_key_fingerprint.0
+            pinned_b.fingerprint(),
+            pred.tool_server_b.passport_key_fingerprint
         )));
     }
 
     // ---- Steps 10-12: DSSE signature authentication -------------------
-    verify_dsse_envelope(envelope, &pinned_a.public_key, &pinned_b.public_key)
-        .map_err(map_bilateral_error)?;
+    check_peer_roles(pinned_a, pinned_b)?;
+    verify_dsse_envelope(
+        envelope,
+        &pinned_a.public_key,
+        &pinned_b.public_key,
+        &pinned_b.receipt_public_key,
+    )
+    .map_err(map_bilateral_error)?;
 
     // ---- Step 9: revocation at pinned epoch ----------------------------
-    if !config
-        .revocation_oracle
-        .is_active_at_epoch(&pinned_a.fingerprint(), config.pinned_epoch.epoch_height)
-    {
-        return Err(VerifierError::PeerRevokedAtEpoch(format!(
-            "tool_server_a {} revoked at epoch {}",
-            pred.tool_server_a.kernel_id, config.pinned_epoch.epoch_height
-        )));
-    }
-    if !config
-        .revocation_oracle
-        .is_active_at_epoch(&pinned_b.fingerprint(), config.pinned_epoch.epoch_height)
-    {
-        return Err(VerifierError::PeerRevokedAtEpoch(format!(
-            "tool_server_b {} revoked at epoch {}",
-            pred.tool_server_b.kernel_id, config.pinned_epoch.epoch_height
-        )));
-    }
+    check_revocation(config, pinned_a, pinned_b)?;
 
     // ---- Step 7: subject digest = sha256(canonical_json(resolve_receipt.body()))
     // Subject-digest store work is deferred until after DSSE authentication
@@ -625,24 +646,12 @@ pub fn verify_bilateral_cosign_invocation(
                 pred.invocation_id
             ))
         })?;
-    let resolved_receipt_signature_valid = resolved_receipt
-        .verify_integrity_embedded_key()
-        .map_err(|e| VerifierError::SubjectDigestMismatch(format!("receipt signature: {e}")))?;
-    if !resolved_receipt_signature_valid {
-        return Err(VerifierError::SubjectDigestMismatch(
-            "resolved receipt signature is invalid".to_string(),
-        ));
-    }
+    verify_resolved_receipt(&resolved_receipt, &pinned_b.receipt_public_key)?;
     if pred.tool_name != resolved_receipt.tool_name {
         return Err(VerifierError::SubjectDigestMismatch(format!(
             "predicate tool_name {:?} != resolved receipt tool_name {:?}",
             pred.tool_name, resolved_receipt.tool_name
         )));
-    }
-    if resolved_receipt.kernel_key != pinned_b.public_key {
-        return Err(VerifierError::PeerUnpinnedOrKeyidMismatch(
-            "resolved receipt kernel_key does not match pinned tool_server_b key".to_string(),
-        ));
     }
     let resolved_receipt_canonical = canonical_json_string(&resolved_receipt)
         .map_err(|e| VerifierError::SubjectDigestMismatch(format!("canonical-json: {e}")))?;
@@ -859,7 +868,7 @@ pub fn verify_bilateral_cosign_invocation(
         resolved_lease,
         resolved_governance_receipt,
         joint_verdict,
-        frost_authorization: None,
+        quorum_authorization: None,
     })
 }
 
@@ -895,18 +904,6 @@ fn validate_predicate_required_fields(pred: &BilateralPredicate) -> Result<(), V
             "tool_server_*.kernel_id is empty".to_string(),
         ));
     }
-    if pred.tool_server_a.alg != "ed25519" || pred.tool_server_b.alg != "ed25519" {
-        return Err(VerifierError::PredicateSchemaInvalid(
-            "tool_server_*.alg must be ed25519".to_string(),
-        ));
-    }
-    if !is_sha256_hex(&pred.tool_server_a.passport_key_fingerprint.0)
-        || !is_sha256_hex(&pred.tool_server_b.passport_key_fingerprint.0)
-    {
-        return Err(VerifierError::PredicateSchemaInvalid(
-            "tool_server_*.passport_key_fingerprint is not 64 lowercase hex".to_string(),
-        ));
-    }
     if !VALID_CROSS_ORG_VISIBILITY.contains(&pred.cross_org_visibility.as_str()) {
         return Err(VerifierError::PredicateSchemaInvalid(format!(
             "cross_org_visibility {:?} is unsupported",
@@ -917,7 +914,7 @@ fn validate_predicate_required_fields(pred: &BilateralPredicate) -> Result<(), V
         "bilateral_required" | "bilateral_if_cross_org" => {}
         "n_of_m" => {
             return Err(VerifierError::PredicateSchemaInvalid(
-                "co_sign n_of_m requires the strict verifier API with VerifiedFrostAuthorization"
+                "co_sign n_of_m requires the strict verifier API with VerifiedQuorumAuthorization"
                     .to_string(),
             ))
         }
