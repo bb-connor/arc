@@ -1,5 +1,5 @@
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view, EconomicRequestBindingV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
@@ -9,7 +9,7 @@ use chio_core::economic_continuity::{
 };
 use chio_core::receipt::body::ChioReceipt;
 use chio_credit::obligation::ObligationAtomV1;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use super::validation::{digest, validate_digest, validate_positive};
 use super::{
@@ -44,53 +44,67 @@ const CHANNEL_TRANSITION_REPLAY_DESCRIPTOR_DOMAIN: &[u8] =
 struct ChannelTransitionReplayAnchorPinsV1 {
     anchor_id: String,
     namespace: String,
-    signer_key_id: String,
+    signer_key_id: KeyId,
     signer_key_epoch: u64,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
-    signer_public_key: PublicKey,
 }
 
 impl ChannelTransitionReplayAnchorPinsV1 {
     fn from_runtime(pins: &EconomicStateAnchorPins) -> Self {
         Self {
-            anchor_id: pins.anchor_id.clone(),
-            namespace: pins.namespace.clone(),
-            signer_key_id: pins.signer_key_id.clone(),
-            signer_key_epoch: pins.signer_key_epoch,
-            signer_public_key: pins.signer_public_key.clone(),
+            anchor_id: pins.anchor_id().to_owned(),
+            namespace: pins.namespace().to_owned(),
+            signer_key_id: pins.signer_key_id(),
+            signer_key_epoch: pins.signer_key_epoch(),
         }
     }
 
-    fn runtime(&self) -> EconomicStateAnchorPins {
-        EconomicStateAnchorPins {
-            anchor_id: self.anchor_id.clone(),
-            namespace: self.namespace.clone(),
-            signer_key_id: self.signer_key_id.clone(),
-            signer_key_epoch: self.signer_key_epoch,
-            signer_public_key: self.signer_public_key.clone(),
+    fn require_anchor(&self, pins: &EconomicStateAnchorPins) -> Result<(), ChannelError> {
+        pins.validate()
+            .map_err(|_| ChannelError::AuthorityVerification)?;
+        if self.anchor_id != pins.anchor_id()
+            || self.namespace != pins.namespace()
+            || self.signer_key_id != pins.signer_key_id()
+            || self.signer_key_epoch != pins.signer_key_epoch()
+        {
+            return Err(ChannelError::AuthorityVerification);
         }
-    }
-
-    fn validate(&self) -> Result<(), ChannelError> {
-        self.runtime()
-            .validate()
-            .map_err(|_| ChannelError::AuthorityVerification)
+        Ok(())
     }
 }
 
+// These fields travel with the proof. They cannot resolve an anchor key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChannelTransitionReplayAuthorityPinsV1 {
+struct ChannelTransitionReplayAuthorityBindingsV1 {
     open_trust: ChannelOpenTrustV1,
     funding_authority: ChannelFundingAuthorityV1,
     reservation_authority: ChannelReservationAuthorityV1,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_canonical_public_key"
+        deserialize_with = "super::validation::deserialize_present_option"
     )]
     trusted_kernel_key: Option<PublicKey>,
     anchor: ChannelTransitionReplayAnchorPinsV1,
+}
+
+impl ChannelTransitionReplayAuthorityBindingsV1 {
+    fn validate(&self, anchor: &EconomicStateAnchorPins) -> Result<(), ChannelError> {
+        self.open_trust.validate()?;
+        self.funding_authority.validate()?;
+        self.reservation_authority.validate()?;
+        self.anchor.require_anchor(anchor)
+    }
+}
+
+/// Host-supplied policy for admission or historical replay. Only the bindings
+/// are serialized. Verification retains the independently resolved anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ChannelTransitionReplayAuthorityPinsV1 {
+    bindings: ChannelTransitionReplayAuthorityBindingsV1,
+    #[serde(skip)]
+    anchor: EconomicStateAnchorPins,
 }
 
 impl ChannelTransitionReplayAuthorityPinsV1 {
@@ -102,21 +116,21 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
         anchor: &EconomicStateAnchorPins,
     ) -> Result<Self, ChannelError> {
         let pins = Self {
-            open_trust,
-            funding_authority,
-            reservation_authority,
-            trusted_kernel_key,
-            anchor: ChannelTransitionReplayAnchorPinsV1::from_runtime(anchor),
+            bindings: ChannelTransitionReplayAuthorityBindingsV1 {
+                open_trust,
+                funding_authority,
+                reservation_authority,
+                trusted_kernel_key,
+                anchor: ChannelTransitionReplayAnchorPinsV1::from_runtime(anchor),
+            },
+            anchor: anchor.clone(),
         };
         pins.validate()?;
         Ok(pins)
     }
 
     fn validate(&self) -> Result<(), ChannelError> {
-        self.open_trust.validate()?;
-        self.funding_authority.validate()?;
-        self.reservation_authority.validate()?;
-        self.anchor.validate()
+        self.bindings.validate(&self.anchor)
     }
 
     pub fn digest(&self) -> Result<String, ChannelError> {
@@ -136,20 +150,26 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
         Ok(bytes)
     }
 
-    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, ChannelError> {
-        let pins: Self =
+    /// Check the stored projection against the original host enrollment.
+    /// The returned policy always comes from the caller.
+    pub fn from_canonical_bytes(
+        bytes: &[u8],
+        expected_authority_pins: &Self,
+    ) -> Result<Self, ChannelError> {
+        let bindings: ChannelTransitionReplayAuthorityBindingsV1 =
             crate::input::canonical(bytes, MAX_CHANNEL_TRANSITION_REPLAY_AUTHORITY_PINS_BYTES)?;
-        pins.validate()?;
-        Ok(pins)
+        bindings.validate(&expected_authority_pins.anchor)?;
+        if bindings != expected_authority_pins.bindings
+            || bytes != expected_authority_pins.canonical_bytes()?.as_slice()
+        {
+            return Err(ChannelError::AuthorityVerification);
+        }
+        Ok(expected_authority_pins.clone())
     }
 
     #[must_use]
     pub fn anchor_pins(&self) -> EconomicStateAnchorPins {
-        self.anchor.runtime()
-    }
-
-    fn anchor(&self) -> EconomicStateAnchorPins {
-        self.anchor_pins()
+        self.anchor.clone()
     }
 }
 
@@ -289,7 +309,7 @@ impl ChannelTransitionReplayEvidenceV1 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChannelTransitionReplayBodyV1 {
-    authority_pins: ChannelTransitionReplayAuthorityPinsV1,
+    authority_pins: ChannelTransitionReplayAuthorityBindingsV1,
     authority_pins_digest: String,
     open_artifacts: ChannelTransitionReplayOpenArtifactsV1,
     reservation_context: ChannelReservationReplayContextV1,
@@ -321,11 +341,20 @@ struct ChannelTransitionReplayDescriptorCommitmentV1<'a> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChannelTransitionReplayDescriptorV1 {
+struct ChannelTransitionReplayWireV1 {
     format: String,
     version: u64,
     body: Box<ChannelTransitionReplayBodyV1>,
     descriptor_digest: String,
+}
+
+/// A descriptor constructed or authenticated against a retained host policy.
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct ChannelTransitionReplayDescriptorV1 {
+    wire: ChannelTransitionReplayWireV1,
+    #[serde(skip)]
+    authority_pins: ChannelTransitionReplayAuthorityPinsV1,
 }
 
 impl ChannelTransitionReplayDescriptorV1 {
@@ -414,36 +443,36 @@ impl ChannelTransitionReplayDescriptorV1 {
 
     #[must_use]
     pub fn kind(&self) -> ChannelTransitionReplayKindV1 {
-        self.body.evidence.kind()
+        self.wire.body.evidence.kind()
     }
 
     #[must_use]
     pub fn key(&self) -> &str {
-        &self.body.descriptor_key
+        &self.wire.body.descriptor_key
     }
 
     #[must_use]
     pub fn request(&self) -> &EconomicRequestBindingV1 {
-        &self.body.request
+        &self.wire.body.request
     }
 
     #[must_use]
     pub fn digest(&self) -> &str {
-        &self.descriptor_digest
+        &self.wire.descriptor_digest
     }
 
     #[must_use]
     pub fn expected_batch_digest(&self) -> &str {
-        &self.body.expected_batch_digest
+        &self.wire.body.expected_batch_digest
     }
 
     #[must_use]
     pub fn not_after_unix_ms(&self) -> Option<u64> {
-        self.body.not_after_unix_ms
+        self.wire.body.not_after_unix_ms
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ChannelError> {
-        self.reconstruct(&self.body.authority_pins)?;
+        self.wire.reconstruct(&self.authority_pins)?;
         let bytes = canonical_json_bytes(self)
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
         if bytes.len() > MAX_CHANNEL_TRANSITION_REPLAY_BYTES {
@@ -463,7 +492,7 @@ impl ChannelTransitionReplayDescriptorV1 {
         authority_pins.validate()?;
         current
             .view()
-            .verify(&authority_pins.anchor())
+            .verify(&authority_pins.anchor)
             .map_err(|_| ChannelError::AuthorityVerification)?;
         let expires_at = context.signed_reservation.body.expires_at_unix_ms;
         let not_after_unix_ms = match evidence.kind() {
@@ -473,7 +502,7 @@ impl ChannelTransitionReplayDescriptorV1 {
             | ChannelTransitionReplayKindV1::Dispatch => Some(expires_at),
         };
         let body = ChannelTransitionReplayBodyV1 {
-            authority_pins: authority_pins.clone(),
+            authority_pins: authority_pins.bindings.clone(),
             authority_pins_digest: authority_pins.digest()?,
             open_artifacts: open_artifacts.clone(),
             reservation_context: context.clone(),
@@ -492,24 +521,29 @@ impl ChannelTransitionReplayDescriptorV1 {
             expected_batch_digest: expected_batch.checkpoint_digest.clone(),
             evidence,
         };
-        let mut descriptor = Self {
+        let mut wire = ChannelTransitionReplayWireV1 {
             format: CHANNEL_TRANSITION_REPLAY_FORMAT.to_owned(),
             version: CHANNEL_TRANSITION_REPLAY_VERSION,
             body: Box::new(body),
             descriptor_digest: String::new(),
         };
-        descriptor.descriptor_digest = descriptor.recompute_digest()?;
-        let reconstructed = descriptor.reconstruct(authority_pins)?;
+        wire.descriptor_digest = wire.recompute_digest()?;
+        let reconstructed = wire.reconstruct(authority_pins)?;
         verify_economic_state_batch_advance(
             &reconstructed.current,
             expected_batch.clone(),
-            &authority_pins.anchor(),
+            &authority_pins.anchor,
             &ChannelLifecycleBatchVerifier::new(reconstructed.projection),
         )
         .map_err(|_| ChannelError::AuthorityVerification)?;
-        Ok(descriptor)
+        Ok(Self {
+            wire,
+            authority_pins: authority_pins.clone(),
+        })
     }
+}
 
+impl ChannelTransitionReplayWireV1 {
     fn recompute_digest(&self) -> Result<String, ChannelError> {
         digest(
             CHANNEL_TRANSITION_REPLAY_DESCRIPTOR_DOMAIN,
@@ -533,29 +567,29 @@ impl ChannelTransitionReplayDescriptorV1 {
         let verified_intent = verify_channel_open_intent(
             &context.prepared.signed_open_intent,
             &self.body.open_artifacts.funding_evidence,
-            &expected_authority_pins.funding_authority,
+            &expected_authority_pins.bindings.funding_authority,
             &self.body.open_artifacts.dispute_policy,
-            &expected_authority_pins.open_trust,
+            &expected_authority_pins.bindings.open_trust,
         )?;
         let open = verify_channel_open_consent(
             &context.prepared.signed_open,
             &verified_intent,
             &self.body.open_artifacts.funding_acknowledgement,
-            &expected_authority_pins.funding_authority,
-            &expected_authority_pins.open_trust,
+            &expected_authority_pins.bindings.funding_authority,
+            &expected_authority_pins.bindings.open_trust,
         )?;
         let admitted_open = verify_admitted_channel_open(&open, &prepared_current)?;
         let prior = replay_prior_state(
             &context.prepared.prior_state,
             &open,
-            &expected_authority_pins.open_trust,
+            &expected_authority_pins.bindings.open_trust,
         )?;
         let proposal = verify_channel_reservation_proposal(
             &context.signed_reservation,
             &admitted_open,
             &prior,
-            &expected_authority_pins.reservation_authority,
-            &expected_authority_pins.open_trust,
+            &expected_authority_pins.bindings.reservation_authority,
+            &expected_authority_pins.bindings.open_trust,
         )?;
         let prepared = verify_channel_prepared_reservation(
             &context.prepared,
@@ -624,6 +658,7 @@ impl ChannelTransitionReplayDescriptorV1 {
                 let reservation =
                     verify_admitted_channel_reservation(proposal, prepared, &reservation_view)?;
                 let trusted_kernel_key = authority_pins
+                    .bindings
                     .trusted_kernel_key
                     .as_ref()
                     .ok_or(ChannelError::AuthorityVerification)?;
@@ -646,7 +681,7 @@ impl ChannelTransitionReplayDescriptorV1 {
                     &reservation,
                     &receipt,
                     open,
-                    &authority_pins.open_trust,
+                    &authority_pins.bindings.open_trust,
                 )?;
                 compose_channel_terminal_transition(
                     open,
@@ -672,8 +707,14 @@ impl ChannelTransitionReplayDescriptorV1 {
                 "channel_transition_replay_format",
             ));
         }
-        expected_authority_pins.validate()?;
-        self.body.authority_pins.validate()?;
+        self.body
+            .authority_pins
+            .validate(&expected_authority_pins.anchor)?;
+        if self.body.authority_pins != expected_authority_pins.bindings
+            || self.body.authority_pins_digest != expected_authority_pins.digest()?
+        {
+            return Err(ChannelError::AuthorityVerification);
+        }
         self.body.open_artifacts.validate()?;
         self.body.reservation_context.validate()?;
         validate_digest(
@@ -717,9 +758,7 @@ impl ChannelTransitionReplayDescriptorV1 {
                     .expires_at_unix_ms,
             ),
         };
-        if &self.body.authority_pins != expected_authority_pins
-            || self.body.authority_pins_digest != expected_authority_pins.digest()?
-            || self.descriptor_digest != self.recompute_digest()?
+        if self.descriptor_digest != self.recompute_digest()?
             || self.body.current_view.checkpoint_sequence != self.body.base_checkpoint_sequence
             || self.body.current_view.checkpoint_digest != self.body.base_checkpoint_digest
             || self.body.descriptor_key
@@ -778,11 +817,14 @@ impl ChannelTransitionReplayVerifierV1 {
         bytes: &[u8],
         expected_authority_pins: &ChannelTransitionReplayAuthorityPinsV1,
     ) -> Result<Self, ChannelError> {
-        let descriptor: ChannelTransitionReplayDescriptorV1 =
+        let wire: ChannelTransitionReplayWireV1 =
             crate::input::canonical(bytes, MAX_CHANNEL_TRANSITION_REPLAY_BYTES)?;
-        let reconstructed = descriptor.reconstruct(expected_authority_pins)?;
+        let reconstructed = wire.reconstruct(expected_authority_pins)?;
         Ok(Self {
-            descriptor,
+            descriptor: ChannelTransitionReplayDescriptorV1 {
+                wire,
+                authority_pins: expected_authority_pins.clone(),
+            },
             current: reconstructed.current,
             projection: reconstructed.projection,
             prepared: reconstructed.prepared,
@@ -812,12 +854,12 @@ impl ChannelTransitionReplayVerifierV1 {
             .ok_or(ChannelError::ArithmeticOverflow)?;
         committed
             .view()
-            .verify(&self.descriptor.body.authority_pins.anchor_pins())
+            .verify(&self.descriptor.authority_pins.anchor)
             .map_err(|_| ChannelError::AuthorityVerification)?;
         if self.descriptor.kind() != ChannelTransitionReplayKindV1::Reservation
             || committed.view().checkpoint_sequence != expected_sequence
-            || committed.view().checkpoint_digest != self.descriptor.body.expected_batch_digest
-            || committed.view().observed_at < self.descriptor.body.issued_at
+            || committed.view().checkpoint_digest != self.descriptor.expected_batch_digest()
+            || committed.view().observed_at < self.descriptor.wire.body.issued_at
         {
             return Err(ChannelError::AuthorityVerification);
         }
@@ -850,15 +892,15 @@ impl EconomicTransitionProofVerifier for ChannelTransitionReplayVerifierV1 {
             .resource_key
             .clone();
         let rejected = || EconomicStateAnchorError::TransitionProofRejected(rejected_key.clone());
-        let pins = self.descriptor.body.authority_pins.anchor();
-        current.view().verify(&pins)?;
-        batch.verify_signature(&pins.signer_public_key)?;
+        let pins = &self.descriptor.authority_pins.anchor;
+        current.view().verify(pins)?;
+        batch.verify_signature(pins)?;
         if current.view() != self.current.view()
-            || batch.checkpoint_digest != self.descriptor.body.expected_batch_digest
-            || batch.anchor_id != pins.anchor_id
-            || batch.namespace != pins.namespace
-            || batch.signer_key_id != pins.signer_key_id
-            || batch.signer_key_epoch != pins.signer_key_epoch
+            || batch.checkpoint_digest != self.descriptor.expected_batch_digest()
+            || batch.anchor_id != pins.anchor_id()
+            || batch.namespace != pins.namespace()
+            || batch.signer_key_id != pins.signer_key_id()
+            || batch.signer_key_epoch != pins.signer_key_epoch()
         {
             return Err(rejected());
         }
@@ -870,7 +912,7 @@ fn verify_replay_view(
     view: &EconomicStateAnchorViewV1,
     authority_pins: &ChannelTransitionReplayAuthorityPinsV1,
 ) -> Result<VerifiedEconomicStateView, ChannelError> {
-    verify_economic_state_view(view.clone(), &authority_pins.anchor())
+    verify_economic_state_view(view.clone(), &authority_pins.anchor)
         .map_err(|_| ChannelError::AuthorityVerification)
 }
 
@@ -942,16 +984,195 @@ fn validate_source_bindings(
     Ok(())
 }
 
-fn deserialize_optional_canonical_public_key<'de, D>(
-    deserializer: D,
-) -> Result<Option<PublicKey>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let encoded = String::deserialize(deserializer)?;
-    let key = PublicKey::from_hex(&encoded).map_err(serde::de::Error::custom)?;
-    if key.to_hex() != encoded {
-        return Err(serde::de::Error::custom("noncanonical public key"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use chio_core::economic_continuity::CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA;
+    use chio_core::web3::trust_profile::Web3FinalityMode;
+    use std::sync::Arc;
+
+    fn replay_policy(
+        seed: u8,
+        epoch: u64,
+    ) -> Result<(ChannelTransitionReplayAuthorityPinsV1, RoleSigner), Box<dyn std::error::Error>>
+    {
+        let key = Keypair::from_seed(&[seed; 32]);
+        let keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key.public_key())])?;
+        let anchor = EconomicStateAnchorPins::new(
+            "channel-anchor".into(),
+            "channel-namespace".into(),
+            key.public_key().id(),
+            epoch,
+            &keys,
+        )?;
+        let signer = RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(key));
+        let policy = ChannelTransitionReplayAuthorityPinsV1::new(
+            ChannelOpenTrustV1 {
+                payer_id: "payer".into(),
+                payer_key: Keypair::from_seed(&[31; 32]).public_key(),
+                payer_key_epoch: 1,
+                payee_id: "payee".into(),
+                payee_key: Keypair::from_seed(&[32; 32]).public_key(),
+                payee_key_epoch: 2,
+                settlement_authority_scope_id: "settlement".into(),
+                original_web3_dispatch_digest: "a".repeat(64),
+                participant_snapshot_digest: "b".repeat(64),
+                trusted_time_unix_ms: 1500,
+            },
+            ChannelFundingAuthorityV1 {
+                authority_id: "funding".into(),
+                authority_key_epoch: 3,
+                authority_key: Keypair::from_seed(&[33; 32]).public_key(),
+                trusted_time_unix_ms: 1500,
+                chain_id: "eip155:1".into(),
+                escrow_contract: format!("0x{}", "1".repeat(40)),
+                identity_registry_contract: format!("0x{}", "2".repeat(40)),
+                token_address: format!("0x{}", "3".repeat(40)),
+                token_symbol: "USDC".into(),
+                currency: "USD".into(),
+                protocol_minor_unit_decimals: 2,
+                token_decimals: 6,
+                settlement_policy_digest: "c".repeat(64),
+                minimum_confirmations: 1,
+                finality_mode: Web3FinalityMode::L1Finalized,
+            },
+            ChannelReservationAuthorityV1 {
+                authority_id: "reservation".into(),
+                authority_key_epoch: 4,
+                authority_key: Keypair::from_seed(&[34; 32]).public_key(),
+                trusted_time_unix_ms: 1500,
+            },
+            Some(Keypair::from_seed(&[35; 32]).public_key()),
+            &anchor,
+        )?;
+        Ok((policy, signer))
     }
-    Ok(Some(key))
+
+    #[test]
+    fn stored_replay_pins_cannot_replace_independent_policy(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (original, _) = replay_policy(61, 1)?;
+        let bytes = original.canonical_bytes()?;
+        let restored =
+            ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(&bytes, &original)?;
+        assert_eq!(restored, original);
+        assert_eq!(restored.anchor_pins(), original.anchor_pins());
+        let value = serde_json::to_value(&original)?;
+        assert_eq!(
+            value.get("anchor"),
+            Some(&serde_json::json!({
+                "anchorId": "channel-anchor",
+                "namespace": "channel-namespace",
+                "signerKeyId": Keypair::from_seed(&[61; 32]).public_key().id().to_hex(),
+                "signerKeyEpoch": 1
+            }))
+        );
+        for (path, replacement) in [
+            ("/anchor/anchorId", serde_json::json!("other-anchor")),
+            ("/anchor/namespace", serde_json::json!("other-namespace")),
+            (
+                "/anchor/signerKeyId",
+                serde_json::json!(Keypair::from_seed(&[62; 32]).public_key().id()),
+            ),
+            ("/anchor/signerKeyEpoch", serde_json::json!(2)),
+            ("/openTrust/payerKeyEpoch", serde_json::json!(7)),
+            (
+                "/trustedKernelKey",
+                serde_json::json!(Keypair::from_seed(&[63; 32]).public_key()),
+            ),
+        ] {
+            let mut altered = value.clone();
+            *altered.pointer_mut(path).ok_or("missing replay binding")? = replacement;
+            assert_eq!(
+                ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(
+                    &canonical_json_bytes(&altered)?,
+                    &original
+                ),
+                Err(ChannelError::AuthorityVerification),
+                "{path}"
+            );
+        }
+        for (path, invalid) in [
+            (
+                "/anchor/signerKeyId",
+                serde_json::json!("channel-anchor-key"),
+            ),
+            ("/trustedKernelKey", serde_json::Value::Null),
+        ] {
+            let mut malformed = value.clone();
+            *malformed
+                .pointer_mut(path)
+                .ok_or("missing replay binding")? = invalid;
+            assert!(
+                ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(
+                    &canonical_json_bytes(&malformed)?,
+                    &original
+                )
+                .is_err()
+            );
+        }
+        let mut injected = value;
+        let old = injected
+            .get_mut("anchor")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("missing anchor projection")?
+            .insert(
+                "signerPublicKey".into(),
+                serde_json::json!(Keypair::from_seed(&[61; 32]).public_key()),
+            );
+        assert!(old.is_none());
+        assert!(
+            ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(
+                &canonical_json_bytes(&injected)?,
+                &original
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replay_view_requires_the_original_key_and_epoch() -> Result<(), Box<dyn std::error::Error>> {
+        let (original, signer) = replay_policy(61, 1)?;
+        let historical = ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(
+            &original.canonical_bytes()?,
+            &original,
+        )?;
+        let mut view = EconomicStateAnchorViewV1 {
+            schema: CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA.into(),
+            anchor_id: "channel-anchor".into(),
+            namespace: "channel-namespace".into(),
+            checkpoint_sequence: 1,
+            checkpoint_digest: "d".repeat(64),
+            heads_root: String::new(),
+            heads: Vec::new(),
+            absent_resource_keys: Vec::new(),
+            request_replays_root: String::new(),
+            request_replays: Vec::new(),
+            absent_request_keys: Vec::new(),
+            observed_at: 1500,
+            signer_key_id: original.anchor.signer_key_id(),
+            signer_key_epoch: 1,
+            anchor_signature: String::new(),
+        };
+        view.seal(&signer, &original.anchor)?;
+        verify_replay_view(&view, &historical)?;
+        for (seed, epoch) in [(62, 1), (61, 2)] {
+            let (replacement, signer) = replay_policy(seed, epoch)?;
+            assert!(verify_replay_view(&view, &replacement).is_err());
+            let mut changed = view.clone();
+            changed.signer_key_id = replacement.anchor.signer_key_id();
+            changed.signer_key_epoch = epoch;
+            changed.seal(&signer, &replacement.anchor)?;
+            verify_replay_view(&changed, &replacement)?;
+            assert!(verify_replay_view(&changed, &historical).is_err());
+            changed.signer_key_id = original.anchor.signer_key_id();
+            changed.signer_key_epoch = original.anchor.signer_key_epoch();
+            assert!(verify_replay_view(&changed, &historical).is_err());
+        }
+        verify_replay_view(&view, &historical)?;
+        Ok(())
+    }
 }
