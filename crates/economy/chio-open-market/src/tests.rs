@@ -12,8 +12,7 @@ use crate::fee_schedule::{
     OPEN_MARKET_FEE_SCHEDULE_ARTIFACT_SCHEMA,
 };
 use crate::fiscal_adapter::{
-    signed_fee_schedule_digest, verify_fiscal_fee_schedule_binding, FiscalFeeScheduleBinding,
-    FiscalOpenMarketError,
+    verify_fiscal_fee_schedule_binding, FiscalFeeScheduleBinding, FiscalOpenMarketError,
 };
 use crate::governance::generic::{
     build_generic_governance_case_artifact, build_generic_governance_charter_artifact,
@@ -1104,7 +1103,9 @@ fn fiscal_fee_schedule_binding_requires_the_exact_signed_envelope_and_body() {
     let mut policy = authority(&keys, &signing_keypair);
     let binding = FiscalFeeScheduleBinding {
         fiscal_schedule_id: "fiscal-schedule-1".to_owned(),
-        envelope_digest: signed_fee_schedule_digest(&schedule).test_expect("digest fee schedule"),
+        fee_schedule_ref: schedule
+            .body_ref()
+            .test_expect("fee schedule body reference"),
     };
     verify_fiscal_fee_schedule_binding(
         &schedule,
