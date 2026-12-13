@@ -58,8 +58,13 @@ fn changed_capture_participant_denies_before_tool_effect_and_retains_accounting(
 }
 
 fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
-    let (kernel, mut request, store, invocations) =
-        durable_admission_fixture("ordinary-frozen-return-context");
+    let ((kernel, mut request, store, invocations), origin) = durable_approval_fixture(
+        "ordinary-frozen-return-context",
+        vec![make_grant("durable-server", "mutate")],
+    );
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     request.arguments["payload"] = serde_json::Value::String("x".repeat(262_145));
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -72,7 +77,7 @@ fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
         crate::admission_operation::RetainedToolAdmissionRequestV1::from_admission(
             &request, &matching, &[], None,
             &crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?,
-            &kernel.freeze_receipt_signing_identity()?,
+            &signer,
         None,
         ),
         Err(crate::admission_operation::AdmissionOperationStoreError::Invariant(message))

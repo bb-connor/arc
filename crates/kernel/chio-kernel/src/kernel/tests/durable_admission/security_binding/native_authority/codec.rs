@@ -6,7 +6,8 @@ use chio_core::canonical::canonical_json_bytes;
 
 #[test]
 fn native_retained_codec_is_strict_and_hash_domain_is_versioned() -> TestResult {
-    let (kernel, request, _, _) = durable_admission_fixture("native-codec");
+    let ((_kernel, request, _, _), origin) =
+        durable_approval_fixture("native-codec", vec![make_grant("durable-server", "mutate")]);
     let context = context(&request, 1)?;
     let selected = binding("native-store", "source", b"initialization")?;
     let security = AdmissionSecurityBindingV1::from_trusted_selection(
@@ -17,7 +18,9 @@ fn native_retained_codec_is_strict_and_hash_domain_is_versioned() -> TestResult 
     )?;
     let matching = matching(&request)?;
     let profile = crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let signer = kernel.freeze_receipt_signing_identity()?;
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         &request,
         &matching,
@@ -121,12 +124,17 @@ fn native_retained_codec_is_strict_and_hash_domain_is_versioned() -> TestResult 
 
 #[test]
 fn current_profile_with_context_only_binding_has_exact_bytes_and_hash() -> TestResult {
-    let (kernel, request, _, _) = durable_admission_fixture("native-context-only");
+    let ((_kernel, request, _, _), origin) = durable_approval_fixture(
+        "native-context-only",
+        vec![make_grant("durable-server", "mutate")],
+    );
     let context = context(&request, 1)?;
     let security = AdmissionSecurityBindingV1::from_trusted_context(Some(&context), true, true)?;
     let matching = matching(&request)?;
     let profile = crate::admission_operation::AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let signer = kernel.freeze_receipt_signing_identity()?;
+    let signer = origin
+        .authorities
+        .freeze(chio_core_types::crypto::AuthorityRole::Receipt)?;
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         &request,
         &matching,
