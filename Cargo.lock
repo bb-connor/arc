@@ -6473,7 +6473,6 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.10.7",
  "fiat-crypto 0.2.9",
- "rand_core 0.6.4",
  "rustc_version 0.4.1",
  "subtle",
  "zeroize",
