@@ -265,6 +265,9 @@ impl ChioKernel {
             .ok_or_else(|| {
                 KernelError::DurableAdmission("recorded tool outcome disappeared".to_owned())
             })?;
+        outcome
+            .require_retained_attachment(&admission.operation)
+            .map_err(tool_outcome_error)?;
         let raw = match runtime
             .outcome_store
             .load_raw_invocation_by_operation(operation_id)
@@ -280,15 +283,12 @@ impl ChioKernel {
                 raw_output_size_bytes,
             }) => {
                 outcome
-                    .validate_against(&admission.operation)
+                    .validate_compacted_metadata(
+                        &admission.operation,
+                        &raw_output_digest,
+                        raw_output_size_bytes,
+                    )
                     .map_err(tool_outcome_error)?;
-                if &raw_output_digest != outcome.raw_output_digest()
-                    || raw_output_size_bytes != outcome.to_persisted().raw_output_size_bytes
-                {
-                    return Err(KernelError::DurableAdmission(
-                        "compacted raw metadata conflicts with its immutable outcome".into(),
-                    ));
-                }
                 return Ok(RetainedDurableToolReturn::Compacted {
                     outcome: Box::new(outcome),
                     digest: raw_output_digest,

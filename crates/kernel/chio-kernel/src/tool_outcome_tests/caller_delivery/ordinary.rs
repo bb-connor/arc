@@ -610,6 +610,42 @@ fn checked_caller_blob_round_trips_but_detached_evidence_is_refused() -> TestRes
 }
 
 #[test]
+fn caller_history_cannot_be_replaced_with_exact_compaction_metadata() -> TestResult {
+    let caller = committed_caller()?;
+    let raw = caller.checked_return()?;
+    let blob = raw.canonical_blob()?;
+    let outcome = ToolOutcomeRecordV1::record_tool_returned(
+        &caller.operation,
+        &raw,
+        &blob,
+        fence(),
+        OBSERVED_MS,
+    )?;
+    let claimant = execution_nonce_coordinator_id(caller.enrollment.snapshot.dispatch_key())?;
+    let retained = transition(
+        &caller.operation,
+        &claimant,
+        AdmissionOperationState::Finalizing,
+        vec![AdmissionAttachment::ToolOutcomeId(
+            outcome.outcome_id().clone(),
+        )],
+    )?;
+    outcome.require_retained_attachment(&retained)?;
+    outcome.validate_canonical_blob(&retained, &blob)?;
+    assert!(matches!(
+        outcome.validate_compacted_metadata(
+            &retained,
+            outcome.raw_output_digest(),
+            u64::try_from(blob.bytes().len())?,
+        ),
+        Err(ToolOutcomeError::Binding(
+            "outcome.caller_delivery_required"
+        ))
+    ));
+    Ok(())
+}
+
+#[test]
 fn ordinary_caller_reopens_with_original_history() -> TestResult {
     let caller = committed_caller()?;
     let raw = caller.checked_return()?;
