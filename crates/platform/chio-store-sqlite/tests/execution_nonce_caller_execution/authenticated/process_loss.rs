@@ -26,11 +26,7 @@ fn process_loss_retains_capture_and_never_reexecutes_original_attempt() -> TestR
     if let Some(root) = std::env::var_os(ROOT) {
         let root = std::path::PathBuf::from(root);
         let cut = std::env::var(CUT)?;
-        let mut fixture = Fixture::attach(
-            root.clone(),
-            &std::env::var("CHIO_M3_KERNEL_SEED")?,
-            &std::env::var("CHIO_M3_AGENT_SEED")?,
-        )?;
+        let mut fixture = Fixture::attach(root.clone(), &std::env::var(FIXTURE_SEEDS_ENV)?)?;
         let key = Keypair::from_seed_hex(&std::env::var("CHIO_M3_EXECUTOR_SEED")?)?;
         let executor = CallerExecutorIdentityV1 {
             executor_id: AdmissionIdentifier::try_new("executor_id", "trusted-test-executor")?,
@@ -55,7 +51,7 @@ fn process_loss_retains_capture_and_never_reexecutes_original_attempt() -> TestR
         let ledger = SqliteCallerExecutionLedger::open(&root.join("executor.db"), executor)?;
         ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &key,
             || {
@@ -89,8 +85,7 @@ fn process_loss_retains_capture_and_never_reexecutes_original_attempt() -> TestR
         let mut child = Command::new(std::env::current_exe()?)
             .args(["--exact", "authenticated::process_loss::process_loss_retains_capture_and_never_reexecutes_original_attempt", "--nocapture"])
             .env(ROOT, root).env(CUT, cut)
-            .env("CHIO_M3_KERNEL_SEED", fixture.signer.seed_hex())
-            .env("CHIO_M3_AGENT_SEED", fixture.agent.seed_hex())
+            .env(FIXTURE_SEEDS_ENV, fixture.child_seeds()?)
             .env("CHIO_M3_EXECUTOR_SEED", executor_key.seed_hex())
             .stdin(Stdio::null()).stdout(Stdio::null()).spawn()?;
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -142,7 +137,7 @@ fn process_loss_retains_capture_and_never_reexecutes_original_attempt() -> TestR
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let recovered = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &executor_key,
             || {

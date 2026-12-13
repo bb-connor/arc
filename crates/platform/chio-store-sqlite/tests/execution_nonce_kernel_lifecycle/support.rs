@@ -7,12 +7,13 @@ use std::sync::{
 };
 
 use chio_core::capability::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_kernel::budget_store::BudgetQuotaKey;
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
 use chio_kernel::{
-    BudgetStore, ChioKernel, DurableFinalizationCutpoint, KernelConfig, KernelError,
-    NestedFlowBridge, ToolCallRequest, ToolServerConnection,
+    AuthorityProfile, BudgetStore, ChioKernel, DurableFinalizationCutpoint, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelAuthoritySnapshot, KernelConfig, KernelError, NestedFlowBridge,
+    ToolCallRequest, ToolServerConnection,
 };
 
 /// Builds the tool server a runtime registers when a test replaces the
@@ -25,6 +26,19 @@ pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 pub const SERVER_ID: &str = "nonce-server";
 pub const TOOL_NAME: &str = "mutate";
+pub const FIXTURE_SEEDS_ENV: &str = "CHIO_NONCE_TEST_FIXTURE_SEEDS";
+
+/// Only the crash-test subprocess receives these generated fixture keys.
+/// Every role is required so a restart cannot silently rotate a missing key.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureSeeds {
+    receipt: String,
+    dispatch: String,
+    capability: String,
+    checkpoint: String,
+    agent: String,
+}
 
 /// The fixture directory: owned by the process that provisioned it, or
 /// borrowed by a child process that attaches to an existing one.
@@ -44,7 +58,10 @@ impl FixtureDirectory {
 
 pub struct Fixture {
     pub directory: FixtureDirectory,
-    pub signer: Keypair,
+    receipt: Arc<Keypair>,
+    dispatch: Arc<Keypair>,
+    capability: Arc<Keypair>,
+    checkpoint: Arc<Keypair>,
     pub agent: Keypair,
     pub invocations: Arc<AtomicUsize>,
     /// When set, every tool invocation signals `started` and then parks until
@@ -69,6 +86,8 @@ pub struct Fixture {
 pub struct Runtime {
     pub kernel: Arc<ChioKernel>,
     pub authority: SqliteAuthorityStore,
+    /// Exact initial authority inputs retained before any request or reload.
+    pub initial_snapshot: KernelAuthoritySnapshot,
 }
 
 impl Fixture {
@@ -90,7 +109,10 @@ impl Fixture {
         }
         let fixture = Self {
             directory: FixtureDirectory::Owned(directory),
-            signer: Keypair::generate(),
+            receipt: Arc::new(Keypair::generate()),
+            dispatch: Arc::new(Keypair::generate()),
+            capability: Arc::new(Keypair::generate()),
+            checkpoint: Arc::new(Keypair::generate()),
             agent: Keypair::generate(),
             invocations: Arc::new(AtomicUsize::new(0)),
             parking: None,
@@ -110,18 +132,27 @@ impl Fixture {
         Ok(fixture)
     }
 
-    /// Attach to a directory another process provisioned, with that process's
-    /// signer and agent keys, so a child can open the same authority as the
-    /// same kernel claimant.
-    pub fn attach(
-        directory: PathBuf,
-        signer_seed_hex: &str,
-        agent_seed_hex: &str,
-    ) -> TestResult<Self> {
+    pub fn child_seeds(&self) -> TestResult<String> {
+        Ok(serde_json::to_string(&FixtureSeeds {
+            receipt: self.receipt.seed_hex(),
+            dispatch: self.dispatch.seed_hex(),
+            capability: self.capability.seed_hex(),
+            checkpoint: self.checkpoint.seed_hex(),
+            agent: self.agent.seed_hex(),
+        })?)
+    }
+
+    /// Attach to the parent's existing authority with its original four
+    /// role signers and its separate subject.
+    pub fn attach(directory: PathBuf, child_seeds: &str) -> TestResult<Self> {
+        let seeds: FixtureSeeds = serde_json::from_str(child_seeds)?;
         Ok(Self {
             directory: FixtureDirectory::Borrowed(directory),
-            signer: Keypair::from_seed_hex(signer_seed_hex)?,
-            agent: Keypair::from_seed_hex(agent_seed_hex)?,
+            receipt: Arc::new(Keypair::from_seed_hex(&seeds.receipt)?),
+            dispatch: Arc::new(Keypair::from_seed_hex(&seeds.dispatch)?),
+            capability: Arc::new(Keypair::from_seed_hex(&seeds.capability)?),
+            checkpoint: Arc::new(Keypair::from_seed_hex(&seeds.checkpoint)?),
+            agent: Keypair::from_seed_hex(&seeds.agent)?,
             invocations: Arc::new(AtomicUsize::new(0)),
             parking: None,
             nonce_ttl_secs: 30,
@@ -139,6 +170,39 @@ impl Fixture {
         self.directory.path().join("admission.db")
     }
 
+    pub fn receipt_key(&self) -> PublicKey {
+        self.receipt.public_key()
+    }
+
+    pub fn dispatch_key(&self) -> PublicKey {
+        self.dispatch.public_key()
+    }
+
+    pub fn capability_key(&self) -> PublicKey {
+        self.capability.public_key()
+    }
+
+    pub fn capability_signer(&self) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Capability, self.capability.clone())
+    }
+
+    pub fn authorities(&self) -> TestResult<KernelAuthorities> {
+        Ok(KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, self.receipt.clone()),
+                dispatch: RoleSigner::new(AuthorityRole::Dispatch, self.dispatch.clone()),
+                capability: self.capability_signer(),
+                checkpoint: Some(RoleSigner::new(
+                    AuthorityRole::Checkpoint,
+                    self.checkpoint.clone(),
+                )),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )?)
+    }
+
     pub fn open(&self) -> TestResult<Runtime> {
         self.open_with_reconcile(true)
     }
@@ -149,28 +213,33 @@ impl Fixture {
             self.directory.path().join("locks"),
             chio_test_support::clock::clock(),
         )?;
-        let authority_key = self.signer.public_key();
-        let mut kernel = ChioKernel::new_with_clock(
-            KernelConfig {
-                keypair: self.signer.clone(),
-                ca_public_keys: vec![authority_key],
-                max_delegation_depth: 5,
-                policy_hash: chio_core::sha256_hex(b"kernel-nonce-lifecycle-policy"),
-                allow_sampling: false,
-                allow_sampling_tool_use: false,
-                allow_elicitation: false,
-                max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-                max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-                require_web3_evidence: false,
-                allow_ephemeral_receipt_log: false,
-                allow_ephemeral_revocation_store: false,
-                checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-                retention_config: None,
-                memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-                deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-            },
-            chio_test_support::clock::clock(),
-        );
+        let config = KernelConfig {
+            authorities: Arc::new(self.authorities()?),
+            verify_only_keys: Default::default(),
+            capability_issuers: KeySet::from_untrusted_keys([self.capability_key()])?,
+            capability_trust_roots: Default::default(),
+            max_delegation_depth: 5,
+            policy_hash: chio_core::sha256_hex(b"kernel-nonce-lifecycle-policy"),
+            allow_sampling: false,
+            allow_sampling_tool_use: false,
+            allow_elicitation: false,
+            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
+            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
+            require_web3_evidence: false,
+            allow_ephemeral_receipt_log: false,
+            allow_ephemeral_revocation_store: false,
+            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
+            retention_config: None,
+            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
+            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+        };
+        let initial_snapshot = KernelAuthoritySnapshot::new_with_roots(
+            config.authorities.clone(),
+            &config.verify_only_keys,
+            &config.capability_issuers,
+            &config.capability_trust_roots,
+        )?;
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
         let receipts = SqliteReceiptStore::open(self.directory.path().join("receipts.db"))?;
         // Match production startup: opening spawns the writer, but does not
         // publish readiness until it has verified its durable head.
@@ -227,6 +296,7 @@ impl Fixture {
         Ok(Runtime {
             kernel: Arc::new(kernel),
             authority,
+            initial_snapshot,
         })
     }
 
@@ -240,8 +310,9 @@ impl Fixture {
         id: &str,
         constraints: Vec<Constraint>,
     ) -> TestResult<ToolCallRequest> {
+        let agent = self.agent.public_key();
         let capability = runtime.kernel.issue_capability(
-            &self.agent.public_key(),
+            &agent,
             ChioScope {
                 grants: vec![ToolGrant {
                     server_id: SERVER_ID.into(),
@@ -257,9 +328,11 @@ impl Fixture {
             },
             600,
         )?;
+        assert_eq!(capability.issuer, self.capability_key().id());
+        assert_eq!(capability.subject, agent.id());
         Ok(serde_json::from_value(serde_json::json!({
             "request_id": id, "capability": capability, "tool_name": TOOL_NAME, "server_id": SERVER_ID,
-            "agent_id": self.agent.public_key().to_hex(), "arguments": {"record": id}
+            "agent_id": agent.id().to_hex(), "arguments": {"record": id}
         }))?)
     }
 

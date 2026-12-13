@@ -75,6 +75,50 @@ fn assert_state(fixture: &Fixture, request: &ToolCallRequest, state: &str) -> Te
 }
 
 #[test]
+fn crash_child_retains_four_distinct_authorities_and_the_original_subject() -> TestResult {
+    use chio_core::AuthorityRole;
+
+    let fixture = Fixture::new()?;
+    let directory = fixture.directory.path();
+    let seeds = fixture.child_seeds()?;
+    let child = Fixture::attach(directory.to_owned(), &seeds)?;
+    let original = fixture.authorities()?;
+    let attached = child.authorities()?;
+    let mut ids = std::collections::BTreeSet::from([fixture.agent.public_key().id()]);
+    assert_eq!(child.agent.public_key(), fixture.agent.public_key());
+    for role in [
+        AuthorityRole::Receipt,
+        AuthorityRole::Dispatch,
+        AuthorityRole::Capability,
+        AuthorityRole::Checkpoint,
+    ] {
+        let expected = original.key_id(role).ok_or("missing role")?;
+        assert!(ids.insert(expected));
+        assert_eq!(attached.key_id(role), Some(expected));
+    }
+    assert_eq!(
+        attached.key_id(AuthorityRole::Receipt),
+        Some(fixture.receipt_key().id())
+    );
+    assert_eq!(
+        attached.key_id(AuthorityRole::Dispatch),
+        Some(fixture.dispatch_key().id())
+    );
+    assert_eq!(
+        attached.key_id(AuthorityRole::Capability),
+        Some(fixture.capability_key().id())
+    );
+
+    let mut incomplete: serde_json::Value = serde_json::from_str(&seeds)?;
+    incomplete
+        .as_object_mut()
+        .ok_or("fixture seeds")?
+        .remove("dispatch");
+    assert!(Fixture::attach(directory.to_owned(), &serde_json::to_string(&incomplete)?).is_err());
+    Ok(())
+}
+
+#[test]
 fn strict_preflight_issues_durable_nonce_then_executes_once() -> TestResult {
     let fixture = Fixture::new()?;
     let runtime = fixture.open()?;
@@ -201,6 +245,11 @@ fn execution_rejects_foreign_nonces_without_touching_the_operation() -> TestResu
 
 #[test]
 fn restart_between_preflight_and_execution_keeps_the_issuance() -> TestResult {
+    use chio_kernel::admission_operation::{
+        verify_operation_execution_nonce_at, AdmissionIdentifier, AdmissionOperationStore,
+    };
+    use chio_kernel::execution_nonce::NonceBinding;
+
     let fixture = Fixture::new()?;
     let nonce;
     let request;
@@ -208,6 +257,38 @@ fn restart_between_preflight_and_execution_keeps_the_issuance() -> TestResult {
         let runtime = fixture.open()?;
         request = fixture.request(&runtime, "restart-request")?;
         nonce = preflight(&runtime, &request)?;
+        let store = runtime.authority.admission_operation_store();
+        let now = store.observed_authority_time()?.get();
+        let (operation, _) = store
+            .load_unambiguous_retained_tool_request(
+                &AdmissionIdentifier::try_new("request_id", &request.request_id)?,
+                &runtime.authority.mutation_fence(),
+                now,
+            )?
+            .ok_or("retained nonce operation")?;
+        let binding = NonceBinding {
+            subject_id: fixture.agent.public_key().id().to_hex(),
+            request_id: request.request_id.clone(),
+            capability_id: request.capability.id.clone(),
+            tool_server: request.server_id.clone(),
+            tool_name: request.tool_name.clone(),
+            parameter_hash: operation
+                .binding()
+                .action_parameter_hash()
+                .as_str()
+                .to_owned(),
+        };
+        assert_eq!(
+            runtime.initial_snapshot.dispatch_key(),
+            &fixture.dispatch_key()
+        );
+        verify_operation_execution_nonce_at(
+            &nonce,
+            operation.binding().operation_id(),
+            &runtime.initial_snapshot,
+            &binding,
+            i64::try_from(now / 1_000)?,
+        )?;
         drop(runtime);
     }
     let runtime = fixture.open()?;
@@ -215,6 +296,7 @@ fn restart_between_preflight_and_execution_keeps_the_issuance() -> TestResult {
     assert_eq!(grant_quota(&runtime, &request)?, (0, 0));
     let executed = execute(&runtime, &request, &nonce)?;
     assert_eq!(executed.verdict, Verdict::Allow, "{:?}", executed.reason);
+    assert!(executed.receipt.verify_signature(&fixture.receipt_key())?);
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     assert_state(&fixture, &request, "completed")?;
     drop(runtime);

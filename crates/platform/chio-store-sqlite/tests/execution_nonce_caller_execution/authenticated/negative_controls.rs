@@ -53,7 +53,7 @@ fn changed_executor_pin_cannot_adopt_original_start_or_report() -> TestResult {
         let authorization = start(&runtime, &request)?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &key,
             || Ok(crate::report()),
@@ -90,7 +90,7 @@ fn revocation_blocks_historical_output_and_completed_receipt_replay() -> TestRes
         )?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &key,
             || Ok(crate::report()),

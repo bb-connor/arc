@@ -58,7 +58,7 @@ fn authenticated_report_finalizes_after_expiry_and_restart_without_readmission()
         let authorization = start(&runtime, &request)?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &executor_key,
             || Ok(super::report()),

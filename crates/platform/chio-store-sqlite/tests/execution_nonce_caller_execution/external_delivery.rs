@@ -58,7 +58,7 @@ fn an_external_effect_with_a_lost_report_cannot_be_refunded_at_nonce_expiry() ->
         // report is persisted at the executor but never reaches the kernel.
         let _lost_report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &executor_key,
             || {

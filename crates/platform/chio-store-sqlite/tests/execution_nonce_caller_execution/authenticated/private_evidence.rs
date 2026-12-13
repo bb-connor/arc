@@ -18,7 +18,7 @@ fn private_delivery_evidence_rejects_tampering_and_schema_confusion() -> TestRes
     )?;
     let report = ledger.execute_once(
         &authorization,
-        &fixture.signer.public_key(),
+        &fixture.dispatch_key(),
         &authorization.authorization.invocation,
         &key,
         || Ok(crate::report()),
@@ -61,10 +61,8 @@ fn private_delivery_evidence_rejects_tampering_and_schema_confusion() -> TestRes
                     .as_mut()
                     .ok_or("evidence")?
                     .report
-                    .signature = Keypair::generate().sign_exempt(
-                    chio_core::crypto::ExemptFormat::JwsSigningInput,
-                    b"different",
-                )
+                    .signature = Keypair::generate()
+                    .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, b"e30.e30")?
             }
             "output" => {
                 altered.output = InvocationOutputV1::Value {

@@ -126,7 +126,7 @@ fn reconcile(
     };
     let signed = ledger.execute_once(
         &authorization,
-        &fixture.signer.public_key(),
+        &fixture.dispatch_key(),
         &authorization.authorization.invocation,
         fixture
             .caller_executor_key

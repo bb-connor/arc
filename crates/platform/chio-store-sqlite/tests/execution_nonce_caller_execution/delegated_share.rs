@@ -2,12 +2,12 @@ use crate::*;
 use chio_core::capability::{
     attenuation::{
         compute_attenuation_witness, scope_hash, AttenuationProof, DelegationLink,
-        DelegationLinkBody,
+        DelegationLinkBody, ScopeHash,
     },
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::{AuthorityRole, KeySet, Keypair, RoleSigner};
 use chio_kernel::admission_operation::{AdmissionIdentifier, AdmissionOperationStore};
 use std::sync::Arc;
 
@@ -25,6 +25,7 @@ mod authenticated;
 
 struct Siblings {
     parent: CapabilityToken,
+    trusted_scope_hash: ScopeHash,
     first: CapabilityToken,
     second: CapabilityToken,
 }
@@ -44,35 +45,41 @@ impl Siblings {
             }],
             ..ChioScope::default()
         };
-        let parent = runtime.kernel.issue_capability(
-            &fixture.agent.public_key(),
-            parent_scope.clone(),
-            600,
-        )?;
+        let trusted_scope_hash = scope_hash(&parent_scope)?;
+        let issuer = fixture.capability_key();
+        let delegator = fixture.agent.public_key();
+        let parent = runtime
+            .kernel
+            .issue_capability(&delegator, parent_scope.clone(), 600)?;
+        assert!(parent.verify_signature(&issuer)?);
+        assert_eq!(parent.subject, delegator.id());
+        assert_eq!(scope_hash(&parent.scope)?, trusted_scope_hash);
+        let subject_signer =
+            RoleSigner::new(AuthorityRole::Subject, Arc::new(fixture.agent.clone()));
+        let capability_signer = fixture.capability_signer();
         let mut child_scope = parent_scope;
         child_scope.grants[0].operations = vec![Operation::Invoke];
         let child = |id: &str| -> TestResult<CapabilityToken> {
             let agent = Keypair::generate();
-            let parent_scope_hash = scope_hash(&parent.scope)?;
             let link = DelegationLink::sign(
                 DelegationLinkBody {
                     capability_id: parent.id.clone(),
-                    delegator: fixture.agent.public_key(),
-                    delegatee: agent.public_key(),
+                    delegator: delegator.id(),
+                    delegatee: agent.public_key().id(),
                     attenuations: Vec::new(),
                     timestamp: parent.issued_at,
-                    scope_hash: Some(parent_scope_hash.clone()),
+                    scope_hash: trusted_scope_hash.clone(),
                     aggregate_budget: None,
                     cumulative_approval: None,
                 },
-                &fixture.agent,
+                &subject_signer,
             )?;
-            Ok(CapabilityToken::sign_attenuated(
+            Ok(CapabilityToken::sign_attenuated_with_keys(
                 CapabilityTokenAttenuationBody {
                     body: CapabilityTokenBody {
                         id: format!("{}:{id}", parent.id),
-                        issuer: fixture.signer.public_key(),
-                        subject: agent.public_key(),
+                        issuer: issuer.id(),
+                        subject: agent.public_key().id(),
                         scope: child_scope.clone(),
                         issued_at: parent.issued_at,
                         expires_at: parent.expires_at,
@@ -82,7 +89,7 @@ impl Siblings {
                     caveats: Vec::new(),
                     scope_attenuations: Vec::new(),
                     attenuation_proof: AttenuationProof {
-                        parent_scope_hash,
+                        parent_scope_hash: trusted_scope_hash.clone(),
                         child_scope_hash: scope_hash(&child_scope)?,
                         normalized_subset_proof: compute_attenuation_witness(
                             &parent.scope,
@@ -91,13 +98,15 @@ impl Siblings {
                     },
                     budget_share_bps: Some(4_000),
                 },
-                &fixture.signer,
+                KeySet::from_untrusted_keys([delegator.clone()])?,
+                &capability_signer,
             )?)
         };
         let first = child("caller-share-child-a")?;
         let second = child("caller-share-child-b")?;
         let siblings = Self {
             parent,
+            trusted_scope_hash,
             first,
             second,
         };
@@ -110,10 +119,8 @@ impl Siblings {
         kernel
             .register_budget_parent(self.parent.id.clone(), 5_000)
             .map_err(|error| error.to_string())?;
-        kernel.set_capability_trust_root(
-            fixture.signer.public_key(),
-            scope_hash(&self.parent.scope)?,
-        );
+        kernel
+            .set_capability_trust_root(fixture.capability_key(), self.trusted_scope_hash.clone())?;
         Ok(())
     }
 }

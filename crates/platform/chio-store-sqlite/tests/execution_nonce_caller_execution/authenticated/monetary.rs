@@ -66,7 +66,7 @@ fn monetary_exposure_survives_lost_report_and_settles_original_authenticated_cos
         );
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.dispatch_key(),
             &authorization.authorization.invocation,
             &key,
             || {
