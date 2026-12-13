@@ -216,6 +216,9 @@ pub enum SettlementError {
 
     #[error("verification error: {0}")]
     Verification(String),
+
+    #[error("finding allocation hold evidence is unavailable")]
+    FindingAllocationHoldUnavailable,
 }
 
 impl SettlementError {
