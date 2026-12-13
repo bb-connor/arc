@@ -25,7 +25,7 @@ and digests; structural validation does not fetch or authenticate their targets.
 | `bilateral_dsse` | Statement construction, canonical payloads, PAE signatures, profile checks. |
 | `bilateral_verifier` | Receipt, lease, governance, revocation, and treaty-aware verification. |
 | `frost` | Typed action preimages, rosters, artifact trust, epoch and slot transitions. |
-| `pheromone_gossip`, `revocation_gossip` | Local queues, frame contracts, and catch-up history seams. |
+| `revocation_gossip` | Local queues, frame contracts, and catch-up history seams. |
 | `metrics`, `error`, `input`, `validation` | Observability, errors, bounded decoding, shared checks. |
 | `demo` | Test and optional demo revocation oracle. |
 
@@ -85,8 +85,6 @@ local receipt integrity, policy disposition, lease, and governance resolution.
 
 `RevocationRootGossip::validate_envelope` is structural. Consumers must call
 `SignedEpochRoot::verify` with a pinned oracle verifier before installation.
-Pheromone frame checks enforce origin and transit relationships; deposit
-signature verification is a separate receiver responsibility.
 
 `ConformanceEvidence::derive_tier` derives a tier from supplied metrics, and
 handshake admission checks the signed advertised tier. Neither API runs the
@@ -97,8 +95,7 @@ checks matrix structure and coverage rather than executing its cases.
 
 `chio-core-types` supplies canonical JSON, signatures, receipts, and capability
 negotiation. `chio-listing` supplies publisher and admission vocabulary;
-`chio-open-market` supplies bond classes. `chio-pheromone` and
-`chio-revocation-oracle` supply deposit and signed-root types.
+`chio-open-market` supplies bond classes. `chio-revocation-oracle` supplies signed-root types.
 `frost-ed25519` verifies aggregate signatures. Base64, SHA-256, and hex support
 DSSE payloads and key fingerprints; `chio-metrics-spec` names telemetry.
 

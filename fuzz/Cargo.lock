@@ -1944,7 +1944,6 @@ dependencies = [
  "chio-listing",
  "chio-metrics-spec",
  "chio-open-market",
- "chio-pheromone",
  "chio-revocation-oracle",
  "frost-ed25519",
  "hex",
@@ -2496,8 +2495,8 @@ dependencies = [
  "chio-finding",
  "chio-fiscal",
  "chio-governance",
+ "chio-kernel-core",
  "chio-listing",
- "chio-pheromone",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -2532,18 +2531,6 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tracing",
-]
-
-[[package]]
-name = "chio-pheromone"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
 ]
 
 [[package]]

@@ -22,7 +22,6 @@ pub mod error;
 pub mod frost;
 pub mod metrics;
 pub mod open_admission;
-pub mod pheromone_gossip;
 pub mod qualification;
 pub mod quorum;
 pub mod reputation;

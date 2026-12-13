@@ -17,8 +17,8 @@ chio-core-types = { workspace = true }
 chio-finding = { workspace = true }
 chio-fiscal = { workspace = true }
 chio-governance = { workspace = true }
+chio-kernel-core = { workspace = true }
 chio-listing = { workspace = true }
-chio-pheromone = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -32,6 +32,7 @@ kani = []
 [dev-dependencies]
 chio-finding = { workspace = true }
 chio-test-support = { workspace = true }
+proptest = { workspace = true }
 serde_json = { workspace = true }
 
 [lints.clippy]

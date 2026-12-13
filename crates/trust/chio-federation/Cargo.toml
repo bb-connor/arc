@@ -20,7 +20,6 @@ chio-core-types = { workspace = true }
 chio-listing = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-open-market = { workspace = true }
-chio-pheromone = { workspace = true }
 chio-revocation-oracle = { workspace = true }
 frost-ed25519 = { workspace = true }
 serde = { workspace = true }
