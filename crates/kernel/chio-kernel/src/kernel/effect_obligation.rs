@@ -262,7 +262,7 @@ impl PostEffectError {
 #[derive(Clone)]
 struct UnknownAppend {
     id: String,
-    sha256: String,
+    body_ref: chio_core::Hash,
     key: chio_core::PublicKey,
 }
 
@@ -356,12 +356,15 @@ impl<'a> PostEffectObligation<'a> {
             }));
         };
         let capability = &parts.inputs.request.capability;
-        let key = match self.binding.validate_receipt(receipt).and_then(|()| {
+        let original = match self.binding.validate_receipt(receipt).and_then(|()| {
             let original = parts.inputs.original_binding()?;
-            original.verify_receipt(receipt)?;
-            Ok(original.key().clone())
+            Ok(UnknownAppend {
+                id: receipt.id.clone(),
+                body_ref: original.verify_receipt(receipt)?,
+                key: original.key().clone(),
+            })
         }) {
-            Ok(key) => key,
+            Ok(submission) => submission,
             Err(error) => {
                 return Err(Box::new(Undischarged {
                     obligation: self,
@@ -369,25 +372,6 @@ impl<'a> PostEffectObligation<'a> {
                     original: None,
                 }));
             }
-        };
-        // Recovery must match the physical signed receipt, including its signature.
-        let canonical = match chio_core::canonical::canonical_json_bytes(receipt) {
-            Ok(canonical) => canonical,
-            Err(error) => {
-                return Err(Box::new(Undischarged {
-                    obligation: self,
-                    error: PostEffectError::at(
-                        "receipt_content",
-                        KernelError::ReceiptSigningFailed(error.to_string()),
-                    ),
-                    original: None,
-                }))
-            }
-        };
-        let original = UnknownAppend {
-            id: receipt.id.clone(),
-            sha256: chio_core::crypto::sha256_hex(&canonical),
-            key,
         };
         let transition = match kernel.lock_receipt_publication(false) {
             Ok(transition) => transition,
@@ -610,7 +594,7 @@ impl<'a> PostEffectObligation<'a> {
         let evidence = match original {
             Some(original) => PendingPostEffectEvidence::Unknown {
                 receipt_id: original.id,
-                receipt_sha256: original.sha256,
+                body_ref: original.body_ref,
                 kernel_key: original.key,
                 fault,
             },
@@ -687,7 +671,7 @@ impl Drop for PostEffectObligation<'_> {
                 let evidence = match self.submitted.take() {
                     Some(original) => PendingPostEffectEvidence::Unknown {
                         receipt_id: original.id,
-                        receipt_sha256: original.sha256,
+                        body_ref: original.body_ref,
                         kernel_key: original.key,
                         fault,
                     },

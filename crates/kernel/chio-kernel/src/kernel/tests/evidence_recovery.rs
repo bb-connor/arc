@@ -18,6 +18,9 @@ use chio_core::receipt::signing::{ReceiptSigningHandle, CHIO_RECEIPT_SIGNING_NON
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
+#[path = "evidence_recovery/body_identity.rs"]
+mod body_identity;
+
 type CommitmentRead = Box<dyn FnOnce(&str, bool) + Send>;
 
 #[derive(Default)]
@@ -26,6 +29,8 @@ struct StoreState {
     commitments: Mutex<Vec<RetainedReceiptCommitment>>,
     children: Mutex<Vec<ChildRequestReceipt>>,
     child_append_calls: AtomicU64,
+    child_read_calls: AtomicU64,
+    commitment_read_calls: AtomicU64,
     append_calls: AtomicU64,
     lose_first_write: AtomicBool,
     after_commitment_read: Mutex<Option<CommitmentRead>>,
@@ -105,6 +110,7 @@ impl ReceiptStore for RecoverableStore {
         &self,
         id: &str,
     ) -> Result<Option<ChildRequestReceipt>, ReceiptStoreError> {
+        self.0.child_read_calls.fetch_add(1, Ordering::SeqCst);
         Ok(self
             .0
             .children
@@ -149,6 +155,7 @@ impl ReceiptStore for RecoverableStore {
             .iter()
             .find(|entry| entry.receipt_id == id)
             .cloned();
+        self.0.commitment_read_calls.fetch_add(1, Ordering::SeqCst);
         // Invoke once, after the read and outside the store's locks.
         let callback = self.0.after_commitment_read.lock().unwrap().take();
         if let Some(callback) = callback {

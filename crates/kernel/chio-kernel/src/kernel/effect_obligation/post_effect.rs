@@ -59,18 +59,12 @@ fn flush_children(obligation: &mut PostEffectObligation<'_>) -> Result<(), PostE
             ));
         };
         let original = &parts.inputs.prepared.original;
-        original
+        let body_ref = original
             .verify_child(receipt)
             .map_err(|error| failure("child_receipt_flush", error))?;
-        let canonical = chio_core::canonical::canonical_json_bytes(receipt).map_err(|error| {
-            failure(
-                "child_receipt_flush",
-                KernelError::ReceiptSigningFailed(error.to_string()),
-            )
-        })?;
         let unknown = UnknownChildAppend {
             receipt_id: receipt.id.clone(),
-            receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
+            body_ref,
             kernel_key: original.key().clone(),
         };
         let write = obligation
