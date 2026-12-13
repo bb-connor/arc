@@ -556,13 +556,19 @@ fn unknown_dispatch_exact_replay_ignores_later_allocation_totals() {
             .test_expect("seed later reservation that advanced allocation totals");
     }
 
-    let attestor = |_mutation: &FindingPoolMutation| {
-        Err(FindingPoolLedgerError::Receipt(
-            "exact replay must not attest another mutation".to_owned(),
-        ))
-    };
-    finalize_claimed_after_unknown_dispatch_by_operation(&ledger, operation_id, 3_000, &attestor)
-        .test_expect("exact finalized replay ignores mutable allocation counters");
+    // Neither the immutable debit counters nor the newer allocation totals
+    // authenticate the reported finalization. Replaying cannot mint that proof.
+    let before = debit_snapshot_for(&ledger, "allocation:test").test_expect("read before replay");
+    assert_eq!(
+        finalize_claimed_after_unknown_dispatch_by_operation(&ledger, operation_id, 3_000, &|_| {
+            panic!("exact replay must not attest another mutation")
+        }),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert_eq!(
+        debit_snapshot_for(&ledger, "allocation:test").test_expect("read after replay"),
+        before
+    );
 
     let allocation_ref =
         SignedBodyRef::from_hex(&allocation_ref_hex).test_expect("fixture allocation reference");
@@ -1049,21 +1055,42 @@ struct DebitSnapshot {
     generation: String,
     floor: String,
     reserved: String,
+    spent: String,
     pending: i64,
+    claimed: i64,
     receipts: i64,
 }
 
 fn debit_snapshot(
     ledger: &SqliteFindingPoolLedger,
 ) -> Result<DebitSnapshot, Box<dyn std::error::Error>> {
+    debit_snapshot_for(ledger, "allocation:race")
+}
+
+fn debit_snapshot_for(
+    ledger: &SqliteFindingPoolLedger,
+    allocation: &str,
+) -> Result<DebitSnapshot, Box<dyn std::error::Error>> {
     Ok(ledger.connection()?.query_row(
         "SELECT store_generation, trusted_time_high_water_unix_ms, \
-                (SELECT reserved_units FROM finding_pool_allocations WHERE allocation_id='allocation:race'), \
+                (SELECT reserved_units FROM finding_pool_allocations WHERE allocation_id=?1), \
+                (SELECT spent_units FROM finding_pool_allocations WHERE allocation_id=?1), \
                 (SELECT COUNT(*) FROM finding_pool_debits WHERE state='reserved'), \
+                (SELECT COUNT(*) FROM finding_pool_debits WHERE claimed_at_unix_ms IS NOT NULL), \
                 (SELECT COUNT(*) FROM finding_pool_receipt_outbox) \
          FROM finding_pool_ledger_metadata WHERE singleton=1",
-        [],
-        |row| Ok(DebitSnapshot { generation: row.get(0)?, floor: row.get(1)?, reserved: row.get(2)?, pending: row.get(3)?, receipts: row.get(4)? }),
+        [allocation],
+        |row| {
+            Ok(DebitSnapshot {
+                generation: row.get(0)?,
+                floor: row.get(1)?,
+                reserved: row.get(2)?,
+                spent: row.get(3)?,
+                pending: row.get(4)?,
+                claimed: row.get(5)?,
+                receipts: row.get(6)?,
+            })
+        },
     )?)
 }
 
@@ -1105,11 +1132,13 @@ fn existing_purchase_race_skips_clock_reclaim_attestor_and_reservation_on_match_
             },
         )
     };
-    let replay = attempt(&key)?;
-    assert!(replay.replayed);
-    assert_eq!(replay.state, FindingPoolDebitState::Reserved);
-    assert_eq!(replay.reserved_after_units, 10);
-    assert_eq!(replay.remaining_after_units, 90);
+    // An exact index match selects the history check. Unsigned database rows
+    // cannot serve as a replay receipt, even when every request field matches.
+    assert_eq!(
+        attempt(&key),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert_eq!(debit_snapshot(&ledger)?, before);
     let mut mismatch = race_candidate("purchase:race");
     mismatch.debit_amount_units = 11;
     assert_eq!(
@@ -1122,11 +1151,228 @@ fn existing_purchase_race_skips_clock_reclaim_attestor_and_reservation_on_match_
         attempt(&wrong_ref),
         Err(FindingPoolLedgerError::ReplayConflict)
     );
+    let mut wrong_purchaser = race_candidate("purchase:race");
+    wrong_purchaser.purchaser_key_id = "f".repeat(64);
+    assert_eq!(
+        attempt(&wrong_purchaser),
+        Err(FindingPoolLedgerError::ReplayConflict)
+    );
+    let mut wrong_tenant = race_candidate("purchase:race");
+    wrong_tenant.tenant_id = None;
+    assert_eq!(
+        attempt(&wrong_tenant),
+        Err(FindingPoolLedgerError::ReplayConflict)
+    );
     assert_eq!(
         (clock_reads.get(), attestations.get(), reservations.get()),
         (0, 0, 0)
     );
     assert_eq!(debit_snapshot(&ledger)?, before);
+    Ok(())
+}
+
+#[test]
+fn replay_and_race_refuse_acknowledged_admission_receipts_as_pool_history(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("pool.sqlite3");
+    let domain = "ledger:test-replay-mutation-evidence";
+    let ledger = open_qualified(&path, domain)?;
+    seed_expired_siblings(&ledger)?;
+    let key = race_candidate("purchase:race");
+    let read = |ledger: &SqliteFindingPoolLedger| {
+        let mut connection = ledger.connection()?;
+        let snapshot = connection
+            .transaction()
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+        verify_rollback_anchor(&snapshot, &ledger.rollback_anchor)?;
+        let changes = snapshot.total_changes();
+        let result = delivery::verified_debit(ledger, &snapshot, key.purchase_id);
+        assert_eq!(snapshot.total_changes(), changes);
+        result
+    };
+    let race = |ledger: &SqliteFindingPoolLedger| {
+        ledger.with_debit(
+            &key,
+            || panic!("a matching purchase never samples the clock"),
+            &|_| panic!("a replay cannot attest missing history"),
+            |_| panic!("a replay cannot reserve twice"),
+        )
+    };
+    let unpinned = debit_snapshot(&ledger)?;
+    assert_eq!(
+        read(&ledger),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert_eq!(debit_snapshot(&ledger)?, unpinned);
+
+    let pool_pin = Keypair::from_seed(&[76; 32]).public_key();
+    ledger.bind_receipt_authority(&pool_pin)?;
+    let ordinary_key = Keypair::from_seed(&[78; 32]);
+    let ordinary =
+        admission_delivery_receipt(&ordinary_key, FindingPoolTerminalDecision::Finalize)?;
+    assert!(ordinary.verify_signature(&ordinary_key.public_key())?);
+    assert_ne!(ordinary.signer, pool_pin.id());
+    let wire = String::from_utf8(chio_core::canonical::canonical_json_bytes(&ordinary)?)?;
+    {
+        let mut connection = ledger.connection()?;
+        let tx = ledger.transaction(&mut connection)?;
+        // Acknowledgement ends delivery work. It does not authorize a
+        // different signed object to stand in for this purchase's reserve.
+        tx.execute(
+            "INSERT INTO finding_pool_receipt_outbox (\
+                receipt_id, purchase_id, allocation_envelope_sha256, mutation_kind, \
+                signed_receipt_json, occurred_at_unix_ms, acknowledged_at_unix_ms, delivery_sequence\
+             ) SELECT ?1, purchase_id, allocation_envelope_sha256, 'reserve', ?2, '1000', '2000', 1 \
+               FROM finding_pool_debits WHERE purchase_id=?3",
+            params![ordinary.id, wire, key.purchase_id],
+        )?;
+        tx.commit()?;
+    }
+    assert!(!ledger.has_pending_mutation_receipts()?);
+    let before = debit_snapshot(&ledger)?;
+    assert_eq!(before.receipts, 1);
+    // CR-6 registration is required even for retained history. Once registered,
+    // the ordinary receipt still lacks the pool mutation payload.
+    let rejected = read(&ledger);
+    assert!(matches!(rejected, Err(FindingPoolLedgerError::Receipt(_))));
+    assert_eq!(race(&ledger), rejected);
+    assert_eq!(debit_snapshot(&ledger)?, before);
+    drop(ledger);
+
+    // No receipt pin can be inferred from the outbox or its stored key ID.
+    let reopened = open_qualified(&path, domain)?;
+    let before = debit_snapshot(&reopened)?;
+    assert_eq!(
+        read(&reopened),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert_eq!(
+        race(&reopened),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert_eq!(debit_snapshot(&reopened)?, before);
+    let retained: (String, String, Option<String>) = reopened.connection()?.query_row(
+        "SELECT signed_receipt_json, acknowledged_at_unix_ms, delivery_claim_owner \
+           FROM finding_pool_receipt_outbox WHERE receipt_id=?1",
+        [&ordinary.id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(retained, (wire, "2000".to_owned(), None));
+    Ok(())
+}
+
+#[test]
+fn claimed_purchase_replay_refuses_a_replaced_pool_pin_without_advancing_the_ledger(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let ledger = open_qualified(
+        directory.path().join("pool.sqlite3"),
+        "ledger:test-claimed-history-pin",
+    )?;
+    seed_expired_siblings(&ledger)?;
+    ledger.bind_receipt_authority(&Keypair::from_seed(&[76; 32]).public_key())?;
+    let operation = "a".repeat(64);
+    let mut connection = ledger.connection()?;
+    {
+        let tx = ledger.transaction(&mut connection)?;
+        // The catalog permits a retained operation without a timestamp. It is
+        // neither an unclaimed reserve nor proof of an exact claim.
+        assert_eq!(
+            tx.execute(
+                "UPDATE finding_pool_debits SET durable_admission_operation_id=?1 \
+                 WHERE purchase_id='purchase:race'",
+                [&operation],
+            )?,
+            1
+        );
+        let changes = tx.total_changes();
+        assert_eq!(
+            delivery::verified_debit(&ledger, &tx, "purchase:race"),
+            Err(FindingPoolLedgerError::TerminalConflict)
+        );
+        assert_eq!(tx.total_changes(), changes);
+        assert_eq!(
+            tx.execute(
+                "UPDATE finding_pool_debits SET claimed_at_unix_ms='2000' \
+                 WHERE purchase_id='purchase:race'",
+                [],
+            )?,
+            1
+        );
+        let other = Keypair::from_seed(&[77; 32]).public_key();
+        assert_eq!(
+            tx.execute(
+                "UPDATE finding_pool_ledger_metadata SET receipt_authority_id=?1 WHERE singleton=1",
+                [other.id().to_hex()],
+            )?,
+            1
+        );
+        tx.commit()?;
+    }
+    // A late lookup must neither accept the recorded claim on the strength
+    // of its operation ID nor reclaim a reservation already marked claimed.
+    assert_eq!(ledger.advance_trusted_time_floor(4_000)?, 4_000);
+    let before = debit_snapshot(&ledger)?;
+    assert_eq!(before.claimed, 1);
+    {
+        let tx = ledger.transaction(&mut connection)?;
+        let changes = tx.total_changes();
+        assert_eq!(
+            delivery::verified_debit(&ledger, &tx, "purchase:race"),
+            Err(FindingPoolLedgerError::ReceiptAuthorityMismatch)
+        );
+        assert_eq!(tx.total_changes(), changes);
+    }
+    assert_eq!(
+        ledger.list_claimed_admission_operations(None, 1)?,
+        vec![operation]
+    );
+    assert_eq!(debit_snapshot(&ledger)?, before);
+    Ok(())
+}
+
+#[test]
+fn claim_clock_rechecks_another_writers_floor_at_the_deadline(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("pool.sqlite3");
+    let domain = "ledger:test-claim-clock";
+    let claimant = open_qualified(&path, domain)?;
+    seed_expired_siblings(&claimant)?;
+    let competing = open_qualified(&path, domain)?;
+    let sampled = claimant.advance_trusted_time_floor(1_000)?;
+    let mut connection = claimant.connection()?;
+    for floor in [2_999, 3_000, 3_001] {
+        assert_eq!(competing.advance_trusted_time_floor(floor)?, floor);
+        let before = debit_snapshot(&claimant)?;
+        {
+            let tx = claimant.transaction(&mut connection)?;
+            let deadline = tx.query_row(
+                "SELECT claim_deadline_unix_ms FROM finding_pool_debits WHERE purchase_id='purchase:race'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?.parse::<u64>()?;
+            assert_eq!(deadline, 3_000);
+            assert!(matches!(
+                claim_time(&tx, 0, deadline),
+                Err(FindingPoolLedgerError::Clock(ClockError::Unavailable))
+            ));
+            match claim_time(&tx, sampled, deadline)? {
+                ClaimTime::Eligible(at) => assert_eq!((floor, at), (2_999, 2_999)),
+                ClaimTime::Expired(at) => {
+                    assert!(floor >= deadline);
+                    assert_eq!(at, floor);
+                }
+            }
+            // The newer caller sample also wins. Drop without applying a claim.
+            assert!(matches!(
+                claim_time(&tx, 4_000, deadline)?,
+                ClaimTime::Expired(4_000)
+            ));
+        }
+        assert_eq!(debit_snapshot(&claimant)?, before);
+    }
     Ok(())
 }
 

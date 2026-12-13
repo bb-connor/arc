@@ -177,6 +177,8 @@ pub(super) struct StoredDelivery {
     pub(super) receipt: FindingPoolDebitReceipt,
     pub(super) target: FindingPoolDebitState,
     pub(super) signed: u64,
+    claim_deadline: u64,
+    allocation_expires: u64,
     pub(super) current_reserved: u64,
     pub(super) current_spent: u64,
 }
@@ -198,7 +200,7 @@ fn matched_debit(
                     d.tenant_id IS ?2 AND d.finding_id = ?3 AND d.listing_id = ?4 \
                     AND d.reservation_id = ?5 AND d.authoritative_payment_operation_id = ?6 \
                     AND d.accepted_bid_envelope_sha256 = ?7 AND d.venue_admission_envelope_sha256 = ?8 \
-                    AND d.amount_units = ?9 AND d.currency = ?10 AND a.currency = ?10 \
+                    AND d.amount_units = ?9 AND d.currency = ?10 AND a.currency = ?10, d.claim_deadline_unix_ms, a.expires_at_unix_ms \
              FROM finding_pool_debits d \
              JOIN finding_pool_allocations a ON a.allocation_body_ref = d.allocation_body_ref \
              WHERE d.purchase_id = ?1",
@@ -219,6 +221,8 @@ fn matched_debit(
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<String>>(9)?,
                 row.get::<_, bool>(10)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, String>(12)?,
             )),
         )
         .optional()
@@ -256,6 +260,8 @@ fn matched_debit(
         },
         target,
         signed,
+        claim_deadline: parse_units(&row.11, "claim_deadline_unix_ms")?,
+        allocation_expires: parse_units(&row.12, "expires_at_unix_ms")?,
         current_reserved: parse_units(&row.6, "reserved_units")?,
         current_spent: parse_units(&row.7, "spent_units")?,
     };
@@ -268,6 +274,17 @@ pub(super) fn load(
     binding: &Binding<'_>,
 ) -> Result<StoredDelivery, FindingPoolLedgerError> {
     let (delivery, claimed_at) = matched_debit(connection, binding)?;
+    let history = verified_history(ledger, connection, binding.purchase)?;
+    delivery.require_history(binding, claimed_at, &history)?;
+    Ok(delivery)
+}
+
+/// Read under the same snapshot as the debit, including acknowledged receipts.
+fn verified_history(
+    ledger: &SqliteFindingPoolLedger,
+    connection: &Connection,
+    purchase: &str,
+) -> Result<Vec<FindingPoolMutation>, FindingPoolLedgerError> {
     let pin = ledger.mutation_receipt_pin(connection)?;
     // A purchase has exactly one reserve, one claim, and at most one
     // terminal. A fourth row proves the history is ambiguous. Include already
@@ -283,7 +300,7 @@ pub(super) fn load(
          WHERE retained.purchase_id = ?1 ORDER BY retained.delivery_sequence LIMIT 4",
         )
         .map_err(storage)?;
-    let mut rows = statement.query([binding.purchase]).map_err(storage)?;
+    let mut rows = statement.query([purchase]).map_err(storage)?;
     let mut history = Vec::with_capacity(3);
     while let Some(row) = rows.next().map_err(storage)? {
         if history.len() == 3 {
@@ -292,8 +309,80 @@ pub(super) fn load(
         let (_, mutation) = outbox::verified_mutation(row, pin)?;
         history.push(mutation);
     }
-    delivery.require_history(binding, claimed_at, &history)?;
-    Ok(delivery)
+    Ok(history)
+}
+
+/// Verify the one purchase and its signed mutations under the same transaction.
+/// The caller checks independent request bindings before accepting this receipt.
+pub(super) fn verified_debit(
+    ledger: &SqliteFindingPoolLedger,
+    connection: &Connection,
+    purchase: &str,
+) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
+    let row = connection
+        .query_row(
+            "SELECT d.allocation_body_ref, a.allocation_id, d.tenant_id, d.amount_units, \
+                d.currency, d.state, d.reserved_after_units, d.spent_after_units, \
+                a.signed_amount_units, d.claim_deadline_unix_ms, d.claimed_at_unix_ms, \
+                d.durable_admission_operation_id, a.expires_at_unix_ms \
+         FROM finding_pool_debits d JOIN finding_pool_allocations a \
+           ON d.allocation_body_ref = a.allocation_body_ref AND d.currency = a.currency \
+         WHERE d.purchase_id = ?1",
+            [purchase],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, String>(12)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or(FindingPoolLedgerError::ReservationMissing)?;
+    let reserved = parse_units(&row.6, "debit.reserved_after_units")?;
+    let spent = parse_units(&row.7, "debit.spent_after_units")?;
+    let signed = parse_units(&row.8, "signed_amount_units")?;
+    let receipt = FindingPoolDebitReceipt {
+        purchase_id: purchase.to_owned(),
+        allocation_id: row.1,
+        allocation_body_ref: parse_body_ref(&row.0)?,
+        amount_units: parse_units(&row.3, "debit.amount_units")?,
+        currency: row.4,
+        state: parse_state(&row.5)?,
+        reserved_after_units: reserved,
+        spent_after_units: spent,
+        remaining_after_units: remaining_units(signed, reserved, spent)?,
+        replayed: true,
+    };
+    let claim = match (row.10.as_deref(), row.11.as_deref()) {
+        (None, None) => None,
+        (Some(time), Some(id)) if !id.is_empty() => {
+            Some((parse_units(time, "debit.claimed_at_unix_ms")?, id))
+        }
+        _ => return Err(FindingPoolLedgerError::TerminalConflict),
+    };
+    let history = verified_history(ledger, connection, purchase)?;
+    DebitHistory {
+        receipt: &receipt,
+        signed,
+        tenant: row.2.as_deref(),
+        deadline: parse_units(&row.9, "claim_deadline_unix_ms")?,
+        claim,
+        expires: parse_units(&row.12, "expires_at_unix_ms")?,
+    }
+    .require(&history)?;
+    Ok(receipt)
 }
 
 impl StoredDelivery {
@@ -303,53 +392,110 @@ impl StoredDelivery {
         claimed_at: u64,
         history: &[FindingPoolMutation],
     ) -> Result<(), FindingPoolLedgerError> {
-        use FindingPoolDebitState::{Finalized, Released, Reserved};
-        use FindingPoolMutationKind::{Claim, Finalize, Release, Reserve};
+        DebitHistory {
+            receipt: &self.receipt,
+            signed: self.signed,
+            tenant: binding.tenant,
+            deadline: self.claim_deadline,
+            expires: self.allocation_expires,
+            claim: Some((claimed_at, binding.operation)),
+        }
+        .require(history)
+    }
+}
 
-        let (reserve, claim, terminal) = match (self.receipt.state, history) {
-            (Reserved, [reserve, claim]) => (reserve, claim, None),
-            (Finalized, [reserve, claim, terminal]) if terminal.kind == Finalize => {
-                (reserve, claim, Some(terminal))
+struct DebitHistory<'a> {
+    receipt: &'a FindingPoolDebitReceipt,
+    signed: u64,
+    tenant: Option<&'a str>,
+    deadline: u64,
+    expires: u64,
+    claim: Option<(u64, &'a str)>,
+}
+
+impl DebitHistory<'_> {
+    fn require(&self, history: &[FindingPoolMutation]) -> Result<(), FindingPoolLedgerError> {
+        use FindingPoolDebitState::{Finalized, Released, Reserved};
+        use FindingPoolMutationKind::{Claim, ExpiredRelease, Finalize, Release, Reserve};
+        let conflict = FindingPoolLedgerError::TerminalConflict;
+        let (reserve, claim, terminal) = match (self.receipt.state, self.claim, history) {
+            (Reserved, None, [reserve]) => (reserve, None, None),
+            (Released, None, [reserve, expiry]) if expiry.kind == ExpiredRelease => {
+                (reserve, None, Some(expiry))
             }
-            (Released, [reserve, claim, terminal]) if terminal.kind == Release => {
-                (reserve, claim, Some(terminal))
+            (Reserved, Some(_), [reserve, claim]) => (reserve, Some(claim), None),
+            (Finalized, Some(_), [reserve, claim, end]) if end.kind == Finalize => {
+                (reserve, Some(claim), Some(end))
             }
-            _ => return Err(FindingPoolLedgerError::TerminalConflict),
+            (Released, Some(_), [reserve, claim, end]) if end.kind == Release => {
+                (reserve, Some(claim), Some(end))
+            }
+            _ => return Err(conflict),
         };
+        let reserved_at = parse_units(&reserve.occurred_at_unix_ms, "reserve.occurred_at_unix_ms")?;
+        let deadline = reserved_at
+            .checked_add(chio_kernel::finding_pool::FINDING_POOL_CLAIM_WINDOW_MS)
+            .ok_or(FindingPoolLedgerError::TerminalConflict)?
+            .min(self.expires);
         if reserve.kind != Reserve
             || reserve.state != Reserved
             || reserve.durable_admission_operation_id.is_some()
-            || claim.kind != Claim
-            || claim.state != Reserved
-            || claim.occurred_at_unix_ms != claimed_at.to_string()
-            || claim.durable_admission_operation_id.as_deref() != Some(binding.operation)
-            || terminal.is_some_and(|event| {
-                event.state != self.receipt.state
-                    || event.durable_admission_operation_id.as_deref() != Some(binding.operation)
-            })
+            || self.receipt.amount_units == 0
+            || self.receipt.amount_units > self.signed
+            || reserved_at >= self.deadline
+            || self.deadline != deadline
         {
-            return Err(FindingPoolLedgerError::TerminalConflict);
+            return Err(conflict);
         }
+        if let (Some(event), Some((at, operation))) = (claim, self.claim) {
+            if event.kind != Claim
+                || event.state != Reserved
+                || at >= self.deadline
+                || event.occurred_at_unix_ms != at.to_string()
+                || event.durable_admission_operation_id.as_deref() != Some(operation)
+            {
+                return Err(conflict);
+            }
+        }
+        if let Some(event) = terminal {
+            if event.state != self.receipt.state
+                || event.durable_admission_operation_id.as_deref() != self.claim.map(|(_, id)| id)
+                || (event.kind == ExpiredRelease
+                    && parse_units(&event.occurred_at_unix_ms, "expiry.occurred_at_unix_ms")?
+                        < self.deadline)
+            {
+                return Err(conflict);
+            }
+        }
+        let mut previous = 0;
         for event in history {
+            let at = parse_units(&event.occurred_at_unix_ms, "mutation.occurred_at_unix_ms")?;
             let reserved =
                 parse_units(&event.reserved_after_units, "mutation.reserved_after_units")?;
             let spent = parse_units(&event.spent_after_units, "mutation.spent_after_units")?;
-            if event.purchase_id != binding.purchase
-                || event.tenant_id.as_deref() != binding.tenant
+            if at == 0
+                || at < previous
+                || event.purchase_id != self.receipt.purchase_id
+                || event.tenant_id.as_deref() != self.tenant
+                || event.allocation_envelope_sha256 != reserve.allocation_envelope_sha256
+                || (event.state == Reserved && reserved < self.receipt.amount_units)
+                || (event.state == Finalized && spent < self.receipt.amount_units)
                 || event.allocation_id != self.receipt.allocation_id
-                || event.amount_units != binding.amount.to_string()
-                || event.currency != binding.currency
+                || event.amount_units != self.receipt.amount_units.to_string()
+                || event.currency != self.receipt.currency
                 || event.remaining_after_units
                     != remaining_units(self.signed, reserved, spent)?.to_string()
             {
                 return Err(FindingPoolLedgerError::TerminalConflict);
             }
+            previous = at;
         }
         // Claim does not rewrite the debit's immutable counters. Other
         // purchases may change totals between reserve, claim and settlement.
         let recorded = terminal.unwrap_or(reserve);
         if recorded.reserved_after_units != self.receipt.reserved_after_units.to_string()
             || recorded.spent_after_units != self.receipt.spent_after_units.to_string()
+            || recorded.remaining_after_units != self.receipt.remaining_after_units.to_string()
         {
             return Err(FindingPoolLedgerError::TerminalConflict);
         }
@@ -410,7 +556,7 @@ mod tests {
                 claim_deadline_unix_ms, claimed_at_unix_ms, durable_admission_operation_id, \
                 reserved_after_units, spent_after_units\
              ) VALUES ('purchase-1','tenant-1',?1,?2,?3,'finding-1','listing-1','reservation-1',\
-                       'payment-1','bid-1','admission-1','10','USD',?4,'3000','2000','op-1',?5,?6)",
+                       'payment-1','bid-1','admission-1','10','USD',?4,'31000','2000','op-1',?5,?6)",
             params![
                 reference,
                 "e".repeat(64),
@@ -531,6 +677,119 @@ mod tests {
             remaining_after_units: "85".into(),
             ..reserve()
         }
+    }
+
+    #[test]
+    fn debit_history_binds_deadline_to_reserve_time_and_allocation_expiry() -> TestResult {
+        let db = claimed_debit("reserved", "10", "0")?;
+        let (stored, _) = matched_debit(&db, &binding())?;
+        let mut debit = DebitHistory {
+            receipt: &stored.receipt,
+            signed: 100,
+            tenant: Some("tenant-1"),
+            deadline: 31_000,
+            expires: 90_000,
+            claim: None,
+        };
+        debit.require(&[reserve()])?;
+        for invalid in [
+            vec![],
+            vec![claim()],
+            vec![reserve(), claim()],
+            vec![reserve(), reserve()],
+        ] {
+            assert_eq!(
+                debit.require(&invalid),
+                Err(FindingPoolLedgerError::TerminalConflict)
+            );
+        }
+        for deadline in [0, 1_000, 30_999, 31_001, u64::MAX] {
+            debit.deadline = deadline;
+            assert_eq!(
+                debit.require(&[reserve()]),
+                Err(FindingPoolLedgerError::TerminalConflict)
+            );
+        }
+        debit.expires = 4_000;
+        debit.deadline = 4_000;
+        debit.require(&[reserve()])?;
+        debit.deadline = 31_000;
+        assert_eq!(
+            debit.require(&[reserve()]),
+            Err(FindingPoolLedgerError::TerminalConflict)
+        );
+        let overflow = FindingPoolMutation {
+            occurred_at_unix_ms: (u64::MAX - 5).to_string(),
+            ..reserve()
+        };
+        assert_eq!(
+            debit.require(&[overflow]),
+            Err(FindingPoolLedgerError::TerminalConflict)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn expired_debit_requires_signed_expiry_in_order_and_no_claim() -> TestResult {
+        let db = claimed_debit("released", "0", "0")?;
+        let expected = Binding {
+            decision: FindingPoolTerminalDecision::Release,
+            ..binding()
+        };
+        let (stored, _) = matched_debit(&db, &expected)?;
+        let debit = DebitHistory {
+            receipt: &stored.receipt,
+            signed: 100,
+            tenant: Some("tenant-1"),
+            deadline: 31_000,
+            expires: 90_000,
+            claim: None,
+        };
+        let end = FindingPoolMutation {
+            kind: FindingPoolMutationKind::ExpiredRelease,
+            state: FindingPoolDebitState::Released,
+            reserved_after_units: "0".into(),
+            remaining_after_units: "100".into(),
+            occurred_at_unix_ms: "31000".into(),
+            ..reserve()
+        };
+        debit.require(&[reserve(), end.clone()])?;
+        for invalid in [
+            FindingPoolMutation {
+                occurred_at_unix_ms: "30999".into(),
+                ..end.clone()
+            },
+            FindingPoolMutation {
+                kind: FindingPoolMutationKind::Release,
+                ..end.clone()
+            },
+            FindingPoolMutation {
+                durable_admission_operation_id: Some("op-1".into()),
+                ..end.clone()
+            },
+            FindingPoolMutation {
+                allocation_envelope_sha256: "a".repeat(64),
+                ..end.clone()
+            },
+            FindingPoolMutation {
+                currency: "EUR".into(),
+                ..end.clone()
+            },
+            FindingPoolMutation {
+                remaining_after_units: "90".into(),
+                ..end.clone()
+            },
+        ] {
+            assert_eq!(
+                debit.require(&[reserve(), invalid]),
+                Err(FindingPoolLedgerError::TerminalConflict)
+            );
+        }
+        assert_eq!(
+            debit.require(&[reserve(), claim(), end]),
+            Err(FindingPoolLedgerError::TerminalConflict)
+        );
+        Ok(())
     }
 
     #[test]
