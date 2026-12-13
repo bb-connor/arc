@@ -270,8 +270,9 @@ impl ChioKernel {
             .as_ref()
             .and_then(|value| value.get("chio_runtime"))
             .map(|runtime| serde_json::json!({ "chio_runtime": runtime }));
-        let metadata =
-            self.ambiguous_dispatch_receipt_metadata(input.budget, input.payment, minimal);
+        // Validate the original intent, approval and payee independently of
+        // the partial payment observation. It is not a final charge record.
+        let metadata = self.retained_admission_receipt_metadata(input.budget, minimal);
         let metadata = merge_metadata_objects(
             metadata,
             Some(serde_json::json!({
@@ -302,6 +303,10 @@ impl ChioKernel {
                 metadata.get(chio_core_types::receipt::metadata::GOVERNED_TRANSACTION_METADATA_KEY)
             })
             .cloned();
+        let metadata = merge_metadata_objects(
+            metadata,
+            input.payment.map(super::cancellation::payment_metadata),
+        );
         let canonical_content = b"null".to_vec();
         let signer = original.key().id();
         let mut body = self.with_pre_invocation_guard_output(input.evidence, || {

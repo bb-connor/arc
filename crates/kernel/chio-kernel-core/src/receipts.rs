@@ -29,8 +29,8 @@ mod admission;
 mod admission_terminal_tests;
 pub use admission::{
     evaluate_for_receipt, NativeCancellationAdmission, NativeCancellationBinding,
-    NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
-    NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
+    NativeCancellationPayment, NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner,
+    NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
 };
 
 const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";

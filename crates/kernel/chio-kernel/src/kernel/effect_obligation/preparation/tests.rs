@@ -242,6 +242,15 @@ impl FaultAdmission {
         request: &ToolCallRequest,
         tenant: ReceiptTenant<'_>,
     ) -> Result<PreparedPostEffect, KernelError> {
+        self.prepare_with_payment(request, tenant, None)
+    }
+
+    fn prepare_with_payment(
+        &self,
+        request: &ToolCallRequest,
+        tenant: ReceiptTenant<'_>,
+        payment: Option<&PaymentAuthorization>,
+    ) -> Result<PreparedPostEffect, KernelError> {
         self.kernel.prepare_post_effect(PostEffectPreparation {
             snapshot: &self.snapshot,
             tenant,
@@ -252,7 +261,7 @@ impl FaultAdmission {
             request,
             matched_grant_index: self.grant_index,
             budget: &self.budget,
-            payment: None,
+            payment,
             metadata: &None,
             evidence: &crate::kernel::PreInvocationGuardOutput::default(),
             validated_governed_admission: None,
@@ -264,6 +273,47 @@ impl FaultAdmission {
 
 const ORIGINAL_MISMATCH: &str =
     "post-effect evidence differs from the original admission or Receipt selection";
+
+#[test]
+fn ordinary_dispatch_preserves_the_actual_pre_dispatch_rail_state() -> TestResult {
+    use crate::payment::PaymentAuthorizationState::{Held, PrepaidFinal};
+
+    for (state, expected) in [
+        (
+            Held,
+            serde_json::json!({"payment_reference":"rail-a","payment_authorization_retained":true}),
+        ),
+        (
+            PrepaidFinal,
+            serde_json::json!({"payment_reference":"rail-a","settlement_status":"settled"}),
+        ),
+    ] {
+        let admission = FaultAdmission::new()?;
+        let payment = PaymentAuthorization {
+            authorization_id: "rail-a".into(),
+            state,
+            metadata: serde_json::Value::Null,
+        };
+        let prepared =
+            RECEIPT_EVALUATION_SCOPE_KEY.sync_scope("evaluation-rail-a".into(), || {
+                admission.prepare_with_payment(
+                    &admission.request,
+                    ReceiptTenant::LocalSystem,
+                    Some(&payment),
+                )
+            })?;
+        assert!(prepared.cancellation.is_some());
+        assert!(prepared.slot.is_some());
+        let fault = prepared.fault.as_ref().ok_or("missing reserved fault")?;
+        let actual = fault
+            .body
+            .metadata
+            .as_ref()
+            .and_then(|data| data.get("financial"));
+        assert_eq!(actual, Some(&expected));
+    }
+    Ok(())
+}
 
 #[test]
 fn fault_preparation_requires_evaluation_scope_and_the_original_signed_capability() -> TestResult {

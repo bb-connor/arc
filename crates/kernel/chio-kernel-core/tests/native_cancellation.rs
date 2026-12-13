@@ -25,7 +25,8 @@ use chio_core_types::{
 use chio_kernel_core::{
     scope::resolve_matching_grants,
     verify_capability_full, FixedClock, MatchedGrant, NativeCancellationAdmission,
-    NativeCancellationBinding, NativeCancellationSigner, NoopBudgetRegistry,
+    NativeCancellationBinding, NativeCancellationPayment, NativeCancellationSigner,
+    NoopBudgetRegistry,
     ReceiptSigningError::{self, AdmissionMismatch, ContentHashMismatch, SignerKeyMismatch},
     VerifiedCapability,
 };
@@ -146,7 +147,7 @@ impl Fixture {
             arguments: &self.arguments,
             grant_index: 1,
             security_binding: None,
-            payment_authorization_id: None,
+            payment: None,
             governed_request: None,
             budget_authority: None,
             started_at_ms: START_MS,
@@ -447,7 +448,7 @@ fn native_cancellation_requires_and_freezes_the_retained_payment_reference() -> 
     let mut body = f.template()?;
     let unpaid = f.admit(&body)?;
     let mut binding = f.binding();
-    binding.payment_authorization_id = Some("payment-a");
+    binding.payment = Some(NativeCancellationPayment::Held("payment-a"));
     body.metadata
         .as_mut()
         .and_then(Value::as_object_mut)
@@ -460,7 +461,7 @@ fn native_cancellation_requires_and_freezes_the_retained_payment_reference() -> 
         );
     f.refuse_both(&unpaid, body.clone())?;
     let mut wrong = f.binding();
-    wrong.payment_authorization_id = Some("payment-b");
+    wrong.payment = Some(NativeCancellationPayment::Held("payment-b"));
     assert_eq!(
         NativeCancellationAdmission::from_native_match(wrong, f.selected(TOOL)?, &body).err(),
         Some(AdmissionMismatch)
@@ -624,6 +625,62 @@ fn an_observed_append_failure_can_replace_the_reserved_drop_facts() -> TestResul
         canonical_json_bytes(&signed.body())?,
         canonical_json_bytes(&expected)?
     );
+    assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn cancellation_never_interchanges_a_hold_and_a_confirmed_prepayment() -> TestResult {
+    use NativeCancellationPayment::{Held, PrepaidFinal};
+
+    let f = Fixture::new()?;
+    let mut body = f.template()?;
+    let mut hold = body.clone();
+    body.metadata.as_mut().ok_or("metadata")?["financial"] =
+        json!({"payment_reference":"paid-a","settlement_status":"settled"});
+    hold.metadata.as_mut().ok_or("metadata")?["financial"] =
+        json!({"payment_reference":"paid-a","payment_authorization_retained":true});
+    let capture = |proof, candidate: &ChioReceiptBody| -> TestResult<_> {
+        let mut binding = f.binding();
+        binding.payment = Some(proof);
+        Ok(NativeCancellationAdmission::from_native_match(
+            binding,
+            f.selected(TOOL)?,
+            candidate,
+        ))
+    };
+    let original = PrepaidFinal("paid-a");
+    assert_eq!(
+        capture(Held("paid-a"), &body)?.err(),
+        Some(AdmissionMismatch)
+    );
+    assert_eq!(capture(original, &hold)?.err(), Some(AdmissionMismatch));
+    assert_eq!(
+        capture(PrepaidFinal("paid-b"), &body)?.err(),
+        Some(AdmissionMismatch)
+    );
+    let confirmed = capture(original, &body)?.map_err(|e| format!("{e:?}"))?;
+    let reversible = capture(Held("paid-a"), &hold)?.map_err(|e| format!("{e:?}"))?;
+    for (name, value) in [
+        ("settlement_status", json!("pending")),
+        ("cost_charged", json!(2)),
+        ("payment_authorization_retained", json!(true)),
+        ("payment_release_confirmed", json!(true)),
+    ] {
+        let mut changed = body.clone();
+        changed.metadata.as_mut().ok_or("metadata")?["financial"][name] = value;
+        assert_eq!(capture(original, &changed)?.err(), Some(AdmissionMismatch));
+        changed.timestamp = START;
+        f.refuse(&confirmed, changed, NULL, AdmissionMismatch);
+    }
+    body.timestamp = START;
+    hold.timestamp = START;
+    f.refuse(&confirmed, hold, NULL, AdmissionMismatch);
+    f.refuse(&reversible, body.clone(), NULL, AdmissionMismatch);
+    let signed = f
+        .sign(&confirmed, body, NULL)
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(signed.verify_signature_for_subject(&f.pin, &f.subject)?);
     assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }

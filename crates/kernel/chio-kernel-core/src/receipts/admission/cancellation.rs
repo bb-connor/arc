@@ -35,6 +35,16 @@ const FAULT: &str = "post_effect_fault";
 const UNKNOWN: &str = "dispatch_credential_retention_outcome_unknown";
 const DISPOSITION: &str = "payment_credential_disposition";
 
+/// Payment information already established by the rail before dispatch.
+/// Neither case grants permission to capture or refund a payment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeCancellationPayment<'a> {
+    /// A reversible authorization still in custody.
+    Held(&'a str),
+    /// The rail already confirmed final prepayment.
+    PrepaidFinal(&'a str),
+}
+
 /// Original dispatch inputs, independent of the candidate receipt.
 /// The native resolver matches the request, including host constraints,
 /// and projects that same grant from the fully verified capability.
@@ -51,8 +61,8 @@ pub struct NativeCancellationBinding<'a> {
     pub arguments: &'a Value,
     pub grant_index: usize,
     pub security_binding: Option<CapabilitySecurityBinding>,
-    /// An existing payment hold. No authorization can be created from this reference.
-    pub payment_authorization_id: Option<&'a str>,
+    /// Original rail outcome, independent of the candidate's financial block.
+    pub payment: Option<NativeCancellationPayment<'a>>,
     /// Native projection of the authorized hold, derived from the original budget mutation.
     pub budget_authority: Option<&'a Value>,
     /// Provenance produced by the host's validated governed request projection.
@@ -128,7 +138,7 @@ impl NativeCancellationBinding<'_> {
             || metadata.get("admission_operation").is_some()
             || metadata.get("protocol_admission").is_some()
             || metadata.get(CHANNEL_METADATA_KEY).is_some()
-            || !retained_payment_only(metadata, self.payment_authorization_id)
+            || !original_payment(metadata, self.payment)
             || !retained_budget_only(metadata, self.budget_authority)
             || !original_governed_request(
                 metadata,
@@ -143,20 +153,32 @@ impl NativeCancellationBinding<'_> {
     }
 }
 
-// Cancellation can document retention of the original authorization. It
-// cannot assert a new charge, capture or release using a mutable receipt.
-fn retained_payment_only(metadata: &Value, original: Option<&str>) -> bool {
+// Only an exact statement about the original rail result belongs here.
+// The two cases have distinct, closed two-field representations.
+fn original_payment(metadata: &Value, original: Option<NativeCancellationPayment<'_>>) -> bool {
     let Some(block) = metadata.get(FINANCIAL_METADATA_KEY) else {
         return original.is_none();
     };
-    block.as_object().is_some_and(|fields| fields.len() == 2)
-        && block
-            .get("payment_authorization_retained")
-            .and_then(Value::as_bool)
-            == Some(true)
-        && original.is_some_and(|id| {
-            !id.is_empty() && block.get("payment_reference").and_then(Value::as_str) == Some(id)
-        })
+    let Some(payment) = original else {
+        return false;
+    };
+    let (id, matches_state) = match payment {
+        NativeCancellationPayment::Held(id) => (
+            id,
+            block
+                .get("payment_authorization_retained")
+                .and_then(Value::as_bool)
+                == Some(true),
+        ),
+        NativeCancellationPayment::PrepaidFinal(id) => (
+            id,
+            block.get("settlement_status").and_then(Value::as_str) == Some("settled"),
+        ),
+    };
+    matches_state
+        && !id.is_empty()
+        && block.as_object().is_some_and(|fields| fields.len() == 2)
+        && block.get("payment_reference").and_then(Value::as_str) == Some(id)
 }
 
 // Independently projected by the host from the original charge. Only

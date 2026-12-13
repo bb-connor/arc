@@ -10,7 +10,8 @@ use chio_core_types::crypto::AuthorityRole;
 use chio_core_types::receipt::metadata::BUDGET_AUTHORITY_METADATA_KEY;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::{
-    MatchedGrant, NativeCancellationAdmission, NativeCancellationBinding, ReceiptSigningError,
+    MatchedGrant, NativeCancellationAdmission, NativeCancellationBinding,
+    NativeCancellationPayment, ReceiptSigningError,
 };
 use serde_json::Value;
 
@@ -37,12 +38,34 @@ impl<'a> FaultAttempt<'a> {
     }
 }
 
-struct OriginalHolds {
-    budget: Option<Value>,
-    payment: Option<String>,
+/// The full charge metadata needed by payee verification is not available at
+/// dispatch. Preserve the observed payment state separately from that input.
+pub(super) fn payment_metadata(authorization: &PaymentAuthorization) -> Value {
+    match authorization.state {
+        PaymentAuthorizationState::Held => serde_json::json!({
+            "financial": {
+                "payment_reference": authorization.authorization_id,
+                "payment_authorization_retained": true
+            }
+        }),
+        PaymentAuthorizationState::PrepaidFinal => {
+            let original = crate::payment::ReceiptSettlement::from_authorization(authorization);
+            serde_json::json!({
+                "financial": {
+                    "payment_reference": original.payment_reference,
+                    "settlement_status": original.settlement_status
+                }
+            })
+        }
+    }
 }
 
-impl OriginalHolds {
+struct OriginalEconomics {
+    budget: Option<Value>,
+    payment: Option<(String, PaymentAuthorizationState)>,
+}
+
+impl OriginalEconomics {
     fn capture(
         kernel: &ChioKernel,
         budget: &PreExecutionBudgetMutation,
@@ -62,15 +85,20 @@ impl OriginalHolds {
             .transpose()?;
         let payment = payment
             .map(|payment| {
-                if payment.state != PaymentAuthorizationState::Held
-                    || payment.authorization_id.is_empty()
-                {
+                if payment.authorization_id.is_empty() {
                     return Err(RecoveryBinding::mismatch());
                 }
-                Ok(payment.authorization_id.clone())
+                Ok((payment.authorization_id.clone(), payment.state))
             })
             .transpose()?;
         Ok(Self { budget, payment })
+    }
+
+    fn payment(&self) -> Option<NativeCancellationPayment<'_>> {
+        self.payment.as_ref().map(|(id, state)| match state {
+            PaymentAuthorizationState::Held => NativeCancellationPayment::Held(id),
+            PaymentAuthorizationState::PrepaidFinal => NativeCancellationPayment::PrepaidFinal(id),
+        })
     }
 
     fn digest(&self) -> Result<chio_core::Hash, KernelError> {
@@ -151,7 +179,7 @@ impl Reservation {
             index: selected.index,
             specificity: selected.specificity,
         };
-        let holds = OriginalHolds::capture(kernel, input.budget, input.payment)?;
+        let holds = OriginalEconomics::capture(kernel, input.budget, input.payment)?;
         let admission = NativeCancellationAdmission::from_native_match(
             NativeCancellationBinding {
                 verified: input.verified,
@@ -166,7 +194,7 @@ impl Reservation {
                 arguments: &request.arguments,
                 grant_index: binding.grant_index,
                 security_binding: cap.security_binding().map_err(|_| mismatch())?,
-                payment_authorization_id: holds.payment.as_deref(),
+                payment: holds.payment(),
                 budget_authority: holds.budget.as_ref(),
                 governed_request,
                 started_at_ms: input.evaluation_started_at,
@@ -193,7 +221,7 @@ impl PostEffectInputs<'_> {
             return;
         };
         if self.original_binding().is_err()
-            || !OriginalHolds::capture(kernel, &self.budget, self.payment.as_ref())
+            || !OriginalEconomics::capture(kernel, &self.budget, self.payment.as_ref())
                 .and_then(|holds| holds.digest())
                 .is_ok_and(|digest| digest == reserved.holds)
         {
