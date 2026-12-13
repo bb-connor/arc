@@ -90,6 +90,7 @@ members = [
     "crates/economy/chio-fiscal",
     "crates/economy/chio-link",
     "crates/economy/chio-listing",
+    "crates/economy/chio-lms",
     "crates/economy/chio-market",
     "crates/economy/chio-open-market",
     "crates/economy/chio-settle",
@@ -564,6 +565,7 @@ chio-keyring = { version = "=0.1.0", path = "crates/security/chio-keyring" }
 chio-lineage = { version = "=0.1.0", path = "crates/observability/chio-lineage" }
 chio-link = { version = "=0.1.0", path = "crates/economy/chio-link" }
 chio-listing = { version = "=0.1.0", path = "crates/economy/chio-listing" }
+chio-lms = { version = "=0.1.0", path = "crates/economy/chio-lms", default-features = false }
 chio-log-redact = { version = "=0.1.0", path = "crates/observability/chio-log-redact" }
 chio-manifest = { version = "=0.1.0", path = "crates/platform/chio-manifest" }
 chio-market = { version = "=0.1.0", path = "crates/economy/chio-market" }

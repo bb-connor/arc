@@ -90,35 +90,3 @@ impl From<ChioMerkleProof> for root_registry_bindings::ChioMerkle::Proof {
         Self::from(&proof)
     }
 }
-
-impl From<&ChioMerkleProof> for escrow_bindings::ChioMerkle::Proof {
-    fn from(proof: &ChioMerkleProof) -> Self {
-        Self {
-            auditPath: proof.audit_path.clone(),
-            leafIndex: proof.leaf_index,
-            treeSize: proof.tree_size,
-        }
-    }
-}
-
-impl From<ChioMerkleProof> for escrow_bindings::ChioMerkle::Proof {
-    fn from(proof: ChioMerkleProof) -> Self {
-        Self::from(&proof)
-    }
-}
-
-impl From<&ChioMerkleProof> for bond_vault_bindings::ChioMerkle::Proof {
-    fn from(proof: &ChioMerkleProof) -> Self {
-        Self {
-            auditPath: proof.audit_path.clone(),
-            leafIndex: proof.leaf_index,
-            treeSize: proof.tree_size,
-        }
-    }
-}
-
-impl From<ChioMerkleProof> for bond_vault_bindings::ChioMerkle::Proof {
-    fn from(proof: ChioMerkleProof) -> Self {
-        Self::from(&proof)
-    }
-}

@@ -1674,6 +1674,11 @@ criteria = "safe-to-deploy"
 version = "0.12.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.lms-signature]]
+version = "0.1.0-rc.2"
+criteria = "safe-to-run"
+notes = "Dev-dependency of chio-lms only: the independent LM-OTS cross-check oracle of its differential and vector tests. Never in a normal or build graph (deny.toml bans every other dependent; chio-lms tests/differential.rs pins it to [dev-dependencies])."
+
 [[exemptions.lock_api]]
 version = "0.4.14"
 criteria = "safe-to-deploy"

@@ -1,0 +1,25 @@
+{
+  "schema": "chio.lms.lmots-gas.v1",
+  "compiler": "0.8.30",
+  "optimizer_runs": 200,
+  "evm_version": "paris",
+  "cases": 256,
+  "gas_used": {
+    "min": 216098,
+    "mean": 249869.5546875,
+    "max": 286214
+  },
+  "execution_gas": {
+    "min": 158154,
+    "mean": 191912.2421875,
+    "max": 228294
+  },
+  "calldata_gas": {
+    "min": 36824,
+    "mean": 36957.3125,
+    "max": 37040
+  },
+  "per_chain_hash_gas": 334.22308906273065,
+  "worst_case_bound_gas_used": 417056,
+  "reference_contract_gas_used_mean": 653074.91796875
+}

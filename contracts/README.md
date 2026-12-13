@@ -35,6 +35,29 @@ The money-handling boundary is intentionally narrow:
   parity and review. The canonical runtime FX authority remains the off-chain
   `chio-link` receipt-evidence path.
 
+## Tests
+
+Use Node 22 and install the locked dependencies from the repository root.
+Both commands compile the Solidity sources and run against a fresh in-memory
+Ganache chain. They require no RPC endpoint or funded account.
+
+```sh
+pnpm --dir contracts install --frozen-lockfile
+pnpm --dir contracts test
+pnpm --dir contracts test:gas
+```
+
+`ChioLmots` verifies a single `LMOTS_SHA256_N32_W4` signature using the
+public key supplied by the caller. It stores no state. The caller must
+authenticate that key and enforce one-time use. The reference contract
+under `src/mocks/` is a test fixture only.
+
+The test suite checks the RFC 8554 case, the Rust vectors and an independent
+JavaScript implementation. The gas command writes `contracts/reports/lmots-gas.json`.
+It fails if a measured case exceeds 400,000 gas or the fitted worst-case
+estimate exceeds 600,000 gas. The estimate extrapolates from 256 signatures
+to 1,005 chain hashes, including transaction and calldata costs.
+
 ## Deployment Guard
 
 Mainnet deployment, non-testnet custody, and non-testnet promotion are blocked

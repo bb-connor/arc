@@ -242,6 +242,13 @@ version = "<0.3"
 name = "chrono"
 version = "<0.4.31"
 
+[[bans.deny]]
+# RustCrypto `lms-signature` is the cross-check oracle of chio-lms's tests
+# and a dev-dependency of chio-lms only. No other crate may depend on it.
+# chio-lms's tests/differential.rs fails if it leaves [dev-dependencies].
+name = "lms-signature"
+wrappers = ["chio-lms"]
+
 [[bans.skip]]
 # `windows-sys` ships v0.52 (pulled by ring, socket2, tonic) and v0.59
 # (pulled by rustix/wasmtime). Cannot be flattened without forking the

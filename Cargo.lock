@@ -4427,6 +4427,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chio-lms"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.2",
+ "hex",
+ "hkdf",
+ "lms-signature",
+ "proptest",
+ "rand_core 0.10.1",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signature 3.0.0",
+ "subtle",
+ "tempfile",
+ "thiserror 1.0.69",
+ "zeroize",
+]
+
+[[package]]
 name = "chio-loadgen"
 version = "0.1.0"
 dependencies = [
@@ -9412,6 +9433,23 @@ name = "litemap"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
+
+[[package]]
+name = "lms-signature"
+version = "0.1.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d7470de7b4f6d4c3f8c1d3860d0ea21c4f5b260c4791c507e95cef7f68be2f4"
+dependencies = [
+ "digest 0.11.2",
+ "getrandom 0.4.2",
+ "hybrid-array",
+ "rand_core 0.10.1",
+ "sha2 0.11.0",
+ "signature 3.0.0",
+ "static_assertions",
+ "typenum",
+ "zeroize",
+]
 
 [[package]]
 name = "lock_api"
