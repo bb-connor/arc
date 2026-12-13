@@ -10,7 +10,7 @@
 use chio_finding::{
     audit_epoch_precommitment_sha256, compute_audit_epoch_id, compute_audit_report_id,
     compute_challenge_id, derive_audit_seed_commitment, derive_outcome_id, sign_audit_seed_witness,
-    signed_envelope_sha256, FindingAuditEpoch, FindingAuditReport, FindingAuditRoundAuthorization,
+    FindingAuditEpoch, FindingAuditReport, FindingAuditRoundAuthorization,
     FindingAuthorityKeyPolicy, FindingAuthorityStatus, FindingChallenge,
     FindingChallengeAuthorization, FindingChallengeAuthorizationKind, FindingChallengeEvidence,
     FindingChallengeEvidenceKind, FindingChallengeFacet, FindingChallengeOutcome,
@@ -24,7 +24,7 @@ use chio_finding::{
 };
 use chio_open_market::{
     capability::scope::MonetaryAmount,
-    crypto::{sha256_hex, Keypair},
+    crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner},
     finding_audit::{
         audit_target_count, derive_audit_draw, derive_eligible_snapshot_digest,
         select_audit_targets as select_audit_targets_with_witness,
@@ -32,9 +32,10 @@ use chio_open_market::{
         verify_audit_report as verify_audit_report_with_witness, AuditSelection, EligibleListing,
         FindingAuditError, FindingAuditReportWitnesses, AUDIT_SELECTION_ALGORITHM_V1,
     },
-    receipt::lineage::SignedExportEnvelope,
+    receipt::lineage::{SignedBodyRef, SignedExportEnvelope},
 };
 use chio_test_support::prelude::*;
+use std::sync::{Arc, OnceLock};
 
 /// Committed seed for the round, in the exact shape a report can reveal.
 const SEED: &str = "5eed00000000000000000000000000000000000000000000000000000000beef";
@@ -64,11 +65,48 @@ fn status_authority() -> Keypair {
     Keypair::from_seed(&[48_u8; 32])
 }
 
-fn evaluator_policy(
-    authority_id: &str,
-    key: chio_open_market::crypto::PublicKey,
-    key_epoch: u64,
-) -> FindingAuthorityKeyPolicy {
+fn subject(key: Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key))
+}
+
+// Host enrollment is independent of the presented policies and artifacts.
+// The second evaluator is retained for the historical-rotation test.
+fn role_keys() -> &'static DisjointRoleKeys {
+    static KEYS: OnceLock<DisjointRoleKeys> = OnceLock::new();
+    KEYS.get_or_init(|| enrolled_keys(None))
+}
+
+fn enrolled_keys(wrong_role: Option<KeyId>) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins(
+        [
+            audit_authority(),
+            seed_witness(),
+            audit_evaluator(),
+            Keypair::from_seed(&[46; 32]),
+            governance_authority(),
+            status_authority(),
+        ]
+        .into_iter()
+        .map(|key| {
+            let public = key.public_key();
+            let role = if Some(public.id()) == wrong_role {
+                AuthorityRole::Receipt
+            } else {
+                AuthorityRole::Subject
+            };
+            (role, public)
+        }),
+    )
+    .test_expect("enroll independent audit keys")
+}
+
+// Opaque fixtures for references outside this verifier's witness set and
+// for deliberate substitutions. Every presented statement uses body_ref().
+fn fixture_ref(label: &[u8]) -> SignedBodyRef {
+    SignedBodyRef::from_hex(&sha256_hex(label)).test_expect("canonical fixture reference")
+}
+
+fn evaluator_policy(authority_id: &str, key: KeyId, key_epoch: u64) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: authority_id.to_owned(),
         key,
@@ -81,13 +119,13 @@ fn evaluator_policy(
 }
 
 fn audit_evaluator_policy() -> FindingAuthorityKeyPolicy {
-    evaluator_policy("audit-evaluator", audit_evaluator().public_key(), 1)
+    evaluator_policy("audit-evaluator", audit_evaluator().public_key().id(), 1)
 }
 
 fn audit_authority_policy() -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: "audit-authority".to_owned(),
-        key: audit_authority().public_key(),
+        key: audit_authority().public_key().id(),
         key_epoch: 1,
         valid_from: COMMITTED_AT - 1,
         valid_until: REPORTED_AT + 1,
@@ -99,7 +137,7 @@ fn audit_authority_policy() -> FindingAuthorityKeyPolicy {
 fn seed_witness_policy() -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: "audit-seed-witness".to_owned(),
-        key: seed_witness().public_key(),
+        key: seed_witness().public_key().id(),
         key_epoch: 1,
         valid_from: COMMITTED_AT - 3,
         valid_until: REPORTED_AT + 1,
@@ -111,7 +149,7 @@ fn seed_witness_policy() -> FindingAuthorityKeyPolicy {
 fn governance_policy() -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: "audit-governance".to_owned(),
-        key: governance_authority().public_key(),
+        key: governance_authority().public_key().id(),
         key_epoch: 1,
         valid_from: COMMITTED_AT - 2,
         valid_until: REPORTED_AT + 2,
@@ -129,7 +167,7 @@ fn round_authorization(epoch: &FindingAuditEpoch) -> SignedFindingAuditRoundAuth
             authorized_at: COMMITTED_AT - 1,
             expires_at: REPORTED_AT + 1,
         },
-        &governance_authority(),
+        &subject(governance_authority()),
     )
     .test_expect("sign round authorization")
 }
@@ -151,12 +189,12 @@ fn evaluator_status_observed_at(
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: policy.revocation_status_ref.clone(),
             authority_id: policy.authority_id.clone(),
-            key: policy.key.clone(),
+            key: policy.key,
             key_epoch: policy.key_epoch,
             revoked_from,
             observed_at,
         },
-        &status_authority(),
+        &subject(status_authority()),
     )
     .test_expect("sign evaluator status")
 }
@@ -168,11 +206,12 @@ fn report_witnesses<'a>(
     resolved_outcomes: &'a [SignedFindingChallengeOutcome],
 ) -> FindingAuditReportWitnesses<'a> {
     FindingAuditReportWitnesses {
+        keys: role_keys(),
         pinned_seed_witness_policy: seed_witness_policy(),
         pinned_audit_policy: audit_authority_policy(),
         pinned_governance_policy: governance_policy(),
         round_authorization: round_authorization(epoch),
-        pinned_status_authority: status_authority().public_key(),
+        pinned_status_authority: status_authority().public_key().id(),
         audit_status: evaluator_status(&audit_authority_policy(), None),
         seed_witness_status: evaluator_status(&seed_witness_policy(), None),
         governance_status: evaluator_status(&governance_policy(), None),
@@ -191,7 +230,14 @@ fn select_audit_targets(
     seed: &str,
     eligible: &[EligibleListing],
 ) -> Result<Vec<AuditSelection>, FindingAuditError> {
-    select_audit_targets_with_witness(epoch, &seed_witness().public_key(), seed, eligible)
+    select_audit_targets_with_witness(
+        &sign_epoch(epoch),
+        &audit_authority().public_key().id(),
+        &seed_witness().public_key().id(),
+        role_keys(),
+        seed,
+        eligible,
+    )
 }
 
 fn select_audit_targets_within_budget(
@@ -201,8 +247,10 @@ fn select_audit_targets_within_budget(
     cost: &MonetaryAmount,
 ) -> Result<Vec<AuditSelection>, FindingAuditError> {
     select_audit_targets_within_budget_with_witness(
-        epoch,
-        &seed_witness().public_key(),
+        &sign_epoch(epoch),
+        &audit_authority().public_key().id(),
+        &seed_witness().public_key().id(),
+        role_keys(),
         seed,
         eligible,
         cost,
@@ -211,7 +259,7 @@ fn select_audit_targets_within_budget(
 
 fn verify_audit_report(
     epoch: &FindingAuditEpoch,
-    epoch_envelope_sha256: &str,
+    epoch_ref: &SignedBodyRef,
     report: &FindingAuditReport,
     eligible: &[EligibleListing],
 ) -> Result<(), FindingAuditError> {
@@ -228,19 +276,35 @@ fn verify_audit_report(
         evaluator_status_observed_at(&audit_authority_policy(), None, report.reported_at);
     let signed_epoch = sign_epoch(epoch);
     assert_eq!(
-        signed_envelope_sha256(&signed_epoch).test_expect("epoch digest"),
-        epoch_envelope_sha256,
-        "test helper must present the digest of the exact signed epoch"
+        signed_epoch
+            .statement
+            .body_ref()
+            .test_expect("epoch statement reference"),
+        *epoch_ref,
+        "re-signing an epoch must preserve its reference"
     );
     verify_audit_report_with_witness(&signed_epoch, &sign_report(report), eligible, &witnesses)
 }
 
 fn sign_epoch(epoch: &FindingAuditEpoch) -> SignedFindingAuditEpoch {
-    SignedFindingAuditEpoch::sign(epoch.clone(), &audit_authority()).test_expect("sign audit epoch")
+    SignedFindingAuditEpoch {
+        statement: SignedExportEnvelope::sign(epoch.clone(), &subject(audit_authority()))
+            .test_expect("sign audit epoch"),
+        seed_witness_signature: sign_audit_seed_witness(
+            &subject(seed_witness()),
+            &epoch.audit_authority,
+            epoch.epoch_index,
+            &epoch.eligible_snapshot_digest,
+            &epoch.seed_commitment,
+            epoch.eligible_snapshot_at,
+            epoch.seed_witnessed_at,
+        )
+        .test_expect("sign detached witness statement"),
+    }
 }
 
 fn sign_report(report: &FindingAuditReport) -> SignedFindingAuditReport {
-    SignedFindingAuditReport::sign(report.clone(), &audit_authority())
+    SignedFindingAuditReport::sign(report.clone(), &subject(audit_authority()))
         .test_expect("sign audit report")
 }
 
@@ -293,32 +357,23 @@ fn epoch_for(eligible: &[EligibleListing], rate_bps: u64, budget_units: u64) -> 
         schema: FINDING_AUDIT_EPOCH_SCHEMA_V1.to_owned(),
         audit_epoch_id: String::new(),
         epoch_index: 7,
-        audit_authority: audit_authority.public_key(),
+        audit_authority: audit_authority.public_key().id(),
         seed_witnessed_at,
         eligible_snapshot_at,
-        seed_witness: seed_witness.public_key(),
-        seed_witness_signature: sign_audit_seed_witness(
-            &seed_witness,
-            &audit_authority.public_key(),
-            7,
-            &eligible_snapshot_digest,
-            &seed_commitment,
-            eligible_snapshot_at,
-            seed_witnessed_at,
-        )
-        .test_expect("seed witness signs"),
+        seed_witness: seed_witness.public_key().id(),
         eligible_snapshot_digest,
         eligible_listing_count: eligible.len() as u64,
-        fee_schedule_envelope_sha256: sha256_hex(b"fee-schedule-envelope"),
+        fee_schedule_ref: fixture_ref(b"fee-schedule-envelope"),
         seed_commitment,
         selection_algorithm_id: AUDIT_SELECTION_ALGORITHM_V1.to_owned(),
         published_rate_bps: rate_bps,
         available_budget: usd(budget_units),
-        authorization_digest: String::new(),
+        authorization_ref: fixture_ref(b"cleared by epoch precommitment"),
         committed_at: COMMITTED_AT,
     };
-    epoch.authorization_digest = signed_envelope_sha256(&round_authorization(&epoch))
-        .test_expect("round authorization digest");
+    epoch.authorization_ref = round_authorization(&epoch)
+        .body_ref()
+        .test_expect("round authorization reference");
     epoch.audit_epoch_id = compute_audit_epoch_id(&epoch).test_expect("epoch id");
     epoch
 }
@@ -338,11 +393,11 @@ fn selected_ids(selection: &[AuditSelection]) -> Vec<String> {
         .collect()
 }
 
-fn signed_epoch_digest(epoch: &FindingAuditEpoch) -> String {
-    let audit_authority = audit_authority();
-    let signed =
-        SignedExportEnvelope::sign(epoch.clone(), &audit_authority).test_expect("sign audit epoch");
-    signed_envelope_sha256(&signed).test_expect("epoch envelope digest")
+fn signed_epoch_ref(epoch: &FindingAuditEpoch) -> SignedBodyRef {
+    sign_epoch(epoch)
+        .statement
+        .body_ref()
+        .test_expect("epoch statement reference")
 }
 
 fn audit_attempts_for_report(
@@ -364,32 +419,32 @@ fn audit_attempts_for_report(
                 .iter()
                 .find(|entry| entry.finding_id == *finding_id)
                 .test_expect("reported finding is eligible");
-            let profile = sha256_hex(b"audit verifier profile");
+            let profile = fixture_ref(b"audit verifier profile");
             let receipt_sha256 = sha256_hex(format!("audit receipt:{finding_id}").as_bytes());
             let checkpoint_sha256 = sha256_hex(format!("audit checkpoint:{finding_id}").as_bytes());
             let mut challenge = FindingChallenge {
                 schema: FINDING_CHALLENGE_SCHEMA_V1.to_owned(),
                 challenge_id: String::new(),
                 finding_id: finding_id.clone(),
-                finding_artifact_sha256: sha256_hex(
+                finding_artifact_ref: fixture_ref(
                     format!("audit finding artifact:{finding_id}").as_bytes(),
                 ),
                 listing_id: listing.listing_id.clone(),
-                terms_envelope_sha256: sha256_hex(b"audit terms envelope"),
-                profile_envelope_sha256: profile,
-                venue_admission_envelope_sha256: sha256_hex(b"audit venue admission"),
-                backing_envelope_sha256: sha256_hex(b"audit backing envelope"),
+                terms_ref: fixture_ref(b"audit terms envelope"),
+                profile_ref: profile,
+                venue_admission_ref: fixture_ref(b"audit venue admission"),
+                backing_ref: fixture_ref(b"audit backing envelope"),
                 filed_at: report.reported_at.saturating_sub(2),
                 affected_deliveries: Vec::new(),
                 authorization: FindingChallengeAuthorization::VenueAudit(
                     FindingVenueAuditAuthorization {
-                        audit_epoch_envelope_sha256: report.audit_epoch_envelope_sha256.clone(),
+                        audit_epoch_ref: report.audit_epoch_ref,
                         selection_digest: derive_audit_draw(
                             &report.revealed_seed,
                             finding_id,
                             &listing.listing_id,
                         ),
-                        authorization_digest: epoch.authorization_digest.clone(),
+                        authorization_ref: epoch.authorization_ref,
                     },
                 ),
                 evidence: FindingChallengeEvidence::EvidenceInvalid {
@@ -401,14 +456,14 @@ fn audit_attempts_for_report(
                         checkpoint_ref: format!("audit-checkpoint-{finding_id}"),
                         checkpoint_sha256,
                     },
-                    purchase_record_envelope_sha256: sha256_hex(
+                    purchase_record_ref: fixture_ref(
                         format!("audit purchase:{finding_id}").as_bytes(),
                     ),
                 },
             };
             challenge.challenge_id =
                 compute_challenge_id(&challenge).test_expect("audit challenge id");
-            SignedFindingChallenge::sign(challenge, &audit_authority())
+            SignedFindingChallenge::sign(challenge, &subject(audit_authority()))
                 .test_expect("sign audit attempt")
         })
         .collect()
@@ -440,17 +495,16 @@ fn resolved_outcomes_for_report(
             let mut outcome = FindingChallengeOutcome {
                 schema: FINDING_CHALLENGE_OUTCOME_SCHEMA_V1.to_owned(),
                 outcome_id: String::new(),
-                challenge_envelope_sha256: signed_envelope_sha256(attempt)
-                    .test_expect("audit attempt envelope digest"),
+                challenge_ref: attempt.body_ref().test_expect("audit attempt reference"),
                 finding_id: finding_id.clone(),
                 listing_id: listing.listing_id.clone(),
                 backing_allocation_id: sha256_hex(
                     format!("audit backing allocation:{finding_id}").as_bytes(),
                 ),
                 authorization: FindingChallengeAuthorizationKind::VenueAudit,
-                audit_epoch_envelope_sha256: Some(report.audit_epoch_envelope_sha256.clone()),
+                audit_epoch_ref: Some(report.audit_epoch_ref),
                 evidence_kind: FindingChallengeEvidenceKind::EvidenceInvalid,
-                verifier_profile_envelope_sha256: sha256_hex(b"audit verifier profile"),
+                verifier_profile_ref: fixture_ref(b"audit verifier profile"),
                 evidence_bundle_digest: sha256_hex(
                     format!("audit evidence bundle:{finding_id}").as_bytes(),
                 ),
@@ -460,11 +514,11 @@ fn resolved_outcomes_for_report(
                     invalidity: FindingEvidenceInvalidity::NoAffirmativeInvalidity,
                 }),
                 reason: "the selected evidence resolved without affirmative invalidity".to_owned(),
-                trigger_digest: report.audit_epoch_envelope_sha256.clone(),
+                trigger_digest: report.audit_epoch_ref.to_hex(),
                 retry_deadline: None,
                 penalty_calculation: None,
                 evaluator_authority_id: "audit-evaluator".to_owned(),
-                evaluator_key: audit_evaluator().public_key(),
+                evaluator_key: audit_evaluator().public_key().id(),
                 evaluator_key_epoch: 1,
                 evaluator_valid_from: COMMITTED_AT.saturating_sub(1),
                 evaluator_valid_until: REPORTED_AT.saturating_add(1),
@@ -472,7 +526,7 @@ fn resolved_outcomes_for_report(
                 evaluated_at: report.reported_at.saturating_sub(1),
             };
             outcome.outcome_id = derive_outcome_id(&outcome).test_expect("outcome id");
-            SignedFindingChallengeOutcome::sign(outcome, &audit_evaluator())
+            SignedFindingChallengeOutcome::sign(outcome, &subject(audit_evaluator()))
                 .test_expect("sign audit outcome")
         })
         .collect()
@@ -482,25 +536,22 @@ fn resolved_outcomes_for_report(
 /// one recorded as missed, two attempted with one signed envelope each.
 fn report_for(
     epoch: &FindingAuditEpoch,
-    epoch_envelope_sha256: &str,
+    epoch_ref: &SignedBodyRef,
     selection: &[AuditSelection],
 ) -> chio_finding::FindingAuditReport {
     let ids = selected_ids(selection);
     let mut report = FindingAuditReport {
         schema: FINDING_AUDIT_REPORT_SCHEMA_V1.to_owned(),
         audit_report_id: String::new(),
-        audit_epoch_envelope_sha256: epoch_envelope_sha256.to_owned(),
+        audit_epoch_ref: *epoch_ref,
         revealed_seed: SEED.to_owned(),
         selected_finding_ids: ids.clone(),
-        attempt_envelope_sha256s: vec![
-            sha256_hex(b"audit attempt envelope 1"),
-            sha256_hex(b"audit attempt envelope 2"),
-        ],
+        attempt_refs: Vec::new(),
         missed_attempts: vec![FindingMissedAudit {
             finding_id: ids[2].clone(),
             reason: "retained replay inputs expired before the attempt".to_owned(),
         }],
-        outcome_envelope_digests: Vec::new(),
+        outcome_refs: Vec::new(),
         reported_at: REPORTED_AT,
     };
     let selected_entries: Vec<EligibleListing> = selection
@@ -512,15 +563,14 @@ fn report_for(
         })
         .collect();
     let audit_attempts = audit_attempts_for_report(&report, &selected_entries, epoch);
-    report.attempt_envelope_sha256s = audit_attempts
+    report.attempt_refs = audit_attempts
         .iter()
-        .map(|attempt| signed_envelope_sha256(attempt).test_expect("audit attempt envelope digest"))
+        .map(|attempt| attempt.body_ref().test_expect("audit attempt reference"))
         .collect();
-    report.outcome_envelope_digests =
-        resolved_outcomes_for_report(&report, &selected_entries, &audit_attempts)
-            .iter()
-            .map(|outcome| signed_envelope_sha256(outcome).test_expect("outcome envelope digest"))
-            .collect();
+    report.outcome_refs = resolved_outcomes_for_report(&report, &selected_entries, &audit_attempts)
+        .iter()
+        .map(|outcome| outcome.body_ref().test_expect("outcome reference"))
+        .collect();
     report.audit_report_id = compute_audit_report_id(&report).test_expect("report id");
     report
 }
@@ -779,24 +829,133 @@ fn an_unknown_selection_algorithm_rejects() {
 fn an_exact_match_report_verifies() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
-    verify_audit_report(&epoch, &envelope, &report, &eligible).test_expect("report verifies");
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
+    verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_expect("report verifies");
 
     // Selection order is not part of the report's contract.
     let mut reordered = report;
     reordered.selected_finding_ids.reverse();
     reseal(&mut reordered);
-    verify_audit_report(&epoch, &envelope, &reordered, &eligible)
+    verify_audit_report(&epoch, &epoch_ref, &reordered, &eligible)
         .test_expect("reordered report verifies");
+}
+
+#[test]
+fn report_verification_requires_independent_subject_enrollment_for_each_authority() {
+    use chio_finding::FindingError::UnresolvedSigner;
+    let (eligible, epoch) = standard_round();
+    let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
+    let report = report_for(&epoch, &signed_epoch_ref(&epoch), &selection);
+    let attempts = audit_attempts_for_report(&report, &eligible, &epoch);
+    let outcomes = resolved_outcomes_for_report(&report, &eligible, &attempts);
+    let policies = [audit_evaluator_policy()];
+    let signed = sign_epoch(&epoch);
+    let published = sign_report(&report);
+    for (key, expected) in [
+        (
+            seed_witness(),
+            FindingAuditError::Epoch(UnresolvedSigner("audit_seed_witness")),
+        ),
+        (
+            audit_authority(),
+            FindingAuditError::Epoch(UnresolvedSigner("audit_epoch")),
+        ),
+        (
+            status_authority(),
+            FindingAuditError::AuditAuthorityStatus(UnresolvedSigner("authority_status")),
+        ),
+        (
+            governance_authority(),
+            FindingAuditError::RoundAuthorization(UnresolvedSigner("audit_round_authorization")),
+        ),
+        (
+            audit_evaluator(),
+            FindingAuditError::Outcome(UnresolvedSigner("challenge_outcome")),
+        ),
+    ] {
+        let pins = enrolled_keys(Some(key.public_key().id()));
+        let mut witnesses = report_witnesses(&epoch, &policies, &attempts, &outcomes);
+        witnesses.keys = &pins;
+        assert_eq!(
+            verify_audit_report_with_witness(&signed, &published, &eligible, &witnesses),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn resigning_audit_statements_preserves_refs_but_detached_evidence_must_verify() {
+    let (eligible, epoch) = standard_round();
+    let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
+    let reference = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &reference, &selection);
+    let published = sign_report(&report);
+    let attempts = audit_attempts_for_report(&report, &eligible, &epoch);
+    let outcomes = resolved_outcomes_for_report(&report, &eligible, &attempts);
+    let policies = [audit_evaluator_policy()];
+    let witnesses = report_witnesses(&epoch, &policies, &attempts, &outcomes);
+    let mut signed = sign_epoch(&epoch);
+    assert_eq!(
+        signed.statement.body_ref().test_expect("re-signed epoch"),
+        reference
+    );
+    assert_eq!(
+        witnesses
+            .round_authorization
+            .body_ref()
+            .test_expect("re-signed authorization"),
+        epoch.authorization_ref
+    );
+    for (attempt, expected) in attempts.iter().zip(&report.attempt_refs) {
+        assert_eq!(
+            attempt.body_ref().test_expect("re-signed attempt"),
+            *expected
+        );
+    }
+    for (outcome, expected) in outcomes.iter().zip(&report.outcome_refs) {
+        assert_eq!(
+            outcome.body_ref().test_expect("re-signed outcome"),
+            *expected
+        );
+    }
+    verify_audit_report_with_witness(&signed, &published, &eligible, &witnesses)
+        .test_expect("report authenticates independently re-signed statements");
+
+    signed.seed_witness_signature = signed.statement.signature.clone();
+    assert_eq!(
+        signed.statement.body_ref().test_expect("same epoch"),
+        reference
+    );
+    let rejected = || {
+        FindingAuditError::Epoch(chio_finding::FindingError::EnvelopeSignatureInvalid(
+            "audit_seed_witness",
+        ))
+    };
+    assert_eq!(
+        verify_audit_report_with_witness(&signed, &published, &eligible, &witnesses),
+        Err(rejected()),
+    );
+    assert_eq!(
+        select_audit_targets_within_budget_with_witness(
+            &signed,
+            &audit_authority().public_key().id(),
+            &seed_witness().public_key().id(),
+            role_keys(),
+            SEED,
+            &eligible,
+            &usd(1),
+        ),
+        Err(rejected()),
+    );
 }
 
 #[test]
 fn report_verification_authenticates_the_audit_authority_lifecycle() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -832,17 +991,17 @@ fn report_verification_authenticates_the_audit_authority_lifecycle() {
 fn report_verification_keeps_the_status_signer_independent() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
 
     for (role, key) in [
-        ("audit", audit_authority().public_key()),
-        ("audit seed witness", seed_witness().public_key()),
-        ("audit governance", governance_authority().public_key()),
-        ("audit evaluator", audit_evaluator().public_key()),
+        ("audit", audit_authority().public_key().id()),
+        ("audit seed witness", seed_witness().public_key().id()),
+        ("audit governance", governance_authority().public_key().id()),
+        ("audit evaluator", audit_evaluator().public_key().id()),
     ] {
         let mut witnesses = report_witnesses(&epoch, &policies, &audit_attempts, &outcomes);
         witnesses.pinned_status_authority = key;
@@ -863,14 +1022,14 @@ fn report_verification_keeps_the_status_signer_independent() {
 fn report_verification_keeps_all_audit_authorities_independent() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
 
     let policies = [audit_evaluator_policy()];
     let mut witnesses = report_witnesses(&epoch, &policies, &audit_attempts, &outcomes);
-    witnesses.pinned_governance_policy.key = witnesses.pinned_audit_policy.key.clone();
+    witnesses.pinned_governance_policy.key = witnesses.pinned_audit_policy.key;
     assert_eq!(
         verify_audit_report_with_witness(
             &sign_epoch(&epoch),
@@ -882,8 +1041,11 @@ fn report_verification_keeps_all_audit_authorities_independent() {
         FindingAuditError::AuthorityRoleCollision("authority", "governance")
     );
 
-    let colliding_evaluator =
-        evaluator_policy("audit-evaluator", governance_authority().public_key(), 1);
+    let colliding_evaluator = evaluator_policy(
+        "audit-evaluator",
+        governance_authority().public_key().id(),
+        1,
+    );
     let policies = [colliding_evaluator];
     let witnesses = report_witnesses(&epoch, &policies, &audit_attempts, &outcomes);
     assert_eq!(
@@ -916,8 +1078,8 @@ fn report_verification_keeps_all_audit_authorities_independent() {
 fn report_verification_authenticates_the_seed_witness_lifecycle() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -954,8 +1116,8 @@ fn report_verification_authenticates_the_seed_witness_lifecycle() {
 fn report_verification_authenticates_the_governance_round_authorization() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -963,7 +1125,7 @@ fn report_verification_authenticates_the_governance_round_authorization() {
 
     witnesses.round_authorization = SignedFindingAuditRoundAuthorization::sign(
         witnesses.round_authorization.body.clone(),
-        &Keypair::from_seed(&[49_u8; 32]),
+        &subject(Keypair::from_seed(&[49_u8; 32])),
     )
     .test_expect("sign authorization with an unpinned key");
     assert!(matches!(
@@ -982,7 +1144,7 @@ fn report_verification_authenticates_the_governance_round_authorization() {
     let mut substituted = round_authorization(&epoch).body;
     substituted.epoch_precommitment_sha256 = sha256_hex(b"another audit precommitment");
     witnesses.round_authorization =
-        SignedFindingAuditRoundAuthorization::sign(substituted, &governance_authority())
+        SignedFindingAuditRoundAuthorization::sign(substituted, &subject(governance_authority()))
             .test_expect("sign substituted authorization");
     assert_eq!(
         verify_audit_report_with_witness(
@@ -1011,7 +1173,7 @@ fn report_verification_authenticates_the_governance_round_authorization() {
     witnesses.pinned_governance_policy = governance_policy();
     witnesses.governance_status = SignedFindingAuthorityStatus::sign(
         evaluator_status(&governance_policy(), None).body,
-        &Keypair::from_seed(&[49_u8; 32]),
+        &subject(Keypair::from_seed(&[49_u8; 32])),
     )
     .test_expect("sign governance status with an unpinned key");
     assert!(matches!(
@@ -1077,8 +1239,8 @@ fn report_verification_authenticates_the_governance_round_authorization() {
 fn report_verification_requires_fresh_authenticated_evaluator_status() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -1098,7 +1260,7 @@ fn report_verification_requires_fresh_authenticated_evaluator_status() {
 
     witnesses.evaluator_statuses = vec![SignedFindingAuthorityStatus::sign(
         evaluator_status(&policies[0], None).body,
-        &Keypair::from_seed(&[49_u8; 32]),
+        &subject(Keypair::from_seed(&[49_u8; 32])),
     )
     .test_expect("sign status with an unpinned key")];
     assert!(matches!(
@@ -1179,8 +1341,8 @@ fn report_verification_requires_fresh_authenticated_evaluator_status() {
 fn report_verification_uses_the_newest_authenticated_evaluator_status() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -1214,8 +1376,8 @@ fn report_verification_uses_the_newest_authenticated_evaluator_status() {
 fn report_verification_rejects_conflicting_latest_evaluator_statuses() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -1241,15 +1403,15 @@ fn report_verification_rejects_conflicting_latest_evaluator_statuses() {
 fn report_verification_requires_pinned_epoch_and_report_signatures() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let resolved_outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
     let witnesses = report_witnesses(&epoch, &policies, &audit_attempts, &resolved_outcomes);
 
     let forged_report =
-        SignedFindingAuditReport::sign(report.clone(), &Keypair::from_seed(&[99_u8; 32]))
+        SignedFindingAuditReport::sign(report.clone(), &subject(Keypair::from_seed(&[99_u8; 32])))
             .test_expect("sign forged report");
     assert!(matches!(
         verify_audit_report_with_witness(
@@ -1262,8 +1424,10 @@ fn report_verification_requires_pinned_epoch_and_report_signatures() {
         FindingAuditError::Report(_)
     ));
 
-    let forged_epoch = SignedFindingAuditEpoch::sign(epoch, &Keypair::from_seed(&[98_u8; 32]))
-        .test_expect("sign forged epoch");
+    let mut forged_epoch = sign_epoch(&epoch);
+    forged_epoch.statement =
+        SignedExportEnvelope::sign(epoch, &subject(Keypair::from_seed(&[98_u8; 32])))
+            .test_expect("sign forged epoch");
     assert!(matches!(
         verify_audit_report_with_witness(
             &forged_epoch,
@@ -1280,19 +1444,22 @@ fn report_verification_requires_pinned_epoch_and_report_signatures() {
 fn an_outcome_cannot_predate_its_signed_audit_attempt() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut resolved_outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let attempt_filed_at = audit_attempts[0].body.filed_at;
     resolved_outcomes[0].body.evaluated_at = attempt_filed_at - 1;
     resolved_outcomes[0].body.outcome_id =
         derive_outcome_id(&resolved_outcomes[0].body).test_expect("outcome id");
-    resolved_outcomes[0] =
-        SignedFindingChallengeOutcome::sign(resolved_outcomes[0].body.clone(), &audit_evaluator())
-            .test_expect("sign predating outcome");
-    report.outcome_envelope_digests[0] = signed_envelope_sha256(&resolved_outcomes[0])
-        .test_expect("predating outcome envelope digest");
+    resolved_outcomes[0] = SignedFindingChallengeOutcome::sign(
+        resolved_outcomes[0].body.clone(),
+        &subject(audit_evaluator()),
+    )
+    .test_expect("sign predating outcome");
+    report.outcome_refs[0] = resolved_outcomes[0]
+        .body_ref()
+        .test_expect("predating outcome reference");
     reseal(&mut report);
     let policies = [audit_evaluator_policy()];
     let witnesses = report_witnesses(&epoch, &policies, &audit_attempts, &resolved_outcomes);
@@ -1313,13 +1480,13 @@ fn an_outcome_cannot_predate_its_signed_audit_attempt() {
 fn a_report_cannot_fabricate_an_outcome_envelope_digest() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
-    report.outcome_envelope_digests[0] = sha256_hex(b"fabricated audit outcome envelope");
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
+    report.outcome_refs[0] = fixture_ref(b"fabricated audit outcome envelope");
     reseal(&mut report);
 
     assert!(matches!(
-        verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
         FindingAuditError::OutcomeDigestMismatch(_)
     ));
 }
@@ -1328,13 +1495,13 @@ fn a_report_cannot_fabricate_an_outcome_envelope_digest() {
 fn a_report_cannot_fabricate_an_attempt_envelope_digest() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
-    report.attempt_envelope_sha256s[0] = sha256_hex(b"fabricated audit attempt envelope");
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
+    report.attempt_refs[0] = fixture_ref(b"fabricated audit attempt envelope");
     reseal(&mut report);
 
     assert!(matches!(
-        verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
         FindingAuditError::AttemptDigestMismatch(_)
     ));
 }
@@ -1343,8 +1510,8 @@ fn a_report_cannot_fabricate_an_attempt_envelope_digest() {
 fn an_audit_attempt_must_bind_the_selected_draw() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let mut audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let attempt = audit_attempts.first_mut().test_expect("audit attempt");
     let FindingChallengeAuthorization::VenueAudit(authorization) = &mut attempt.body.authorization
@@ -1354,10 +1521,9 @@ fn an_audit_attempt_must_bind_the_selected_draw() {
     authorization.selection_digest = sha256_hex(b"another selected draw");
     attempt.body.challenge_id =
         compute_challenge_id(&attempt.body).test_expect("audit challenge id");
-    *attempt = SignedFindingChallenge::sign(attempt.body.clone(), &audit_authority())
+    *attempt = SignedFindingChallenge::sign(attempt.body.clone(), &subject(audit_authority()))
         .test_expect("sign audit attempt");
-    report.attempt_envelope_sha256s[0] =
-        signed_envelope_sha256(attempt).test_expect("attempt digest");
+    report.attempt_refs[0] = attempt.body_ref().test_expect("attempt reference");
     reseal(&mut report);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -1378,21 +1544,20 @@ fn an_audit_attempt_must_bind_the_selected_draw() {
 fn an_audit_attempt_must_bind_the_round_authorization() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let mut audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let attempt = audit_attempts.first_mut().test_expect("audit attempt");
     let FindingChallengeAuthorization::VenueAudit(authorization) = &mut attempt.body.authorization
     else {
         panic!("audit attempt must carry venue-audit authorization");
     };
-    authorization.authorization_digest = sha256_hex(b"another round authorization");
+    authorization.authorization_ref = fixture_ref(b"another round authorization");
     attempt.body.challenge_id =
         compute_challenge_id(&attempt.body).test_expect("audit challenge id");
-    *attempt = SignedFindingChallenge::sign(attempt.body.clone(), &audit_authority())
+    *attempt = SignedFindingChallenge::sign(attempt.body.clone(), &subject(audit_authority()))
         .test_expect("sign audit attempt");
-    report.attempt_envelope_sha256s[0] =
-        signed_envelope_sha256(attempt).test_expect("attempt digest");
+    report.attempt_refs[0] = attempt.body_ref().test_expect("attempt reference");
     reseal(&mut report);
     let outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let policies = [audit_evaluator_policy()];
@@ -1413,15 +1578,18 @@ fn an_audit_attempt_must_bind_the_round_authorization() {
 fn an_outcome_from_an_unpinned_evaluator_cannot_resolve_a_report() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let outcomes: Vec<SignedFindingChallengeOutcome> =
         resolved_outcomes_for_report(&report, &eligible, &audit_attempts)
             .into_iter()
             .map(|signed| {
-                SignedFindingChallengeOutcome::sign(signed.body, &Keypair::from_seed(&[45_u8; 32]))
-                    .test_expect("sign with unpinned evaluator")
+                SignedFindingChallengeOutcome::sign(
+                    signed.body,
+                    &subject(Keypair::from_seed(&[45_u8; 32])),
+                )
+                .test_expect("sign with unpinned evaluator")
             })
             .collect();
     let policies = [audit_evaluator_policy()];
@@ -1444,19 +1612,19 @@ fn an_outcome_from_an_unpinned_evaluator_cannot_resolve_a_report() {
 fn the_audit_authority_cannot_also_resolve_its_own_attempt() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
-    let reused_policy = evaluator_policy("audit-evaluator", audit_authority().public_key(), 1);
+    let reused_policy = evaluator_policy("audit-evaluator", audit_authority().public_key().id(), 1);
     let outcome = &mut outcomes[0].body;
-    outcome.evaluator_key = reused_policy.key.clone();
+    outcome.evaluator_key = reused_policy.key;
     outcome.evaluator_key_epoch = reused_policy.key_epoch;
     outcome.evaluator_valid_from = reused_policy.valid_from;
     outcome.evaluator_valid_until = reused_policy.valid_until;
     outcome.evaluator_revocation_status_ref = reused_policy.revocation_status_ref.clone();
     outcome.outcome_id = derive_outcome_id(outcome).test_expect("outcome id");
-    outcomes[0] = SignedFindingChallengeOutcome::sign(outcome.clone(), &audit_authority())
+    outcomes[0] = SignedFindingChallengeOutcome::sign(outcome.clone(), &subject(audit_authority()))
         .test_expect("the reused audit authority can sign the outcome");
     let policies = [reused_policy];
 
@@ -1476,30 +1644,32 @@ fn the_audit_authority_cannot_also_resolve_its_own_attempt() {
 fn a_report_authenticates_each_historical_evaluator_across_rotation() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     let rotated = Keypair::from_seed(&[46_u8; 32]);
-    let rotated_policy = evaluator_policy("audit-evaluator-rotated", rotated.public_key(), 2);
-    let old_digest = signed_envelope_sha256(&outcomes[1]).test_expect("old outcome digest");
+    let rotated_policy = evaluator_policy("audit-evaluator-rotated", rotated.public_key().id(), 2);
+    let old_ref = outcomes[1].body_ref().test_expect("old outcome reference");
     outcomes[1].body.evaluator_authority_id = rotated_policy.authority_id.clone();
-    outcomes[1].body.evaluator_key = rotated_policy.key.clone();
+    outcomes[1].body.evaluator_key = rotated_policy.key;
     outcomes[1].body.evaluator_key_epoch = rotated_policy.key_epoch;
     outcomes[1].body.evaluator_valid_from = rotated_policy.valid_from;
     outcomes[1].body.evaluator_valid_until = rotated_policy.valid_until;
     outcomes[1].body.evaluator_revocation_status_ref = rotated_policy.revocation_status_ref.clone();
     outcomes[1].body.outcome_id =
         derive_outcome_id(&outcomes[1].body).test_expect("rotated outcome id");
-    outcomes[1] = SignedFindingChallengeOutcome::sign(outcomes[1].body.clone(), &rotated)
+    outcomes[1] = SignedFindingChallengeOutcome::sign(outcomes[1].body.clone(), &subject(rotated))
         .test_expect("sign rotated outcome");
-    let rotated_digest = signed_envelope_sha256(&outcomes[1]).test_expect("rotated outcome digest");
+    let rotated_ref = outcomes[1]
+        .body_ref()
+        .test_expect("rotated outcome reference");
     let reported = report
-        .outcome_envelope_digests
+        .outcome_refs
         .iter_mut()
-        .find(|digest| **digest == old_digest)
+        .find(|digest| **digest == old_ref)
         .test_expect("report names old outcome");
-    *reported = rotated_digest;
+    *reported = rotated_ref;
     reseal(&mut report);
     let policies = [audit_evaluator_policy(), rotated_policy];
 
@@ -1516,17 +1686,17 @@ fn a_report_authenticates_each_historical_evaluator_across_rotation() {
 fn a_signed_outcome_for_an_unattempted_selection_cannot_resolve_a_report() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     outcomes[0].body.finding_id = report.missed_attempts[0].finding_id.clone();
     outcomes[0].body.listing_id = selection[2].listing_id.clone();
     outcomes[0].body.outcome_id = derive_outcome_id(&outcomes[0].body).test_expect("outcome id");
-    outcomes[0] = SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &audit_evaluator())
-        .test_expect("sign substituted outcome");
-    report.outcome_envelope_digests[0] =
-        signed_envelope_sha256(&outcomes[0]).test_expect("outcome envelope digest");
+    outcomes[0] =
+        SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &subject(audit_evaluator()))
+            .test_expect("sign substituted outcome");
+    report.outcome_refs[0] = outcomes[0].body_ref().test_expect("outcome reference");
     reseal(&mut report);
     let policies = [audit_evaluator_policy()];
 
@@ -1546,8 +1716,8 @@ fn a_signed_outcome_for_an_unattempted_selection_cannot_resolve_a_report() {
 fn signed_outcomes_cannot_be_swapped_between_audit_attempts() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
 
@@ -1561,12 +1731,13 @@ fn signed_outcomes_cannot_be_swapped_between_audit_attempts() {
     outcomes[1].body.listing_id = first_selection.1;
     for outcome in &mut outcomes {
         outcome.body.outcome_id = derive_outcome_id(&outcome.body).test_expect("outcome id");
-        *outcome = SignedFindingChallengeOutcome::sign(outcome.body.clone(), &audit_evaluator())
-            .test_expect("sign swapped outcome");
+        *outcome =
+            SignedFindingChallengeOutcome::sign(outcome.body.clone(), &subject(audit_evaluator()))
+                .test_expect("sign swapped outcome");
     }
-    report.outcome_envelope_digests = outcomes
+    report.outcome_refs = outcomes
         .iter()
-        .map(|outcome| signed_envelope_sha256(outcome).test_expect("outcome envelope digest"))
+        .map(|outcome| outcome.body_ref().test_expect("outcome reference"))
         .collect();
     reseal(&mut report);
     let policies = [audit_evaluator_policy()];
@@ -1587,17 +1758,16 @@ fn signed_outcomes_cannot_be_swapped_between_audit_attempts() {
 fn an_outcome_from_another_audit_round_cannot_resolve_a_report() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
-    outcomes[0].body.audit_epoch_envelope_sha256 =
-        Some(sha256_hex(b"another audit epoch envelope"));
+    outcomes[0].body.audit_epoch_ref = Some(fixture_ref(b"another audit epoch envelope"));
     outcomes[0].body.outcome_id = derive_outcome_id(&outcomes[0].body).test_expect("outcome id");
-    outcomes[0] = SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &audit_evaluator())
-        .test_expect("sign cross-round outcome");
-    report.outcome_envelope_digests[0] =
-        signed_envelope_sha256(&outcomes[0]).test_expect("outcome envelope digest");
+    outcomes[0] =
+        SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &subject(audit_evaluator()))
+            .test_expect("sign cross-round outcome");
+    report.outcome_refs[0] = outcomes[0].body_ref().test_expect("outcome reference");
     reseal(&mut report);
     let policies = [audit_evaluator_policy()];
 
@@ -1617,14 +1787,14 @@ fn an_outcome_from_another_audit_round_cannot_resolve_a_report() {
 fn a_report_that_does_not_strictly_follow_its_epoch_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
+    let epoch_ref = signed_epoch_ref(&epoch);
 
     for reported_at in [COMMITTED_AT - 1, COMMITTED_AT] {
-        let mut report = report_for(&epoch, &envelope, &selection);
+        let mut report = report_for(&epoch, &epoch_ref, &selection);
         report.reported_at = reported_at;
         reseal(&mut report);
         assert_eq!(
-            verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+            verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
             FindingAuditError::ReportNotAfterEpoch,
             "reported_at={reported_at} must strictly follow the epoch commitment"
         );
@@ -1635,17 +1805,18 @@ fn a_report_that_does_not_strictly_follow_its_epoch_rejects() {
 fn a_report_must_strictly_follow_every_outcome() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let audit_attempts = audit_attempts_for_report(&report, &eligible, &epoch);
     let mut outcomes = resolved_outcomes_for_report(&report, &eligible, &audit_attempts);
     outcomes[0].body.evaluated_at = report.reported_at;
     outcomes[0].body.outcome_id = derive_outcome_id(&outcomes[0].body).test_expect("outcome id");
-    outcomes[0] = SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &audit_evaluator())
-        .test_expect("sign same-tick outcome");
-    report.outcome_envelope_digests = outcomes
+    outcomes[0] =
+        SignedFindingChallengeOutcome::sign(outcomes[0].body.clone(), &subject(audit_evaluator()))
+            .test_expect("sign same-tick outcome");
+    report.outcome_refs = outcomes
         .iter()
-        .map(|outcome| signed_envelope_sha256(outcome).test_expect("outcome envelope digest"))
+        .map(|outcome| outcome.body_ref().test_expect("outcome reference"))
         .collect();
     reseal(&mut report);
     let policies = [audit_evaluator_policy()];
@@ -1666,12 +1837,12 @@ fn a_report_must_strictly_follow_every_outcome() {
 fn a_report_revealing_a_wrong_seed_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     report.revealed_seed = OTHER_SEED.to_owned();
     reseal(&mut report);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
         FindingAuditError::SeedCommitmentMismatch
     );
 }
@@ -1679,11 +1850,22 @@ fn a_report_revealing_a_wrong_seed_rejects() {
 #[test]
 fn a_snapshot_digest_substituted_after_the_seed_witness_signed_rejects() {
     let (eligible, mut epoch) = standard_round();
+    let mut signed = sign_epoch(&epoch);
     epoch.eligible_snapshot_digest = sha256_hex(b"substituted eligible snapshot");
-    epoch.audit_epoch_id = String::new();
     epoch.audit_epoch_id = compute_audit_epoch_id(&epoch).test_expect("epoch id");
+    // A valid new venue signature does not renew the detached witness.
+    signed.statement = SignedExportEnvelope::sign(epoch, &subject(audit_authority()))
+        .test_expect("re-sign substituted epoch");
     assert_eq!(
-        select_audit_targets(&epoch, SEED, &eligible).test_unwrap_err(),
+        select_audit_targets_with_witness(
+            &signed,
+            &audit_authority().public_key().id(),
+            &seed_witness().public_key().id(),
+            role_keys(),
+            SEED,
+            &eligible,
+        )
+        .test_unwrap_err(),
         FindingAuditError::Epoch(chio_finding::FindingError::EnvelopeSignatureInvalid(
             "audit_seed_witness"
         ))
@@ -1694,16 +1876,6 @@ fn a_snapshot_digest_substituted_after_the_seed_witness_signed_rejects() {
 fn a_seed_commitment_witnessed_before_eligibility_rejects() {
     let (eligible, mut epoch) = standard_round();
     epoch.seed_witnessed_at = epoch.eligible_snapshot_at;
-    epoch.seed_witness_signature = sign_audit_seed_witness(
-        &seed_witness(),
-        &epoch.audit_authority,
-        epoch.epoch_index,
-        &epoch.eligible_snapshot_digest,
-        &epoch.seed_commitment,
-        epoch.eligible_snapshot_at,
-        epoch.seed_witnessed_at,
-    )
-    .test_expect("seed witness signs");
     epoch.audit_epoch_id = String::new();
     epoch.audit_epoch_id = compute_audit_epoch_id(&epoch).test_expect("epoch id");
     assert_eq!(
@@ -1719,8 +1891,10 @@ fn the_venue_key_cannot_substitute_for_the_pinned_randomness_witness() {
     let (eligible, epoch) = standard_round();
     assert_eq!(
         select_audit_targets_with_witness(
-            &epoch,
-            &audit_authority().public_key(),
+            &sign_epoch(&epoch),
+            &audit_authority().public_key().id(),
+            &audit_authority().public_key().id(),
+            role_keys(),
             SEED,
             &eligible,
         )
@@ -1733,8 +1907,8 @@ fn the_venue_key_cannot_substitute_for_the_pinned_randomness_witness() {
 fn a_report_with_an_added_selection_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     // A listing the round did not draw, smuggled into the reported set.
     let unselected = eligible
         .iter()
@@ -1744,7 +1918,7 @@ fn a_report_with_an_added_selection_rejects() {
     report.selected_finding_ids.push(unselected.clone());
     reseal(&mut report);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
         FindingAuditError::UnexpectedSelection(unselected)
     );
 }
@@ -1753,13 +1927,13 @@ fn a_report_with_an_added_selection_rejects() {
 fn a_report_with_a_dropped_selection_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let mut report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let mut report = report_for(&epoch, &epoch_ref, &selection);
     let dropped = report.selected_finding_ids.remove(0);
-    report.attempt_envelope_sha256s.truncate(1);
+    report.attempt_refs.truncate(1);
     reseal(&mut report);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &report, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &report, &eligible).test_unwrap_err(),
         FindingAuditError::MissingSelection(dropped)
     );
 }
@@ -1768,15 +1942,15 @@ fn a_report_with_a_dropped_selection_rejects() {
 fn a_report_leaving_a_target_unaccounted_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
+    let epoch_ref = signed_epoch_ref(&epoch);
 
     // Two of three targets attempted, but only one attempt envelope: the
     // third is neither attempted nor recorded as missed.
-    let mut short = report_for(&epoch, &envelope, &selection);
-    short.attempt_envelope_sha256s.truncate(1);
+    let mut short = report_for(&epoch, &epoch_ref, &selection);
+    short.attempt_refs.truncate(1);
     reseal(&mut short);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &short, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &short, &eligible).test_unwrap_err(),
         FindingAuditError::UnaccountedSelection {
             attempted: 2,
             attempt_envelopes: 1,
@@ -1784,13 +1958,13 @@ fn a_report_leaving_a_target_unaccounted_rejects() {
     );
 
     // Padding the receipts past the attempted count fails just as loudly.
-    let mut padded = report_for(&epoch, &envelope, &selection);
+    let mut padded = report_for(&epoch, &epoch_ref, &selection);
     padded
-        .attempt_envelope_sha256s
-        .push(sha256_hex(b"audit attempt envelope 3"));
+        .attempt_refs
+        .push(fixture_ref(b"audit attempt envelope 3"));
     reseal(&mut padded);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &padded, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &padded, &eligible).test_unwrap_err(),
         FindingAuditError::ExtraneousAttempt {
             attempted: 2,
             attempt_envelopes: 3,
@@ -1798,11 +1972,11 @@ fn a_report_leaving_a_target_unaccounted_rejects() {
     );
 
     // Every attempted target also owes one signed outcome envelope.
-    let mut missing_outcome = report_for(&epoch, &envelope, &selection);
-    missing_outcome.outcome_envelope_digests.truncate(1);
+    let mut missing_outcome = report_for(&epoch, &epoch_ref, &selection);
+    missing_outcome.outcome_refs.truncate(1);
     reseal(&mut missing_outcome);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &missing_outcome, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &missing_outcome, &eligible).test_unwrap_err(),
         FindingAuditError::MissingOutcome {
             attempted: 2,
             outcomes: 1,
@@ -1810,13 +1984,13 @@ fn a_report_leaving_a_target_unaccounted_rejects() {
     );
 
     // So does a signed outcome for a target that was never attempted.
-    let mut extra_outcome = report_for(&epoch, &envelope, &selection);
+    let mut extra_outcome = report_for(&epoch, &epoch_ref, &selection);
     extra_outcome
-        .outcome_envelope_digests
-        .push(sha256_hex(b"third-audit-outcome-envelope"));
+        .outcome_refs
+        .push(fixture_ref(b"third-audit-outcome-envelope"));
     reseal(&mut extra_outcome);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &extra_outcome, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &extra_outcome, &eligible).test_unwrap_err(),
         FindingAuditError::ExtraneousOutcome {
             attempted: 2,
             outcomes: 3,
@@ -1828,28 +2002,23 @@ fn a_report_leaving_a_target_unaccounted_rejects() {
 fn a_report_bound_to_another_epoch_envelope_rejects() {
     let (eligible, epoch) = standard_round();
     let selection = select_audit_targets(&epoch, SEED, &eligible).test_expect("selection");
-    let envelope = signed_epoch_digest(&epoch);
-    let report = report_for(&epoch, &envelope, &selection);
+    let epoch_ref = signed_epoch_ref(&epoch);
+    let report = report_for(&epoch, &epoch_ref, &selection);
 
-    // Same body, different signed round: the report answers for exactly one
-    // envelope, not for any epoch with equal contents.
-    let other_envelope = signed_epoch_digest(&epoch_for(&eligible, RATE_BPS, BUDGET_UNITS + 1));
-    assert_ne!(other_envelope, envelope);
+    // A different budget changes the signed epoch statement and its reference.
+    let other_ref = signed_epoch_ref(&epoch_for(&eligible, RATE_BPS, BUDGET_UNITS + 1));
+    assert_ne!(other_ref, epoch_ref);
     let mut cross_round = report.clone();
-    cross_round.audit_epoch_envelope_sha256 = other_envelope;
+    cross_round.audit_epoch_ref = other_ref;
     reseal(&mut cross_round);
     assert_eq!(
-        verify_audit_report(&epoch, &envelope, &cross_round, &eligible).test_unwrap_err(),
+        verify_audit_report(&epoch, &epoch_ref, &cross_round, &eligible).test_unwrap_err(),
         FindingAuditError::EpochEnvelopeMismatch
     );
 
-    let mut malformed = report;
-    malformed.audit_epoch_envelope_sha256 = "not-a-digest".to_owned();
-    reseal(&mut malformed);
-    assert!(matches!(
-        verify_audit_report(&epoch, &envelope, &malformed, &eligible).test_unwrap_err(),
-        FindingAuditError::Report(chio_finding::FindingError::MalformedDigest(
-            "audit_epoch_envelope_sha256"
-        ))
-    ));
+    let mut malformed = serde_json::to_value(&report).test_expect("serialize audit report");
+    *malformed
+        .get_mut("audit_epoch_ref")
+        .test_expect("report epoch reference") = serde_json::json!("not-a-digest");
+    assert!(serde_json::from_value::<FindingAuditReport>(malformed).is_err());
 }
