@@ -1,6 +1,10 @@
-use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes, JsonObject};
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_bytes, AuthorityRole, KeyId, KeySet, PublicKey,
+    RoleSigner, Signature, Signer,
+};
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 pub use chio_core_types::CHIO_CREDIT_FACILITY_BIND_V1_SCHEMA;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,7 +19,7 @@ pub const CREDIT_FACILITY_BIND_SCHEMA: &str = CHIO_CREDIT_FACILITY_BIND_V1_SCHEM
 const BIND_ID_DOMAIN: &[u8] = b"chio.credit.facility-bind.id.v1\0";
 const BIND_SCOPE_DOMAIN: &[u8] = b"chio.credit.facility-bind.scope.v1\0";
 const BIND_BODY_DIGEST_DOMAIN: &[u8] = b"chio.credit.facility-bind.body.v1\0";
-const BIND_SIGNATURE_DIGEST_DOMAIN: &[u8] = b"chio.credit.facility-bind.signature.v1\0";
+const BIND_ARTIFACT_DOMAIN: &[u8] = b"chio.credit.facility-bind.artifact.v1\0";
 const BIND_TRUST_CONFIGURATION_DOMAIN: &[u8] =
     b"chio.credit.facility-bind.trust-configuration.v1\0";
 
@@ -27,6 +31,12 @@ pub enum CreditFacilityBindError {
     InvalidField(&'static str),
     #[error("credit facility bind does not match `{0}`")]
     BindingMismatch(&'static str),
+    #[error("credit facility bind requires Subject signers")]
+    WrongSignerRole,
+    #[error("credit facility bind signer unavailable")]
+    SignerUnavailable,
+    #[error("credit facility bind signing key changed")]
+    SignerChanged,
     #[error("credit facility bind signature verification failed")]
     SignatureVerification,
     #[error("credit facility bind is not current")]
@@ -384,67 +394,69 @@ impl CreditFacilityBindBodyV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+// One party signs the original body. Keeping this adapter private prevents a
+// single verified export from being confused with a three-party admission.
+#[derive(Clone, Serialize)]
+#[serde(transparent)]
+struct BindStatement<'a>(&'a CreditFacilityBindBodyV1);
+
+impl SignedExportPayload for BindStatement<'_> {
+    const SCHEMA_ID: &'static str = CREDIT_FACILITY_BIND_SCHEMA;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreditFacilityBindSignatureV1 {
-    party_id: String,
-    party_key_epoch: u64,
-    signer_key: PublicKey,
+    signer: KeyId,
     signature: Signature,
+}
+
+impl<'de> Deserialize<'de> for CreditFacilityBindSignatureV1 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            signer: KeyId,
+            signature: Signature,
+        }
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            signer: wire.signer,
+            signature: wire.signature,
+        })
+    }
 }
 
 impl CreditFacilityBindSignatureV1 {
     fn sign(
-        body: &CreditFacilityBindBodyV1,
-        party_id: String,
-        party_key_epoch: u64,
-        signer: &Keypair,
+        canonical: &CanonicalBytes,
+        signer: &RoleSigner,
+        expected: &PublicKey,
     ) -> Result<Self, CreditFacilityBindError> {
-        validate_text("signature_party_id", &party_id)
-            .map_err(|_| CreditFacilityBindError::InvalidField("signature_party_id"))?;
-        validate_time("signature_party_key_epoch", party_key_epoch)
-            .map_err(|_| CreditFacilityBindError::InvalidField("signature_party_key_epoch"))?;
-        let signature = CanonicalBytes::from_serializable(body)
-            .and_then(|canonical| signer.sign_wrapped(CREDIT_FACILITY_BIND_SCHEMA, &canonical))
-            .map_err(|error| CreditFacilityBindError::Canonicalization(error.to_string()))?;
+        let outcome = sign_wrapped_bytes(signer, CREDIT_FACILITY_BIND_SCHEMA, canonical)
+            .map_err(|_| CreditFacilityBindError::SignerUnavailable)?;
+        if outcome.public_key.as_bytes() != expected.as_bytes() {
+            return Err(CreditFacilityBindError::SignerChanged);
+        }
         Ok(Self {
-            party_id,
-            party_key_epoch,
-            signer_key: signer.public_key(),
-            signature,
+            signer: expected.id(),
+            signature: outcome.signature,
         })
     }
 
-    fn verify(&self, body: &CreditFacilityBindBodyV1) -> Result<bool, CreditFacilityBindError> {
-        match verify_wrapped(
-            &self.signer_key,
-            CREDIT_FACILITY_BIND_SCHEMA,
-            body,
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(chio_core_types::Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(CreditFacilityBindError::Canonicalization(error.to_string())),
+    fn envelope<'a>(
+        &self,
+        body: &'a CreditFacilityBindBodyV1,
+    ) -> SignedExportEnvelope<BindStatement<'a>> {
+        SignedExportEnvelope {
+            body: BindStatement(body),
+            signer: self.signer,
+            signature: self.signature.clone(),
         }
     }
 
-    fn digest(&self) -> Result<String, CreditFacilityBindError> {
-        bind_domain_digest(BIND_SIGNATURE_DIGEST_DOMAIN, self)
-    }
-
     #[must_use]
-    pub fn party_id(&self) -> &str {
-        &self.party_id
-    }
-
-    #[must_use]
-    pub const fn party_key_epoch(&self) -> u64 {
-        self.party_key_epoch
-    }
-
-    #[must_use]
-    pub const fn signer_key(&self) -> &PublicKey {
-        &self.signer_key
+    pub const fn signer(&self) -> &KeyId {
+        &self.signer
     }
 }
 
@@ -460,41 +472,105 @@ pub struct SignedCreditFacilityBindV1 {
 impl SignedCreditFacilityBindV1 {
     pub fn sign(
         body: CreditFacilityBindBodyV1,
-        authority: &Keypair,
-        debtor: &Keypair,
-        creditor: &Keypair,
+        authority: &RoleSigner,
+        debtor: &RoleSigner,
+        creditor: &RoleSigner,
     ) -> Result<Self, CreditFacilityBindError> {
         body.validate()?;
-        let authority_key = authority.public_key();
-        let debtor_key = debtor.public_key();
-        let creditor_key = creditor.public_key();
+        ensure_schema_role(CREDIT_FACILITY_BIND_SCHEMA, AuthorityRole::Subject)
+            .map_err(|_| CreditFacilityBindError::WrongSignerRole)?;
+        // Check every role and identity before asking any backend to sign.
+        if [authority, debtor, creditor]
+            .iter()
+            .any(|signer| signer.role() != AuthorityRole::Subject)
+        {
+            return Err(CreditFacilityBindError::WrongSignerRole);
+        }
+        let selected = |signer: &RoleSigner| {
+            signer
+                .public_key()
+                .map_err(|_| CreditFacilityBindError::SignerUnavailable)
+        };
+        let authority_key = selected(authority)?;
+        let debtor_key = selected(debtor)?;
+        let creditor_key = selected(creditor)?;
         if authority_key == debtor_key
             || authority_key == creditor_key
             || debtor_key == creditor_key
         {
             return Err(CreditFacilityBindError::InvalidField("signature_roles"));
         }
+        let canonical = CanonicalBytes::from_serializable(&body)
+            .map_err(|error| CreditFacilityBindError::Canonicalization(error.to_string()))?;
         Ok(Self {
             authority_signature: CreditFacilityBindSignatureV1::sign(
-                &body,
-                body.authority_id.clone(),
-                body.authority_key_epoch,
+                &canonical,
                 authority,
+                &authority_key,
             )?,
-            debtor_signature: CreditFacilityBindSignatureV1::sign(
-                &body,
-                body.debtor_id.clone(),
-                body.debtor_key_epoch,
-                debtor,
-            )?,
+            debtor_signature: CreditFacilityBindSignatureV1::sign(&canonical, debtor, &debtor_key)?,
             creditor_signature: CreditFacilityBindSignatureV1::sign(
-                &body,
-                body.original_creditor_id.clone(),
-                body.creditor_key_epoch,
+                &canonical,
                 creditor,
+                &creditor_key,
             )?,
             body,
         })
+    }
+
+    // The positional order is authority, debtor, creditor. All three parties
+    // sign the same canonical body, which includes their names and epochs.
+    fn parties(&self) -> [&CreditFacilityBindSignatureV1; 3] {
+        [
+            &self.authority_signature,
+            &self.debtor_signature,
+            &self.creditor_signature,
+        ]
+    }
+
+    fn verified_artifact_digest(
+        &self,
+        trust: &CreditFacilityBindTrustV1,
+    ) -> Result<String, CreditFacilityBindError> {
+        ensure_schema_role(CREDIT_FACILITY_BIND_SCHEMA, AuthorityRole::Subject)
+            .map_err(|_| CreditFacilityBindError::WrongSignerRole)?;
+        let body = &self.body;
+        let expected = [trust.authority_key, trust.debtor_key, trust.creditor_key];
+        if body.authority_id != trust.authority_id
+            || body.authority_key_epoch != trust.authority_key_epoch
+            || body.debtor_id != trust.debtor_id
+            || body.debtor_key_epoch != trust.debtor_key_epoch
+            || body.original_creditor_id != trust.creditor_id
+            || body.creditor_key_epoch != trust.creditor_key_epoch
+            || self.parties().map(|party| party.signer) != expected
+        {
+            return Err(CreditFacilityBindError::SignatureVerification);
+        }
+        // All party IDs must match their designated slots before any signature
+        // is checked. The only key material comes from configured policy.
+        let mut statements = Vec::with_capacity(3);
+        for (party, pinned) in self.parties().into_iter().zip(expected) {
+            let verified = party
+                .envelope(body)
+                .verify_as(&pinned, &trust.keys)
+                .map_err(|_| CreditFacilityBindError::SignatureVerification)?;
+            statements.push((*verified.signer(), verified.body_ref()));
+        }
+        bind_domain_digest(BIND_ARTIFACT_DOMAIN, &statements)
+    }
+
+    /// Structural projection for a stored record. This does not authenticate
+    /// the envelope and cannot produce a verified bind.
+    pub(crate) fn unverified_storage_digest(&self) -> Result<String, CreditFacilityBindError> {
+        let mut statements: Vec<(KeyId, SignedBodyRef)> = Vec::with_capacity(3);
+        for party in self.parties() {
+            let reference = party
+                .envelope(&self.body)
+                .body_ref()
+                .map_err(|error| CreditFacilityBindError::Canonicalization(error.to_string()))?;
+            statements.push((party.signer, reference));
+        }
+        bind_domain_digest(BIND_ARTIFACT_DOMAIN, &statements)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CreditFacilityBindError> {
@@ -534,27 +610,28 @@ impl SignedCreditFacilityBindV1 {
 #[serde(rename_all = "camelCase")]
 struct CreditFacilityBindTrustConfigurationPreimageV1<'a> {
     authority_id: &'a str,
-    authority_key: String,
+    authority_key: KeyId,
     authority_key_epoch: u64,
     debtor_id: &'a str,
-    debtor_key: String,
+    debtor_key: KeyId,
     debtor_key_epoch: u64,
     creditor_id: &'a str,
-    creditor_key: String,
+    creditor_key: KeyId,
     creditor_key_epoch: u64,
     max_lifetime_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreditFacilityBindTrustV1 {
+    keys: KeySet,
     authority_id: String,
-    authority_key: PublicKey,
+    authority_key: KeyId,
     authority_key_epoch: u64,
     debtor_id: String,
-    debtor_key: PublicKey,
+    debtor_key: KeyId,
     debtor_key_epoch: u64,
     creditor_id: String,
-    creditor_key: PublicKey,
+    creditor_key: KeyId,
     creditor_key_epoch: u64,
     max_lifetime_ms: u64,
     configuration_digest: String,
@@ -614,22 +691,27 @@ impl CreditFacilityBindTrustV1 {
         {
             return Err(CreditFacilityBindError::InvalidField("trusted_roles"));
         }
+        let pins = [authority_key, debtor_key, creditor_key];
+        let [authority_key, debtor_key, creditor_key] = pins.each_ref().map(PublicKey::id);
+        let keys = KeySet::from_untrusted_keys(pins)
+            .map_err(|_| CreditFacilityBindError::InvalidField("trusted_roles"))?;
         let configuration_digest = bind_domain_digest(
             BIND_TRUST_CONFIGURATION_DOMAIN,
             &CreditFacilityBindTrustConfigurationPreimageV1 {
                 authority_id: &authority_id,
-                authority_key: authority_key.to_hex(),
+                authority_key,
                 authority_key_epoch,
                 debtor_id: &debtor_id,
-                debtor_key: debtor_key.to_hex(),
+                debtor_key,
                 debtor_key_epoch,
                 creditor_id: &creditor_id,
-                creditor_key: creditor_key.to_hex(),
+                creditor_key,
                 creditor_key_epoch,
                 max_lifetime_ms,
             },
         )?;
         Ok(Self {
+            keys,
             authority_id,
             authority_key,
             authority_key_epoch,
@@ -660,11 +742,8 @@ pub struct VerifiedCreditFacilityBindV1 {
     signed: SignedCreditFacilityBindV1,
     body_digest: String,
     artifact_digest: String,
-    authority_signature_digest: String,
-    debtor_signature_digest: String,
-    creditor_signature_digest: String,
+    trust: CreditFacilityBindTrustV1,
     canonical_bytes: Vec<u8>,
-    trust_configuration_digest: String,
 }
 
 impl VerifiedCreditFacilityBindV1 {
@@ -683,19 +762,22 @@ impl VerifiedCreditFacilityBindV1 {
         &self.artifact_digest
     }
 
-    #[must_use]
-    pub fn authority_signature_digest(&self) -> &str {
-        &self.authority_signature_digest
-    }
-
-    #[must_use]
-    pub fn debtor_signature_digest(&self) -> &str {
-        &self.debtor_signature_digest
-    }
-
-    #[must_use]
-    pub fn creditor_signature_digest(&self) -> &str {
-        &self.creditor_signature_digest
+    /// For a retry, require the retained bytes to be authentic under the
+    /// original pins as well. A matching statement digest alone is insufficient.
+    pub(super) fn authenticate_retained_bind(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(), CreditFacilityBindError> {
+        if self.canonical_bytes() == bytes {
+            return Ok(());
+        }
+        let retained = SignedCreditFacilityBindV1::from_canonical_bytes(bytes)?;
+        if retained.body() != self.body()
+            || retained.verified_artifact_digest(&self.trust)? != self.artifact_digest
+        {
+            return Err(CreditFacilityBindError::BindingMismatch("retained_bind"));
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -705,7 +787,7 @@ impl VerifiedCreditFacilityBindV1 {
 
     #[must_use]
     pub fn trust_configuration_digest(&self) -> &str {
-        &self.trust_configuration_digest
+        self.trust.configuration_digest()
     }
 
     pub fn ensure_current_at(
@@ -732,30 +814,7 @@ pub fn verify_credit_facility_bind(
     let signed = SignedCreditFacilityBindV1::from_canonical_bytes(canonical_bind)?;
     let body = signed.body();
     let trust = context.trust;
-    let authority = signed.authority_signature();
-    let debtor = signed.debtor_signature();
-    let creditor = signed.creditor_signature();
-    if body.authority_id != trust.authority_id
-        || body.authority_key_epoch != trust.authority_key_epoch
-        || authority.party_id != trust.authority_id
-        || authority.party_key_epoch != trust.authority_key_epoch
-        || authority.signer_key != trust.authority_key
-        || body.debtor_id != trust.debtor_id
-        || body.debtor_key_epoch != trust.debtor_key_epoch
-        || debtor.party_id != trust.debtor_id
-        || debtor.party_key_epoch != trust.debtor_key_epoch
-        || debtor.signer_key != trust.debtor_key
-        || body.original_creditor_id != trust.creditor_id
-        || body.creditor_key_epoch != trust.creditor_key_epoch
-        || creditor.party_id != trust.creditor_id
-        || creditor.party_key_epoch != trust.creditor_key_epoch
-        || creditor.signer_key != trust.creditor_key
-        || !authority.verify(body)?
-        || !debtor.verify(body)?
-        || !creditor.verify(body)?
-    {
-        return Err(CreditFacilityBindError::SignatureVerification);
-    }
+    let artifact_digest = signed.verified_artifact_digest(trust)?;
     let lifetime = body
         .expires_at_unix_ms
         .checked_sub(body.issued_at_unix_ms)
@@ -765,12 +824,9 @@ pub fn verify_credit_facility_bind(
     }
     let verified = VerifiedCreditFacilityBindV1 {
         body_digest: body.body_digest()?,
-        artifact_digest: sha256_hex(canonical_bind),
-        authority_signature_digest: authority.digest()?,
-        debtor_signature_digest: debtor.digest()?,
-        creditor_signature_digest: creditor.digest()?,
+        artifact_digest,
+        trust: trust.clone(),
         canonical_bytes: canonical_bind.to_vec(),
-        trust_configuration_digest: trust.configuration_digest.clone(),
         signed,
     };
     verified.ensure_current_at(context.trusted_at_unix_ms)?;

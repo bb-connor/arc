@@ -1,12 +1,18 @@
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
+    SigningOutcome,
+};
 use chio_credit::obligation::{
     credit_facility_scope_digest, verify_credit_facility_bind, CreditFacilityBindBodyV1,
     CreditFacilityBindError, CreditFacilityBindInputV1, CreditFacilityBindTrustInputV1,
     CreditFacilityBindTrustV1, CreditFacilityBindVerificationContextV1, SignedCreditFacilityBindV1,
-    VerifiedCreditFacilityBindV1,
+    VerifiedCreditFacilityBindV1, CREDIT_FACILITY_BIND_SCHEMA,
 };
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -84,11 +90,47 @@ fn trust_input(
     }
 }
 
+fn subject(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
+}
+
+fn sign_bind(
+    body: CreditFacilityBindBodyV1,
+    authority: &Keypair,
+    debtor: &Keypair,
+    creditor: &Keypair,
+) -> Result<SignedCreditFacilityBindV1, CreditFacilityBindError> {
+    SignedCreditFacilityBindV1::sign(
+        body,
+        &subject(authority),
+        &subject(debtor),
+        &subject(creditor),
+    )
+}
+
+// Independently exercise the wire definition, including the raw (not hex)
+// inner hashes and the fixed positional order of the three party keys.
+fn expected_identity(fixture: &Fixture) -> TestResult<String> {
+    let schema_hash = hex::decode(sha256_hex(CREDIT_FACILITY_BIND_SCHEMA.as_bytes()))?;
+    let body_hash = hex::decode(sha256_hex(&canonical_json_bytes(fixture.signed.body())?))?;
+    let statements = [&fixture.authority, &fixture.debtor, &fixture.creditor].map(|key| {
+        let signer = key.public_key().id();
+        let mut reference = b"chio.signed-body-ref.v1\0".to_vec();
+        reference.extend_from_slice(&schema_hash);
+        reference.extend_from_slice(signer.as_bytes());
+        reference.extend_from_slice(&body_hash);
+        (signer.to_hex(), sha256_hex(&reference))
+    });
+    let mut preimage = b"chio.credit.facility-bind.artifact.v1\0".to_vec();
+    preimage.extend_from_slice(&canonical_json_bytes(&statements)?);
+    Ok(sha256_hex(&preimage))
+}
+
 fn fixture() -> Result<Fixture, CreditFacilityBindError> {
     let authority = Keypair::from_seed(&[21; 32]);
     let debtor = Keypair::from_seed(&[22; 32]);
     let creditor = Keypair::from_seed(&[23; 32]);
-    let signed = SignedCreditFacilityBindV1::sign(
+    let signed = sign_bind(
         CreditFacilityBindBodyV1::new(input())?,
         &authority,
         &debtor,
@@ -155,7 +197,6 @@ enum Role {
 fn facility_bind_round_trips_and_verifies_exact_terms() -> TestResult {
     let fixture = fixture()?;
     let canonical = fixture.signed.canonical_bytes()?;
-    validate_schema(&fixture.signed)?;
     let parsed = SignedCreditFacilityBindV1::from_canonical_bytes(&canonical)?;
     assert_eq!(parsed, fixture.signed);
     assert_eq!(parsed.canonical_bytes()?, canonical);
@@ -163,23 +204,23 @@ fn facility_bind_round_trips_and_verifies_exact_terms() -> TestResult {
     let verified = verify(&canonical, &fixture.trust, ISSUED_AT_UNIX_MS)?;
     let body = verified.body();
     assert_eq!(verified.canonical_bytes(), canonical);
-    assert_eq!(verified.artifact_digest(), sha256_hex(&canonical));
+    assert_eq!(verified.artifact_digest(), expected_identity(&fixture)?);
     assert_eq!(verified.body_digest(), body.body_digest()?);
     assert_eq!(
         verified.trust_configuration_digest(),
         fixture.trust.configuration_digest()
     );
-    assert_ne!(
-        verified.authority_signature_digest(),
-        verified.debtor_signature_digest()
+    assert_eq!(
+        parsed.authority_signature().signer(),
+        &fixture.authority.public_key().id()
     );
-    assert_ne!(
-        verified.authority_signature_digest(),
-        verified.creditor_signature_digest()
+    assert_eq!(
+        parsed.debtor_signature().signer(),
+        &fixture.debtor.public_key().id()
     );
-    assert_ne!(
-        verified.debtor_signature_digest(),
-        verified.creditor_signature_digest()
+    assert_eq!(
+        parsed.creditor_signature().signer(),
+        &fixture.creditor.public_key().id()
     );
     assert_eq!(body.operation_id(), digest("operation"));
     assert_eq!(body.request_id(), "request-1");
@@ -221,6 +262,196 @@ fn facility_bind_round_trips_and_verifies_exact_terms() -> TestResult {
         .configuration_digest(),
         fixture.trust.configuration_digest()
     );
+    validate_schema(&fixture.signed)?;
+    Ok(())
+}
+
+#[test]
+fn credit_record_identity_ignores_signature_bytes() -> TestResult {
+    let fixture = fixture()?;
+    let first = verify(
+        &fixture.signed.canonical_bytes()?,
+        &fixture.trust,
+        ISSUED_AT_UNIX_MS,
+    )?;
+    let second = sign_bind(
+        fixture.signed.body().clone(),
+        &fixture.authority,
+        &fixture.debtor,
+        &fixture.creditor,
+    )?;
+    let second = verify(
+        &second.canonical_bytes()?,
+        &fixture.trust,
+        ISSUED_AT_UNIX_MS,
+    )?;
+    assert_ne!(first.canonical_bytes(), second.canonical_bytes());
+    assert_eq!(first.artifact_digest(), second.artifact_digest());
+    assert_eq!(first.artifact_digest(), expected_identity(&fixture)?);
+    assert_ne!(first.artifact_digest(), sha256_hex(first.canonical_bytes()));
+
+    let replacement = Keypair::from_seed(&[24; 32]);
+    for (authority, debtor, creditor) in [
+        (&replacement, &fixture.debtor, &fixture.creditor),
+        (&fixture.authority, &replacement, &fixture.creditor),
+        (&fixture.authority, &fixture.debtor, &replacement),
+        (&fixture.debtor, &fixture.authority, &fixture.creditor),
+        (&fixture.authority, &fixture.creditor, &fixture.debtor),
+    ] {
+        let signed = sign_bind(fixture.signed.body().clone(), authority, debtor, creditor)?;
+        let trust = CreditFacilityBindTrustV1::new(trust_input(authority, debtor, creditor))?;
+        let other = verify(&signed.canonical_bytes()?, &trust, ISSUED_AT_UNIX_MS)?;
+        assert_eq!(first.body_digest(), other.body_digest());
+        assert_ne!(first.artifact_digest(), other.artifact_digest());
+    }
+
+    let mut changed = input();
+    changed.request_id = "credit-retry-with-changed-terms".to_owned();
+    let signed = sign_bind(
+        CreditFacilityBindBodyV1::new(changed)?,
+        &fixture.authority,
+        &fixture.debtor,
+        &fixture.creditor,
+    )?;
+    let other = verify(
+        &signed.canonical_bytes()?,
+        &fixture.trust,
+        ISSUED_AT_UNIX_MS,
+    )?;
+    assert_ne!(first.artifact_digest(), other.artifact_digest());
+    Ok(())
+}
+
+#[test]
+fn facility_bind_requires_exact_subject_signature_objects() -> TestResult {
+    let fixture = fixture()?;
+    let canonical = fixture.signed.canonical_bytes()?;
+    let value: serde_json::Value = serde_json::from_slice(&canonical)?;
+    for (field, key) in [
+        ("authoritySignature", &fixture.authority),
+        ("debtorSignature", &fixture.debtor),
+        ("creditorSignature", &fixture.creditor),
+    ] {
+        let object = value
+            .get(field)
+            .and_then(serde_json::Value::as_object)
+            .ok_or("missing signature")?;
+        assert_eq!(object.len(), 2);
+        let signer = key.public_key().id().to_hex();
+        assert_eq!(
+            object.get("signer").and_then(serde_json::Value::as_str),
+            Some(signer.as_str())
+        );
+        let signature = object
+            .get("signature")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing signature field")?;
+        assert!(signature.starts_with("sig1."));
+        for legacy in ["partyId", "partyKeyEpoch", "signerKey"] {
+            let mut extra = object.clone();
+            extra.insert(legacy.to_owned(), serde_json::json!(null));
+            let bytes = substituted_bytes(&canonical, &format!("/{field}"), extra.into())?;
+            assert!(serde_json::from_slice::<SignedCreditFacilityBindV1>(&bytes).is_err());
+            assert!(SignedCreditFacilityBindV1::from_canonical_bytes(&bytes).is_err());
+        }
+        for invalid in [
+            serde_json::json!([signer, signature]),
+            serde_json::json!({"signer": signer.to_ascii_uppercase(), "signature": signature}),
+            serde_json::json!({"signer": key.public_key(), "signature": signature}),
+            serde_json::json!({"signer": signer, "signature": "00".repeat(64)}),
+        ] {
+            let bytes = substituted_bytes(&canonical, &format!("/{field}"), invalid)?;
+            assert!(serde_json::from_slice::<SignedCreditFacilityBindV1>(&bytes).is_err());
+            assert!(SignedCreditFacilityBindV1::from_canonical_bytes(&bytes).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn facility_bind_rejects_non_subject_backends_in_every_position() -> TestResult {
+    let fixture = fixture()?;
+    let wrong = |key: &Keypair| RoleSigner::new(AuthorityRole::Receipt, Arc::new(key.clone()));
+    for (authority, debtor, creditor) in [
+        (
+            wrong(&fixture.authority),
+            subject(&fixture.debtor),
+            subject(&fixture.creditor),
+        ),
+        (
+            subject(&fixture.authority),
+            wrong(&fixture.debtor),
+            subject(&fixture.creditor),
+        ),
+        (
+            subject(&fixture.authority),
+            subject(&fixture.debtor),
+            wrong(&fixture.creditor),
+        ),
+    ] {
+        assert_eq!(
+            SignedCreditFacilityBindV1::sign(
+                fixture.signed.body().clone(),
+                &authority,
+                &debtor,
+                &creditor
+            ),
+            Err(CreditFacilityBindError::WrongSignerRole)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn facility_bind_pins_each_identity_before_signing_and_refuses_rotation() -> TestResult {
+    struct RotatingSigner {
+        initial: PublicKey,
+        next: Keypair,
+        calls: AtomicUsize,
+    }
+    impl Signer for RotatingSigner {
+        fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+            if self.calls.load(Ordering::SeqCst) == 0 {
+                Ok(self.initial.clone())
+            } else {
+                Ok(self.next.public_key())
+            }
+        }
+
+        fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Signer::sign(&self.next, message)
+        }
+    }
+
+    let fixture = fixture()?;
+    let rotating = Arc::new(RotatingSigner {
+        initial: fixture.authority.public_key(),
+        next: fixture.debtor.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let authority = RoleSigner::new(AuthorityRole::Subject, rotating.clone());
+    let debtor = subject(&fixture.debtor);
+    let wrong = RoleSigner::new(AuthorityRole::Receipt, Arc::new(fixture.creditor.clone()));
+    let sign = |creditor: &RoleSigner| {
+        SignedCreditFacilityBindV1::sign(
+            fixture.signed.body().clone(),
+            &authority,
+            &debtor,
+            creditor,
+        )
+    };
+    assert_eq!(sign(&wrong), Err(CreditFacilityBindError::WrongSignerRole));
+    assert_eq!(
+        sign(&debtor),
+        Err(CreditFacilityBindError::InvalidField("signature_roles"))
+    );
+    assert_eq!(rotating.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        sign(&subject(&fixture.creditor)),
+        Err(CreditFacilityBindError::SignerChanged)
+    );
+    assert_eq!(rotating.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
@@ -318,19 +549,19 @@ fn facility_bind_requires_each_configured_role_key_epoch_and_signature() -> Test
 
     for role in [Role::Authority, Role::Debtor, Role::Creditor] {
         let forged = match role {
-            Role::Authority => SignedCreditFacilityBindV1::sign(
+            Role::Authority => sign_bind(
                 fixture.signed.body().clone(),
                 &rogue,
                 &fixture.debtor,
                 &fixture.creditor,
             )?,
-            Role::Debtor => SignedCreditFacilityBindV1::sign(
+            Role::Debtor => sign_bind(
                 fixture.signed.body().clone(),
                 &fixture.authority,
                 &rogue,
                 &fixture.creditor,
             )?,
-            Role::Creditor => SignedCreditFacilityBindV1::sign(
+            Role::Creditor => sign_bind(
                 fixture.signed.body().clone(),
                 &fixture.authority,
                 &fixture.debtor,
@@ -377,7 +608,7 @@ fn facility_bind_requires_each_configured_role_key_epoch_and_signature() -> Test
 
     let mut altered_input = input();
     altered_input.request_id = "request-with-other-signatures".to_owned();
-    let altered = SignedCreditFacilityBindV1::sign(
+    let altered = sign_bind(
         CreditFacilityBindBodyV1::new(altered_input)?,
         &fixture.authority,
         &fixture.debtor,
@@ -410,7 +641,7 @@ fn facility_bind_rejects_pairwise_role_aliases_and_signature_slot_swaps() -> Tes
         (&fixture.authority, &fixture.debtor, &fixture.debtor),
     ] {
         assert_eq!(
-            SignedCreditFacilityBindV1::sign(body.clone(), authority, debtor, creditor),
+            sign_bind(body.clone(), authority, debtor, creditor),
             Err(CreditFacilityBindError::InvalidField("signature_roles"))
         );
     }

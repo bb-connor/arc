@@ -1,12 +1,19 @@
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::{MonetaryAmount, Operation};
-use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::capability::token::{
+    CapabilityToken, CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
+};
+use chio_core_types::crypto::{
+    ensure_schema_role, sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, PublicKey,
+    RoleKeyResolver,
+};
 use chio_core_types::economic_continuity::{
     EconomicEffectStateV1, EconomicEffectTerminalV1, EconomicNoEffectKindV1,
     VerifiedEconomicEffectNotDispatched,
 };
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use thiserror::Error;
 
 use crate::{
@@ -229,7 +236,7 @@ impl CreditAuthorityEvidenceV1 {
 #[serde(rename_all = "camelCase")]
 struct CreditAuthoritySetDigestPreimageV1<'a> {
     debtor_id: &'a str,
-    debtor_key: String,
+    debtor_key: KeyId,
     capability_id: &'a str,
     scope_digest: &'a str,
     currency: &'a str,
@@ -239,6 +246,7 @@ struct CreditAuthoritySetDigestPreimageV1<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedCreditAuthoritySet {
+    authority_keys: BTreeSet<KeyId>,
     debtor_id: String,
     debtor_key: PublicKey,
     capability_id: String,
@@ -366,12 +374,20 @@ impl ConfiguredCreditAuthorityResolverV1 {
             return Err(CreditAdmissionError::IncompleteAuthoritySet);
         }
 
+        let pins = DisjointRoleKeys::from_pins(sources.iter().map(|source| {
+            let role = match source.kind {
+                CreditAuthorityKindV1::Facility => AuthorityRole::TrustServiceAttestation,
+                CreditAuthorityKindV1::Capability => AuthorityRole::Capability,
+            };
+            (role, source.authority_key.clone())
+        }))
+        .map_err(|_| CreditAdmissionError::ConflictingAuthoritySet)?;
         let configuration_digest =
             admission_domain_digest(AUTHORITY_CONFIGURATION_DIGEST_DOMAIN, &sources)?;
         let mut artifacts = configuration
             .complete_artifact_catalog
             .into_iter()
-            .map(|artifact| configure_artifact(&sources, artifact))
+            .map(|artifact| configure_artifact(&sources, &pins, artifact))
             .collect::<Result<Vec<_>, _>>()?;
         artifacts.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
         if artifacts.windows(2).any(|pair| {
@@ -475,7 +491,7 @@ impl ConfiguredCreditAuthorityResolverV1 {
             AUTHORITY_SET_DIGEST_DOMAIN,
             &CreditAuthoritySetDigestPreimageV1 {
                 debtor_id: &request.debtor_id,
-                debtor_key: request.debtor_key.to_hex(),
+                debtor_key: request.debtor_key.id(),
                 capability_id: &request.capability_id,
                 scope_digest: &scope_digest,
                 currency: &request.currency,
@@ -484,6 +500,11 @@ impl ConfiguredCreditAuthorityResolverV1 {
             },
         )?;
         Ok(VerifiedCreditAuthoritySet {
+            authority_keys: self
+                .complete_sources
+                .iter()
+                .map(|pin| pin.authority_key.id())
+                .collect(),
             debtor_id: request.debtor_id.clone(),
             debtor_key: request.debtor_key.clone(),
             capability_id: request.capability_id.clone(),
@@ -598,7 +619,7 @@ fn resolve_capability(
     if signed.id != request.capability_id {
         return Ok(AuthorityResolution::NotApplicable);
     }
-    if signed.subject != request.debtor_key {
+    if signed.subject != request.debtor_key.id() {
         return Err(CreditAdmissionError::ScopeMismatch);
     }
     if !signed.is_valid_at(request.trusted_at_unix_seconds) {
@@ -643,6 +664,7 @@ fn resolve_capability(
 
 fn configure_artifact(
     sources: &[CreditAuthoritySourceV1],
+    pins: &DisjointRoleKeys,
     artifact: ConfiguredCreditAuthorityArtifactV1,
 ) -> Result<ConfiguredCreditAuthorityArtifact, CreditAdmissionError> {
     match artifact {
@@ -657,13 +679,11 @@ fn configure_artifact(
                 &authority_id,
                 authority_epoch,
             )?;
-            validate_facility_artifact(&signed, source)?;
-            let canonical = canonical_json_bytes(&signed)
-                .map_err(|error| CreditAdmissionError::Canonicalization(error.to_string()))?;
+            let reference = validate_facility_artifact(&signed, source, pins)?;
             Ok(ConfiguredCreditAuthorityArtifact::Facility {
                 source: source.clone(),
                 artifact_id: signed.body.facility_id.clone(),
-                artifact_digest: sha256_hex(&canonical),
+                artifact_digest: reference.to_hex(),
                 signed,
             })
         }
@@ -678,13 +698,11 @@ fn configure_artifact(
                 &authority_id,
                 authority_epoch,
             )?;
-            validate_capability_artifact(&signed, source)?;
-            let canonical = canonical_json_bytes(&signed)
-                .map_err(|error| CreditAdmissionError::Canonicalization(error.to_string()))?;
+            let reference = validate_capability_artifact(&signed, source, pins)?;
             Ok(ConfiguredCreditAuthorityArtifact::Capability {
                 source: source.clone(),
                 artifact_id: signed.id.clone(),
-                artifact_digest: sha256_hex(&canonical),
+                artifact_digest: reference.to_hex(),
                 signed,
             })
         }
@@ -694,13 +712,22 @@ fn configure_artifact(
 fn validate_facility_artifact(
     signed: &SignedCreditFacility,
     source: &CreditAuthoritySourceV1,
-) -> Result<(), CreditAdmissionError> {
-    let body = &signed.body;
-    if signed.signer_key != source.authority_key
-        || !signed
-            .verify_signature(&signed.signer_key)
-            .map_err(|_| CreditAdmissionError::AuthorityVerification)?
-        || body.schema != CREDIT_FACILITY_ARTIFACT_SCHEMA
+    pins: &DisjointRoleKeys,
+) -> Result<SignedBodyRef, CreditAdmissionError> {
+    ensure_schema_role(
+        CREDIT_FACILITY_ARTIFACT_SCHEMA,
+        AuthorityRole::TrustServiceAttestation,
+    )
+    .map_err(|_| CreditAdmissionError::AuthorityVerification)?;
+    if signed.signer != source.authority_key.id() {
+        return Err(CreditAdmissionError::AuthorityVerification);
+    }
+    let verified = signed
+        .clone()
+        .verify(pins)
+        .map_err(|_| CreditAdmissionError::AuthorityVerification)?;
+    let body = verified.body();
+    if body.schema != CREDIT_FACILITY_ARTIFACT_SCHEMA
         || body.report.schema != CREDIT_FACILITY_REPORT_SCHEMA
     {
         return Err(CreditAdmissionError::AuthorityVerification);
@@ -733,24 +760,44 @@ fn validate_facility_artifact(
             return Err(CreditAdmissionError::InvalidField("facility_terms"));
         }
     }
-    Ok(())
+    Ok(verified.body_ref())
+}
+
+// Apply the core SignedBodyRef domain to the exact authenticated capability
+// signing input. This adapter is private to the direct credit catalog.
+#[derive(Clone, Serialize)]
+#[serde(transparent)]
+struct DirectCapabilityStatement(CapabilityTokenSigningBody);
+
+impl SignedExportPayload for DirectCapabilityStatement {
+    const SCHEMA_ID: &'static str = CHIO_CAPABILITY_SCHEMA;
 }
 
 fn validate_capability_artifact(
     signed: &CapabilityToken,
     source: &CreditAuthoritySourceV1,
-) -> Result<(), CreditAdmissionError> {
-    if signed.issuer != source.authority_key
+    pins: &DisjointRoleKeys,
+) -> Result<SignedBodyRef, CreditAdmissionError> {
+    ensure_schema_role(CHIO_CAPABILITY_SCHEMA, AuthorityRole::Capability)
+        .map_err(|_| CreditAdmissionError::AuthorityVerification)?;
+    if signed.issuer != source.authority_key.id()
         || !signed.delegation_chain.is_empty()
-        || signed
-            .scope_attenuations
-            .as_ref()
-            .is_some_and(|attenuations| !attenuations.is_empty())
+        || signed.scope_attenuations.as_ref().is_some_and(|steps| !steps.is_empty())
         || signed.attenuation_proof.is_some()
         || signed.budget_share_bps.is_some()
-        || !signed
-            .verify_integrity_embedded_key()
-            .map_err(|_| CreditAdmissionError::AuthorityVerification)?
+        // These families carry nested signatures. Their identity requires a
+        // separate projection before they can participate in this catalog.
+        || signed.aggregate_invocation_budget.is_some()
+        || signed.scope.has_cumulative_approval()
+    {
+        return Err(CreditAdmissionError::AuthorityVerification);
+    }
+    let issuer = pins
+        .resolve(AuthorityRole::Capability, &signed.issuer)
+        .ok_or(CreditAdmissionError::UntrustedAuthority)?;
+    if !signed
+        .verify_signature(&issuer)
+        .map_err(|_| CreditAdmissionError::AuthorityVerification)?
     {
         return Err(CreditAdmissionError::AuthorityVerification);
     }
@@ -760,7 +807,13 @@ fn validate_capability_artifact(
     if signed.issued_at >= signed.expires_at {
         return Err(CreditAdmissionError::InvalidField("capability_time"));
     }
-    Ok(())
+    SignedExportEnvelope {
+        body: DirectCapabilityStatement(signed.signing_body()),
+        signer: signed.issuer,
+        signature: signed.signature.clone(),
+    }
+    .body_ref()
+    .map_err(|_| CreditAdmissionError::AuthorityVerification)
 }
 
 fn find_source<'a>(
@@ -799,12 +852,12 @@ fn validate_resolution_request(
     validate_currency(&request.currency)
 }
 
-fn source_sort_key(source: &CreditAuthoritySourceV1) -> (CreditAuthorityKindV1, &str, u64, String) {
+fn source_sort_key(source: &CreditAuthoritySourceV1) -> (CreditAuthorityKindV1, &str, u64, KeyId) {
     (
         source.kind,
         &source.authority_id,
         source.authority_epoch,
-        source.authority_key.to_hex(),
+        source.authority_key.id(),
     )
 }
 
@@ -846,6 +899,20 @@ impl CreditExposureReservationRequest {
         validate_admission_text("debtor_id", &self.debtor_id)?;
         validate_amount(&self.amount, "amount")?;
         let bind = self.credit_facility_bind.body();
+        let signed = self.credit_facility_bind.signed();
+        if *signed.debtor_signature().signer() != self.authorities.debtor_key.id() {
+            return Err(CreditAdmissionError::ScopeMismatch);
+        }
+        if [
+            signed.authority_signature(),
+            signed.debtor_signature(),
+            signed.creditor_signature(),
+        ]
+        .iter()
+        .any(|party| self.authorities.authority_keys.contains(party.signer()))
+        {
+            return Err(CreditAdmissionError::ConflictingAuthoritySet);
+        }
         let trusted_at_unix_ms = self
             .authorities
             .resolved_at_unix_seconds
@@ -956,7 +1023,7 @@ pub struct CreditExposureReservationRecordV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     obligation_atom_digest: Option<String>,
     debtor_id: String,
-    debtor_key: PublicKey,
+    debtor_key: KeyId,
     scope_digest: String,
     capability_id: String,
     amount: MonetaryAmount,
@@ -1015,7 +1082,7 @@ impl CreditExposureReservationRecordV1 {
             obligation_id: None,
             obligation_atom_digest: None,
             debtor_id: request.debtor_id.clone(),
-            debtor_key: request.authorities.debtor_key.clone(),
+            debtor_key: request.authorities.debtor_key.id(),
             scope_digest: request.authorities.scope_digest.clone(),
             capability_id: request.authorities.capability_id.clone(),
             amount: request.amount.clone(),
@@ -1065,6 +1132,8 @@ impl CreditExposureReservationRecordV1 {
         Ok(reservation)
     }
 
+    /// Check retained storage for consistency. This does not authenticate the
+    /// signatures. Admission and committed replay require a verified bind.
     pub fn validate(&self) -> Result<(), CreditAdmissionError> {
         validate_admission_digest("operation_id", &self.operation_id)?;
         validate_admission_text("request_id", &self.request_id)?;
@@ -1118,11 +1187,14 @@ impl CreditExposureReservationRecordV1 {
             SignedCreditFacilityBindV1::from_canonical_bytes(&self.credit_facility_bind_canonical)
                 .map_err(|_| CreditAdmissionError::AuthorityVerification)?;
         let bind = signed_bind.body();
+        let projected_bind_digest = signed_bind
+            .unverified_storage_digest()
+            .map_err(|_| CreditAdmissionError::AuthorityVerification)?;
         let recomputed_set_digest = admission_domain_digest(
             AUTHORITY_SET_DIGEST_DOMAIN,
             &CreditAuthoritySetDigestPreimageV1 {
                 debtor_id: &self.debtor_id,
-                debtor_key: self.debtor_key.to_hex(),
+                debtor_key: self.debtor_key,
                 capability_id: &self.capability_id,
                 scope_digest: &self.scope_digest,
                 currency: &self.amount.currency,
@@ -1150,7 +1222,8 @@ impl CreditExposureReservationRecordV1 {
             || self.effective_ceiling.units != minimum_ceiling
             || self.authority_expires_at_unix_seconds != minimum_expiry
             || self.authority_set_digest != recomputed_set_digest
-            || self.credit_facility_bind_digest != sha256_hex(&self.credit_facility_bind_canonical)
+            || self.credit_facility_bind_digest != projected_bind_digest
+            || *signed_bind.debtor_signature().signer() != self.debtor_key
             || bind.operation_id() != self.operation_id
             || bind.request_id() != self.request_id
             || bind.action_nonce() != self.action_nonce
@@ -1233,7 +1306,7 @@ impl CreditExposureReservationRecordV1 {
             || self.action_nonce != request.action_nonce
             || self.economic_intent_digest != request.economic_intent_digest
             || self.debtor_id != request.debtor_id
-            || self.debtor_key != request.authorities.debtor_key
+            || self.debtor_key != request.authorities.debtor_key.id()
             || self.scope_digest != request.authorities.scope_digest
             || self.capability_id != request.authorities.capability_id
             || self.amount != request.amount
@@ -1243,8 +1316,6 @@ impl CreditExposureReservationRecordV1 {
             || self.authority_evidence != request.authorities.evidence
             || self.authority_expires_at_unix_seconds != request.authorities.expires_at_unix_seconds
             || self.credit_facility_bind_digest != request.credit_facility_bind.artifact_digest()
-            || self.credit_facility_bind_canonical.as_slice()
-                != request.credit_facility_bind.canonical_bytes()
             || self.bind_trust_configuration_digest
                 != request.credit_facility_bind.trust_configuration_digest()
             || self
@@ -1260,7 +1331,10 @@ impl CreditExposureReservationRecordV1 {
         {
             return Err(CreditAdmissionError::OperationConflict);
         }
-        Ok(())
+        request
+            .credit_facility_bind
+            .authenticate_retained_bind(&self.credit_facility_bind_canonical)
+            .map_err(|_| CreditAdmissionError::AuthorityVerification)
     }
 
     fn derived_reservation_digest(&self) -> Result<String, CreditAdmissionError> {
@@ -1642,14 +1716,14 @@ impl CreditExposureReservation {
             || self.record.source_account_version != bind.expected_exposure_version()
             || self.record.source_resource_fence != bind.expected_exposure_fence()
             || self.record.credit_facility_bind_digest != credit_facility_bind.artifact_digest()
-            || self.record.credit_facility_bind_canonical.as_slice()
-                != credit_facility_bind.canonical_bytes()
             || self.record.bind_trust_configuration_digest
                 != credit_facility_bind.trust_configuration_digest()
         {
             return Err(CreditAdmissionError::OperationConflict);
         }
-        Ok(())
+        credit_facility_bind
+            .authenticate_retained_bind(&self.record.credit_facility_bind_canonical)
+            .map_err(|_| CreditAdmissionError::AuthorityVerification)
     }
 
     #[must_use]

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use chio_core_types::capability::runtime_attestation::RuntimeAssuranceTier;
 use chio_core_types::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_credit::obligation::{
     verify_credit_facility_bind, ConfiguredCreditAuthorityArtifactV1,
     ConfiguredCreditAuthorityResolverV1, CreditAdmissionError, CreditAdmissionStore,
@@ -24,6 +24,10 @@ use chio_credit::{
 };
 
 pub type TestResult<T> = Result<T, Box<dyn Error>>;
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
 
 const FACILITY_AUTHORITY_ID: &str = "test-credit-facility-authority";
 const CAPABILITY_AUTHORITY_ID: &str = "test-credit-capability-authority";
@@ -132,13 +136,13 @@ impl PreparedCreditAdmission {
                     findings: Vec::new(),
                 },
             },
-            &facility_authority,
+            &role_signer(AuthorityRole::TrustServiceAttestation, &facility_authority),
         )?;
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: input.capability_id.to_owned(),
-                issuer: capability_authority.public_key(),
-                subject: input.debtor.public_key(),
+                issuer: capability_authority.public_key().id(),
+                subject: input.debtor.public_key().id(),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: input.tool_server.to_owned(),
@@ -158,7 +162,7 @@ impl PreparedCreditAdmission {
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &capability_authority,
+            &role_signer(AuthorityRole::Capability, &capability_authority),
         )?;
         let resolver =
             ConfiguredCreditAuthorityResolverV1::new(CreditAuthorityResolverConfigurationV1 {
@@ -247,9 +251,9 @@ impl PreparedCreditAdmission {
                 debtor_key_epoch: input.debtor_key_epoch,
                 creditor_key_epoch: input.creditor_key_epoch,
             })?,
-            input.bind_authority,
-            input.debtor,
-            input.creditor,
+            &role_signer(AuthorityRole::Subject, input.bind_authority),
+            &role_signer(AuthorityRole::Subject, input.debtor),
+            &role_signer(AuthorityRole::Subject, input.creditor),
         )?;
         let canonical_bind = signed_bind.canonical_bytes()?;
         let credit_facility_bind = verify_credit_facility_bind(

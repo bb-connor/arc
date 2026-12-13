@@ -1,6 +1,9 @@
-use chio_core_types::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
+use chio_core_types::canonical::canonical_json_bytes;
+use chio_core_types::capability::scope::{
+    ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant,
+};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_credit::obligation::{
     credit_facility_scope_digest, derive_obligation_payee_binding_digest,
     verify_credit_facility_bind, ConfiguredCreditAuthorityArtifactV1,
@@ -28,6 +31,10 @@ const DEBTOR_ID: &str = "did:chio:debtor";
 const CAPABILITY_ID: &str = "capability-credit-1";
 const TOOL_SERVER: &str = "tools.credit.example";
 const TOOL_NAME: &str = "metered-search";
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
 const FACILITY_AUTHORITY_ID: &str = "facility-authority";
 const CAPABILITY_AUTHORITY_ID: &str = "capability-authority";
 const BIND_AUTHORITY_ID: &str = "credit-admission-authority";
@@ -120,7 +127,7 @@ fn signed_facility(
                 findings: Vec::new(),
             },
         },
-        signer,
+        &role_signer(AuthorityRole::TrustServiceAttestation, signer),
     )?)
 }
 
@@ -135,8 +142,8 @@ fn signed_capability(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id.to_owned(),
-            issuer: authority.public_key(),
-            subject: debtor.public_key(),
+            issuer: authority.public_key().id(),
+            subject: debtor.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.to_owned(),
@@ -156,7 +163,7 @@ fn signed_capability(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        authority,
+        &role_signer(AuthorityRole::Capability, authority),
     )?)
 }
 
@@ -296,9 +303,9 @@ fn verified_bind_with_facility_digest(
             debtor_key_epoch: 17,
             creditor_key_epoch: 19,
         })?,
-        &fixture.bind_authority,
-        &fixture.debtor,
-        &fixture.creditor,
+        &role_signer(AuthorityRole::Subject, &fixture.bind_authority),
+        &role_signer(AuthorityRole::Subject, &fixture.debtor),
+        &role_signer(AuthorityRole::Subject, &fixture.creditor),
     )?;
     Ok(verify_credit_facility_bind(
         &signed.canonical_bytes()?,
@@ -743,5 +750,145 @@ fn reservation_identity_rejects_nonce_and_digest_tampering() -> TestResult {
         wrong_request_nonce.validate(),
         Err(CreditAdmissionError::ScopeMismatch)
     );
+    Ok(())
+}
+
+#[test]
+fn credit_admission_retries_match_verified_statements_and_keep_retained_bytes() -> TestResult {
+    let first = fixture()?;
+    let retry = fixture()?;
+    assert_ne!(first.facility.signature, retry.facility.signature);
+    assert_ne!(first.capability.signature, retry.capability.signature);
+    assert_eq!(
+        resolver(&first)?.catalog_digest(),
+        resolver(&retry)?.catalog_digest()
+    );
+    let request = reservation_request(&first)?;
+    let retried = reservation_request(&retry)?;
+    assert_eq!(request.authorities, retried.authorities);
+    assert_ne!(
+        request.credit_facility_bind.canonical_bytes(),
+        retried.credit_facility_bind.canonical_bytes()
+    );
+    let reserved = CreditExposureReservationRecordV1::prepare_reserved(&request, 8, 8)?;
+    let repeated = CreditExposureReservationRecordV1::prepare_reserved(&retried, 8, 8)?;
+    assert_eq!(reserved.reservation_digest(), repeated.reservation_digest());
+    reserved.validate_against_request(&retried)?;
+    assert_eq!(
+        reserved.credit_facility_bind_canonical(),
+        request.credit_facility_bind.canonical_bytes()
+    );
+    let atom = obligation_atom(&retried)?;
+    let backend = TestBackend::default();
+    backend.replace(reserved.prepare_committed(&atom, 9, 9)?)?;
+    let reloaded = CreditAdmissionStoreAdapter::new(backend)
+        .lookup_committed_by_operation(&request.operation_id)?
+        .ok_or("committed reservation missing")?;
+    reloaded.validate_committed_binding(&atom, &retried.credit_facility_bind)?;
+    assert_eq!(
+        reloaded.credit_facility_bind_canonical(),
+        request.credit_facility_bind.canonical_bytes()
+    );
+    Ok(())
+}
+
+fn with_substituted_bind_signature(
+    record: &CreditExposureReservationRecordV1,
+) -> TestResult<CreditExposureReservationRecordV1> {
+    let mut bind: serde_json::Value =
+        serde_json::from_slice(record.credit_facility_bind_canonical())?;
+    let replacement = bind
+        .pointer("/creditorSignature/signature")
+        .ok_or("missing creditor signature")?
+        .clone();
+    *bind
+        .pointer_mut("/authoritySignature/signature")
+        .ok_or("missing authority signature")? = replacement;
+    let mut retained = serde_json::to_value(record)?;
+    *retained
+        .get_mut("creditFacilityBindCanonical")
+        .ok_or("missing bind bytes")? = serde_json::to_value(canonical_json_bytes(&bind)?)?;
+    Ok(serde_json::from_value(retained)?)
+}
+
+#[test]
+fn credit_admission_reauthenticates_the_retained_bind_on_retry_and_commit() -> TestResult {
+    let request = reservation_request(&fixture()?)?;
+    let reserved = CreditExposureReservationRecordV1::prepare_reserved(&request, 8, 8)?;
+    let tampered = with_substituted_bind_signature(&reserved)?;
+    assert_eq!(tampered.reservation_digest(), reserved.reservation_digest());
+    assert_eq!(
+        tampered.validate_against_request(&request),
+        Err(CreditAdmissionError::AuthorityVerification)
+    );
+    let atom = obligation_atom(&request)?;
+    let backend = TestBackend::default();
+    backend.replace(with_substituted_bind_signature(
+        &reserved.prepare_committed(&atom, 9, 9)?,
+    )?)?;
+    let reloaded = CreditAdmissionStoreAdapter::new(backend)
+        .lookup_committed_by_operation(&request.operation_id)?
+        .ok_or("committed reservation missing")?;
+    assert_eq!(
+        reloaded.validate_committed_binding(&atom, &request.credit_facility_bind),
+        Err(CreditAdmissionError::AuthorityVerification)
+    );
+    Ok(())
+}
+
+#[test]
+fn credit_admission_requires_independent_source_roles_and_bound_debtor() -> TestResult {
+    let mut fixture = fixture()?;
+    let mut pins = sources(&fixture);
+    pins.last_mut()
+        .ok_or("missing capability pin")?
+        .authority_key = fixture.facility_authority.public_key();
+    assert!(matches!(
+        ConfiguredCreditAuthorityResolverV1::new(CreditAuthorityResolverConfigurationV1 {
+            complete_sources: pins,
+            complete_artifact_catalog: artifacts(&fixture),
+        }),
+        Err(CreditAdmissionError::ConflictingAuthoritySet)
+    ));
+    let mut request = reservation_request(&fixture)?;
+    fixture.debtor = Keypair::from_seed(&[44; 32]);
+    request.credit_facility_bind = verified_bind(&fixture, &request.authorities)?;
+    assert_eq!(request.validate(), Err(CreditAdmissionError::ScopeMismatch));
+    fixture.debtor = Keypair::from_seed(&[33; 32]);
+    fixture.bind_authority = fixture.capability_authority.clone();
+    request.credit_facility_bind = verified_bind(&fixture, &request.authorities)?;
+    assert_eq!(
+        request.validate(),
+        Err(CreditAdmissionError::ConflictingAuthoritySet)
+    );
+    Ok(())
+}
+
+#[test]
+fn credit_catalog_refuses_nested_budget_signatures_without_an_identity_projection() -> TestResult {
+    let mut fixture = fixture()?;
+    let signer = role_signer(AuthorityRole::Capability, &fixture.capability_authority);
+    let mut body = fixture.capability.signing_body().body;
+    let grant = body.scope.grants.first_mut().ok_or("missing grant")?;
+    grant.operations.push(Operation::Delegate);
+    let aggregate = CapabilityToken::sign_aggregate_family_root(body.clone(), 10, &signer)?;
+    let grant = body.scope.grants.first_mut().ok_or("missing grant")?;
+    grant
+        .constraints
+        .push(Constraint::RequireCumulativeApprovalAbove {
+            threshold: amount(100, "USD"),
+            approval_budget_id: "credit-budget".to_owned(),
+            approval_budget_epoch: 7,
+            cumulative_approval_root_binding: None,
+        });
+    let cumulative = CapabilityToken::sign_cumulative_approval_family_root(body, &signer)?;
+    for token in [aggregate, cumulative] {
+        assert!(token.verify_signature(&fixture.capability_authority.public_key())?);
+        fixture.capability = token;
+        assert!(matches!(
+            resolver(&fixture),
+            Err(CreditAdmissionError::AuthorityVerification)
+        ));
+    }
     Ok(())
 }
