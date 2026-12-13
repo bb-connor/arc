@@ -14,6 +14,7 @@
 //! binds the exact template digest and then adds those outcome fields
 //! without pretending they were known in advance.
 
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use serde::{Deserialize, Serialize};
 
 use crate::profile::{FindingPredicate, FindingResourceCaps};

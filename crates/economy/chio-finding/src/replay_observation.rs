@@ -14,6 +14,7 @@
 //! the predicate belongs to the committed recipe, and an observation that
 //! could assert its own conclusion would be an opinion rather than evidence.
 
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use serde::{Deserialize, Serialize};
 
 use crate::recipe::FindingRecipePhaseKind;

@@ -3,13 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::types::{
-    DisclosureCapsule, DisclosureContextVerdict, DisclosureCryptoContextReport,
-    DisclosureHiddenPredicate, DisclosureLeakageLedger, DisclosureLineageBundle,
-    DisclosureLineageError, DisclosureLineageVerifierReport, DisclosureVerifierPrivacyProfile,
-    SignedLineageSubgraph, DISCLOSURE_CAPSULE_SCHEMA_V1,
-    DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1, DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1,
-    DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1, DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1,
-    LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
+    DisclosureCapsule, DisclosureContextVerdict, DisclosureHiddenPredicate,
+    DisclosureLeakageLedger, DisclosureLineageBundle, DisclosureLineageError,
+    DisclosureLineageVerifierReport, DisclosureVerifierPrivacyProfile, SignedLineageSubgraph,
+    DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
+    DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1,
+    DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1, LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
 };
 
 const CLAIM_DISCLOSURE_LINEAGE_SUBGRAPH_BOUND: &str = "claim.disclosure.lineage_subgraph_bound";

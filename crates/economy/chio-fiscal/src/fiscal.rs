@@ -27,6 +27,16 @@ pub enum FiscalError {
     InvalidField(&'static str),
     #[error("invalid fiscal artifact: {0}")]
     InvalidArtifact(String),
+    #[error("unsupported fiscal schema: {0}")]
+    UnknownSchema(String),
+    #[error("fiscal artifact signature is invalid")]
+    InvalidSignature,
+    #[error("fiscal artifact self id is invalid")]
+    InvalidSelfId,
+    #[error("fiscal charter binding is invalid")]
+    InvalidCharterBinding,
+    #[error("fiscal schedule lineage is invalid")]
+    InvalidLineage,
     #[error("fiscal signer is not enrolled for this role")]
     UnresolvedSigner,
     #[error("fiscal charter is not pinned")]
