@@ -438,7 +438,7 @@ impl ChioKernel {
             terminal_coordinator_lease_epoch: terminal.coordinator_lease_epoch(),
             terminal_version: terminal.version(),
             terminal_last_error: None,
-            receipt_authority_id: format!("kernel:{}", receipt.kernel_key.id().to_hex()),
+            receipt_authority_id: format!("kernel:{}", receipt.signer.to_hex()),
             receipt,
             executor_receipt: Some(executor_receipt.clone()),
         };
@@ -873,7 +873,7 @@ fn validate_terminal_receipt_payload(
             "terminal receipt outbox changed its operation projection".to_string(),
         ));
     }
-    let receipt_authority_id = format!("kernel:{}", payload.receipt.kernel_key.id().to_hex());
+    let receipt_authority_id = format!("kernel:{}", payload.receipt.signer.to_hex());
     let evidence_shape_valid = matches!(
         (
             operation.kind(),

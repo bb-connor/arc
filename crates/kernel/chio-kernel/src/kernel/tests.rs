@@ -341,3 +341,7 @@ mod obligation_capacity;
 
 #[path = "key_resolver/tests.rs"]
 mod key_resolver_tests;
+
+pub(crate) fn settlement_test_config() -> KernelConfig {
+    make_config()
+}

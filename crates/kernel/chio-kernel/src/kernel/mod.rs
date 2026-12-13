@@ -1725,6 +1725,8 @@ mod receipt_writer_watchdog;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::settlement_test_config;
 
 #[cfg(feature = "admission-test-support")]
 pub use active_response_executor::test_support as active_response_test_support;

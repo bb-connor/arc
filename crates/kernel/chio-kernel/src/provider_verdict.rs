@@ -409,8 +409,10 @@ mod tests {
         .unwrap()
     }
 
-    fn registry_bound_invocation() -> (ToolInvocation, VerifiedManifestRegistry) {
-        let signer = chio_core::crypto::Keypair::from_seed(&[76; 32]);
+    fn signed_provider_manifest() -> (chio_manifest::SignedManifest, chio_core::crypto::PublicKey) {
+        let key = chio_core::crypto::Keypair::from_seed(&[76; 32]);
+        let registered_key = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
         let manifest = ToolManifest {
             schema: TOOL_MANIFEST_SCHEMA.to_string(),
             server_id: "srv-test".to_string(),
@@ -436,12 +438,22 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_text(),
+            signer: registered_key.id(),
         };
         let signed = sign_manifest(&manifest, &signer).unwrap();
+        (signed, registered_key)
+    }
+
+    fn registry_bound_invocation() -> (ToolInvocation, VerifiedManifestRegistry) {
+        let (signed, registered_key) = signed_provider_manifest();
         let mut registry = VerifiedManifestRegistry::default();
         registry
-            .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())
+            .register_public_only(
+                signed,
+                "srv-test",
+                &registered_key,
+                RuntimeToolTopology::local(),
+            )
             .unwrap();
         let mut invocation = sample_invocation();
         invocation.bridge_security = registry.bridge_security("srv-test", "search_web");
@@ -663,6 +675,24 @@ mod tests {
         assert_eq!(request.server_id, "srv-test");
         assert_eq!(request.tool_name, "search_web");
         assert_eq!(request.arguments, serde_json::json!({"query": "chio"}));
+    }
+
+    #[test]
+    fn provider_manifest_rejects_a_different_registered_server() {
+        let (signed, registered_key) = signed_provider_manifest();
+        let mut other = VerifiedManifestRegistry::default();
+        let result = other.register_public_only(
+            signed,
+            "other-server",
+            &registered_key,
+            RuntimeToolTopology::local(),
+        );
+        assert!(matches!(
+            result,
+            Err(chio_manifest::VerifiedManifestAdmissionError::ServerIdMismatch { expected, actual })
+                if expected == "other-server" && actual == "srv-test"
+        ));
+        assert_eq!(other.verified_manifests().len(), 0);
     }
 
     #[test]
