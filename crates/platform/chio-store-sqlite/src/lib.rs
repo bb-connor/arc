@@ -422,7 +422,7 @@ pub use channel_release_publisher_store::{
     SqliteChannelReleasePublisherStore, VerifiedChannelReleasePublicationV1,
 };
 pub use clearing_lifecycle_store::{
-    ClearingLifecycleStoreError, ClearingQuorumHistory, SqliteClearingLifecycleStore,
+    ClearingLifecycleStoreError, SqliteClearingLifecycleStore,
 };
 pub use cluster_peer_replay_store::{
     ClusterPeerReplayStoreError, SqliteClusterPeerReplayStore, CLUSTER_PEER_REPLAY_MAX_PEERS,
