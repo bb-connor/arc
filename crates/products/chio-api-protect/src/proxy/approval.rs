@@ -287,7 +287,7 @@ pub(crate) async fn submit_approval_handler(
             approval_id,
             expires_at,
             created_at: now,
-            trusted_approvers: config.approvers.iter().map(PublicKey::to_hex).collect(),
+            trusted_approvers: config.approvers.iter().map(PublicKey::to_text).collect(),
         },
     )
 }
@@ -381,9 +381,19 @@ pub(super) fn redeem_approval(
         .clock
         .seconds()
         .map_err(|error| ApprovalHandlerError::Internal(error.to_string()))?;
+    // The token names its signer by key id; the full key comes only from
+    // the roster the pending approval was created under.
+    let approver = pending
+        .trusted_approvers
+        .iter()
+        .find(|key| key.id() == token.approver)
+        .cloned()
+        .ok_or_else(|| {
+            ApprovalHandlerError::Rejected("approval signer is not in the pending roster".into())
+        })?;
     chio_kernel::ApprovalToken {
         approval_id: pending.approval_id.clone(),
-        approver: token.approver.clone(),
+        approver,
         governed_token: token.clone(),
     }
     .verify_against(&pending, now)?;
