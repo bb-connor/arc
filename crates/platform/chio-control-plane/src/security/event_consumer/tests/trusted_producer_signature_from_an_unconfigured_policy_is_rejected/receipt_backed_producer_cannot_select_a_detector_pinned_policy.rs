@@ -71,9 +71,8 @@ fn detector_event(
     );
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(signer.clone()))
-            .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &signer.clone())
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {
@@ -115,7 +114,7 @@ fn projected_receipt_event(
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .unwrap_or_else(|error| panic!("receipt action: {error}"));
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: body.ingest_time_unix_ms / 1_000,
@@ -139,7 +138,7 @@ fn projected_receipt_event(
             kernel_key: signer.public_key(),
             bbs_projection_version: None,
         },
-        &Ed25519Backend::new(signer.clone()),
+        &signer.clone(),
     )
     .unwrap_or_else(|error| panic!("receipt sign: {error}"));
     let source_evidence =

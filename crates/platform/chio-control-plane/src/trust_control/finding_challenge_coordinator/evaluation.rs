@@ -82,9 +82,10 @@ impl FindingChallengeCoordinator {
             request.now,
             "historical profile governance",
         )?;
+        let governance_authority_id = governance_authority.id();
         let pinned_governance_policy = FindingRetainedAuthorityPolicy {
             authority_id: &profile_governance_policy.authority_id,
-            key: &governance_authority,
+            key: &governance_authority_id,
             key_epoch: profile_governance_policy.key_epoch,
             valid_from: profile_governance_policy.valid_from,
             valid_until: profile_governance_policy.valid_until,
@@ -94,31 +95,44 @@ impl FindingChallengeCoordinator {
             .pins
             .authority_status
             .key()
-            .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("authority status"))?;
-        let venue_audit_selection =
-            resolved_audit_selection
-                .as_ref()
-                .map(|selection| FindingVenueAuditSelectionEvidence {
+            .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("authority status"))?
+            .id();
+        let audit_authority_id = audit_authority.id();
+        let audit_randomness_witness_id = audit_randomness_witness.id();
+        let selection_pins = resolved_audit_selection.as_ref().map(|selection| {
+            (
+                selection.randomness_witness.id(),
+                selection.governance_authority.id(),
+            )
+        });
+        let venue_audit_selection = resolved_audit_selection
+            .as_ref()
+            .zip(selection_pins.as_ref())
+            .map(|(selection, (randomness_witness, governance_authority))| {
+                FindingVenueAuditSelectionEvidence {
                     epoch: &selection.round.epoch,
                     authorization: &selection.round.authorization,
                     revealed_seed: &selection.round.revealed_seed,
                     eligible: &selection.round.eligible,
-                    pinned_randomness_witness: &selection.randomness_witness,
-                    pinned_governance_authority: &selection.governance_authority,
-                });
+                    pinned_randomness_witness: randomness_witness,
+                    pinned_governance_authority: governance_authority,
+                }
+            });
+        // No challenger is authenticated independently of the challenge body
+        // on this path, so a buyer submission fails closed in the evaluator.
         let input = FindingChallengeEvaluationInput {
             challenge: request.challenge,
-            pinned_audit_authority: &audit_authority,
-            pinned_audit_randomness_witness: &audit_randomness_witness,
-            pinned_admission_fee_schedule_envelope_sha256: &admission
-                .body
-                .fee_schedule_envelope_sha256,
+            keys: &self.market_config,
+            pinned_audit_authority: &audit_authority_id,
+            pinned_challenger: None,
+            pinned_audit_randomness_witness: &audit_randomness_witness_id,
+            pinned_admission_fee_schedule_ref: admission.body.fee_schedule_ref,
             raw_finding: request.raw_finding,
             profile: request.profile,
-            governance_authority: &governance_authority,
+            governance_authority: &governance_authority_id,
             pinned_governance_policy,
             governance_authority_status: &governance_authority_status,
-            pinned_admission_profile_envelope_sha256: &admission.body.profile_envelope_sha256,
+            pinned_admission_profile_ref: admission.body.profile_ref,
             pinned_purchase_authority: &admission.body.purchase_authority,
             pinned_failed_delivery_authority: &admission.body.failed_delivery_authority,
             purchase_authority_status: purchase_authority_status.as_ref(),
@@ -221,11 +235,9 @@ impl FindingChallengeCoordinator {
         outcome
             .validate()
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
-        let signed = SignedFindingChallengeOutcome::sign_with_backend(
-            outcome,
-            self.evaluator_authority.as_ref(),
-        )
-        .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let signed =
+            SignedFindingChallengeOutcome::sign(outcome, self.evaluator_authority.as_ref())
+                .map_err(|_| ChallengeCoordinatorError::Signing)?;
         let outcome_envelope_json =
             canonical_json_bytes(&signed).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         let outcome_envelope_sha256 = sha256_hex(&outcome_envelope_json);
@@ -311,7 +323,12 @@ impl FindingChallengeCoordinator {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
         let outcome: SignedFindingChallengeOutcome =
-            chio_core::canonical::UntrustedJsonText::from_wire(&retained.outcome_envelope_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            chio_core::canonical::UntrustedJsonText::from_wire(
+                &retained.outcome_envelope_json,
+                64 * 1024 * 1024,
+            )
+            .and_then(|input| input.decode_signed())
+            .map_err(ChallengeCoordinatorError::from)?;
         let canonical =
             canonical_json_bytes(&outcome).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         if canonical != retained.outcome_envelope_json

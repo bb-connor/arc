@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Component, Path};
 
-use chio_core::crypto::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
 use serde::{Deserialize, Serialize};
 
 use super::finding_operator_purchase::{
@@ -79,7 +79,7 @@ pub struct FindingOperatorPaths {
     pub reports_directory: String,
 }
 
-/// Private Ed25519 seeds for every disjoint market role.
+/// Private ML-DSA-87 seeds for every disjoint market role.
 ///
 /// This type deliberately omits `Debug` so accidental structured logging does
 /// not disclose the profile's signing material.
@@ -90,6 +90,9 @@ pub struct FindingOperatorSecretSeeds {
     pub venue: String,
     pub listing: String,
     pub governance_root: String,
+    /// Registry governance signer (namespace records, charters, cases,
+    /// trust activations), enrolled under `GovernanceAuthority`.
+    pub governance_authority: String,
     pub authority_status: String,
     pub verifier_report: String,
     pub collateral: String,
@@ -104,7 +107,13 @@ pub struct FindingOperatorSecretSeeds {
     pub audit_randomness_witness: String,
     pub status_feed_operator: String,
     pub fee_schedule_operator: String,
+    /// Kernel receipt signer, enrolled under `Receipt`.
     pub kernel: String,
+    /// Execution-nonce signer, enrolled under `Dispatch`. It must differ from
+    /// the kernel receipt signer.
+    pub dispatch: String,
+    /// Evidence checkpoint signer, enrolled under `Checkpoint`.
+    pub checkpoint: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -136,14 +145,16 @@ pub struct FindingOperatorAuthoringKeys {
     pub venue: Keypair,
     pub listing: Keypair,
     pub governance_root: Keypair,
+    pub governance_authority: RoleSigner,
     pub authority_status: Keypair,
-    pub verifier_report: Keypair,
+    pub verifier_report: RoleSigner,
     pub collateral: Keypair,
     pub fee_schedule_operator: Keypair,
-    pub production_kernel: Box<dyn SigningBackend>,
+    pub production_kernel: Box<dyn Signer>,
+    pub dispatch: RoleSigner,
     pub delivery_receipt: Keypair,
     pub replay_receipt: Keypair,
-    pub checkpoint: Keypair,
+    pub checkpoint: RoleSigner,
     pub purchase: Keypair,
     pub failed_delivery: Keypair,
     pub status_feed_operator: Keypair,
@@ -219,13 +230,36 @@ impl FindingOperatorProfile {
             if keypair.public_key() != expected {
                 return Err(format!("{label} seed does not match its market pin"));
             }
-            if !public_keys.insert(keypair.public_key().to_hex()) {
+            if !public_keys.insert(keypair.public_key().id().to_hex()) {
                 return Err("finding operator private roles must use distinct keys".to_owned());
             }
         }
-        let kernel = canonical_keypair(&self.secrets.kernel, "kernel")?;
-        if !public_keys.insert(kernel.public_key().to_hex()) {
-            return Err("kernel key must be distinct from every market role".to_owned());
+        for (seed, pinned, label) in [
+            (
+                &self.secrets.kernel,
+                self.market.receipt_signer_keys.as_slice(),
+                "kernel",
+            ),
+            (
+                &self.secrets.dispatch,
+                std::slice::from_ref(&self.market.dispatch_key),
+                "dispatch",
+            ),
+            (
+                &self.secrets.checkpoint,
+                self.market.checkpoint_signer_keys.as_slice(),
+                "checkpoint",
+            ),
+        ] {
+            let key = canonical_keypair(seed, label)?.public_key();
+            if !pinned.contains(&key.to_text()) {
+                return Err(format!("{label} seed does not match its market pin"));
+            }
+            if !public_keys.insert(key.id().to_hex()) {
+                return Err(format!(
+                    "{label} key must be distinct from every other role"
+                ));
+            }
         }
         if self.buyers.is_empty() {
             return Err("finding operator profile requires at least one buyer".to_owned());
@@ -244,8 +278,15 @@ impl FindingOperatorProfile {
                 return Err("buyer principals and bearer tokens must be distinct".to_owned());
             }
             let buyer_key = canonical_keypair(&buyer.signing_seed, "buyer")?;
-            if !public_keys.insert(buyer_key.public_key().to_hex()) {
+            if !public_keys.insert(buyer_key.public_key().id().to_hex()) {
                 return Err("buyer key must be distinct from every operator role".to_owned());
+            }
+            if !self
+                .market
+                .party_keys
+                .contains(&buyer_key.public_key().to_text())
+            {
+                return Err("buyer key must be one of the market party keys".to_owned());
             }
             chio_finding::canonical_evm_payout_destination(&buyer.payout_destination)
                 .map_err(|error| error.to_string())?;
@@ -291,26 +332,37 @@ impl FindingOperatorProfile {
             venue: canonical_keypair(&self.secrets.venue, "venue")?,
             listing: canonical_keypair(&self.secrets.listing, "listing")?,
             governance_root: canonical_keypair(&self.secrets.governance_root, "governance root")?,
+            governance_authority: role_signer(
+                &self.secrets.governance_authority,
+                AuthorityRole::GovernanceAuthority,
+                "governance authority",
+            )?,
             authority_status: canonical_keypair(
                 &self.secrets.authority_status,
                 "authority status",
             )?,
-            verifier_report: canonical_keypair(&self.secrets.verifier_report, "verifier report")?,
+            verifier_report: role_signer(
+                &self.secrets.verifier_report,
+                AuthorityRole::Subject,
+                "verifier report",
+            )?,
             collateral: canonical_keypair(&self.secrets.collateral, "collateral")?,
             fee_schedule_operator: canonical_keypair(
                 &self.secrets.fee_schedule_operator,
                 "fee schedule operator",
             )?,
-            production_kernel: Box::new(Ed25519Backend::new(canonical_keypair(
-                &self.secrets.kernel,
-                "kernel",
-            )?)),
+            production_kernel: Box::new(canonical_keypair(&self.secrets.kernel, "kernel")?),
+            dispatch: role_signer(&self.secrets.dispatch, AuthorityRole::Dispatch, "dispatch")?,
             delivery_receipt: canonical_keypair(&self.secrets.audit_authority, "delivery receipt")?,
             replay_receipt: canonical_keypair(
                 &self.secrets.audit_randomness_witness,
                 "replay receipt",
             )?,
-            checkpoint: canonical_keypair(&self.secrets.anchor_publisher, "checkpoint")?,
+            checkpoint: role_signer(
+                &self.secrets.checkpoint,
+                AuthorityRole::Checkpoint,
+                "checkpoint",
+            )?,
             purchase: canonical_keypair(&self.secrets.purchase, "purchase")?,
             failed_delivery: canonical_keypair(&self.secrets.failed_delivery, "failed delivery")?,
             status_feed_operator: canonical_keypair(
@@ -372,6 +424,14 @@ impl FindingOperatorProfile {
             .iter()
             .find(|seller| seller.principal_id == principal_id)
             .ok_or_else(|| "seller principal is not configured".to_owned())
+    }
+
+    /// The market resolver. The local seller is the listing pin and each
+    /// local buyer is one of the market's party keys ([`Self::validate`]
+    /// binds the seeds to them), so party-signed artifacts verify under keys
+    /// the market configured rather than keys an envelope names.
+    pub fn role_keys(&self) -> Result<DisjointRoleKeys, String> {
+        self.market.role_keys().map_err(|error| error.to_string())
     }
 
     pub fn purchase_keys(&self) -> Result<FindingOperatorPurchaseKeys, String> {
@@ -445,6 +505,14 @@ impl FindingOperatorProfile {
                 &self.secrets.governance_root,
                 self.market.governance_root.key().map_err(string_error)?,
                 "governance root",
+            ),
+            (
+                &self.secrets.governance_authority,
+                self.market
+                    .governance_authority
+                    .key()
+                    .map_err(string_error)?,
+                "governance authority",
             ),
             (
                 &self.secrets.authority_status,
@@ -545,6 +613,13 @@ fn canonical_keypair(seed: &str, label: &str) -> Result<Keypair, String> {
         return Err(format!("{label} seed is not canonical lowercase hex"));
     }
     Ok(keypair)
+}
+
+fn role_signer(seed: &str, role: AuthorityRole, label: &str) -> Result<RoleSigner, String> {
+    Ok(RoleSigner::new(
+        role,
+        std::sync::Arc::new(canonical_keypair(seed, label)?),
+    ))
 }
 
 fn validate_hex_32(value: &str, label: &str) -> Result<(), String> {

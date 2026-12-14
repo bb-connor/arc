@@ -9,8 +9,6 @@ pub mod finding_hosted_profile;
 mod fiscal_handlers;
 #[path = "trust_control/fiscal_runtime.rs"]
 mod fiscal_runtime;
-#[path = "trust_control/frost.rs"]
-pub mod frost;
 #[path = "trust_control/json_ingress.rs"]
 mod json_ingress;
 #[path = "trust_control/health.rs"]

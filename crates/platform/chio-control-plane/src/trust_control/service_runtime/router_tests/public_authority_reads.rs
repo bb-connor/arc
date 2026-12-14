@@ -603,7 +603,7 @@ async fn health_reports_an_initialized_authority_as_the_status_owner_does() -> T
 fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error::Error>> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         issued_at,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),

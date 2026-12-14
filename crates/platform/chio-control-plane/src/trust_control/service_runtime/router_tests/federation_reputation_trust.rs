@@ -57,12 +57,19 @@ impl Fixture {
             .map_err(|response| format!("authority fixture refused: {}", response.status()))?;
         assert_eq!(
             status.trusted_public_keys,
-            vec![admitted.public_key().to_hex()]
+            vec![admitted.public_key().to_text()]
         );
         state.receipt_store = Some(Arc::new(SqliteReceiptStore::open_with_clock(
             directory.path().join("receipts.sqlite3"),
             Arc::clone(&state.finding_challenge_clock),
         )?));
+        state.config.federation_identity =
+            Some(Arc::new(chio_core::crypto::DisjointRoleKeys::from_pins([
+                (
+                    chio_core::crypto::AuthorityRole::FederationIdentity,
+                    admitted.public_key(),
+                ),
+            ])?));
         let fixture = Self {
             _directory: directory,
             state,
@@ -98,14 +105,19 @@ impl Fixture {
             note: None,
         };
         let mut registry = FederationAdmissionPolicyRegistry::default();
-        registry.upsert(FederationAdmissionPolicyRecord {
-            schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
-            published_at: self.now,
-            policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
-            anti_sybil: Default::default(),
-            minimum_reputation_score,
-            note: None,
-        })?;
+        let keys = self.state.config.federation_identity_keys()?;
+        registry.upsert(
+            FederationAdmissionPolicyRecord {
+                schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA
+                    .to_string(),
+                published_at: self.now,
+                policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
+                anti_sybil: Default::default(),
+                minimum_reputation_score,
+                note: None,
+            },
+            keys,
+        )?;
         registry.save(
             self.state
                 .config
@@ -161,7 +173,7 @@ impl Fixture {
                 evidence: Vec::new(),
                 metadata: Some(serde_json::json!({
                     "attribution": ReceiptAttributionMetadata {
-                        subject_key: subject.to_hex(), issuer_key: signer.public_key().to_hex(),
+                        subject_key: subject.to_hex(), issuer_key: signer.public_key().id().to_hex(),
                         delegation_depth: 0, grant_index: Some(0),
                     }
                 })),
@@ -180,7 +192,7 @@ impl Fixture {
             None,
             None,
             None,
-            &[signer.public_key().to_hex()],
+            &[signer.public_key().id().to_hex()],
             &chio_kernel::ReceiptReadContext::admin_service(),
         )?;
         assert_eq!(inspection.scorecard.history_depth.receipt_count, 1);
@@ -241,7 +253,7 @@ fn federation_reputation_requires_an_admitted_authority_even_at_zero_threshold()
     fixture.policy(Some(0.0))?;
     fixture.state.config.authority_db_path = None;
     let error = fixture
-        .evaluate(Keypair::generate().public_key().to_hex())
+        .evaluate(Keypair::generate().public_key().id().to_hex())
         .test_unwrap_err();
     assert!(
         error
@@ -261,7 +273,7 @@ fn federation_without_reputation_keeps_authority_optional() -> TestResult {
     fixture.state.config.authority_db_path = None;
     assert!(
         fixture
-            .evaluate(Keypair::generate().public_key().to_hex())?
+            .evaluate(Keypair::generate().public_key().id().to_hex())?
             .accepted
     );
     Ok(())

@@ -20,6 +20,7 @@ fn coordinator_with_listing(
         listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )
 }
 
@@ -175,5 +176,107 @@ async fn wedge_purchase_exact_replay_ignores_later_listing_retirement() -> TestR
         canonical_json_bytes(&first)?,
         canonical_json_bytes(&replay_after_expiry)?
     );
+    Ok(())
+}
+
+/// f2 3.9 (D5): a listing is a `Subject` artifact. The capability role
+/// cannot sign one, and a capability key used under another role is outside
+/// the seller set even when a namespace record names it.
+#[test]
+fn listing_signed_by_the_capability_key_is_refused() -> TestResult {
+    let web = MarketWeb::build(RevealCase::honest())?;
+    let capability = keypair(70);
+    let body = listing_body(capability.public_key().id(), &web.finding)?;
+    assert!(SignedGenericListing::sign(
+        body.clone(),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(capability.clone())),
+    )
+    .is_err());
+
+    let forged = SignedGenericListing::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(capability.clone())),
+    )?;
+    let namespace = build_namespace(capability.public_key().id())?;
+    assert!(market_config().verify_listing(&forged, &namespace).is_err());
+    Ok(())
+}
+
+/// f2 3.7: the owner comes from the authenticated namespace record, never
+/// from the listing's own claim. An enrolled party that claims ownership in
+/// its own listing body is still refused.
+#[test]
+fn listing_signed_by_a_key_other_than_the_recorded_namespace_owner_is_refused() -> TestResult {
+    let web = MarketWeb::build(RevealCase::honest())?;
+    let config = market_config();
+    config.verify_listing(&web.listing, &web.namespace)?;
+
+    let other_party = keypair(31);
+    let claimed = build_listing(&other_party, &web.finding)?;
+    assert!(config.verify_listing(&claimed, &web.namespace).is_err());
+    Ok(())
+}
+
+/// f2 3.9: the listing signer resolves through the venue `Subject`
+/// resolver. A key no market configuration enrolls is refused even when a
+/// governance-signed namespace record names it.
+#[test]
+fn listing_signed_by_a_key_outside_the_seller_set_is_refused() -> TestResult {
+    let web = MarketWeb::build(RevealCase::honest())?;
+    let outsider = keypair(71);
+    let listing = build_listing(&outsider, &web.finding)?;
+    let namespace = build_namespace(outsider.public_key().id())?;
+    assert!(market_config()
+        .verify_listing(&listing, &namespace)
+        .is_err());
+
+    // A namespace record no governance authority signed names nothing.
+    let unsigned_namespace = SignedGenericNamespace::sign(
+        web.namespace.body.clone(),
+        &RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(keypair(72))),
+    )?;
+    assert!(market_config()
+        .verify_listing(&web.listing, &unsigned_namespace)
+        .is_err());
+    Ok(())
+}
+
+/// f2 3.9: `compatibility.sourceArtifactBodyDigest` is the source body
+/// digest. For a Finding that is its content-addressed id, which excludes
+/// the inline signature, so re-signing leaves it unchanged. A digest over
+/// the whole signed artifact is refused.
+#[test]
+fn listing_source_artifact_digest_is_the_source_body_digest() -> TestResult {
+    let web = MarketWeb::build(RevealCase::honest())?;
+    let body_digest = compute_finding_id(&web.finding)?;
+    assert_eq!(
+        web.listing.body.compatibility.source_artifact_sha256,
+        body_digest
+    );
+    let mut unsigned = web.finding.clone();
+    unsigned.signature = String::new();
+    let resigned = sign_finding(unsigned, &keypair(3))?;
+    assert_eq!(compute_finding_id(&resigned)?, body_digest);
+
+    let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
+    let config = market_config();
+    let bundle = operator_recovery_tests::production_operator_bundle(&web);
+    bundle.verify_at(&config, now)?;
+
+    let mut whole_artifact = bundle.clone();
+    let mut body = web.listing.body.clone();
+    body.compatibility.source_artifact_sha256 = digest_of(&web.finding)?;
+    whole_artifact.listing.listing = SignedGenericListing::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(web.operator.clone())),
+    )?;
+    assert!(matches!(
+        whole_artifact.verify_at(&config, now),
+        Err(
+            crate::trust_control::finding_operator_bundle::FindingOperatorBundleError::Binding(
+                "listing source artifact"
+            )
+        )
+    ));
     Ok(())
 }

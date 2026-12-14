@@ -128,7 +128,7 @@ impl FindingOperatorFilingResolver {
             envelope_sha256,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 
@@ -142,7 +142,7 @@ impl FindingOperatorFilingResolver {
             envelope_sha256,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 
@@ -240,13 +240,24 @@ impl FindingOperatorFilingResolver {
             .governance_root
             .key()
             .map_err(|error| error.to_string())?;
-        verify_signed_audit_epoch(&round.epoch, &audit_key, &witness_key)
-            .map_err(|_| "audit round epoch signature is invalid".to_owned())?;
-        verify_signed_audit_round_authorization(&round.authorization, &governance_key)
-            .map_err(|_| "audit round authorization signature is invalid".to_owned())?;
+        verify_signed_audit_epoch(
+            &round.epoch,
+            &audit_key.id(),
+            &witness_key.id(),
+            &self.market,
+        )
+        .map_err(|_| "audit round epoch signature is invalid".to_owned())?;
+        verify_signed_audit_round_authorization(
+            &round.authorization,
+            &governance_key.id(),
+            &self.market,
+        )
+        .map_err(|_| "audit round authorization signature is invalid".to_owned())?;
         select_audit_targets(
-            &round.epoch.body,
-            &witness_key,
+            &round.epoch,
+            &audit_key.id(),
+            &witness_key.id(),
+            &self.market,
             &round.revealed_seed,
             &round.eligible,
         )
@@ -280,7 +291,8 @@ pub fn finding_operator_bundle_artifact_indexes(
     market.validate().map_err(|error| error.to_string())?;
     let venue = market.venue.key().map_err(|error| error.to_string())?;
     if !market.venue.covers(bundle.admission.body.issued_at)
-        || verify_signed_admission(&bundle.admission, &venue, &market.venue_id).is_err()
+        || verify_signed_admission(&bundle.admission, &venue.id(), &market.venue_id, market)
+            .is_err()
     {
         return Err("venue policy does not authenticate the indexed admission".to_owned());
     }
@@ -291,7 +303,7 @@ pub fn finding_operator_bundle_artifact_indexes(
     if !market
         .governance_root
         .covers(bundle.verifier_profile.body.issued_at)
-        || verify_signed_profile(&bundle.verifier_profile, &governance).is_err()
+        || verify_signed_profile(&bundle.verifier_profile, &governance.id(), market).is_err()
     {
         return Err(
             "governance policy does not authenticate the indexed verifier profile".to_owned(),
@@ -437,8 +449,9 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         if !policy.covers(indexed.bundle.admission.body.issued_at)
             || verify_signed_admission(
                 &indexed.bundle.admission,
-                &key,
+                &key.id(),
                 &indexed.bundle.admission.body.venue_id,
+                &self.market,
             )
             .is_err()
         {
@@ -469,7 +482,8 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
             .validate("retained governance")
             .map_err(|error| error.to_string())?;
         if !policy.covers(indexed.bundle.verifier_profile.body.issued_at)
-            || verify_signed_profile(&indexed.bundle.verifier_profile, &key).is_err()
+            || verify_signed_profile(&indexed.bundle.verifier_profile, &key.id(), &self.market)
+                .is_err()
         {
             return Err(
                 "retained governance policy does not authenticate its verifier profile".to_owned(),

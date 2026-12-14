@@ -37,7 +37,7 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
         if bearer_token != BUYER_TOKEN {
             return Err(FindingBuyerAuthenticationError);
         }
-        let payer = self.buyer.public_key().to_hex();
+        let payer = self.buyer.public_key().id().to_hex();
         AuthenticatedFindingBuyer::new("buyer-agent-1".to_owned(), payer, self.buyer.public_key())
             .map_err(|_| FindingBuyerAuthenticationError)
     }

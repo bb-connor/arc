@@ -286,7 +286,7 @@ fn run_native_delivery_with_observer_delay(
     let authority_server = AuthorityRpcServer::bind(
         &fixture.config.authority_socket_path,
         broker_key.public_key(),
-        Arc::new(Ed25519Backend::new(authority_key.clone())),
+        Arc::new(authority_key.clone()),
         host.handler.clone(),
         30,
     )?;
@@ -541,7 +541,7 @@ fn run_native_delivery_with_observer_delay(
             },
             trusted_receipt_signer: broker_key.public_key(),
         },
-        Arc::new(Ed25519Backend::new(authority_key)),
+        Arc::new(authority_key),
     )?;
     for substitution in ["destination", "header", "body", "options", "proof"] {
         let mut changed = host.execute.clone();
