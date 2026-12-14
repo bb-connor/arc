@@ -4318,6 +4318,7 @@ dependencies = [
  "chio-secure-ipc",
  "chio-security-types",
  "chio-test-support",
+ "rand_core 0.6.4",
  "rusqlite",
  "rustix",
  "serde",

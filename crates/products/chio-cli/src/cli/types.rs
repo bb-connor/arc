@@ -25,6 +25,9 @@ pub(crate) use replay::*;
 mod finding;
 pub(crate) use finding::*;
 
+mod key;
+pub(crate) use key::*;
+
 /// Chio -- Chio.
 ///
 /// Runtime security enforcement for AI agents via capability-based
@@ -313,45 +316,6 @@ mod cli_env_tests {
     }
 
     #[test]
-    fn active_response_authority_workflow_subcommands_parse() {
-        let store_digest = parse_cli([
-            "chio",
-            "security",
-            "authority-store",
-            "digest",
-            "--input",
-            "/tmp/bundle.json",
-        ])
-        .unwrap_or_else(|error| panic!("parse authority store digest: {error}"));
-        assert!(matches!(
-            store_digest.command,
-            Commands::Security {
-                command: SecurityCommands::AuthorityStore {
-                    command: AuthorityStoreCommands::Digest { .. }
-                }
-            }
-        ));
-
-        let deployment_validate = parse_cli([
-            "chio",
-            "security",
-            "authority-deployment",
-            "validate",
-            "--input",
-            "/tmp/deployment.json",
-        ])
-        .unwrap_or_else(|error| panic!("parse authority deployment validation: {error}"));
-        assert!(matches!(
-            deployment_validate.command,
-            Commands::Security {
-                command: SecurityCommands::AuthorityDeployment {
-                    command: AuthorityDeploymentCommands::Validate { .. }
-                }
-            }
-        ));
-    }
-
-    #[test]
     fn mcp_serve_http_reads_documented_token_env_vars() {
         let _guard = env_lock();
         let prior_auth = std::env::var_os("CHIO_AUTH_TOKEN");
@@ -613,6 +577,8 @@ mod cli_env_tests {
             "oci://ghcr.io/chio/tool-gate:v1",
             "--epoch-id-seed",
             "seed-1",
+            "--signing-seed-file",
+            "guard.seed",
             "--username",
             "registry-user",
         ])
@@ -642,6 +608,14 @@ mod cli_env_tests {
             "pull",
             "--ref",
             "oci://ghcr.io/chio/tool-gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--name",
+            "tool-gate",
+            "--version",
+            "1.0.0",
+            "--signer",
+            "1111111111111111111111111111111111111111111111111111111111111111",
+            "--trusted-key",
+            "pk1.placeholder",
             "--username",
             "registry-user",
         ])
@@ -763,6 +737,12 @@ pub(crate) enum Commands {
         command: CertifyCommands,
     },
 
+    /// Generate role seeds, inspect keys and append key-log events.
+    Key {
+        #[command(subcommand)]
+        command: KeyCommands,
+    },
+
     /// Resolve self-certifying did:chio identifiers into DID Documents.
     Did {
         #[command(subcommand)]
@@ -803,6 +783,12 @@ pub(crate) enum Commands {
     Cert {
         #[command(subcommand)]
         command: CertCommands,
+    },
+
+    /// Issue certificates for Chio-to-Chio TLS.
+    Pki {
+        #[command(subcommand)]
+        command: PkiCommands,
     },
 
     /// Guard development lifecycle: scaffold, build, and inspect WASM guards.
@@ -902,11 +888,10 @@ pub(crate) enum Commands {
     ///
     /// 1. Toolchain version vs. workspace MSRV / `rust-toolchain.toml`.
     /// 2. OCI guard registry reachability.
-    /// 3. Cosign guard-bundle freshness.
-    /// 4. OTEL exporter endpoint resolution.
-    /// 5. Kernel runtime `/metrics` (asserts the
+    /// 3. OTEL exporter endpoint resolution.
+    /// 4. Kernel runtime `/metrics` (asserts the
     ///    `chio_kernel_dispatch_inflight` gauge is reachable).
-    /// 6. `chio.yaml` schema validity.
+    /// 5. `chio.yaml` schema validity.
     ///
     /// Exit codes follow the worst observed severity: 0 for ok / info /
     /// warning, 1 for error. The optional `--fix` flag
@@ -929,44 +914,28 @@ pub(crate) enum Commands {
 
     /// Bind a provider under a signed model card.
     ///
-    /// `chio bind <provider> --card <path>` loads the model card from
-    /// `<path>` (canonical-JSON encoded per spec/schemas/model-card.v1.json),
-    /// validates its structural shape, and prints the resolved
-    /// `weights_hash` and `allowed_capability_set` so an operator can sanity
-    /// check before promoting to production policy. The cosign bundle
-    /// verify path consumes `chio-attest-verify` when `--bundle` is
-    /// supplied; otherwise the helper prints the card fields without
-    /// attesting authenticity.
+    /// `chio bind <provider> --card <path>` verifies the signed model card
+    /// envelope at `<path>` (`chio.weights.model-card.v1`, ML-DSA-87 under
+    /// the `OperatorConfig` role) against the pinned `--publisher-key` set and
+    /// prints the resolved `weights_hash` and `allowed_capability_set` so an
+    /// operator can sanity check before promoting to production policy. An
+    /// unsigned card, an unpinned publisher or an empty key set is refused.
     Bind {
         /// Provider identifier to bind under the card. Free-form string
         /// surfaced in the resolved-binding summary; not interpreted by
         /// the helper.
         provider: String,
 
-        /// Path to the canonical-JSON encoded model card.
+        /// Path to the canonical-JSON signed model card envelope.
         #[arg(long, value_name = "PATH")]
         card: PathBuf,
 
-        /// Optional path to the cosign bundle for the card. When supplied,
-        /// the helper verifies the bundle through
-        /// `chio_attest_verify::SigstoreVerifier::verify_bundle`
-        /// and refuses to print the binding summary on failure.
-        #[arg(long, value_name = "PATH")]
-        bundle: Option<PathBuf>,
+        /// Trusted model publisher key in `pk1.` text. Repeatable. At
+        /// least one is required.
+        #[arg(long = "publisher-key", value_name = "PK1", required = true)]
+        publisher_keys: Vec<String>,
 
-        /// Cosign certificate identity SAN regex required when `--bundle`
-        /// is supplied. Forwarded verbatim to
-        /// `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-        #[arg(long, value_name = "REGEX")]
-        issuer_san_regex: Option<String>,
-
-        /// OIDC issuer expected on the cosign certificate. Required with
-        /// `--bundle`.
-        #[arg(long, value_name = "URL")]
-        issuer_oidc: Option<String>,
-
-        /// Runtime weights binding mode. `required` and `required_with_pin`
-        /// require `--bundle` so card verification cannot be silently skipped.
+        /// Runtime weights binding mode.
         #[arg(long, value_name = "MODE", default_value = "not_required")]
         weights_binding_mode: String,
     },
@@ -1021,18 +990,6 @@ pub(crate) enum Commands {
 
 #[derive(Subcommand)]
 pub(crate) enum SecurityCommands {
-    /// Manage immutable pre-admitted active-response authority stores.
-    AuthorityStore {
-        #[command(subcommand)]
-        command: AuthorityStoreCommands,
-    },
-
-    /// Validate the cryptographic binding of privileged active-defense roles.
-    AuthorityDeployment {
-        #[command(subcommand)]
-        command: AuthorityDeploymentCommands,
-    },
-
     /// Verify registry evidence and atomically write a deterministic migration report.
     ShadowMigrate {
         /// Closed JSON inventory containing registered keys, manifests, receipts, and observations.
@@ -1060,48 +1017,6 @@ pub(crate) enum SecurityCommands {
     /// With `--exec` it only delivers the credentials and replaces itself
     /// with the service, which is the form for `ExecStartPre=` checks.
     Supervise(crate::SuperviseArgs),
-}
-
-#[derive(Subcommand)]
-pub(crate) enum AuthorityStoreCommands {
-    /// Compute the content digest used to plan a combined deployment.
-    Digest {
-        /// Canonical JSON pre-admission bundle reviewed offline.
-        #[arg(long, value_name = "PATH")]
-        input: PathBuf,
-    },
-
-    /// Build a new immutable snapshot. Existing outputs are never overwritten.
-    Build {
-        /// Canonical JSON pre-admission bundle reviewed offline.
-        #[arg(long, value_name = "PATH")]
-        input: PathBuf,
-
-        /// New SQLite snapshot path. Existing files are never overwritten.
-        #[arg(long, value_name = "PATH")]
-        output: PathBuf,
-
-        /// New canonical JSON store-manifest path.
-        #[arg(long, value_name = "PATH")]
-        manifest: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum AuthorityDeploymentCommands {
-    /// Compute the digest of a structurally valid deployment draft.
-    Digest {
-        /// Canonical JSON deployment draft. Digest fields may be all zeroes.
-        #[arg(long, value_name = "PATH")]
-        input: PathBuf,
-    },
-
-    /// Validate one canonical combined deployment configuration.
-    Validate {
-        /// Canonical JSON combined deployment configuration.
-        #[arg(long, value_name = "PATH")]
-        input: PathBuf,
-    },
 }
 
 #[derive(Subcommand)]
@@ -1225,6 +1140,72 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PkiCommands {
+    /// Create a new ML-DSA-87 root certificate and key.
+    InitRoot {
+        #[arg(long)]
+        common_name: String,
+        #[arg(long, default_value_t = 365)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Issue an ML-DSA-87 leaf certificate that lives at most 7 days.
+    IssueLeaf {
+        #[arg(long)]
+        root_cert: PathBuf,
+        #[arg(long)]
+        root_key: PathBuf,
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        #[arg(long, value_enum, default_value_t = PkiLeafUsage::Server)]
+        usage: PkiLeafUsage,
+        #[arg(long, default_value_t = 7)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Create a self-signed ML-DSA-87 certificate that a client trusts by SHA-256 pin, and print the pin.
+    PinnedLeaf {
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        /// 1 to 90.
+        #[arg(long, default_value_t = 30)]
+        validity_days: u64,
+        /// Certificate file, DER.
+        #[arg(long)]
+        out_cert: PathBuf,
+        /// Private key file, PKCS#8 DER, created with mode 0600.
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Write a P-384 key and a certificate request for a browser-facing listener.
+    PublicCsr {
+        #[arg(long = "dns", required = true)]
+        dns_names: Vec<String>,
+        #[arg(long)]
+        out_key: PathBuf,
+        #[arg(long)]
+        out_csr: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum PkiLeafUsage {
+    Server,
+    Client,
+    Both,
 }
 
 #[derive(clap::Args)]

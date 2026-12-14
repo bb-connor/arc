@@ -165,53 +165,6 @@ fn chio_attest_buyer_verify_packet_surface_parses() {
 }
 
 #[test]
-fn chio_attest_supply_chain_verify_surface_parses() {
-    let cli = parse_cli([
-        "chio",
-        "attest",
-        "supply-chain",
-        "verify",
-        "--artifact",
-        "chio.tar.gz",
-        "--bundle",
-        "chio.tar.gz.bundle",
-        "--issuer-san-regex",
-        "https://github.com/chio/.+",
-        "--issuer-oidc",
-        "https://token.actions.githubusercontent.com",
-        "--report",
-        "supply-chain-report.json",
-    ])
-    .unwrap();
-
-    match cli.command {
-        Commands::Attest {
-            command:
-                ChioAttestCommands::SupplyChain {
-                    command:
-                        ChioSupplyChainCommands::Verify {
-                            artifact,
-                            bundle,
-                            issuer_san_regex,
-                            issuer_oidc,
-                            report,
-                        },
-                },
-        } => {
-            assert_eq!(artifact, std::path::PathBuf::from("chio.tar.gz"));
-            assert_eq!(bundle, std::path::PathBuf::from("chio.tar.gz.bundle"));
-            assert_eq!(issuer_san_regex, "https://github.com/chio/.+");
-            assert_eq!(issuer_oidc, "https://token.actions.githubusercontent.com");
-            assert_eq!(
-                report,
-                Some(std::path::PathBuf::from("supply-chain-report.json"))
-            );
-        }
-        _ => panic!("expected chio attest supply-chain verify surface"),
-    }
-}
-
-#[test]
 fn chio_attest_runtime_quote_verify_surface_parses() {
     let cli = parse_cli([
             "chio",
@@ -279,10 +232,11 @@ fn chio_attest_runtime_quote_verify_surface_parses() {
 fn chio_attest_runtime_quote_report_data_only_is_unresolved() {
     let kernel_public_key = chio_core_types::Keypair::from_seed(&[9u8; 32]).public_key();
     let receipt_root = [8u8; 32];
-    let report_data = chio_attest_verify::expect_report_data(&kernel_public_key, &receipt_root);
+    let report_data =
+        chio_attest_verify::expect_report_data(&kernel_public_key.id(), &receipt_root);
 
     let error = cmd_chio_attest_runtime_quote_verify(
-        &kernel_public_key.to_hex(),
+        &kernel_public_key.to_text(),
         &hex::encode(receipt_root),
         Some(&hex::encode(report_data)),
         None,
@@ -312,7 +266,7 @@ fn chio_attest_runtime_quote_default_build_rejects_backend_claims() {
     let kernel_public_key = chio_core_types::Keypair::from_seed(&[9u8; 32]).public_key();
     let receipt_root = [8u8; 32];
     let error = cmd_chio_attest_runtime_quote_verify(
-        &kernel_public_key.to_hex(),
+        &kernel_public_key.to_text(),
         &hex::encode(receipt_root),
         None,
         Some("intel-tdx"),

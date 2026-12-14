@@ -514,8 +514,6 @@ pub(crate) fn push_source_local_family_report(
             )
         }
         ProofRoomFixtureReportRoute::DisclosureLineage => {
-            let trust = crate::disclosure_lineage_verifier_trust_from_env()
-                .map_err(|error| format!("proof-room.disclosure-lineage-invalid: {error}"))?;
             let bundle = embedded_disclosure_lineage_bundle(
                 &context.evidence_graph_bytes,
                 &context.artifacts,
@@ -525,9 +523,7 @@ pub(crate) fn push_source_local_family_report(
                 family_reports,
                 required_claims,
                 route,
-                chio_disclosure_lineage::verify_disclosure_lineage_bundle_with_trust(
-                    &bundle, &trust,
-                ),
+                chio_disclosure_lineage::verify_disclosure_lineage_bundle(&bundle),
             )
         }
         ProofRoomFixtureReportRoute::Swarm => {

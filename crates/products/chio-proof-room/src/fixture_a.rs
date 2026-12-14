@@ -170,25 +170,6 @@ pub(crate) fn proof_room_fixture_asset_with_root(
         let contents = source.file(asset_path, fixture_id)?;
         return Ok((contents, fixture_asset_content_type(asset_path)));
     }
-    if asset_path == "verifier-report.json" && fixture.kind == "disclosure-crypto-context" {
-        let context_bytes = source.file("verification-context.json", fixture_id)?;
-        let report_bytes = source.file("crypto-context-report.json", fixture_id)?;
-        let proof_bytes = source.file("selective-disclosure-proof.json", fixture_id)?;
-        let privacy_profile_bytes = source.file("verifier-privacy-profile.json", fixture_id)?;
-        let contents = crypto_context_verified_report_bytes_with_bbs(
-            &context_bytes,
-            &report_bytes,
-            &proof_bytes,
-            &privacy_profile_bytes,
-            fixture_id,
-        )
-        .map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, error))?;
-        return Ok((contents, fixture_asset_content_type(asset_path)));
-    }
-    if asset_path == "verifier-report.json" && fixture.kind == "negative-disclosure-crypto-context"
-    {
-        return proof_room_crypto_context_rejection_report(fixture_id, &source);
-    }
     if asset_path == "verifier-report.json" && fixture.kind == "workflow-preflight" {
         return proof_room_workflow_preflight_report(fixture_id, &source);
     }
@@ -231,32 +212,6 @@ pub(crate) fn allowed_fixture_asset_paths(
         }
         "workflow-preflight" => {
             insert_allowed_fixture_asset(&mut allowed, "preflight-plan.json", fixture_id)?;
-        }
-        "disclosure-crypto-context" => {
-            insert_allowed_fixture_assets(
-                &mut allowed,
-                fixture_id,
-                &[
-                    "verification-context.json",
-                    "crypto-context-report.json",
-                    "selective-disclosure-proof.json",
-                    "key-state.json",
-                    "revocation-snapshot.json",
-                    "transparency-inclusion-proof.json",
-                    "verifier-privacy-profile.json",
-                ],
-            )?;
-        }
-        "negative-disclosure-crypto-context" => {
-            insert_allowed_fixture_assets(
-                &mut allowed,
-                fixture_id,
-                &[
-                    "verification-context.json",
-                    "selective-disclosure-proof.json",
-                    "verifier-privacy-profile.json",
-                ],
-            )?;
         }
         "transaction-passport" | "negative-transaction-passport" => {
             insert_transaction_fixture_assets(&mut allowed, source, fixture_id)?;
@@ -867,16 +822,10 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
                 embedded_disclosure_lineage_bundle(evidence_graph_bytes, artifacts).map_err(
                     |error| proof_room_fixture_invalid(fixture_id, "disclosure-lineage", error),
                 )?;
-            let trust = crate::disclosure_lineage_verifier_trust_from_env().map_err(|error| {
-                proof_room_fixture_invalid(fixture_id, "disclosure-lineage", error)
-            })?;
             proof_room_fixture_verified_report_bytes(
                 fixture_id,
                 passport,
-                chio_disclosure_lineage::verify_disclosure_lineage_bundle_with_trust(
-                    &disclosure_bundle,
-                    &trust,
-                ),
+                chio_disclosure_lineage::verify_disclosure_lineage_bundle(&disclosure_bundle),
             )
         }
         ProofRoomFixtureReportRoute::Swarm => {
@@ -1177,23 +1126,6 @@ fn public_settlement_trust_market_context_from_trust_market_report(
         sla_remedy_ref: report.trust_market_sections.sla_remedy_ref.clone(),
         slash_authority_ref: report.trust_market_sections.slash_authority_ref.clone(),
     }
-}
-
-pub(crate) fn proof_room_crypto_context_rejection_report(
-    fixture_id: &str,
-    source: &ProofRoomFixtureSource,
-) -> Result<(Vec<u8>, &'static str), (StatusCode, String)> {
-    let context_bytes = source.file("verification-context.json", fixture_id)?;
-    let proof_bytes = source.file("selective-disclosure-proof.json", fixture_id)?;
-    let privacy_profile_bytes = source.file("verifier-privacy-profile.json", fixture_id)?;
-    crypto_context_rejected_report_bytes_with_bbs(
-        &context_bytes,
-        &proof_bytes,
-        &privacy_profile_bytes,
-        fixture_id,
-    )
-    .map(|contents| (contents, "application/json"))
-    .map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, error))
 }
 
 pub(crate) fn proof_room_workflow_preflight_report(

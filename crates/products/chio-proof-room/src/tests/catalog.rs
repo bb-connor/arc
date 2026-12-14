@@ -1229,37 +1229,3 @@ async fn quickstart_router_serves_disclosure_lineage_fixture_verifier_report(
         .any(|claim| claim == "claim.disclosure.lineage_subgraph_bound"));
     Ok(())
 }
-
-#[tokio::test]
-async fn quickstart_router_serves_crypto_context_fixture_verifier_report(
-) -> Result<(), Box<dyn Error>> {
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/crypto-context-valid-bbs/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.disclosure.crypto-context-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["context_id"], "crypto-context-buyer-auditor");
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.disclosure.crypto_context_bound"));
-    Ok(())
-}

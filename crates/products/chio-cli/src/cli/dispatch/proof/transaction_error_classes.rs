@@ -424,9 +424,8 @@ fn expected_lineage(error: &chio_selective_disclosure::DisclosureLineageError) -
     use chio_selective_disclosure::DisclosureLineageError as E;
     match error {
         E::InvalidArtifact(_) => REQUIRED,
-        E::DigestMismatch(_) | E::SignatureInvalid(_) => INTEGRITY,
+        E::DigestMismatch(_) => INTEGRITY,
         E::UnsupportedSchema(_) => SCHEMA,
-        E::Unsupported(_) => UNSUPPORTED,
     }
 }
 
@@ -436,102 +435,13 @@ fn every_disclosure_lineage_variant_has_its_exit_class() {
     let samples = vec![
         E::InvalidArtifact(text()),
         E::DigestMismatch(text()),
-        E::SignatureInvalid(text()),
         E::UnsupportedSchema(text()),
-        E::Unsupported(text()),
     ];
     assert_classes(
         samples,
         expected_lineage,
         map_disclosure_lineage_proof_error,
     );
-}
-
-fn expected_selective_disclosure(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-) -> i32 {
-    use chio_selective_disclosure::SelectiveDisclosureError as E;
-    match error {
-        E::SignatureVerificationFailed
-        | E::ReceiptSignatureInvalid
-        | E::ContentHashMismatch(_)
-        | E::TransparencyInclusionHashMismatch(_) => INTEGRITY,
-        E::CanonicalJson(_)
-        | E::MalformedHexField { .. }
-        | E::DisclosureDuplicateIndex(_)
-        | E::DisclosureIndexOutOfRange(_)
-        | E::SchemaMismatch(_)
-        | E::Hex(_) => SCHEMA,
-        E::ProjectionVersionMismatch(_) => UNSUPPORTED,
-        E::SignedProjectionMismatch
-        | E::ProofVerificationFailed
-        | E::ReceiptBbsSignatureMissing
-        | E::ReceiptBbsBindingInvalid(_)
-        | E::ProjectionManifestInvalid(_)
-        | E::TransparencyInclusionInvalid(_)
-        | E::UnknownIssuer(_)
-        | E::IssuerKeyMismatch
-        | E::KeySeedTooShort
-        | E::Crypto(_) => REQUIRED,
-    }
-}
-
-#[test]
-fn every_selective_disclosure_variant_has_its_exit_class() {
-    use chio_selective_disclosure::SelectiveDisclosureError as E;
-    let samples = vec![
-        E::CanonicalJson(text()),
-        E::MalformedHexField {
-            field: text(),
-            reason: text(),
-        },
-        E::DisclosureDuplicateIndex(1),
-        E::DisclosureIndexOutOfRange(1),
-        E::SchemaMismatch(text()),
-        E::ProjectionVersionMismatch(text()),
-        E::SignedProjectionMismatch,
-        E::SignatureVerificationFailed,
-        E::ProofVerificationFailed,
-        E::ReceiptSignatureInvalid,
-        E::ReceiptBbsSignatureMissing,
-        E::ReceiptBbsBindingInvalid(text()),
-        E::ProjectionManifestInvalid(text()),
-        E::TransparencyInclusionInvalid(text()),
-        E::TransparencyInclusionHashMismatch(text()),
-        E::ContentHashMismatch(text()),
-        E::UnknownIssuer(text()),
-        E::IssuerKeyMismatch,
-        E::KeySeedTooShort,
-        E::Hex(text()),
-        E::Crypto(text()),
-    ];
-    assert_classes(samples, expected_selective_disclosure, |error| {
-        let message = format!("proof verify: {error}");
-        map_selective_disclosure_proof_error(&error, message)
-    });
-}
-
-fn expected_crypto_context(error: &chio_selective_disclosure::DisclosureCryptoContextError) -> i32 {
-    use chio_selective_disclosure::DisclosureCryptoContextError as E;
-    match error {
-        E::SelectiveDisclosure(inner) => expected_selective_disclosure(inner),
-        E::InvalidContext(_) => REQUIRED,
-    }
-}
-
-#[test]
-fn every_crypto_context_variant_has_its_exit_class() {
-    use chio_selective_disclosure::DisclosureCryptoContextError as E;
-    use chio_selective_disclosure::SelectiveDisclosureError as Inner;
-    let samples = vec![
-        E::SelectiveDisclosure(Inner::SignatureVerificationFailed),
-        E::SelectiveDisclosure(Inner::ProofVerificationFailed),
-        E::InvalidContext(text()),
-    ];
-    assert_classes(samples, expected_crypto_context, |error| {
-        let message = format!("proof verify: {error}");
-        map_crypto_context_proof_error(&error, message)
-    });
 }
 
 fn expected_runtime(error: &chio_runtime_core::ChioRuntimeError) -> i32 {

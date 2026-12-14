@@ -23,8 +23,6 @@ use fixture_agent_web::{
 #[path = "fixture_cleanup.rs"]
 mod fixture_cleanup;
 use fixture_cleanup::strip_collected_bundle_outputs;
-#[path = "fixture_committed_disclosure.rs"]
-mod fixture_committed_disclosure;
 #[path = "fixture_finding.rs"]
 mod fixture_finding;
 #[path = "fixture_finding_cognition.rs"]
@@ -36,11 +34,10 @@ mod fixture_resign;
 use fixture_resign::{
     normalize_runtime_reused_nonce_fixture, normalize_runtime_security_signatures,
 };
-#[path = "fixture_runtime_check.rs"]
-mod fixture_runtime_check;
-use fixture_committed_disclosure::keep_committed_selective_disclosure_proof;
 #[path = "fixture_public_settlement_runtime.rs"]
 mod fixture_public_settlement_runtime;
+#[path = "fixture_runtime_check.rs"]
+mod fixture_runtime_check;
 use fixture_public_settlement_runtime::public_settlement_runtime_hashes;
 #[path = "fixture_paths.rs"]
 mod fixture_paths;
@@ -65,7 +62,6 @@ const DISCLOSURE_AGENT_WEB_FIXTURE_SOURCE: &str =
 const RECURSIVE_RUNTIME_SWARM_FIXTURE_ID: &str = "recursive-runtime-swarm";
 const AGENT_WEB_UNBOUND_RECEIPT_FIXTURE_ID: &str = "agent-web-vc-unbound-receipt";
 const RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS: u64 = 1_800_000_001_000;
-const DISCLOSURE_LINEAGE_SIGNATURE_SEED: [u8; 32] = [29; 32];
 const COMMERCE_PROVIDER_TRUST_SIGNATURE_SEED: [u8; 32] = [8; 32];
 const TRUST_MARKET_AUTHORITY_SIGNATURE_SEED: [u8; 32] = [59; 32];
 const ENTERPRISE_RISK_COMPTROLLER_SIGNATURE_SEED: [u8; 32] = [63; 32];
@@ -84,27 +80,15 @@ const SOLANA_MEMO_PROGRAM_ID: &str = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcH
 const PUBLIC_SETTLEMENT_REORGED_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"latest_block_number\":12345701}";
 const CHIO_WEB3_CONTRACT_PACKAGE_PATH: &str = "docs/standards/CHIO_WEB3_CONTRACT_PACKAGE.json";
-const DISCLOSURE_AGENT_WEB_BBS_KEY_MATERIAL: &[u8] = b"chio-proof-disclosure-agent-web-bbs-key";
-const DISCLOSURE_AGENT_WEB_BBS_KEY_INFO: &[u8] = b"chio-proof-disclosure-agent-web";
-const DISCLOSURE_AGENT_WEB_BBS_NONCE: &[u8] = b"nonce-disclosure-agent-web";
 const DISCLOSURE_NEGATIVE_CASES: &[(&str, &str)] = &[
     (
         "forbidden-disclosed-field",
         "disclosure-lineage-forbidden-disclosed-field",
     ),
     (
-        "undeclared-hidden-predicate",
-        "disclosure-lineage-undeclared-hidden-predicate",
-    ),
-    (
-        "projection-manifest-id-mismatch",
-        "disclosure-lineage-projection-manifest-id-mismatch",
-    ),
-    (
         "privacy-profile-not-bound-to-transaction",
         "disclosure-lineage-privacy-profile-not-bound-to-transaction",
     ),
-    ("nonce-replay", "disclosure-lineage-nonce-replay"),
 ];
 const DISCLOSURE_DERIVED_LEAKAGE_FACTS: &[(&str, &str)] = &[
     ("derived.crypto.issuer_status", "runtime_assurance"),
@@ -374,10 +358,9 @@ fn materialize_proof_fixture(
     normalize_enterprise_claim_payout_capital_instructions(descriptor, out)?;
     normalize_enterprise_preobserved_capital_instruction(descriptor, out)?;
     normalize_public_settlement_deployment_provenance(descriptor, out)?;
-    normalize_enterprise_disclosure_projection_ref(descriptor, out)?;
     normalize_enterprise_export_verifier_report_ref(descriptor, out)?;
     normalize_enterprise_telemetry_passport_mismatch(descriptor, out)?;
-    normalize_disclosure_lineage_bbs_material(descriptor, out)?;
+    normalize_disclosure_lineage_material(descriptor, out)?;
     normalize_runtime_reused_nonce_fixture(descriptor, out)?;
     normalize_commerce_signatures(out)?;
     normalize_agent_web_fixture_material(descriptor, out)?;
@@ -407,7 +390,7 @@ fn materialize_proof_fixture(
         verifier_report_path.as_deref(),
         preflight_plan_path.as_deref(),
     )?;
-    let expected_verdict = proof_fixture_expected_verdict(descriptor, expected_failure.as_ref());
+    let expected_verdict = expected_failure.as_ref().map(|_| "failed");
     Ok(ProofFixtureGenerateReport {
         schema: "chio.proof.fixture-generate-report.v1",
         fixture_id: descriptor.id.clone(),
@@ -683,15 +666,6 @@ fn proof_fixture_expected_failure(
         })?;
         return negative_transaction_passport_expected_failure(descriptor, verify_path);
     }
-    if descriptor.kind == "negative-disclosure-crypto-context" {
-        let verifier_report_path = verifier_report_path.ok_or_else(|| {
-            CliError::cli_other_error(format!(
-                "negative crypto context fixture has no verifier report: {}",
-                descriptor.id
-            ))
-        })?;
-        return crypto_context_expected_failure(verifier_report_path);
-    }
     Ok(None)
 }
 
@@ -847,40 +821,6 @@ fn read_embedded_negative_fixture_metadata(
         })
 }
 
-fn proof_fixture_expected_verdict(
-    descriptor: &ProofFixtureDescriptor,
-    expected_failure: Option<&String>,
-) -> Option<&'static str> {
-    if descriptor.kind == "negative-disclosure-crypto-context" && expected_failure.is_some() {
-        Some("rejected")
-    } else {
-        expected_failure.map(|_| "failed")
-    }
-}
-
-fn crypto_context_expected_failure(path: &Path) -> Result<Option<String>, CliError> {
-    let report: serde_json::Value = crate::input::json(&crate::input::read(path)?)?;
-    let Some(check) = report
-        .get("rejected_checks")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|checks| checks.first())
-    else {
-        return Err(CliError::cli_other_error(format!(
-            "negative crypto context fixture has no rejected checks: {}",
-            path.display()
-        )));
-    };
-    let code = check
-        .get("code")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("crypto_context_rejected");
-    let message = check
-        .get("message")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("crypto context rejected");
-    Ok(Some(format!("{code}: {message}")))
-}
-
 fn workflow_preflight_expected_failure(path: &Path) -> Result<Option<String>, CliError> {
     let bytes = crate::input::read(path)?;
     let plan: chio_workflow::WorkflowPreflightPlan = crate::input::json(&bytes)?;
@@ -931,7 +871,6 @@ fn proof_fixture_generated_verifier_report_path(
     match descriptor.kind.as_str() {
         "proof-room" => Some(out.join("verifier-report.json")),
         "transaction-passport" => Some(out.join("verifier/report.json")),
-        "negative-disclosure-crypto-context" => Some(out.join("verifier-report.json")),
         _ => None,
     }
 }
@@ -956,23 +895,7 @@ fn write_generated_verifier_report(
                 crate::input::read(source_report_path)?,
             )?;
         }
-        return Ok(());
     }
-    if descriptor.kind != "negative-disclosure-crypto-context" {
-        return Ok(());
-    }
-    let context_path = out.join("verification-context.json");
-    let context_bytes = crate::input::read(&context_path)?;
-    let proof_bytes = crate::input::read(out.join("selective-disclosure-proof.json"))?;
-    let privacy_profile_bytes = crate::input::read(out.join("verifier-privacy-profile.json"))?;
-    let report_bytes = chio_proof_room::crypto_context_rejected_report_bytes_with_bbs(
-        &context_bytes,
-        &proof_bytes,
-        &privacy_profile_bytes,
-        &descriptor.id,
-    )
-    .map_err(CliError::cli_other_error)?;
-    fs::write(verifier_report_path, report_bytes)?;
     Ok(())
 }
 
@@ -1088,10 +1011,9 @@ pub(super) fn copy_proof_fixture(fixture_id: &str, out: &Path) -> Result<(), Cli
     normalize_enterprise_claim_payout_capital_instructions(&descriptor, out)?;
     normalize_enterprise_preobserved_capital_instruction(&descriptor, out)?;
     normalize_public_settlement_deployment_provenance(&descriptor, out)?;
-    normalize_enterprise_disclosure_projection_ref(&descriptor, out)?;
     normalize_enterprise_export_verifier_report_ref(&descriptor, out)?;
     normalize_enterprise_telemetry_passport_mismatch(&descriptor, out)?;
-    normalize_disclosure_lineage_bbs_material(&descriptor, out)?;
+    normalize_disclosure_lineage_material(&descriptor, out)?;
     normalize_runtime_reused_nonce_fixture(&descriptor, out)?;
     normalize_commerce_signatures(out)?;
     normalize_agent_web_fixture_material(&descriptor, out)?;
@@ -1130,7 +1052,7 @@ fn copy_disclosure_negative_fixture(case: &str, out: &Path) -> Result<(), CliErr
     let source = proof_fixture_source_root().join("disclosure-lineage/valid-lineage-ledger");
     copy_dir_contents(&source, out)?;
     strip_collected_bundle_outputs(out)?;
-    normalize_disclosure_lineage_bbs_material_for_bundle(out)?;
+    normalize_disclosure_lineage_material_for_bundle(out)?;
     apply_disclosure_negative_case(out, case)?;
     sync_transaction_root_artifacts(out)?;
     Ok(())
@@ -1149,28 +1071,6 @@ fn apply_disclosure_negative_case(bundle: &Path, case: &str) -> Result<(), CliEr
             write_json_line_file(&path, &profile)?;
             refresh_disclosure_negative_graph_and_passport(bundle)
         }
-        "undeclared-hidden-predicate" => {
-            let path = bundle.join("bbs-projection-manifest.json");
-            let mut manifest = read_json_value(&path)?;
-            manifest["hidden_predicates"] = serde_json::Value::Array(Vec::new());
-            write_json_line_file(&path, &manifest)?;
-            refresh_disclosure_negative_graph_and_passport(bundle)
-        }
-        "projection-manifest-id-mismatch" => {
-            let capsule_path = bundle.join("capsule.json");
-            let mut capsule = read_json_value(&capsule_path)?;
-            capsule["projection_manifest_ref"] =
-                serde_json::Value::String("chio.bbs-projection.other.v1".to_string());
-            write_json_line_file(&capsule_path, &capsule)?;
-
-            let report_path = bundle.join("crypto-context-report.json");
-            let mut report = read_json_value(&report_path)?;
-            report["projection_manifest_ref"] =
-                serde_json::Value::String("chio.bbs-projection.other.v1".to_string());
-            sign_disclosure_crypto_report_json(&mut report)?;
-            write_json_line_file(&report_path, &report)?;
-            refresh_disclosure_negative_graph_and_passport(bundle)
-        }
         "privacy-profile-not-bound-to-transaction" => {
             let path = bundle.join("privacy-profile.json");
             let mut profile = read_json_value(&path)?;
@@ -1179,33 +1079,24 @@ fn apply_disclosure_negative_case(bundle: &Path, case: &str) -> Result<(), CliEr
             write_json_line_file(&path, &profile)?;
             refresh_disclosure_negative_graph_and_passport(bundle)
         }
-        "nonce-replay" => {
-            let context_path = bundle.join("verification-context.json");
-            let mut context = read_json_value(&context_path)?;
-            context["nonce_replay_status"] = serde_json::Value::String("replayed".to_string());
-            write_json_line_file(&context_path, &context)?;
-            refresh_disclosure_negative_graph_and_passport(bundle)
-        }
         _ => Err(CliError::cli_other_error(format!(
             "unknown disclosure negative fixture case: {case}"
         ))),
     }
 }
 
-fn normalize_disclosure_lineage_bbs_material_for_bundle(bundle: &Path) -> Result<(), CliError> {
+fn normalize_disclosure_lineage_material_for_bundle(bundle: &Path) -> Result<(), CliError> {
     if bundle.join("capsule.json").is_file() && bundle.join("crypto-context-report.json").is_file()
     {
-        add_disclosure_bbs_material_to_bundle_with_fixture_signer(bundle)?;
+        refresh_disclosure_lineage_bundle_with_fixture_signer(bundle)?;
     }
     Ok(())
 }
 
-fn add_disclosure_bbs_material_to_bundle_with_fixture_signer(
-    bundle: &Path,
-) -> Result<(), CliError> {
+fn refresh_disclosure_lineage_bundle_with_fixture_signer(bundle: &Path) -> Result<(), CliError> {
     let evidence_graph_path = bundle.join("evidence-graph.json");
     let mut evidence_graph = read_json_value(&evidence_graph_path)?;
-    add_disclosure_agent_web_crypto_context_material(bundle, &mut evidence_graph)?;
+    bind_disclosure_lineage_material(bundle, &mut evidence_graph)?;
     refresh_signed_lineage_subgraph_digest(bundle)?;
     refresh_graph_node_hashes(bundle, &mut evidence_graph)?;
     write_json_line_file(&evidence_graph_path, &evidence_graph)?;
@@ -1229,25 +1120,6 @@ fn refresh_disclosure_negative_graph_and_passport(bundle: &Path) -> Result<(), C
     let mut passport = read_json_value(&passport_path)?;
     passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
     write_fixture_signed_transaction_passport(&passport_path, passport)
-}
-
-fn sign_disclosure_crypto_report_json(report: &mut serde_json::Value) -> Result<(), CliError> {
-    report["signature"] = serde_json::Value::Null;
-    let mut typed_report: chio_selective_disclosure::DisclosureCryptoContextReport =
-        crate::input::project(report.clone())?;
-    typed_report.signature = Some(
-        chio_selective_disclosure::sign_crypto_context_report(
-            &typed_report,
-            &Keypair::from_seed(&DISCLOSURE_LINEAGE_SIGNATURE_SEED),
-        )
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "proof fixture crypto context report signing failed: {error}"
-            ))
-        })?,
-    );
-    *report = serde_json::to_value(typed_report).map_err(CliError::from)?;
-    Ok(())
 }
 
 fn normalize_agent_web_fixture_material(
@@ -1315,7 +1187,7 @@ fn path_has_component(path: &Path, component: &str) -> bool {
         .any(|path_component| path_component.as_os_str().to_str() == Some(component))
 }
 
-fn normalize_disclosure_lineage_bbs_material(
+fn normalize_disclosure_lineage_material(
     descriptor: &ProofFixtureDescriptor,
     out: &Path,
 ) -> Result<(), CliError> {
@@ -1331,7 +1203,7 @@ fn normalize_disclosure_lineage_bbs_material(
         return Ok(());
     }
     if out.join("capsule.json").is_file() && out.join("crypto-context-report.json").is_file() {
-        add_disclosure_bbs_material_to_bundle(out)?;
+        refresh_disclosure_lineage_bundle(out)?;
     }
     Ok(())
 }
@@ -3343,7 +3215,7 @@ fn merge_agent_web_fixture(bundle: &Path, agent_web_source: &Path) -> Result<(),
     passport["verifier_policy_sha256"] = serde_json::Value::String(policy_sha256.clone());
     write_signed_transaction_passport(&passport_path, passport)?;
     refresh_signed_lineage_subgraph_digest(bundle)?;
-    add_disclosure_agent_web_crypto_context_material(bundle, &mut evidence_graph)?;
+    bind_disclosure_lineage_material(bundle, &mut evidence_graph)?;
     append_graph_artifacts_from_fixture(bundle, agent_web_source, &mut evidence_graph, &[])?;
     normalize_agent_web_bilateral_in_toto_statement(bundle)?;
     refresh_agent_web_envelopes_for_subjects(bundle, &mut evidence_graph, false)?;
@@ -3358,91 +3230,44 @@ fn merge_agent_web_fixture(bundle: &Path, agent_web_source: &Path) -> Result<(),
     Ok(())
 }
 
-fn add_disclosure_agent_web_crypto_context_material(
+/// The deleted BBS proof material: a disclosure bundle carries none of it.
+const DELETED_DISCLOSURE_BBS_ARTIFACTS: [(&str, &str); 4] = [
+    ("bbs-projection-manifest.json", "bbs-projection-manifest"),
+    ("verification-context.json", "crypto-verification-context"),
+    (
+        "selective-disclosure-proof.json",
+        "selective-disclosure-proof",
+    ),
+    (
+        "transparency-inclusion-proof.json",
+        "transparency-inclusion-proof",
+    ),
+];
+
+/// Binds a disclosure bundle's privacy profile, leakage ledger and crypto
+/// context report to its capsule and to the evidence graph, and removes any
+/// BBS proof artifact and its graph node and edges.
+fn bind_disclosure_lineage_material(
     bundle: &Path,
     evidence_graph: &mut serde_json::Value,
 ) -> Result<(), CliError> {
     let capsule_path = bundle.join("capsule.json");
-    let mut capsule = read_json_value(&capsule_path)?;
+    let capsule = read_json_value(&capsule_path)?;
     let capsule_id = required_json_string(&capsule, "id", &capsule_path)?;
     let transaction_passport_ref =
         required_json_string(&capsule, "transaction_passport_ref", &capsule_path)?;
-    let report_path = bundle.join("crypto-context-report.json");
-    let current_report = read_json_value(&report_path)?;
-    let report_id = required_json_string(&current_report, "id", &report_path)?;
-    let context_id = required_json_string(&current_report, "context_id", &report_path)?;
-    let disclosed_fields = json_string_array(&current_report, "disclosed_fields", &report_path)?;
+    let projection_manifest_ref =
+        required_json_string(&capsule, "projection_manifest_ref", &capsule_path)?;
     let hidden_predicates = disclosure_hidden_predicate_ids(&capsule, &capsule_path)?;
-    capsule["projection_manifest_ref"] = serde_json::Value::String(
-        chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1.to_string(),
-    );
-    capsule["hidden_predicates"] =
-        disclosure_hidden_predicates_json(&hidden_predicates, disclosed_fields.len());
-    write_json_line_file(&capsule_path, &capsule)?;
     let capsule_sha256 = sha256_file(&capsule_path)?;
-
-    let bbs_keypair = chio_selective_disclosure::generate_bbs_keypair(
-        DISCLOSURE_AGENT_WEB_BBS_KEY_MATERIAL,
-        DISCLOSURE_AGENT_WEB_BBS_KEY_INFO,
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!("proof fixture BBS key generation failed: {error}"))
-    })?;
-    let projection = chio_selective_disclosure::Projection {
-        version: chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1.to_string(),
-        subject_sha256_hex: capsule_sha256.clone(),
-        messages: disclosure_projection_messages(&disclosed_fields, &hidden_predicates)?,
-    };
-    let mut projection_manifest =
-        chio_selective_disclosure::bbs_projection_manifest_from_projection(&projection);
-    projection_manifest.hidden_predicates =
-        disclosure_projection_hidden_predicates(&hidden_predicates);
-    let projection_manifest_path = bundle.join("bbs-projection-manifest.json");
-    write_json_line_file(&projection_manifest_path, &projection_manifest)?;
-    let signed_projection = chio_selective_disclosure::sign_projection(&projection, &bbs_keypair)
-        .map_err(|error| {
-        CliError::cli_other_error(format!(
-            "proof fixture BBS projection signing failed: {error}"
-        ))
-    })?;
-    let proof = chio_selective_disclosure::derive_selective_disclosure_proof(
-        &signed_projection,
-        &projection,
-        &bbs_keypair,
-        &chio_selective_disclosure::DisclosureSet(disclosure_indices(disclosed_fields.len())?),
-        DISCLOSURE_AGENT_WEB_BBS_NONCE,
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!(
-            "proof fixture BBS proof derivation failed: {error}"
-        ))
-    })?;
-    let proof_path = bundle.join("selective-disclosure-proof.json");
-    let proof = keep_committed_selective_disclosure_proof(&proof_path, proof)?;
-    write_json_line_file(&proof_path, &proof)?;
-    let transparency_leaf_hash = chio_core::sha256_hex(proof.subject_sha256_hex.as_bytes());
-    let transparency_inclusion = serde_json::json!({
-        "schema": chio_selective_disclosure::TRANSPARENCY_INCLUSION_PROOF_SCHEMA_V1,
-        "proof_id": "transparency-inclusion-proof-disclosure-agent-web",
-        "log_id": "transparency-log-fixture",
-        "artifact_ref": proof.subject_sha256_hex.clone(),
-        "root_hash": transparency_leaf_hash.clone(),
-        "leaf_hash": transparency_leaf_hash,
-        "tree_size": 1_u64,
-        "leaf_index": 0_u64,
-        "checkpoint": "transparency-log-fixture:1",
-        "inclusion_path": [],
-        "verified_at": 1766000100_u64
-    });
-    let transparency_inclusion_path = bundle.join("transparency-inclusion-proof.json");
-    write_json_line_file(&transparency_inclusion_path, &transparency_inclusion)?;
+    let report_path = bundle.join("crypto-context-report.json");
+    let mut report = read_json_value(&report_path)?;
+    let disclosed_fields = json_string_array(&report, "disclosed_fields", &report_path)?;
 
     let privacy_profile_path = bundle.join("privacy-profile.json");
     let mut privacy_profile = read_json_value(&privacy_profile_path)?;
     privacy_profile["transaction_passport_ref"] =
         serde_json::Value::String(transaction_passport_ref);
-    privacy_profile["allowed_issuer_keys"] =
-        serde_json::json!([bbs_keypair.issuer_fingerprint.clone()]);
     append_unique_json_strings(
         &mut privacy_profile,
         "allowed_disclosed_fields",
@@ -3470,81 +3295,33 @@ fn add_disclosure_agent_web_crypto_context_material(
         &capsule_sha256,
     )?;
 
-    let context = serde_json::json!({
-        "schema": chio_selective_disclosure::CRYPTO_VERIFICATION_CONTEXT_SCHEMA_V1,
-        "context_id": context_id,
-        "artifact_ref": capsule_id,
-        "proof_mechanism": "bbs",
-        "issuer": "did:chio:issuer-bbs",
-        "issuer_key_ref": bbs_keypair.issuer_fingerprint,
-        "key_state": {
-            "schema": chio_selective_disclosure::TRUST_KEY_STATE_SCHEMA_V1,
-            "key_ref": bbs_keypair.issuer_fingerprint,
-            "status": "active",
-            "epoch": 7,
-            "valid_from": 1766000000,
-            "valid_until": 1766000900
-        },
-        "algorithm": "bbs-bls12381-sha256",
-        "suite": "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_",
-        "hash_algorithm": "sha-256",
-        "canonicalization": "jcs",
-        "signature_ref": "selective-disclosure-proof",
-        "verification_time": 1766000100_u64,
-        "revocation_snapshot": {
-            "schema": chio_selective_disclosure::TRUST_REVOCATION_SNAPSHOT_SCHEMA_V1,
-            "snapshot_ref": "revocation-snapshot-disclosure-agent-web",
-            "status": "fresh",
-            "issued_at": 1766000050_u64,
-            "expires_at": 1766000350_u64
-        },
-        "audience": "https://auditor.example/chio",
-        "nonce_hex": proof.proof_nonce_hex,
-        "nonce_replay_status": "fresh",
-        "holder_binding_ref": "holder:buyer-agent",
-        "holder_binding_status": "bound",
-        "transparency_state": "anchored",
-        "presentation_created_at": 1766000080_u64
-    });
-    let context_path = bundle.join("verification-context.json");
-    write_json_line_file(&context_path, &context)?;
-    let typed_context: chio_selective_disclosure::CryptoVerificationContext =
-        crate::input::project(context)?;
-
-    let mut registry = chio_selective_disclosure::InMemoryIssuerRegistry::default();
-    registry.insert(
-        proof.issuer_fingerprint.clone(),
-        proof.issuer_public_key_hex.clone(),
-    );
-    let mut proof_context = typed_context.clone();
-    proof_context.artifact_ref = proof.subject_sha256_hex.clone();
-    let mut report = chio_selective_disclosure::verify_selective_disclosure_with_context(
-        &proof,
-        &registry,
-        &proof_context,
-        &typed_privacy_profile,
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!(
-            "proof fixture BBS proof verification failed: {error}"
-        ))
-    })?;
-    report.id = report_id;
-    report.artifact_ref = typed_context.artifact_ref;
-    report.signature = Some(
-        chio_selective_disclosure::sign_crypto_context_report(
-            &report,
-            &Keypair::from_seed(&DISCLOSURE_LINEAGE_SIGNATURE_SEED),
-        )
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "proof fixture crypto context report signing failed: {error}"
-            ))
-        })?,
-    );
+    report["artifact_ref"] = serde_json::Value::String(capsule_id);
+    report["projection_manifest_ref"] = serde_json::Value::String(projection_manifest_ref);
     write_json_line_file(&report_path, &report)?;
 
     let graph_path = bundle.join("evidence-graph.json");
+    let mut deleted_ids = BTreeSet::new();
+    for (path, role) in DELETED_DISCLOSURE_BBS_ARTIFACTS {
+        deleted_ids.extend(graph_node_aliases(evidence_graph, &graph_path, path, role)?);
+        let artifact = bundle.join(path);
+        if artifact.is_file() {
+            fs::remove_file(artifact)?;
+        }
+    }
+    json_array_mut(evidence_graph, "nodes", &graph_path)?.retain(|node| {
+        !DELETED_DISCLOSURE_BBS_ARTIFACTS.iter().any(|(path, role)| {
+            node.get("path").and_then(serde_json::Value::as_str) == Some(path)
+                || node.get("role").and_then(serde_json::Value::as_str) == Some(role)
+        })
+    });
+    json_array_mut(evidence_graph, "edges", &graph_path)?.retain(|edge| {
+        ["from", "to"].iter().all(|end| {
+            edge.get(end)
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|id| !deleted_ids.contains(id))
+        })
+    });
+
     let mut capsule_ids = graph_node_aliases(
         evidence_graph,
         &graph_path,
@@ -3563,30 +3340,6 @@ fn add_disclosure_agent_web_crypto_context_material(
         "crypto-context-report.json",
         "disclosure-crypto-context-report",
     )?;
-    let mut projection_manifest_ids = graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "bbs-projection-manifest.json",
-        "bbs-projection-manifest",
-    )?;
-    let mut verification_context_ids = graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "verification-context.json",
-        "crypto-verification-context",
-    )?;
-    let mut selective_proof_ids = graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "selective-disclosure-proof.json",
-        "selective-disclosure-proof",
-    )?;
-    let mut transparency_ids = graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "transparency-inclusion-proof.json",
-        "transparency-inclusion-proof",
-    )?;
     let nodes = json_array_mut(evidence_graph, "nodes", &graph_path)?;
     upsert_fixture_graph_node(
         nodes,
@@ -3603,38 +3356,6 @@ fn add_disclosure_agent_web_crypto_context_material(
         chio_selective_disclosure::DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1,
         "disclosure-verifier-privacy-profile",
         &sha256_file(&privacy_profile_path)?,
-    );
-    upsert_fixture_graph_node(
-        nodes,
-        "bbs-projection-manifest",
-        "bbs-projection-manifest.json",
-        chio_selective_disclosure::BBS_PROJECTION_MANIFEST_SCHEMA_V1,
-        "bbs-projection-manifest",
-        &sha256_file(&projection_manifest_path)?,
-    );
-    upsert_fixture_graph_node(
-        nodes,
-        "crypto-verification-context",
-        "verification-context.json",
-        chio_selective_disclosure::CRYPTO_VERIFICATION_CONTEXT_SCHEMA_V1,
-        "crypto-verification-context",
-        &sha256_file(&context_path)?,
-    );
-    upsert_fixture_graph_node(
-        nodes,
-        "selective-disclosure-proof",
-        "selective-disclosure-proof.json",
-        chio_selective_disclosure::SELECTIVE_DISCLOSURE_PROOF_SCHEMA_V1,
-        "selective-disclosure-proof",
-        &sha256_file(&proof_path)?,
-    );
-    upsert_fixture_graph_node(
-        nodes,
-        "transparency-inclusion-proof",
-        "transparency-inclusion-proof.json",
-        chio_selective_disclosure::TRANSPARENCY_INCLUSION_PROOF_SCHEMA_V1,
-        "transparency-inclusion-proof",
-        &sha256_file(&transparency_inclusion_path)?,
     );
     capsule_ids.extend(graph_node_aliases(
         evidence_graph,
@@ -3654,30 +3375,6 @@ fn add_disclosure_agent_web_crypto_context_material(
         "crypto-context-report.json",
         "disclosure-crypto-context-report",
     )?);
-    projection_manifest_ids.extend(graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "bbs-projection-manifest.json",
-        "bbs-projection-manifest",
-    )?);
-    verification_context_ids.extend(graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "verification-context.json",
-        "crypto-verification-context",
-    )?);
-    selective_proof_ids.extend(graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "selective-disclosure-proof.json",
-        "selective-disclosure-proof",
-    )?);
-    transparency_ids.extend(graph_node_aliases(
-        evidence_graph,
-        &graph_path,
-        "transparency-inclusion-proof.json",
-        "transparency-inclusion-proof",
-    )?);
     let capsule_id = graph_node_primary_id(
         evidence_graph,
         &graph_path,
@@ -3687,29 +3384,8 @@ fn add_disclosure_agent_web_crypto_context_material(
     let edges = json_array_mut(evidence_graph, "edges", &graph_path)?;
     remove_fixture_graph_edges(edges, &capsule_ids, &privacy_profile_ids, "binds");
     remove_fixture_graph_edges(edges, &capsule_ids, &report_ids, "binds");
-    remove_fixture_graph_edges_from(edges, &projection_manifest_ids, "defines");
-    remove_fixture_graph_edges_from(edges, &verification_context_ids, "verifies");
-    remove_fixture_graph_edges_from(edges, &transparency_ids, "anchors");
     upsert_fixture_graph_edge(edges, &capsule_id, "privacy-profile", "binds");
     upsert_fixture_graph_edge(edges, &capsule_id, "crypto-context-report", "binds");
-    upsert_fixture_graph_edge(
-        json_array_mut(evidence_graph, "edges", &graph_path)?,
-        "bbs-projection-manifest",
-        "selective-disclosure-proof",
-        "defines",
-    );
-    upsert_fixture_graph_edge(
-        json_array_mut(evidence_graph, "edges", &graph_path)?,
-        "crypto-verification-context",
-        "selective-disclosure-proof",
-        "verifies",
-    );
-    upsert_fixture_graph_edge(
-        json_array_mut(evidence_graph, "edges", &graph_path)?,
-        "transparency-inclusion-proof",
-        "selective-disclosure-proof",
-        "anchors",
-    );
     Ok(())
 }
 
@@ -3782,72 +3458,6 @@ fn disclosure_hidden_predicate_ids(
         predicates.push(predicate_id.to_string());
     }
     Ok(predicates)
-}
-
-fn disclosure_hidden_predicates_json(
-    hidden_predicates: &[String],
-    first_hidden_projection_slot: usize,
-) -> serde_json::Value {
-    serde_json::Value::Array(
-        hidden_predicates
-            .iter()
-            .enumerate()
-            .map(|(index, predicate)| {
-                disclosure_hidden_predicate_json(predicate, first_hidden_projection_slot + index)
-            })
-            .collect(),
-    )
-}
-
-fn disclosure_hidden_predicate_json(predicate: &str, projection_slot: usize) -> serde_json::Value {
-    if predicate == "amount_lte_100" {
-        return serde_json::json!({
-            "predicate_id": "amount_lte_100",
-            "kind": "amount_cap",
-            "field": "amount",
-            "operator": "<=",
-            "operand": "100",
-            "unit": "USD",
-            "result": true,
-            "proof_ref": "selective-disclosure-proof",
-            "projection_slot": projection_slot
-        });
-    }
-    serde_json::json!({
-        "predicate_id": predicate,
-        "kind": "unsupported",
-        "field": predicate,
-        "operator": "unsupported",
-        "operand": "unsupported",
-        "unit": "unsupported",
-        "result": false,
-        "proof_ref": "unsupported",
-        "projection_slot": projection_slot
-    })
-}
-
-fn disclosure_projection_hidden_predicates(
-    predicates: &[String],
-) -> Vec<chio_selective_disclosure::BbsProjectionHiddenPredicate> {
-    predicates
-        .iter()
-        .map(|predicate| {
-            if predicate == "amount_lte_100" {
-                return chio_selective_disclosure::BbsProjectionHiddenPredicate {
-                    predicate_id: "amount_lte_100".to_string(),
-                    field: "amount".to_string(),
-                    operator: "<=".to_string(),
-                    value_sha256: Some(chio_core::sha256_hex(b"100")),
-                };
-            }
-            chio_selective_disclosure::BbsProjectionHiddenPredicate {
-                predicate_id: predicate.clone(),
-                field: predicate.clone(),
-                operator: "unsupported".to_string(),
-                value_sha256: None,
-            }
-        })
-        .collect()
 }
 
 fn push_sensitivity_field(
@@ -4020,10 +3630,10 @@ fn disclosure_value_class(leakage_kind: &str) -> &'static str {
     }
 }
 
-pub(super) fn add_disclosure_bbs_material_to_bundle(bundle: &Path) -> Result<(), CliError> {
+pub(super) fn refresh_disclosure_lineage_bundle(bundle: &Path) -> Result<(), CliError> {
     let evidence_graph_path = bundle.join("evidence-graph.json");
     let mut evidence_graph = read_json_value(&evidence_graph_path)?;
-    add_disclosure_agent_web_crypto_context_material(bundle, &mut evidence_graph)?;
+    bind_disclosure_lineage_material(bundle, &mut evidence_graph)?;
     refresh_signed_lineage_subgraph_digest(bundle)?;
     refresh_graph_node_hashes(bundle, &mut evidence_graph)?;
     write_json_line_file(&evidence_graph_path, &evidence_graph)?;
@@ -4064,80 +3674,6 @@ fn sync_transaction_root_artifacts(bundle: &Path) -> Result<(), CliError> {
         }
     }
     Ok(())
-}
-
-fn disclosure_projection_messages(
-    fields: &[String],
-    hidden_predicates: &[String],
-) -> Result<Vec<chio_selective_disclosure::ProjectionMessage>, CliError> {
-    let mut messages = fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            let index = u16::try_from(index).map_err(|_| {
-                CliError::cli_other_error(
-                    "proof fixture disclosure field index exceeds u16".to_string(),
-                )
-            })?;
-            Ok(chio_selective_disclosure::ProjectionMessage {
-                index,
-                field: field.clone(),
-                encoding: "S".to_string(),
-                bytes_hex: hex::encode(disclosure_projection_field_value(field)),
-                wholesale_only: false,
-            })
-        })
-        .collect::<Result<Vec<chio_selective_disclosure::ProjectionMessage>, CliError>>()?;
-
-    for predicate in hidden_predicates {
-        if let Some((field, value)) = disclosure_hidden_predicate_projection_message(predicate) {
-            let index = u16::try_from(messages.len()).map_err(|_| {
-                CliError::cli_other_error(
-                    "proof fixture disclosure field index exceeds u16".to_string(),
-                )
-            })?;
-            messages.push(chio_selective_disclosure::ProjectionMessage {
-                index,
-                field: field.to_string(),
-                encoding: "S".to_string(),
-                bytes_hex: hex::encode(value),
-                wholesale_only: true,
-            });
-        }
-    }
-
-    Ok(messages)
-}
-
-fn disclosure_hidden_predicate_projection_message(
-    predicate: &str,
-) -> Option<(&'static str, &'static [u8])> {
-    match predicate {
-        "amount_lte_100" => Some(("amount", b"100")),
-        _ => None,
-    }
-}
-
-fn disclosure_indices(count: usize) -> Result<Vec<u16>, CliError> {
-    (0..count)
-        .map(|index| {
-            u16::try_from(index).map_err(|_| {
-                CliError::cli_other_error(
-                    "proof fixture disclosure field index exceeds u16".to_string(),
-                )
-            })
-        })
-        .collect()
-}
-
-fn disclosure_projection_field_value(field: &str) -> &'static [u8] {
-    match field {
-        "capability_id" => b"cap-disclosure-valid",
-        "tool_name" => b"read_refund_case",
-        "decision" => b"allow",
-        "customer_email" => b"buyer@example.com",
-        _ => b"disclosed-fixture-value",
-    }
 }
 
 fn append_unique_json_strings(
@@ -4391,22 +3927,6 @@ fn remove_fixture_graph_edges(
             return true;
         };
         !(from_aliases.contains(from) && to_aliases.contains(to))
-    });
-}
-
-fn remove_fixture_graph_edges_from(
-    edges: &mut Vec<serde_json::Value>,
-    from_aliases: &BTreeSet<String>,
-    predicate: &str,
-) {
-    edges.retain(|edge| {
-        if edge.get("predicate").and_then(serde_json::Value::as_str) != Some(predicate) {
-            return true;
-        }
-        let Some(from) = edge.get("from").and_then(serde_json::Value::as_str) else {
-            return true;
-        };
-        !from_aliases.contains(from)
     });
 }
 
@@ -4879,46 +4399,6 @@ fn normalize_enterprise_preobserved_capital_instruction(
     Ok(())
 }
 
-fn normalize_enterprise_disclosure_projection_ref(
-    descriptor: &ProofFixtureDescriptor,
-    out: &Path,
-) -> Result<(), CliError> {
-    if !descriptor.id.starts_with("enterprise-")
-        && !installed_fixture_path(descriptor).starts_with("enterprise-export/")
-    {
-        return Ok(());
-    }
-    let report_path = out.join("disclosure-capsule.json");
-    if !report_path.is_file() {
-        return Ok(());
-    }
-    let mut report = read_json_value(&report_path)?;
-    if report.get("schema").and_then(serde_json::Value::as_str)
-        != Some(chio_selective_disclosure::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1)
-    {
-        return Ok(());
-    }
-    if report
-        .get("projection_manifest_ref")
-        .and_then(serde_json::Value::as_str)
-        == Some(chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1)
-    {
-        return Ok(());
-    }
-
-    report["projection_manifest_ref"] = serde_json::Value::String(
-        chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1.to_string(),
-    );
-    write_json_line_file(&report_path, &report)?;
-    let report_sha256 = sha256_file(&report_path)?;
-    rebind_enterprise_artifact_digest_ref(out, "disclosure-capsule.json", &report_sha256)?;
-    if descriptor.id != "enterprise-export-bundle-digest-mismatch" {
-        refresh_enterprise_export_bundle_digest(out)?;
-    }
-    refresh_enterprise_graph_and_passport(out)?;
-    Ok(())
-}
-
 fn normalize_enterprise_export_verifier_report_ref(
     descriptor: &ProofFixtureDescriptor,
     out: &Path,
@@ -5133,22 +4613,6 @@ fn refresh_enterprise_export_bundle_digest(out: &Path) -> Result<(), CliError> {
             sign_enterprise_approval_case(&mut approval_case)?;
             write_json_line_file(&approval_case_path, &approval_case)?;
         }
-    }
-    Ok(())
-}
-
-fn rebind_enterprise_artifact_digest_ref(
-    out: &Path,
-    artifact_path: &str,
-    artifact_sha256: &str,
-) -> Result<(), CliError> {
-    let export_bundle_path = out.join("evidence-export-bundle.json");
-    if !export_bundle_path.is_file() {
-        return Ok(());
-    }
-    let mut export_bundle = read_json_value(&export_bundle_path)?;
-    if rebind_artifact_digest_ref(&mut export_bundle, artifact_path, artifact_sha256) {
-        write_json_line_file(&export_bundle_path, &export_bundle)?;
     }
     Ok(())
 }
@@ -5407,11 +4871,6 @@ fn refresh_signed_lineage_subgraph_digest(bundle: &Path) -> Result<(), CliError>
     lineage.subgraph_sha256 =
         chio_selective_disclosure::compute_signed_lineage_subgraph_digest(&lineage)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    lineage.signature = chio_selective_disclosure::sign_lineage_subgraph(
-        &lineage,
-        &Keypair::from_seed(&DISCLOSURE_LINEAGE_SIGNATURE_SEED),
-    )
-    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     write_json_line_file(&path, &lineage)?;
     Ok(())
 }
@@ -5481,16 +4940,14 @@ fn normalize_signed_lineage_subgraph_metadata(
         chio_core::sha256_hex(b"missing-leakage-ledger")
     };
     set_json_string(lineage, "leakage_ledger_sha256", leakage_ledger_sha256);
-    let projection_manifest_path = bundle.join("bbs-projection-manifest.json");
-    let projection_manifest_sha256 = if projection_manifest_path.is_file() {
-        sha256_file(&projection_manifest_path)?
-    } else {
-        chio_core::sha256_hex(chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1.as_bytes())
-    };
+    let capsule_path = bundle.join("capsule.json");
+    let capsule = read_json_value(&capsule_path)?;
+    let projection_manifest_ref =
+        required_json_string(&capsule, "projection_manifest_ref", &capsule_path)?;
     set_json_string(
         lineage,
         "projection_manifest_sha256",
-        projection_manifest_sha256,
+        chio_core::sha256_hex(projection_manifest_ref.as_bytes()),
     );
     Ok(())
 }

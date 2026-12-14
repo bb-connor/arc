@@ -1,6 +1,3 @@
-use super::fixture_committed_disclosure::{
-    committed_selective_disclosure_proofs, offer_committed_selective_disclosure_proofs,
-};
 use super::fixture_finding::{
     finding_fixture_descriptors, materialize_finding_fixture, FINDING_FIXTURE_KIND,
 };
@@ -99,14 +96,6 @@ const FIXTURE_TRUST_PROFILE: &[(&str, &str)] = &[
         "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
     ),
     (
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa",
-    ),
-    (
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa",
-    ),
-    (
         "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
         "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
     ),
@@ -194,10 +183,6 @@ pub(super) fn regenerate_proof_fixtures(
     let mut passes = 0;
     loop {
         passes += 1;
-        offer_committed_selective_disclosure_proofs(committed_selective_disclosure_proofs(
-            &root,
-            &descriptors,
-        )?);
         let pass_changed = regenerate_pass(&root, &descriptors, &staging_root, check)?;
         if pass_changed.is_empty() {
             break;
@@ -261,7 +246,7 @@ fn regeneration_order(descriptors: Vec<ProofFixtureDescriptor>) -> Vec<ProofFixt
         .filter(|descriptor| seen_paths.insert(descriptor.path.clone()))
         .collect();
     ordered.sort_by_key(|descriptor| match descriptor.kind.as_str() {
-        "negative-transaction-passport" | "negative-disclosure-crypto-context" => 0,
+        "negative-transaction-passport" => 0,
         "proof-room" => 2,
         _ => 1,
     });
