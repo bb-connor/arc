@@ -2,7 +2,8 @@
 //!
 //! This profile carries references to credentials, never credential values or
 //! local signing seeds. Validation closes the production boundary before any
-//! listener, database pool, payment rail, or remote signer is contacted.
+//! listener, database pool, or payment rail is contacted. Every signer is a
+//! role-bound seed file the operator provisions, pinned by the profile.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -13,7 +14,8 @@ use std::time::Duration;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use chio_core::receipt::lineage::SignedExportEnvelope;
-use chio_core::{PublicKey, Signer};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner, Signer};
+use chio_core::PublicKey;
 use chio_finding_hosted_edge::{
     HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy, HostedTlsConfig,
     HostedTlsState, HostedTrustedProxy, HostedTrustedProxyConfig, StaticApiKeyPepper,
@@ -23,7 +25,6 @@ use chio_finding_market_store_postgres::HostedTenantId;
 use chio_finding_worker::{FirecrackerExecutor, FirecrackerIdentity, FirecrackerWorkerConfig};
 use chio_settle::{RemoteFindingBondObservationSource, RemoteFindingBondObservationSourceConfig};
 use chio_settle::{RemoteFindingImpairmentPublisher, RemoteFindingImpairmentPublisherConfig};
-use chio_signing_remote::{HttpSigningBackend, RemoteSigningKey, VaultTransitSigningBackend};
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 use zeroize::Zeroize as _;
@@ -191,26 +192,10 @@ impl FindingHostedSigningRole {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FindingHostedSignerProfile {
     pub role: FindingHostedSigningRole,
-    pub key_handle: String,
-    pub key_version: u32,
     pub public_key_hex: String,
-    pub timeout_millis: u64,
-    pub transport: FindingHostedSignerTransport,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum FindingHostedSignerTransport {
-    Http {
-        base_url: String,
-        bearer_token_env: String,
-    },
-    VaultTransit {
-        base_url: String,
-        mount: String,
-        token_env: String,
-        namespace: Option<String>,
-    },
+    /// Absolute path of the owner-only seed file bound to this signer's
+    /// authority role.
+    pub seed_path: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -520,62 +505,46 @@ impl FindingHostedProfile {
         .map_err(|_| "hosted trusted-proxy configuration is invalid".to_owned())
     }
 
-    /// Load and remotely preflight one custody signer from secret references.
-    pub fn load_signer(&self, role: FindingHostedSigningRole) -> Result<Arc<dyn Signer>, String> {
+    /// Load one role-bound signer from its seed file and require the key the
+    /// profile pins for that role.
+    pub fn load_signer(&self, role: FindingHostedSigningRole) -> Result<Arc<RoleSigner>, String> {
         self.validate()?;
         let signer = self
             .signers
             .iter()
             .find(|candidate| candidate.role == role)
             .ok_or_else(|| "hosted signer role is missing".to_owned())?;
-        let key = RemoteSigningKey::new(
-            signer.key_handle.clone(),
-            signer.key_version,
-            parse_key(&signer.public_key_hex, "remote signer public key")?,
-        )
-        .map_err(|_| "remote signer key configuration is invalid".to_owned())?;
-        let timeout = Duration::from_millis(signer.timeout_millis);
-        match &signer.transport {
-            FindingHostedSignerTransport::Http {
-                base_url,
-                bearer_token_env,
-            } => {
-                let backend = HttpSigningBackend::new(
-                    base_url,
-                    key,
-                    read_secret_environment(bearer_token_env)?,
-                )
-                .map_err(|_| "remote HTTP signer configuration is invalid".to_owned())?
-                .with_timeout(timeout);
-                backend
-                    .verify_key()
-                    .map_err(|_| "remote HTTP signer preflight failed".to_owned())?;
-                Ok(Arc::new(backend))
-            }
-            FindingHostedSignerTransport::VaultTransit {
-                base_url,
-                mount,
-                token_env,
-                namespace,
-            } => {
-                let mut backend = VaultTransitSigningBackend::new(
-                    base_url,
-                    mount,
-                    key,
-                    read_secret_environment(token_env)?,
-                )
-                .map_err(|_| "Vault Transit signer configuration is invalid".to_owned())?;
-                if let Some(namespace) = namespace {
-                    backend = backend
-                        .with_namespace(namespace)
-                        .map_err(|_| "Vault Transit namespace is invalid".to_owned())?;
-                }
-                backend = backend.with_timeout(timeout);
-                backend
-                    .verify_key()
-                    .map_err(|_| "Vault Transit signer preflight failed".to_owned())?;
-                Ok(Arc::new(backend))
-            }
+        let expected = parse_key(&signer.public_key_hex, "hosted signer public key")?;
+        let authority_role = self.authority_role(role, &expected)?;
+        let loaded = chio_keyring::load_role_seed_signer(&signer.seed_path, authority_role)
+            .map_err(|_| "hosted signer seed is unavailable or bound to another role".to_owned())?;
+        if loaded.public_key().map_err(|error| error.to_string())? != expected {
+            return Err("hosted signer seed does not match its pinned key".to_owned());
+        }
+        Ok(Arc::new(loaded))
+    }
+
+    /// The authority role a hosted signer's artifacts verify under: the
+    /// market roster role of its pin, `OperatorConfig` for the fee schedule,
+    /// `Capability` for the kernel, which issues the worker capabilities, and
+    /// `AttestationAuthority` for the worker.
+    fn authority_role(
+        &self,
+        role: FindingHostedSigningRole,
+        key: &PublicKey,
+    ) -> Result<AuthorityRole, String> {
+        match role {
+            FindingHostedSigningRole::FeeScheduleOperator => Ok(AuthorityRole::OperatorConfig),
+            FindingHostedSigningRole::Kernel => Ok(AuthorityRole::Capability),
+            FindingHostedSigningRole::Worker => Ok(AuthorityRole::AttestationAuthority),
+            _ => self
+                .market
+                .roster()
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .find(|(_, _, pinned)| pinned == key)
+                .map(|(_, authority_role, _)| authority_role)
+                .ok_or_else(|| "hosted signer key is not in the market roster".to_owned()),
         }
     }
 
@@ -771,18 +740,16 @@ impl FindingHostedProfile {
         let kernel_key = parse_key(&self.kernel_public_key_hex, "kernel public key")?;
         let mut roles = BTreeSet::new();
         let mut public_keys = BTreeSet::new();
+        let mut seed_paths = BTreeSet::new();
         for signer in &self.signers {
             if !roles.insert(signer.role) {
                 return Err("hosted signer roles must be unique".to_owned());
             }
-            validate_identifier(&signer.key_handle, "remote signing key handle")?;
-            if signer.key_version == 0 {
-                return Err("remote signing key version must be nonzero".to_owned());
+            validate_absolute_path(&signer.seed_path, "hosted signer seed")?;
+            if !seed_paths.insert(signer.seed_path.as_str()) {
+                return Err("hosted signing roles must use distinct seed files".to_owned());
             }
-            if !(100..=30_000).contains(&signer.timeout_millis) {
-                return Err("remote signing timeout is outside the hosted bound".to_owned());
-            }
-            let key = parse_key(&signer.public_key_hex, "remote signer public key")?;
+            let key = parse_key(&signer.public_key_hex, "hosted signer public key")?;
             if !public_keys.insert(key.id()) {
                 return Err("hosted signing roles must use distinct public keys".to_owned());
             }
@@ -794,12 +761,11 @@ impl FindingHostedProfile {
                     .iter()
                     .any(|candidate| candidate == &key.to_text())
                 {
-                    return Err("fee schedule remote signer does not match its roster".to_owned());
+                    return Err("fee schedule signer does not match its roster".to_owned());
                 }
             } else if key != expected {
-                return Err("remote signer does not match its market role pin".to_owned());
+                return Err("hosted signer does not match its market role pin".to_owned());
             }
-            validate_signer_transport(&signer.transport)?;
         }
         if roles != FindingHostedSigningRole::ALL.into_iter().collect() {
             return Err("hosted profile must configure every signing role exactly once".to_owned());
@@ -808,18 +774,7 @@ impl FindingHostedProfile {
     }
 
     fn validate_worker_secret_isolation(&self) -> Result<(), String> {
-        let worker_signer_env = self
-            .signers
-            .iter()
-            .find(|signer| signer.role == FindingHostedSigningRole::Worker)
-            .map(|signer| signer_transport_secret_env(&signer.transport))
-            .ok_or_else(|| "hosted worker signer is missing".to_owned())?;
-        let worker_bindings = [self.database.worker_url_env.as_str(), worker_signer_env]
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        if worker_bindings.len() != 2 {
-            return Err("hosted worker credentials require distinct bindings".to_owned());
-        }
+        let worker_bindings = BTreeSet::from([self.database.worker_url_env.as_str()]);
         let mut non_worker_bindings = BTreeSet::from([
             self.database.runtime_url_env.as_str(),
             self.database.replicator_url_env.as_str(),
@@ -834,13 +789,6 @@ impl FindingHostedProfile {
         } = &self.edge
         {
             non_worker_bindings.insert(authentication_token_env);
-        }
-        for signer in self
-            .signers
-            .iter()
-            .filter(|signer| signer.role != FindingHostedSigningRole::Worker)
-        {
-            non_worker_bindings.insert(signer_transport_secret_env(&signer.transport));
         }
         if !worker_bindings.is_disjoint(&non_worker_bindings) {
             return Err("hosted worker credentials must not be shared with other roles".to_owned());
@@ -1206,12 +1154,16 @@ fn evaluate_signed_canary_observation(
     pinned_signer: &PublicKey,
     evaluated_at_unix_secs: u64,
 ) -> FindingHostedCanaryDecision {
-    if observation.signer_key != *pinned_signer
-        || !matches!(observation.verify_signature(pinned_signer), Ok(true))
-    {
+    if observation.signer != pinned_signer.id() {
         return FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding);
     }
-    release.evaluate_canary(&observation.body, evaluated_at_unix_secs)
+    let verified = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pinned_signer.clone())])
+        .ok()
+        .and_then(|keys| observation.clone().verify(&keys).ok());
+    let Some(verified) = verified else {
+        return FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding);
+    };
+    release.evaluate_canary(verified.body(), evaluated_at_unix_secs)
 }
 
 fn read_secret_environment(name: &str) -> Result<String, String> {
@@ -1223,40 +1175,6 @@ fn read_secret_environment(name: &str) -> Result<String, String> {
     Ok(value)
 }
 
-fn validate_signer_transport(transport: &FindingHostedSignerTransport) -> Result<(), String> {
-    match transport {
-        FindingHostedSignerTransport::Http {
-            base_url,
-            bearer_token_env,
-        } => {
-            validate_https_url(base_url, "remote signer URL", false)?;
-            validate_env_name(bearer_token_env, "remote signer token environment variable")
-        }
-        FindingHostedSignerTransport::VaultTransit {
-            base_url,
-            mount,
-            token_env,
-            namespace,
-        } => {
-            validate_https_url(base_url, "Vault URL", false)?;
-            validate_identifier(mount, "Vault Transit mount")?;
-            validate_env_name(token_env, "Vault token environment variable")?;
-            if let Some(namespace) = namespace {
-                validate_text(namespace, "Vault namespace")?;
-            }
-            Ok(())
-        }
-    }
-}
-
-fn signer_transport_secret_env(transport: &FindingHostedSignerTransport) -> &str {
-    match transport {
-        FindingHostedSignerTransport::Http {
-            bearer_token_env, ..
-        } => bearer_token_env,
-        FindingHostedSignerTransport::VaultTransit { token_env, .. } => token_env,
-    }
-}
 
 fn parse_key(value: &str, label: &str) -> Result<PublicKey, String> {
     let key = PublicKey::from_text(value).map_err(|_| format!("{label} is invalid"))?;

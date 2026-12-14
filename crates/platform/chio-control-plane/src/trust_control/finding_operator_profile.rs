@@ -389,6 +389,7 @@ impl FindingOperatorProfile {
                 let payer = Keypair::from_seed_hex(&buyer.signing_seed)
                     .map_err(|_| "buyer signing seed is invalid".to_owned())?
                     .public_key()
+                    .id()
                     .to_hex();
                 Ok(FindingOperatorBuyerClientProfile {
                     schema: FINDING_OPERATOR_BUYER_CLIENT_SCHEMA.to_owned(),
