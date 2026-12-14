@@ -25,6 +25,9 @@ pub(crate) use replay::*;
 mod finding;
 pub(crate) use finding::*;
 
+mod key;
+pub(crate) use key::*;
+
 /// Chio -- Chio.
 ///
 /// Runtime security enforcement for AI agents via capability-based
@@ -722,6 +725,12 @@ pub(crate) enum Commands {
     Certify {
         #[command(subcommand)]
         command: CertifyCommands,
+    },
+
+    /// Generate role seeds, inspect keys and append key-log events.
+    Key {
+        #[command(subcommand)]
+        command: KeyCommands,
     },
 
     /// Resolve self-certifying did:chio identifiers into DID Documents.

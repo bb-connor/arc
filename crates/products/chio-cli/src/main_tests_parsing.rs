@@ -874,3 +874,72 @@ fn other_commands_keep_the_chio_default() {
     let config = listener_config(argv(TRUST_SERVE, &[TLS_PAIR], &[])).unwrap();
     assert_eq!(config.tls_profile, chio_http_serve::ListenerProfile::Chio);
 }
+
+#[test]
+fn key_generate_takes_only_the_closed_role_set() {
+    let cli = parse_cli([
+        "chio",
+        "key",
+        "generate",
+        "--role",
+        "receipt",
+        "--out",
+        "receipt.seed",
+    ])
+    .unwrap();
+    match cli.command {
+        Commands::Key {
+            command: KeyCommands::Generate { role, out },
+        } => {
+            assert_eq!(
+                role,
+                chio_keyring::seed_file::SeedBinding::Role(
+                    chio_core::crypto::AuthorityRole::Receipt
+                )
+            );
+            assert_eq!(out, std::path::PathBuf::from("receipt.seed"));
+        }
+        _ => panic!("expected chio key generate"),
+    }
+    let bootstrap = parse_cli([
+        "chio",
+        "key",
+        "generate",
+        "--role",
+        "key_log_bootstrap",
+        "--out",
+        "b.seed",
+    ])
+    .unwrap();
+    assert!(matches!(
+        bootstrap.command,
+        Commands::Key {
+            command: KeyCommands::Generate {
+                role: chio_keyring::seed_file::SeedBinding::KeyLogBootstrap,
+                ..
+            }
+        }
+    ));
+    for role in ["root_seal", "operator", "Receipt"] {
+        assert!(
+            parse_cli(["chio", "key", "generate", "--role", role, "--out", "x.seed"]).is_err(),
+            "{role} must be refused"
+        );
+    }
+}
+
+#[test]
+fn key_show_takes_exactly_one_source() {
+    assert!(parse_cli(["chio", "key", "show"]).is_err());
+    assert!(parse_cli([
+        "chio",
+        "key",
+        "show",
+        "--seed-file",
+        "a.seed",
+        "--public-key",
+        "pk1.x"
+    ])
+    .is_err());
+    assert!(parse_cli(["chio", "key", "show", "--seed-file", "a.seed"]).is_ok());
+}

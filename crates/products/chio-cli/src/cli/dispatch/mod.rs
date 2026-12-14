@@ -5,6 +5,7 @@ mod attest;
 mod certify_cert;
 mod did_passport;
 mod federation;
+mod key;
 #[path = "finding.rs"]
 mod finding_cmd;
 #[path = "lineage.rs"]
@@ -38,6 +39,7 @@ use certify_cert::{dispatch_cert, dispatch_certify};
 use did_passport::{dispatch_did, dispatch_passport};
 use finding_cmd::dispatch_finding;
 pub(crate) use output::write_cli_error;
+use key::dispatch_key;
 use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
 use proof::{dispatch_commerce, dispatch_proof};
@@ -318,6 +320,7 @@ pub(crate) fn run() {
         Commands::Certify { command } => {
             dispatch_certify(command, json_output, control_url, control_token)
         }
+        Commands::Key { command } => dispatch_key(command, json_output),
         Commands::Did { command } => dispatch_did(command, json_output),
         Commands::Passport { command } => dispatch_passport(
             command,
