@@ -1,23 +1,29 @@
 //! Channel terminal projections rebase immutable evidence over a later checkpoint.
 
 use super::*;
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 
 #[test]
 fn channel_terminal_projection_rebases_immutable_evidence_over_a_later_checkpoint() -> TestResult<()>
 {
     let fixture = build_fixture(7, "terminal-later-rebase")?;
-    let kernel = Keypair::from_seed(&[36; 32]);
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
     let signed_outcome = sign_channel_terminal_outcome_commitment(
         &fixture.base.operation,
         &fixture.base.reservation,
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
         &fixture.base.context,
-        &kernel,
+        &kernel.receipt_signer()?,
+        &original,
     )?;
     let outcome = verify_channel_terminal_outcome_commitment(
         &signed_outcome,
-        &kernel.public_key(),
+        &kernel.receipt_key().public_key(),
         &fixture.base.reservation,
         fixture.base.receipt.receipt(),
     )?;
@@ -85,13 +91,7 @@ fn channel_terminal_projection_rebases_immutable_evidence_over_a_later_checkpoin
             obligation,
             channel_terminal: Some(channel),
         }));
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &fixture.base.operation,
-        &projection,
-        &capabilities(),
-        &kernel,
-    )?;
-    let verified = envelope.verify_integrity_embedded_key()?;
+    let verified = kernel.sign_and_verify(&fixture.base.operation, &projection, &capabilities())?;
     assert_eq!(
         verified
             .channel_terminal()

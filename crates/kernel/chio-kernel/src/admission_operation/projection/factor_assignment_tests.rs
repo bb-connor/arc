@@ -2,7 +2,7 @@ use std::error::Error;
 
 use std::sync::Arc;
 
-use crate::admission_operation::remote_projection::test_signing::TestOriginalReceipt;
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_credit::factor::*;
 use chio_credit::obligation::*;

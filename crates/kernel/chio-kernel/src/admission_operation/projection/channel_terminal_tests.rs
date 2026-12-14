@@ -36,6 +36,7 @@ use crate::tool_outcome::test_support::{
 };
 
 use super::*;
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 
 #[path = "channel_terminal_tests/authority.rs"]
 mod authority;
@@ -1681,13 +1682,11 @@ fn channel_terminal_rejects_non_atomic_projection_time_and_substituted_advance()
 fn signed_channel_terminal_preserves_typed_anchor_contract() -> TestResult<()> {
     let fixture = build_fixture(7, "signed-anchor")?;
     let projection = completed_projection(&fixture);
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+    let verified = TestOriginalReceipt::from_seed(36)?.sign_and_verify(
         &fixture.base.operation,
         &projection,
         &capabilities(),
-        &Keypair::from_seed(&[36; 32]),
     )?;
-    let verified = envelope.verify_integrity_embedded_key()?;
     assert!(verified.requires_anchored_economic_commit());
     let channel = verified
         .channel_terminal()
@@ -1716,18 +1715,16 @@ fn signed_channel_terminal_preserves_typed_anchor_contract() -> TestResult<()> {
 fn resigned_terminal_envelope_rejects_substituted_obligation_record() -> TestResult<()> {
     let fixture = build_fixture(7, "signed-obligation-primary")?;
     let alternate = build_fixture(7, "signed-obligation-alternate")?;
-    let kernel = Keypair::from_seed(&[36; 32]);
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let envelope = kernel.sign(
         &fixture.base.operation,
         &completed_projection(&fixture),
         &capabilities(),
-        &kernel,
     )?;
-    let alternate_envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+    let alternate_envelope = kernel.sign(
         &alternate.base.operation,
         &completed_projection(&alternate),
         &capabilities(),
-        &kernel,
     )?;
     let alternate_encoded = serde_json::to_value(alternate_envelope)?;
     let alternate_record = alternate_encoded["body"]["records"]
@@ -1790,14 +1787,20 @@ fn resigned_terminal_envelope_rejects_substituted_obligation_record() -> TestRes
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
     *replay_digest = serde_json::Value::String(projection_digest);
 
-    encoded["signature"] = serde_json::to_value(kernel.sign_wrapped(
+    encoded["signature"] = serde_json::to_value(kernel.receipt_key().sign_wrapped(
         "chio.signed-admission-terminal-projection.v1",
         &chio_core::canonical::CanonicalBytes::from_serializable(&encoded["body"])?,
     )?)?;
     let substituted: SignedAdmissionTerminalProjectionV1 = serde_json::from_value(encoded)?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
     assert_eq!(
-        substituted.verify_integrity_embedded_key(),
-        Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
+        substituted
+            .verify(&original, AdmissionAuthorityUse::Fresh)
+            .err(),
+        Some(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
     Ok(())
 }
