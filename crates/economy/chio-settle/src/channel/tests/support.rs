@@ -1412,7 +1412,14 @@ struct PreparedReservationFixture {
 }
 
 fn prepared_reservation_fixture() -> Result<PreparedReservationFixture, ChannelError> {
-    let terminal = terminal_advance_fixture()?;
+    prepared_reservation_fixture_from(&terminal_advance_fixture()?)
+}
+
+// Signatures are hedged, so a second fixture build signs different bytes and
+// derives a different channel. Tests that need both stages share one build.
+fn prepared_reservation_fixture_from(
+    terminal: &TerminalAdvanceFixture,
+) -> Result<PreparedReservationFixture, ChannelError> {
     let body = &terminal.reservation.artifact().body;
     let reserved = terminal.reservation.snapshot().lifecycle();
     let reserved_escrow = terminal.reservation.snapshot().escrow();
@@ -1448,16 +1455,16 @@ fn prepared_reservation_fixture() -> Result<PreparedReservationFixture, ChannelE
     let open = verify_admitted_channel_open(&terminal.open, &current)?;
     Ok(PreparedReservationFixture {
         open,
-        open_trust: terminal.open_trust,
-        funding: terminal.funding,
-        funding_authority: terminal.funding_authority,
-        funding_acknowledgement: terminal.funding_acknowledgement,
-        dispute_policy: terminal.dispute_policy,
-        reservation_authority: terminal.reservation_authority,
-        trusted_kernel_key: terminal.trusted_kernel_key,
-        prior: terminal.prior,
+        open_trust: terminal.open_trust.clone(),
+        funding: terminal.funding.clone(),
+        funding_authority: terminal.funding_authority.clone(),
+        funding_acknowledgement: terminal.funding_acknowledgement.clone(),
+        dispute_policy: terminal.dispute_policy.clone(),
+        reservation_authority: terminal.reservation_authority.clone(),
+        trusted_kernel_key: terminal.trusted_kernel_key.clone(),
+        prior: terminal.prior.clone(),
         current,
-        ready_view: terminal.ready_view,
+        ready_view: terminal.ready_view.clone(),
         proposal: terminal.reservation.proposal().clone(),
         request: terminal.reservation.ready_effect().request.clone(),
         handoff: terminal
