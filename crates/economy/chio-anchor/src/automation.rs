@@ -1,9 +1,7 @@
 use chio_core::hashing::sha256;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    AnchorError, EvmAnchorTarget, PreparedDelegateRegistration, PreparedEvmRootPublication,
-};
+use crate::{AnchorError, EvmAnchorTarget, PreparedEvmRootPublication};
 
 pub const CHIO_ANCHOR_AUTOMATION_JOB_SCHEMA: &str = "chio.anchor-automation-job.v1";
 
@@ -26,14 +24,6 @@ pub enum AnchorAutomationExecutionOutcome {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct AnchorAutomationForwarder {
-    pub delegate_address: String,
-    pub delegate_expires_at: u64,
-    pub registration: PreparedDelegateRegistration,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct AnchorAutomationJob {
     pub schema: String,
     pub job_id: String,
@@ -44,9 +34,6 @@ pub struct AnchorAutomationJob {
     pub contract_address: String,
     pub state_fingerprint: String,
     pub replay_window_secs: u64,
-    pub operator_override_required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegate_forwarder: Option<AnchorAutomationForwarder>,
     pub publication: PreparedEvmRootPublication,
 }
 
@@ -68,7 +55,6 @@ pub fn build_anchor_publication_job(
     cron_expression: &str,
     replay_window_secs: u64,
     publication: PreparedEvmRootPublication,
-    delegate_registration: Option<PreparedDelegateRegistration>,
 ) -> Result<AnchorAutomationJob, AnchorError> {
     if cron_expression.trim().is_empty() {
         return Err(AnchorError::InvalidInput(
@@ -81,26 +67,32 @@ pub fn build_anchor_publication_job(
         ));
     }
 
+    // The job is bound to the configured target, not to whatever the
+    // publication names. Any sender may submit; the anchor id binds the
+    // operator key id, checkpoint sequence, root and tree size.
+    if publication.chain_id != target.chain_id
+        || publication.contract_address != target.contract_address
+        || publication.operator_key_id != target.operator_key_id
+        || publication.publisher_address != target.publisher_address
+    {
+        return Err(AnchorError::InvalidInput(format!(
+            "anchor publication for checkpoint {} does not match the configured target {}",
+            publication.checkpoint_seq, target.chain_id
+        )));
+    }
+
     let state_fingerprint = sha256(
         format!(
-            "{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}",
             publication.chain_id,
             publication.checkpoint_seq,
             publication.merkle_root,
+            publication.anchor_id,
             publication.publisher_address
         )
         .as_bytes(),
     )
     .to_hex_prefixed();
-
-    let delegate_forwarder = match delegate_registration {
-        Some(registration) => Some(AnchorAutomationForwarder {
-            delegate_address: registration.delegate_address.clone(),
-            delegate_expires_at: registration.expires_at,
-            registration,
-        }),
-        None => None,
-    };
 
     Ok(AnchorAutomationJob {
         schema: CHIO_ANCHOR_AUTOMATION_JOB_SCHEMA.to_string(),
@@ -116,8 +108,6 @@ pub fn build_anchor_publication_job(
         contract_address: publication.contract_address.clone(),
         state_fingerprint,
         replay_window_secs,
-        operator_override_required: publication.requires_delegate_authorization,
-        delegate_forwarder,
         publication,
     })
 }
@@ -165,126 +155,77 @@ pub fn assess_anchor_automation_execution(
             "duplicate suppression must be reported explicitly".to_string(),
         ));
     }
-    if job.operator_override_required && !execution.operator_override_used {
-        return Err(AnchorError::Verification(
-            "delegate-driven anchor automation must record operator override availability"
-                .to_string(),
-        ));
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use chio_core::crypto::Keypair;
-    use chio_core::receipt::checkpoint::KernelCheckpoint;
-    use chio_core::web3::identity::{
-        SignedWeb3IdentityBinding, Web3IdentityBindingCertificate, Web3KeyBindingPurpose,
-        CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
+    use crate::test_fixture::{
+        fixture_keys, operator_pins, sample_binding, sample_checkpoint, CONTRACT_ADDRESS,
     };
-
     use crate::{
-        assess_anchor_automation_execution, build_anchor_publication_job,
-        checkpoint_statement_from_kernel, kernel_checkpoint_from_statement,
-        prepare_delegate_registration, prepare_root_publication, AnchorAutomationExecution,
-        AnchorAutomationExecutionOutcome, EvmAnchorTarget,
+        assess_anchor_automation_execution, build_anchor_publication_job, prepare_root_publication,
+        AnchorAutomationExecution, AnchorAutomationExecutionOutcome, EvmAnchorTarget,
+        PreparedEvmRootPublication,
     };
 
     use chio_test_support::prelude::*;
 
-    fn sample_binding() -> SignedWeb3IdentityBinding {
-        let keypair = Keypair::generate();
-        let certificate = Web3IdentityBindingCertificate {
-            schema: CHIO_KEY_BINDING_CERTIFICATE_SCHEMA.to_string(),
-            chio_identity: "did:chio:test-operator".to_string(),
-            chio_public_key: keypair.public_key(),
-            chain_scope: vec!["eip155:8453".to_string()],
-            purpose: vec![Web3KeyBindingPurpose::Anchor],
-            settlement_address: "0x1000000000000000000000000000000000000001".to_string(),
-            issued_at: 1_744_000_000,
-            expires_at: 1_744_086_400,
-            nonce: "bind-001".to_string(),
-        };
-        SignedWeb3IdentityBinding {
-            signature: chio_core::canonical::CanonicalBytes::from_serializable(&certificate)
-                .and_then(|canonical| {
-                    keypair.sign_wrapped(
-                        chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                        &canonical,
-                    )
-                })
-                .test_unwrap(),
-            certificate,
-        }
-    }
-
-    fn sample_checkpoint() -> KernelCheckpoint {
-        let proof: chio_core::web3::anchors::AnchorInclusionProof = serde_json::from_str(
-            include_str!("../../../../docs/standards/CHIO_ANCHOR_INCLUSION_PROOF_EXAMPLE.json"),
-        )
-        .test_unwrap();
-        kernel_checkpoint_from_statement(&checkpoint_statement_from_kernel(
-            &kernel_checkpoint_from_statement(&proof.checkpoint_statement),
-        ))
-    }
+    /// Any sender may submit; the job only pins what is submitted.
+    const PERMISSIONLESS_SENDER: &str = "0x3000000000000000000000000000000000000003";
 
     fn sample_target() -> EvmAnchorTarget {
         EvmAnchorTarget {
             chain_id: "eip155:8453".to_string(),
             rpc_url: "http://127.0.0.1:8545".to_string(),
-            contract_address: "0x1000000000000000000000000000000000000003".to_string(),
-            operator_address: "0x1000000000000000000000000000000000000001".to_string(),
-            publisher_address: "0x1000000000000000000000000000000000000002".to_string(),
+            contract_address: CONTRACT_ADDRESS.to_string(),
+            operator_key_id: operator_pins().subject,
+            publisher_address: PERMISSIONLESS_SENDER.to_string(),
         }
     }
 
-    #[test]
-    fn builds_anchor_automation_job_with_delegate() {
-        let binding = sample_binding();
-        let checkpoint = sample_checkpoint();
-        let target = sample_target();
-        let publication = prepare_root_publication(&target, &checkpoint, &binding).test_unwrap();
-        let registration = prepare_delegate_registration(
-            &target,
-            "0x1000000000000000000000000000000000000002",
-            1_744_086_400,
+    fn sample_publication(target: &EvmAnchorTarget) -> PreparedEvmRootPublication {
+        prepare_root_publication(
+            target,
+            &sample_checkpoint(),
+            &sample_binding(),
+            &operator_pins(),
+            &fixture_keys(),
         )
-        .test_unwrap();
+        .test_unwrap()
+    }
 
-        let job = build_anchor_publication_job(
-            &target,
-            "0 */6 * * *",
-            900,
-            publication,
-            Some(registration),
-        )
-        .test_unwrap();
+    #[test]
+    fn permissionless_sender_job_is_bound_to_the_intended_checkpoint() {
+        let target = sample_target();
+        let publication = sample_publication(&target);
+        let checkpoint = sample_checkpoint();
+
+        let job = build_anchor_publication_job(&target, "0 */6 * * *", 900, publication.clone())
+            .test_unwrap();
 
         assert_eq!(job.schema, "chio.anchor-automation-job.v1");
-        assert!(job.operator_override_required);
-        assert!(job.delegate_forwarder.is_some());
+        assert_eq!(job.checkpoint_seq, checkpoint.body.checkpoint_seq);
+        assert_eq!(job.publication.anchor_id, publication.anchor_id);
+        assert_eq!(job.publication.operator_key_id, operator_pins().subject);
+
+        // A publication for another operator key cannot ride this target.
+        let mut foreign = publication.clone();
+        foreign.operator_key_id = operator_pins().receipt;
+        assert!(build_anchor_publication_job(&target, "0 */6 * * *", 900, foreign).is_err());
+
+        // Nor one aimed at another registry.
+        let mut redirected = publication;
+        redirected.contract_address = "0x1000000000000000000000000000000000000009".to_string();
+        assert!(build_anchor_publication_job(&target, "0 */6 * * *", 900, redirected).is_err());
     }
 
     #[test]
     fn validates_anchor_automation_execution() {
-        let binding = sample_binding();
-        let checkpoint = sample_checkpoint();
         let target = sample_target();
-        let publication = prepare_root_publication(&target, &checkpoint, &binding).test_unwrap();
-        let registration = prepare_delegate_registration(
-            &target,
-            "0x1000000000000000000000000000000000000002",
-            1_744_086_400,
-        )
-        .test_unwrap();
-        let job = build_anchor_publication_job(
-            &target,
-            "0 */6 * * *",
-            900,
-            publication,
-            Some(registration),
-        )
-        .test_unwrap();
+        let publication = sample_publication(&target);
+        let job =
+            build_anchor_publication_job(&target, "0 */6 * * *", 900, publication).test_unwrap();
         let execution = AnchorAutomationExecution {
             job_id: job.job_id.clone(),
             fired_at: 1_744_000_000,
@@ -292,10 +233,14 @@ mod tests {
             observed_checkpoint_seq: job.checkpoint_seq,
             observed_state_fingerprint: job.state_fingerprint.clone(),
             duplicate_suppressed: false,
-            operator_override_used: true,
+            operator_override_used: false,
             outcome: AnchorAutomationExecutionOutcome::Executed,
         };
 
         assess_anchor_automation_execution(&job, &execution).test_unwrap();
+
+        let mut drifted = execution;
+        drifted.observed_state_fingerprint = "drifted".to_string();
+        assert!(assess_anchor_automation_execution(&job, &drifted).is_err());
     }
 }

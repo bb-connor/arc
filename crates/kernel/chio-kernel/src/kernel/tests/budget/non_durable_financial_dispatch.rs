@@ -1,9 +1,11 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[test]
 fn non_durable_monetary_kernel_denies_before_ambiguous_dispatch() {
     let mut kernel =
-        ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock())
+            .unwrap();
     assert!(kernel.durable_admission_runtime.is_none());
     let invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(SideEffectServer {
@@ -48,7 +50,10 @@ fn non_durable_monetary_kernel_denies_before_ambiguous_dispatch() {
     );
 
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     let usage = kernel
         .budget_store
         .get_usage(&response.receipt.capability_id, 0)
@@ -166,6 +171,7 @@ fn non_durable_tool_keeps_its_signed_receipt_when_the_post_dispatch_clock_sample
                 make_operation_context(&session, "post-dispatch-clock-parent", &request.agent_id);
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -181,7 +187,9 @@ fn non_durable_tool_keeps_its_signed_receipt_when_the_post_dispatch_clock_sample
             unavailable.load(Ordering::SeqCst),
             "ordinary values need no post-dispatch clock read"
         );
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))?);
         let financial = response
             .receipt
             .metadata
@@ -227,6 +235,7 @@ fn non_durable_stream_refuses_an_unmeasured_duration_after_dispatch(
             let parent = make_operation_context(&session, "stream-parent", &request.agent_id);
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -242,7 +251,9 @@ fn non_durable_stream_refuses_an_unmeasured_duration_after_dispatch(
             "streams must measure duration"
         );
         assert!(response.output.is_none());
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))?);
         assert!(response
             .reason
             .as_deref()

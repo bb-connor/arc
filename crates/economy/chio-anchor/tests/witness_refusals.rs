@@ -31,8 +31,12 @@ fn witness_descriptor() -> AnchorBatchWitness {
     }
 }
 
+fn batch_signer() -> Keypair {
+    Keypair::from_seed(&[3; 32])
+}
+
 fn sample_batch() -> Result<AnchorBatch, Box<dyn std::error::Error>> {
-    let signer = Keypair::from_seed(&[3; 32]);
+    let signer = batch_signer();
     Ok(build_anchor_batch(
         vec!["ck-1".to_owned(), "ck-2".to_owned()],
         witness_descriptor(),
@@ -86,13 +90,14 @@ async fn async_entry_surfaces_the_missing_verifier_refusal() -> TestResult {
         vec!["ck-1".to_owned()],
         witness_descriptor(),
         ISSUED_AT,
-        signer.public_key(),
+        signer.public_key().id(),
     )?;
     let unwitnessed = AnchorBatch::sign(body.clone(), &signer)?;
     body.witness_state = witnessed_state(&unwitnessed)?;
     let batch = AnchorBatch::sign(body, &signer)?;
     let result = verify_anchor_batch_with_witness_policy_async(
         &batch,
+        &signer.public_key(),
         &WitnessPolicy::require_public_witness(),
         NOW,
         None,
@@ -260,6 +265,7 @@ fn sync_route_under_load_bearing_policy_is_refused_before_verification() -> Test
     batch.body.issued_at += 1;
     let result = verify_anchor_batch_with_witness_policy(
         &batch,
+        &batch_signer().public_key(),
         &WitnessPolicy::require_public_witness(),
         NOW,
     );
@@ -273,11 +279,24 @@ fn sync_route_under_load_bearing_policy_is_refused_before_verification() -> Test
 #[test]
 fn sync_route_under_advisory_policy_still_verifies_the_batch() -> TestResult {
     let batch = sample_batch()?;
-    verify_anchor_batch_with_witness_policy(&batch, &WitnessPolicy::advisory(), NOW)?;
+    verify_anchor_batch_with_witness_policy(
+        &batch,
+        &batch_signer().public_key(),
+        &WitnessPolicy::advisory(),
+        NOW,
+    )?;
     let mut tampered = sample_batch()?;
     tampered.body.issued_at += 1;
-    let result =
-        verify_anchor_batch_with_witness_policy(&tampered, &WitnessPolicy::advisory(), NOW);
+    let result = verify_anchor_batch_with_witness_policy(
+        &tampered,
+        &batch_signer().public_key(),
+        &WitnessPolicy::advisory(),
+        NOW,
+    );
     assert!(matches!(result, Err(AnchorError::Verification(_))));
+    let foreign = Keypair::from_seed(&[4; 32]).public_key();
+    let result =
+        verify_anchor_batch_with_witness_policy(&batch, &foreign, &WitnessPolicy::advisory(), NOW);
+    assert!(matches!(result, Err(AnchorError::SignerUntrusted(_))));
     Ok(())
 }

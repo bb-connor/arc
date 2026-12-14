@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 #[test]
 fn budget_exhaustion() {
     let mut kernel = make_kernel(make_config());
@@ -524,6 +525,7 @@ fn nested_monetary_allow_uses_reported_cost() {
 
     let response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-nested-reported-cost".to_string(),
@@ -823,6 +825,7 @@ fn nested_hosted_sibling_sum_denial_reverses_pre_execution_monetary_charge() {
 
     let allow_response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-nested-sibling-sum-rollback-a".to_string(),
@@ -855,6 +858,7 @@ fn nested_hosted_sibling_sum_denial_reverses_pre_execution_monetary_charge() {
 
     let deny_response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-nested-sibling-sum-rollback-b".to_string(),
@@ -1004,6 +1008,7 @@ fn nested_payment_authorization_denial_releases_delegated_sibling_budget() {
 
     let denied_response = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-nested-payment-deny-a".to_string(),
@@ -1036,6 +1041,7 @@ fn nested_payment_authorization_denial_releases_delegated_sibling_budget() {
     kernel.set_payment_adapter(Box::new(StubPaymentAdapter));
     let allowed_sibling = kernel
         .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent_context,
             &ToolCallRequest {
                 request_id: "req-nested-payment-deny-b".to_string(),

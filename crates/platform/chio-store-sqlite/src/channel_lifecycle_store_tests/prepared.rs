@@ -1,5 +1,7 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicEffectTargetV1,
     EconomicRequestBindingV1,
@@ -36,6 +38,8 @@ fn prepared_plan(
         .ok_or("channel expiry overflowed")?;
     let payer_key = Keypair::from_seed(&[71; 32]);
     let payee_key = Keypair::from_seed(&[72; 32]);
+    let payer = RoleSigner::new(AuthorityRole::Subject, Arc::new(payer_key.clone()));
+    let payee = RoleSigner::new(AuthorityRole::Subject, Arc::new(payee_key.clone()));
     let asset_binding = ChannelAssetBindingV1 {
         schema: CHANNEL_ASSET_BINDING_SCHEMA.to_owned(),
         currency: "USD".to_owned(),
@@ -55,11 +59,11 @@ fn prepared_plan(
         "schema": CHANNEL_OPEN_INTENT_SCHEMA,
         "openIntentId": digest("open-intent"),
         "payerId": "payer",
-        "payerKey": payer_key.public_key(),
+        "payerKeyId": payer_key.public_key().id(),
         "payerKeyEpoch": 1,
         "payerRefundAddress": "0x3333333333333333333333333333333333333333",
         "payeeId": "payee",
-        "payeeKey": payee_key.public_key(),
+        "payeeKeyId": payee_key.public_key().id(),
         "payeeKeyEpoch": 2,
         "payeeBeneficiaryAddress": "0x4444444444444444444444444444444444444444",
         "settlementAuthorityScopeId": "channel-settlement",
@@ -86,13 +90,13 @@ fn prepared_plan(
             &intent_body,
             intent_body.payer_id.clone(),
             intent_body.payer_key_epoch,
-            &payer_key,
+            &payer,
         )?,
         payee_signature: ChannelSignatureV1::sign(
             &intent_body,
             intent_body.payee_id.clone(),
             intent_body.payee_key_epoch,
-            &payee_key,
+            &payee,
         )?,
         body: intent_body,
     };
@@ -115,13 +119,13 @@ fn prepared_plan(
             &open_body,
             signed_open_intent.body.payer_id.clone(),
             signed_open_intent.body.payer_key_epoch,
-            &payer_key,
+            &payer,
         )?,
         payee_signature: ChannelSignatureV1::sign(
             &open_body,
             signed_open_intent.body.payee_id.clone(),
             signed_open_intent.body.payee_key_epoch,
-            &payee_key,
+            &payee,
         )?,
         body: open_body,
     };
@@ -264,13 +268,16 @@ fn with_signed_remote_prior(
         cumulative_token_base_units: "10000".to_owned(),
         asset_binding_digest: initial.asset_binding_digest.clone(),
     };
-    let payee_key = Keypair::from_seed(&[72; 32]);
+    let payee = RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[72; 32])),
+    );
     let state = SignedChannelStateV1 {
         payee_signature: ChannelSignatureV1::sign(
             &body,
             plan.signed_open_intent.body.payee_id.clone(),
             plan.signed_open_intent.body.payee_key_epoch,
-            &payee_key,
+            &payee,
         )?,
         body,
     };

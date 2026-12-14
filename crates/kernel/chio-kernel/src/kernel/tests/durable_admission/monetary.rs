@@ -2,6 +2,7 @@ use super::*;
 
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
 
@@ -89,7 +90,6 @@ impl BudgetedFixture {
             .expect("enroll exact budgeted admission");
         verified
     }
-
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn budget_backend_error_compensates_durable_admission_before_dispatch() {
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = recovery::enrolled(
         "durable-budget-authorization-error",
         make_config(),
@@ -321,7 +321,7 @@ fn unsupported_durable_participants_fail_before_dispatch() {
         request,
         store,
         calls: invocations,
-        original,
+        original: _,
     } = recovery::plain("durable-versionless-post-hook")
         .expect("enroll the original plain request");
     kernel.add_post_invocation_hook(Box::new(VersionlessPostInvocationHook));
@@ -700,7 +700,6 @@ fn durable_recovery_captures_after_tool_return_and_never_releases_from_authorize
         "durable-server",
     );
     let _verified = fixture.enroll(&kernel, &request, &agent.public_key());
-    let original = fixture.original(&kernel, &request);
     store.fail_next_payment_settlement_intent();
 
     let error = kernel
@@ -896,6 +895,7 @@ fn nested_durable_admission_commits_before_dispatch_and_blocks_replay() {
             let mut client = NoopNestedFlowClient;
             kernel
                 .evaluate_tool_call_with_nested_flow_client_async(
+                    EvaluationAuthority::local(&kernel.authority_snapshot()),
                     &context,
                     request,
                     &mut client,

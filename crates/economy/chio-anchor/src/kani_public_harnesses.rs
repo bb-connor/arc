@@ -26,8 +26,8 @@
 //! algebraic surrogate.
 //!
 //! `verify_proof_bundle`, the EVM publication helpers, and the
-//! Rekor/OTS clients all transit cryptographic verification (ECDSA
-//! P-256, X.509 chain, COSE/CBOR) and async network I/O; both are
+//! OTS client all transit cryptographic verification (ML-DSA-87
+//! signatures, Merkle and OTS proofs) and async network I/O; both are
 //! out of scope for symbolic execution. Their fail-closed properties
 //! are pinned by the integration tests under
 //! `crates/economy/chio-anchor/tests/` and by the conformance lane.

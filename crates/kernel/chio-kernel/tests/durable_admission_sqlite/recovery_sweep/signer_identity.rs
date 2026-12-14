@@ -199,8 +199,9 @@ fn retain_under_two_signers(
     database: &std::path::Path,
     locks: &std::path::Path,
     clock: &Arc<SweepClock>,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> TestResult<(Retained, Retained)> {
-    let serving = Serving::open(database, locks, clock)?;
+    let serving = Serving::open(database, locks, clock, origins)?;
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
     let keys = SweepKeys::new();
@@ -276,8 +277,9 @@ pub(super) fn status(
 #[test]
 fn sqlite_replaced_signer_defers_its_operation_and_recovers_the_next() -> TestResult {
     let (_directory, database, locks) = provision()?;
+    let origins = RetainedTestOrigins::new();
     let clock = SweepClock::new()?;
-    let (first, second) = retain_under_two_signers(&database, &locks, &clock)?;
+    let (first, second) = retain_under_two_signers(&database, &locks, &clock, &origins)?;
     // The restarted kernel selects the signer of whichever operation sorts
     // second, so the operation whose signer it lacks is visited first.
     let (replaced, healthy) =
@@ -288,7 +290,7 @@ fn sqlite_replaced_signer_defers_its_operation_and_recovers_the_next() -> TestRe
         };
     let calls = Arc::new(PaymentCalls::default());
     let invocations = Arc::new(AtomicU64::new(0));
-    let serving = Serving::open(&database, &locks, &clock)?;
+    let serving = Serving::open(&database, &locks, &clock, &origins)?;
     let kernel = signing_kernel(&serving, &clock, &healthy.signer, &calls, &invocations)?;
     assert_eq!(
         healthy.signer.identity,
@@ -371,7 +373,7 @@ fn sqlite_replaced_signer_defers_its_operation_and_recovers_the_next() -> TestRe
         .checked_sub(clock.now_ms()?)
         .ok_or("retry already due")?;
     clock.advance_ms(due + 1_000)?;
-    let serving = Serving::open(&database, &locks, &clock)?;
+    let serving = Serving::open(&database, &locks, &clock, &origins)?;
     let restored = signing_kernel(&serving, &clock, &replaced.signer, &calls, &invocations)?;
     assert_eq!(
         replaced.signer.identity,

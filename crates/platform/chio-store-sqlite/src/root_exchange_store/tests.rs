@@ -35,7 +35,7 @@ fn local_as_row(edit: impl FnOnce(&mut Value)) -> TestResult<RootRow> {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &RoleSigner::new(AuthorityRole::Capability, Arc::new(exchange)),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(exchange.clone())),
     )?;
     let mut context = json!({
         "schema": "chio.delegation-context.v1",

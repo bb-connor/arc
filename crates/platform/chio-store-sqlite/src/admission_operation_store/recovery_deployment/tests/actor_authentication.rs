@@ -193,6 +193,8 @@ fn kernel_with(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
         fence,
+        fixture.origins.clone(),
+        fixture.origins.clone(),
     )?;
     Ok(kernel)
 }

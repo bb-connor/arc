@@ -65,8 +65,8 @@ fn run_history_recovery(history: u64) -> TestResult {
     let archive = fs::canonicalize(directory.path())?.join("archive.sqlite3");
     let backup = directory.path().join("backup.sqlite3");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
-    store.enable_background_checkpoints(signer(&keypair, 100))?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 100))?;
     let started = Instant::now();
     for sequence in 1..=history {
         assert_eq!(
@@ -152,7 +152,7 @@ fn run_history_recovery(history: u64) -> TestResult {
     drop(store);
 
     let started = Instant::now();
-    let store = SqliteReceiptStore::open_existing(&path)?;
+    let store = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
     store.flush_receipt_writes()?;
     assert!(!store.writer_serving_closed());
     assert_eq!(store.latest_committed_entry_seq()?, history);
@@ -199,8 +199,8 @@ fn run_history_recovery(history: u64) -> TestResult {
     drop(store);
 
     let started = Instant::now();
-    let store = SqliteReceiptStore::open_existing(&path)?;
-    store.enable_background_checkpoints(signer(&keypair, 100))?;
+    let store = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 100))?;
     assert_sampled_receipts(&store, history, &keypair)?;
     assert_eq!(
         store.append_chio_receipt_returning_seq(&receipt_at(history + 1, history, &keypair))?,
@@ -215,7 +215,7 @@ fn run_history_recovery(history: u64) -> TestResult {
     drop(store);
 
     let started = Instant::now();
-    let restored = SqliteReceiptStore::open_existing(&backup)?;
+    let restored = SqliteReceiptStore::open_existing(&backup, receipt_trust()).map(with_test_keys)?;
     restored.flush_receipt_writes()?;
     assert!(!restored.writer_serving_closed());
     assert_eq!(restored.latest_committed_entry_seq()?, history);

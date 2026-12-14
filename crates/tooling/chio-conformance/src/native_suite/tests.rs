@@ -1,12 +1,33 @@
 use super::*;
 
-#[test]
-fn native_trace_observations_are_signed_and_non_vacuous() {
-    let (encoded, trusted_key) = capture_native_revocation_trace().expect("trace");
-    assert_eq!(trusted_key.to_hex(), NATIVE_TRACE_OBSERVER_KEY.trim());
+fn receipt_pins(pin: &chio_core::crypto::PublicKey) -> TrustedKernelKeys {
+    TrustedKernelKeys::new(
+        [pin.clone()],
+        &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())]).expect("pin"),
+    )
+    .expect("receipt pins")
+}
+
+fn decode_and_project(
+    captured: &CapturedTrace,
+) -> (
+    chio_trace_validate::ValidatedTrace,
+    chio_trace_validate::RevocationProjection,
+) {
     let observations =
-        chio_trace_validate::decode_observations(&encoded, std::slice::from_ref(&trusted_key))
-            .expect("decode trace");
+        chio_trace_validate::decode_observations(&captured.bytes).expect("decode trace");
+    let projection = chio_trace_validate::project_revocation_trace(
+        &observations,
+        &receipt_pins(&captured.receipt_pin),
+    )
+    .expect("project trace");
+    (observations, projection)
+}
+
+#[test]
+fn native_trace_observations_are_unsigned_and_non_vacuous() {
+    let captured = capture_native_revocation_trace().expect("trace");
+    let (observations, projection) = decode_and_project(&captured);
     assert!(observations.observations()[0]
         .body
         .trace_id
@@ -33,8 +54,6 @@ fn native_trace_observations_are_signed_and_non_vacuous() {
         &[receipt.capability_id.clone(), revoked_ancestor.clone()]
     );
     assert_eq!(revocation_source_id.as_ref(), Some(revoked_ancestor));
-    let projection =
-        chio_trace_validate::project_revocation_trace(&observations).expect("project trace");
 
     assert_eq!(projection.action_coverage().revoke, 1);
     assert_eq!(projection.action_coverage().evaluate, 2);
@@ -60,7 +79,7 @@ fn runtime_trace_refuses_a_dropped_admission_callback() {
 
 #[test]
 fn blind_store_capture_retains_the_prior_direct_revocation() {
-    let (encoded, trusted_key) = capture_runtime_revocation_trace_with_store(
+    let captured = capture_runtime_revocation_trace_with_store(
         "native-blind-store-calibration-test",
         true,
         false,
@@ -68,10 +87,7 @@ fn blind_store_capture_retains_the_prior_direct_revocation() {
         RuntimeTraceMutation::None,
     )
     .expect("capture blind-store trace");
-    let decoded = chio_trace_validate::decode_observations(&encoded, &[trusted_key])
-        .expect("decode blind-store trace");
-    let projection =
-        chio_trace_validate::project_revocation_trace(&decoded).expect("project blind-store trace");
+    let (_, projection) = decode_and_project(&captured);
     assert!(projection.events().iter().any(|event| matches!(
         &event.action,
         chio_trace_validate::ProjectedAction::Evaluate {
@@ -98,7 +114,7 @@ fn runtime_trace_mutations_reach_the_formal_projection() {
             RuntimeTraceMutation::FutureRevocationEpoch,
         ),
     ] {
-        let (encoded, trusted_key) = capture_runtime_revocation_trace_with_store(
+        let captured = capture_runtime_revocation_trace_with_store(
             context,
             false,
             false,
@@ -106,10 +122,7 @@ fn runtime_trace_mutations_reach_the_formal_projection() {
             mutation,
         )
         .expect("capture calibrated runtime trace");
-        let decoded = chio_trace_validate::decode_observations(&encoded, &[trusted_key])
-            .expect("decode calibrated runtime trace");
-        let projection = chio_trace_validate::project_revocation_trace(&decoded)
-            .expect("project calibrated runtime trace");
+        let (_, projection) = decode_and_project(&captured);
         assert_eq!(projection.events().len(), 3);
 
         match mutation {
@@ -238,9 +251,12 @@ fn native_fixture_responses_include_governed_receipt_metadata() {
     let request = build_governed_request();
     let messages = fixture_messages_for_request(&request);
     let (_, receipt) = terminal_response(&messages).expect("terminal response");
-    assert!(receipt
-        .verify_integrity_embedded_key()
-        .expect("verify signature"));
+    assert!(receipt_verifies_under_pin(receipt));
+    // Verification takes the harness pin, never a key the receipt names.
+    assert!(!matches!(
+        receipt.verify_signature(&authority_keypair().public_key()),
+        Ok(true)
+    ));
     assert!(receipt
         .metadata
         .as_ref()

@@ -9,7 +9,7 @@ use std::time::Duration;
 use chacha20poly1305::aead::rand_core::{OsRng, RngCore};
 use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
 use chio_core::capability::{scope::ChioScope, token::CapabilityToken};
-use chio_core::crypto::{sha256_hex, Keypair, Signature};
+use chio_core::crypto::{sha256_hex, Signature};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, KernelCheckpointBody};
 use chio_core::receipt::evidence::ReceiptReadBoundary;
 use chio_core::receipt::evidence::{
@@ -4438,7 +4438,7 @@ mod receipt_commit_actor_tests {
 
     fn actor_test_keys() -> Result<ReceiptTrustSource, Box<dyn std::error::Error>> {
         use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
-        let key = Keypair::from_seed(&[43; 32]).public_key();
+        let key = chio_core::crypto::Keypair::from_seed(&[43; 32]).public_key();
         let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])?;
         Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
             [key],
@@ -4448,7 +4448,7 @@ mod receipt_commit_actor_tests {
 
     fn actor_test_receipt() -> Result<ChioReceipt, ReceiptStoreError> {
         use chio_core::crypto::{AuthorityRole, RoleSigner};
-        let keypair = Keypair::from_seed(&[43; 32]);
+        let keypair = chio_core::crypto::Keypair::from_seed(&[43; 32]);
         ChioReceipt::sign(
             chio_core::receipt::body::ChioReceiptBody {
                 id: String::new(),
