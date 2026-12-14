@@ -44,15 +44,18 @@ fn signed_token() -> Result<CapabilityToken, chio_core::error::Error> {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "original-byte-capability".into(),
-            issuer: issuer.public_key(),
-            subject: Keypair::from_seed(&[74; 32]).public_key(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::from_seed(&[74; 32]).public_key().id(),
             scope: ChioScope::default(),
             issued_at: 9_007_199_254_740_993,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )
 }
 
@@ -105,7 +108,7 @@ fn original_capability_objects_keep_full_width_signed_integers() -> TestResult {
                     .decode_signed()?;
             assert_eq!(decoded.issued_at, 9_007_199_254_740_993);
             assert_eq!(decoded.expires_at, u64::MAX);
-            assert!(decoded.verify_integrity_embedded_key()?);
+            assert!(decoded.verify_signature(&Keypair::from_seed(&[73; 32]).public_key())?);
         }
     }
     Ok(())
