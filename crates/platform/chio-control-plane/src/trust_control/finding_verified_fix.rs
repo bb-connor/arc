@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sign_wrapped_for_identity, Keypair, PublicKey, Signer};
+use chio_core::crypto::{sign_wrapped_for_identity, KeySet, Keypair, PublicKey, Signer};
 use chio_core::merkle::MerkleTree;
 use chio_core::message::{
     ExecutionNonce, NonceBinding, SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA,
@@ -375,7 +375,9 @@ impl FindingVerifiedFixDraft {
             return Err("unsupported verified-fix draft schema".to_owned());
         }
         profile.validate()?;
-        chio_finding::verify_finding(&self.finding).map_err(string_error)?;
+        let keys = profile.role_keys()?;
+        chio_finding::verify_finding(&self.finding, &self.finding.issuer, &keys)
+            .map_err(string_error)?;
         let payload = decode_bounded(&self.payload_b64, 16 * 1024 * 1024, "payload")?;
         if chio_finding::finding_payload_sha256(&self.finding.payload_media_type, &payload)
             .map_err(string_error)?
@@ -401,14 +403,23 @@ impl FindingVerifiedFixDraft {
             .validate()
             .map_err(string_error)?;
         let governance = profile.market.governance_root.key().map_err(string_error)?;
-        chio_finding::verify_signed_profile(&self.verifier_profile, &governance)
+        chio_finding::verify_signed_profile(&self.verifier_profile, &governance.id(), &keys)
             .map_err(string_error)?;
         let collateral = profile.market.collateral.key().map_err(string_error)?;
-        chio_finding::verify_signed_bond_backing(&self.bond_backing, &collateral)
+        chio_finding::verify_signed_bond_backing(&self.bond_backing, &collateral.id(), &keys)
             .map_err(string_error)?;
-        chio_finding::verify_signed_market_terms(&self.market_terms).map_err(string_error)?;
-        chio_finding::verify_signed_seller_authorization(&self.seller_authorization)
-            .map_err(string_error)?;
+        chio_finding::verify_signed_market_terms(
+            &self.market_terms,
+            &self.market_terms.body.seller,
+            &keys,
+        )
+        .map_err(string_error)?;
+        chio_finding::verify_signed_seller_authorization(
+            &self.seller_authorization,
+            &self.seller_authorization.body.issuer,
+            &keys,
+        )
+        .map_err(string_error)?;
         verify_listing(&self.listing, profile)?;
         self.validate_evidence_shape()
     }
@@ -1544,7 +1555,7 @@ fn fee_terminal(
 fn pin_policy(pin: &FindingAuthorityPin) -> Result<FindingAuthorityKeyPolicy, String> {
     Ok(FindingAuthorityKeyPolicy {
         authority_id: pin.authority_id.clone(),
-        key: pin.key().map_err(string_error)?,
+        key: pin.key().map_err(string_error)?.id(),
         key_epoch: pin.key_epoch,
         valid_from: pin.valid_from,
         valid_until: pin.valid_until,
@@ -1589,16 +1600,15 @@ fn resource_caps() -> FindingResourceCaps {
 }
 
 fn verify_listing(listing: &Listing, profile: &FindingOperatorProfile) -> Result<(), String> {
-    chio_open_market::listing::ensure_generic_listing_signed_by_namespace_owner(
-        &listing.listing,
-        "verified-fix listing",
-    )?;
-    if listing.listing.signer_key != profile.market.listing.key().map_err(string_error)?
-        || listing.pricing.signer_key != listing.listing.signer_key
-        || !listing
+    let listing_key = profile.market.listing.key().map_err(string_error)?;
+    let listing_keys = KeySet::from_untrusted_keys([listing_key.clone()]).map_err(string_error)?;
+    chio_open_market::listing::verify_listing(&listing.listing, &listing_keys)?;
+    if listing.listing.body.namespace_ownership.signer != listing_key.id()
+        || listing
             .pricing
-            .verify_signature(&listing.listing.signer_key)
-            .map_err(string_error)?
+            .clone()
+            .verify_as(&listing_key.id(), &listing_keys)
+            .is_err()
     {
         return Err("verified-fix listing authority is invalid".to_owned());
     }

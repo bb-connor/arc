@@ -186,7 +186,7 @@ fn listing_authority_pin() -> FindingAuthorityPin {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -588,6 +588,7 @@ fn market_state(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,

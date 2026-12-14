@@ -20,6 +20,7 @@ fn coordinator_with_listing(
         listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )
 }
 

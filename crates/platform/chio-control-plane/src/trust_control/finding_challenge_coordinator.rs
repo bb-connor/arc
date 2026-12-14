@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use chio_core::canonical::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signer};
+use chio_core::crypto::{sha256_hex, KeyId, Keypair, PublicKey, Signer};
 use chio_core::web3::anchors::AnchorInclusionProof;
 use chio_finding::{
     audit_epoch_precommitment_sha256, compute_enforcement_id, derive_outcome_id,
@@ -90,14 +90,13 @@ use chio_open_market::finding_slash_amount::{
 };
 use chio_open_market::governance::generic::SignedGenericGovernanceCase;
 use chio_open_market::listing::{
-    ensure_generic_listing_signed_by_namespace_owner, GenericRegistryPublisher,
-    SignedGenericListing, SignedGenericTrustActivation,
+    GenericRegistryPublisher, SignedGenericListing, SignedGenericTrustActivation,
 };
 use chio_open_market::penalty::{
-    build_open_market_penalty_artifact_with_trusted_signers, OpenMarketAbuseClass,
-    OpenMarketPenaltyAction, OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState,
-    SignedOpenMarketPenalty,
+    build_open_market_penalty_artifact, OpenMarketAbuseClass, OpenMarketPenaltyAction,
+    OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState, SignedOpenMarketPenalty,
 };
+use chio_open_market::OpenMarketAuthority;
 use chio_settle::{
     dispatch_finding_impairment, plan_finding_impairment,
     plan_finding_impairment_for_reconciliation, recheck_finding_bond_observation,

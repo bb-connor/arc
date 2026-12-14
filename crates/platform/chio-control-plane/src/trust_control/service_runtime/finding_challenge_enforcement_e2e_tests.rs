@@ -1292,7 +1292,7 @@ fn replay_log_signer() -> Keypair {
 fn key_policy(key: &PublicKey, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: key.clone(),
+        key: key.id(),
         key_epoch: 1,
         valid_from: KEY_VALID_FROM,
         valid_until: KEY_VALID_UNTIL,

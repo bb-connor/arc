@@ -30,8 +30,7 @@ use chio_open_market::finding_admission::{
 };
 use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
 use chio_open_market::listing::{
-    ensure_generic_listing_signed_by_namespace_owner, normalize_namespace, GenericListingStatus,
-    SignedGenericListing,
+    normalize_namespace, verify_listing, GenericListingStatus, SignedGenericListing,
 };
 use chio_store_sqlite::finding_market_store::{
     finding_fee_idempotency_key, FindingActivationAttemptState, FindingActivationOutcome,
@@ -424,7 +423,7 @@ pub(crate) async fn handle_publish_finding(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::FindingsWrite) {
         return response;
     }
-    let (_, store) = match finding_market_context(&state) {
+    let (config, store) = match finding_market_context(&state) {
         Ok(context) => context,
         Err(response) => return response,
     };
@@ -437,7 +436,9 @@ pub(crate) async fn handle_publish_finding(
         Ok(accepted) => accepted,
         Err(response) => return response,
     };
-    if let Err(error) = chio_finding::verify_finding(&finding) {
+    // A seller is a market party: its key resolves only through the market
+    // resolver, so a finding from an unenrolled seller refuses here.
+    if let Err(error) = chio_finding::verify_finding(&finding, &finding.issuer, &config) {
         return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     // Both bounds enforce liveness: a correctly signed
@@ -868,7 +869,7 @@ fn verify_seller_authorization_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -908,7 +909,7 @@ fn verify_listing_authority_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -916,7 +917,7 @@ fn verify_listing_authority_lifecycle(
     }
     if status.status_ref != config.listing.revocation_status_ref
         || status.authority_id != config.listing.authority_id
-        || status.key != listing_key
+        || status.key != listing_key.id()
         || status.key_epoch != config.listing.key_epoch
     {
         return Err("listing authority status does not bind the deployment pin".into());
@@ -953,7 +954,7 @@ pub(super) fn verify_status_operator_authority_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let operator = &config.status_feed_operator.authority;
     let status = &authority_status.body;
@@ -965,7 +966,7 @@ pub(super) fn verify_status_operator_authority_lifecycle(
     }
     if status.status_ref != operator.revocation_status_ref
         || status.authority_id != operator.authority_id
-        || status.key != operator_key
+        || status.key != operator_key.id()
         || status.key_epoch != operator.key_epoch
     {
         return Err("status operator reading does not bind the configured authority".into());
@@ -1002,7 +1003,7 @@ pub(crate) fn verify_venue_authority_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -1013,7 +1014,7 @@ pub(crate) fn verify_venue_authority_lifecycle(
     }
     if status.status_ref != config.venue.revocation_status_ref
         || status.authority_id != config.venue.authority_id
-        || status.key != venue_key
+        || status.key != venue_key.id()
         || status.key_epoch != config.venue.key_epoch
     {
         return Err("venue authority status does not bind the deployment pin".into());
@@ -1050,7 +1051,8 @@ pub(crate) fn verify_profile_for_activation(
         .governance_root
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_profile(profile, &governance_key).map_err(|error| error.to_string())?;
+    verify_signed_profile(profile, &governance_key.id(), config)
+        .map_err(|error| error.to_string())?;
     if !config.governance_root.covers(profile.body.issued_at) {
         return Err("profile was issued outside the governance key validity window".to_string());
     }
@@ -1073,7 +1075,7 @@ fn verify_authority_policy_matches_deployment(
 ) -> Result<(), String> {
     let key = pin.key().map_err(|error| error.to_string())?;
     if policy.authority_id != pin.authority_id
-        || policy.key != key
+        || policy.key != key.id()
         || policy.key_epoch != pin.key_epoch
         || policy.valid_from != pin.valid_from
         || policy.valid_until != pin.valid_until
@@ -1128,7 +1130,8 @@ pub(crate) fn verify_report_authority_lifecycle(
         .verifier_report
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_verifier_report(report, &verifier_key).map_err(|error| error.to_string())?;
+    verify_signed_verifier_report(report, &verifier_key.id(), config)
+        .map_err(|error| error.to_string())?;
     if !config.verifier_report.covers(instant) {
         return Err("verifier report evaluation is outside the pinned key validity window".into());
     }
@@ -1146,7 +1149,7 @@ pub(crate) fn verify_report_authority_lifecycle(
     }
     let policy = &profile.body.verifier_report_signer;
     if policy.authority_id != config.verifier_report.authority_id
-        || policy.key != verifier_key
+        || policy.key != verifier_key.id()
         || policy.key_epoch != config.verifier_report.key_epoch
         || policy.revocation_status_ref != config.verifier_report.revocation_status_ref
     {
@@ -1163,7 +1166,7 @@ pub(crate) fn verify_report_authority_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -1171,7 +1174,7 @@ pub(crate) fn verify_report_authority_lifecycle(
     }
     if status.status_ref != config.verifier_report.revocation_status_ref
         || status.authority_id != config.verifier_report.authority_id
-        || status.key != verifier_key
+        || status.key != verifier_key.id()
         || status.key_epoch != config.verifier_report.key_epoch
     {
         return Err("verifier authority status does not bind the deployment pin".into());
@@ -1422,18 +1425,23 @@ pub(crate) async fn handle_activate_finding(
     if listing_digest != admission.listing_envelope_sha256 {
         return plain_http_error(StatusCode::BAD_REQUEST, "listing envelope digest mismatch");
     }
-    if let Err(error) =
-        ensure_generic_listing_signed_by_namespace_owner(&request.listing, "finding listing")
-    {
-        return plain_http_error(StatusCode::BAD_REQUEST, &error);
-    }
     let listing_authority = match config.listing.key() {
         Ok(key) => key,
         Err(error) => {
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    if request.listing.signer_key != listing_authority
+    let listing_keys =
+        match chio_core::crypto::KeySet::from_untrusted_keys([listing_authority.clone()]) {
+            Ok(keys) => keys,
+            Err(error) => {
+                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            }
+        };
+    if let Err(error) = verify_listing(&request.listing, &listing_keys) {
+        return plain_http_error(StatusCode::BAD_REQUEST, &error);
+    }
+    if request.listing.signer != listing_authority.id()
         || request.listing.body.namespace_ownership.owner_id != config.listing.authority_id
     {
         return plain_http_error(
@@ -1475,12 +1483,12 @@ pub(crate) async fn handle_activate_finding(
     if let Err(error) = request.pricing_hint.body.validate() {
         return plain_http_error(StatusCode::BAD_REQUEST, &error);
     }
-    if !matches!(
-        request
-            .pricing_hint
-            .verify_signature(&request.pricing_hint.signer_key),
-        Ok(true)
-    ) {
+    if request
+        .pricing_hint
+        .clone()
+        .verify_as(&listing_authority.id(), &listing_keys)
+        .is_err()
+    {
         return plain_http_error(StatusCode::BAD_REQUEST, "pricing hint signature is invalid");
     }
     if !request.pricing_hint.body.is_live_at(authorization_now) {
@@ -1489,7 +1497,7 @@ pub(crate) async fn handle_activate_finding(
             "pricing hint is not live at activation",
         );
     }
-    if request.pricing_hint.signer_key != listing_authority
+    if request.pricing_hint.signer != listing_authority.id()
         || request.pricing_hint.body.listing_id != request.listing.body.listing_id
         || normalize_namespace(&request.pricing_hint.body.namespace)
             != normalize_namespace(&request.listing.body.namespace)
@@ -1548,7 +1556,11 @@ pub(crate) async fn handle_activate_finding(
             "seller authorization envelope digest mismatch",
         );
     }
-    if let Err(error) = verify_signed_seller_authorization(&request.seller_authorization) {
+    // The seller is a market party. Its key resolves only through the
+    // market resolver, so an unenrolled seller refuses here.
+    if let Err(error) =
+        verify_signed_seller_authorization(&request.seller_authorization, &finding.issuer, &config)
+    {
         return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let authorization = &request.seller_authorization.body;
@@ -1672,9 +1684,11 @@ pub(crate) async fn handle_activate_finding(
         &admission.purchase_authority,
         &admission.failed_delivery_authority,
     ] {
-        let authority_status = match authority_status_resolver
-            .resolve(&terminal_authority_pin(policy), authorization_now)
-        {
+        let pin = match terminal_authority_pin(policy, &config) {
+            Ok(pin) => pin,
+            Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
+        };
+        let authority_status = match authority_status_resolver.resolve(&pin, authorization_now) {
             Ok(status) => status,
             Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
         };

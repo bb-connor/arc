@@ -23,7 +23,7 @@ use axum::http::{
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, PublicKey};
+use chio_core::crypto::{sha256_hex, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
 use chio_finding::{
@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use super::caller_credentials::Scope;
 use super::report_validation::validate_caller;
-use super::{plain_http_error, TrustServiceState};
+use super::{plain_http_error, FindingMarketConfig, TrustServiceState};
 
 #[path = "finding_purchase_routes/bounded_serving.rs"]
 mod bounded_serving;
@@ -332,17 +332,15 @@ impl FindingPurchaseResult {
         }
 
         if let Some(record) = self.purchase_record.as_ref() {
-            if record.body.validate().is_err()
-                || !matches!(record.verify_signature(&record.signer_key), Ok(true))
-            {
-                return Err("purchase record body or embedded signature is invalid".to_owned());
+            // The signature verifies only in `validate_authorized`, under
+            // the admitted authority and the market resolver.
+            if record.body.validate().is_err() {
+                return Err("purchase record body is invalid".to_owned());
             }
         }
         if let Some(failed) = self.failed_delivery.as_ref() {
-            if failed.body.validate().is_err()
-                || !matches!(failed.verify_signature(&failed.signer_key), Ok(true))
-            {
-                return Err("failed-delivery body or embedded signature is invalid".to_owned());
+            if failed.body.validate().is_err() {
+                return Err("failed-delivery body is invalid".to_owned());
             }
         }
 
@@ -376,6 +374,7 @@ impl FindingPurchaseResult {
         request: &FindingPurchaseRequest,
         finding: &Finding,
         admission: &SignedFindingAdmission,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), String> {
         self.validate_shape(request)?;
         if finding.finding_id != self.finding_id || admission.body.finding_id != self.finding_id {
@@ -415,7 +414,7 @@ impl FindingPurchaseResult {
                         "purchase record is outside its retained admission policy".to_owned()
                     );
                 }
-                verify_signed_purchase_record(record, &admission.body.purchase_authority.key)
+                verify_signed_purchase_record(record, &admission.body.purchase_authority.key, keys)
                     .map_err(|_| "purchase record authority verification failed".to_owned())?;
                 if record.body.finding_id != self.finding_id
                     || record.body.purchase_intent_id != self.purchase_intent_id
@@ -450,6 +449,7 @@ impl FindingPurchaseResult {
                 verify_signed_failed_delivery(
                     failed,
                     &admission.body.failed_delivery_authority.key,
+                    keys,
                 )
                 .map_err(|_| "failed-delivery authority verification failed".to_owned())?;
                 let receipt_sha256 = chio_core::canonical_json_bytes(&self.delivery_receipt)
@@ -805,7 +805,7 @@ fn parse_request(raw: &str) -> Result<FindingPurchaseRequest, Response> {
     Ok(request)
 }
 
-fn parse_stored_finding(raw: &str) -> Result<Finding, Response> {
+fn parse_stored_finding(raw: &str, market: &FindingMarketConfig) -> Result<Finding, Response> {
     let strict = chio_core::canonical::canonical_json_bytes_from_str(raw).map_err(|_| {
         purchase_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -837,7 +837,9 @@ fn parse_stored_finding(raw: &str) -> Result<Finding, Response> {
             "stored finding failed canonicalization",
         )
     })?;
-    if typed != strict || chio_finding::verify_finding(&finding).is_err() {
+    // The seller is a market party; its key resolves only through the
+    // market resolver, so this fails closed until the seller is enrolled.
+    if typed != strict || chio_finding::verify_finding(&finding, &finding.issuer, market).is_err() {
         return Err(purchase_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "stored_finding_invalid",
@@ -970,13 +972,13 @@ pub(crate) async fn handle_purchase_finding(
             "purchase path and body name different findings",
         );
     }
-    if state.config.finding_market.is_none() {
+    let Some(market) = state.config.finding_market.clone() else {
         return purchase_error(
             StatusCode::CONFLICT,
             "finding_market_unconfigured",
             "finding market is not configured",
         );
-    }
+    };
     let Some(authority) = state.joint_authority_store.as_ref() else {
         return purchase_error(
             StatusCode::CONFLICT,
@@ -1021,7 +1023,7 @@ pub(crate) async fn handle_purchase_finding(
             )
         }
     };
-    let finding = match parse_stored_finding(&raw_finding) {
+    let finding = match parse_stored_finding(&raw_finding, &market) {
         Ok(finding) => finding,
         Err(response) => return response,
     };
@@ -1109,8 +1111,12 @@ pub(crate) async fn handle_purchase_finding(
             )
         }
     };
-    if verify_signed_admission(&admission, &admission.body.venue, &admission.body.venue_id).is_err()
-    {
+    // The admission verifies under the configured venue, never the venue
+    // it names for itself.
+    let venue_ok = market.venue.key().is_ok_and(|venue| {
+        verify_signed_admission(&admission, &venue.id(), &market.venue_id, &market).is_ok()
+    });
+    if !venue_ok {
         return purchase_error(
             StatusCode::BAD_GATEWAY,
             "purchase_terminal_invalid",
@@ -1158,7 +1164,7 @@ pub(crate) async fn handle_purchase_finding(
         );
     };
     if result
-        .validate_authorized(&request, &finding, &admission)
+        .validate_authorized(&request, &finding, &admission, &market)
         .is_err()
         || require_exact_durable_terminal(&purchase_store, &result).is_err()
         || purchase_store

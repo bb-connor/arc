@@ -7,7 +7,6 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::receipt::lineage::SignedExportEnvelope;
-use chio_finding::verify_pinned_envelope;
 use chio_store_sqlite::{
     FindingRetractionIntentCommitLiveness, FindingRetractionIntentInput,
     FindingRetractionIntentRecord, FindingRetractionIntentSource, FindingStatusEpochRecord,
@@ -487,12 +486,23 @@ fn validate_intent_submission(
         body.inclusion_deadline,
     )
     .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
-    verify_pinned_envelope(signed, &pinned_key, "status intent operator").map_err(|_| {
-        plain_http_error(
-            StatusCode::UNAUTHORIZED,
-            "status intent operator signature is invalid",
-        )
-    })?;
+    // The configured operator pin is the only key the intent verifies under.
+    let operator_keys = chio_core::crypto::KeySet::from_untrusted_keys([pinned_key.clone()])
+        .map_err(|_| {
+            plain_http_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "status intent operator pin is invalid",
+            )
+        })?;
+    signed
+        .clone()
+        .verify_as(&pinned_key.id(), &operator_keys)
+        .map_err(|_| {
+            plain_http_error(
+                StatusCode::UNAUTHORIZED,
+                "status intent operator signature is invalid",
+            )
+        })?;
     let source = &body.source_receipt;
     if source.body.schema != FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA
         || source.body.feed_id != body.feed_id
@@ -500,19 +510,15 @@ fn validate_intent_submission(
         || source.body.finding_id != body.finding_id
         || source.body.source_authority_id != body.source_authority_id
         || source.body.issued_at != body.issued_at
-        || source.signer_key.to_hex() != body.source_authority_id
+        || source.signer.to_hex() != body.source_authority_id
     {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,
             "voluntary retraction source receipt bindings are invalid",
         ));
     }
-    if !matches!(source.verify_signature(&source.signer_key), Ok(true)) {
-        return Err(plain_http_error(
-            StatusCode::UNAUTHORIZED,
-            "voluntary retraction source receipt signature is invalid",
-        ));
-    }
+    // The source signature verifies in `require_authorized_voluntary_source`
+    // under the market resolver.
     let source_digest = chio_finding::signed_envelope_sha256(source).map_err(|_| {
         plain_http_error(
             StatusCode::BAD_REQUEST,
@@ -600,7 +606,13 @@ fn require_authorized_voluntary_source(
                     "retained finding cannot be authenticated for voluntary retraction",
                 )
             })?;
-    chio_finding::verify_finding(&finding).map_err(|_| {
+    let Some(market) = state.config.finding_market.as_ref() else {
+        return Err(plain_http_error(
+            StatusCode::CONFLICT,
+            "voluntary retraction authorization requires the finding market",
+        ));
+    };
+    chio_finding::verify_finding(&finding, &finding.issuer, market).map_err(|_| {
         plain_http_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "retained finding cannot be authenticated for voluntary retraction",
@@ -609,13 +621,26 @@ fn require_authorized_voluntary_source(
     if finding.finding_id != signed.body.finding_id
         || finding.status_feed_ref != signed.body.feed_id
         || finding.issuer.to_hex() != signed.body.source_authority_id
-        || signed.body.source_receipt.signer_key != finding.issuer
+        || signed.body.source_receipt.signer != finding.issuer
     {
         return Err(plain_http_error(
             StatusCode::FORBIDDEN,
             "voluntary retraction source is not authorized for the retained finding",
         ));
     }
+    // The source is the seller, a market party: its key resolves only
+    // through the market resolver, so an unenrolled seller refuses here.
+    signed
+        .body
+        .source_receipt
+        .clone()
+        .verify(market)
+        .map_err(|_| {
+            plain_http_error(
+                StatusCode::UNAUTHORIZED,
+                "voluntary retraction source receipt signature is invalid",
+            )
+        })?;
     Ok(())
 }
 
@@ -950,6 +975,7 @@ fn service_state(
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,

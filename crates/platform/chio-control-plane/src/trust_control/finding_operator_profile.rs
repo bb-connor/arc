@@ -371,6 +371,24 @@ impl FindingOperatorProfile {
             .ok_or_else(|| "seller principal is not configured".to_owned())
     }
 
+    /// The market resolver with this operator's local sellers enrolled as
+    /// `Subject` parties, so seller-signed artifacts verify under keys the
+    /// operator configured rather than keys an envelope names.
+    pub fn role_keys(&self) -> Result<chio_core::crypto::DisjointRoleKeys, String> {
+        let sellers = self
+            .sellers
+            .iter()
+            .map(|seller| {
+                Keypair::from_seed_hex(&seller.signing_seed)
+                    .map(|key| key.public_key())
+                    .map_err(|error| error.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.market
+            .role_keys_with_parties(sellers)
+            .map_err(|error| error.to_string())
+    }
+
     pub fn purchase_keys(&self) -> Result<FindingOperatorPurchaseKeys, String> {
         self.validate()?;
         let sellers = self

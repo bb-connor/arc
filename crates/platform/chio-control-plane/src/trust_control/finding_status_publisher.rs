@@ -219,10 +219,12 @@ impl FindingStatusEpochPublisher {
         let signed = chio_finding::parse_signed_status_epoch(&record.signed_epoch_bytes)
             .map_err(|error| error.to_string())?;
         signed.body.validate().map_err(|error| error.to_string())?;
-        if signed.signer_key != signed.body.operator_key
-            || !signed
-                .verify_signature(&signed.body.operator_key)
-                .map_err(|error| error.to_string())?
+        let operator_keys = self
+            .operator
+            .role_keys()
+            .map_err(|error| error.to_string())?;
+        if signed.signer != signed.body.operator_key
+            || signed.clone().verify(&operator_keys).is_err()
         {
             return Err("current finding status epoch signature is invalid".to_owned());
         }
@@ -256,7 +258,7 @@ impl FindingStatusEpochPublisher {
             // predecessor: advance the map epoch and sign a replacement.
             return Ok(None);
         }
-        chio_finding::verify_signed_status_epoch(&signed, &current_authorization)
+        chio_finding::verify_signed_status_epoch(&signed, &current_authorization, &operator_keys)
             .map_err(|error| error.to_string())?;
         self.require_live(now)?;
         if canonical_anchor_refs(&signed.body.anchor_refs) != canonical_anchor_refs(anchor_refs) {

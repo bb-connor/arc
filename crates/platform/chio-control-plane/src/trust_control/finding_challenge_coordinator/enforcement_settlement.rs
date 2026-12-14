@@ -473,7 +473,7 @@ impl FindingChallengeCoordinator {
     ) -> Result<FindingPenaltyOutcome, ChallengeCoordinatorError> {
         self.require_current_role(&self.penalty_pin, issued_at, now, "penalty")?;
         let penalty_key = role_key(self.penalty_authority.as_ref())?;
-        let mut trusted = self.require_pinned_governance(governance, case, prior_penalty, now)?;
+        let pinned = self.require_pinned_governance(governance, case, prior_penalty, now)?;
         let outcome_envelope_sha256 = self.envelope_digest(outcome)?;
         let (action, state, supersedes) = match branch {
             FindingPenaltyBranch::PendingAppeal => (
@@ -517,16 +517,22 @@ impl FindingChallengeCoordinator {
             expires_at: governance.penalty_expires_at,
             note: None,
         };
-        for key in [governance.fee_schedule.signer_key.clone(), penalty_key] {
-            if !trusted.contains(&key) {
-                trusted.push(key);
-            }
-        }
-        let artifact = build_open_market_penalty_artifact_with_trusted_signers(
+        let authority = OpenMarketAuthority {
+            keys: &self.market_config,
+            listing: pinned.listing,
+            // Checked only when an activation is present.
+            activation: pinned.activation.unwrap_or(pinned.case),
+            charter: pinned.charter,
+            case: pinned.case,
+            fee_schedule: pinned.fee_schedule,
+            penalty: penalty_key.id(),
+            prior_penalty: pinned.prior_penalty,
+        };
+        let artifact = build_open_market_penalty_artifact(
             governance.local_operator_id,
             &issue,
             issued_at,
-            &trusted,
+            &authority,
         )
         .map_err(ChallengeCoordinatorError::PenaltyMint)?;
         let penalty = SignedOpenMarketPenalty::sign(artifact, self.penalty_authority.as_ref())
@@ -554,7 +560,7 @@ impl FindingChallengeCoordinator {
                 hold_penalty_id,
             },
             now,
-            &trusted,
+            &authority,
         )
         .map_err(|error| ChallengeCoordinatorError::PenaltyEvaluation(error.to_string()))?;
         self.filings

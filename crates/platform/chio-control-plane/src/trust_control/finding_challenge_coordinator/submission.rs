@@ -50,7 +50,7 @@ impl FindingChallengeCoordinator {
                         "audit_epoch_envelope_sha256",
                     ));
                 }
-                if challenge.signer_key != round.epoch.signer_key {
+                if challenge.signer != round.epoch.signer {
                     return Err(ChallengeCoordinatorError::AuditRoundBinding(
                         "challenge_signer",
                     ));
@@ -68,7 +68,9 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        verify_signed_challenge(challenge, &audit_authority)
+        // No independently verified challenger pin reaches this point, so a
+        // buyer submission fails closed until the challenger is enrolled.
+        verify_signed_challenge(challenge, &audit_authority.id(), None, &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         if body.filed_at > now {
             return Err(ChallengeCoordinatorError::FilingClock);

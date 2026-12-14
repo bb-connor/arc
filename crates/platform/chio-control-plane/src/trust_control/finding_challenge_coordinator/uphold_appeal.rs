@@ -30,7 +30,10 @@ impl FindingChallengeCoordinator {
     /// the collateral must still fund the evaluator-signed amount. A
     /// failure opens no liability, while the terminal fraud verdict keeps
     /// the listing's fail-closed sales block in place for reconciliation.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn uphold(
         &self,
         challenge_id: &str,
@@ -92,8 +95,15 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        verify_signed_challenge(signed_challenge, &audit_authority)
-            .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
+        // No independently verified challenger pin reaches this point, so a
+        // buyer submission fails closed until the challenger is enrolled.
+        verify_signed_challenge(
+            signed_challenge,
+            &audit_authority.id(),
+            None,
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         let admission = self.resolve_admission(&signed_challenge.body, now)?;
         if admission.body.backing_allocation_id != identity.allocation_id {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
@@ -336,7 +346,10 @@ impl FindingChallengeCoordinator {
     /// envelope the store recorded for the challenge that upheld it, and
     /// the appeal window is proved closed against the durable case index
     /// rather than asserted by naming a disposition.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn resolve_appeal(
         &self,
         liability_key: &str,

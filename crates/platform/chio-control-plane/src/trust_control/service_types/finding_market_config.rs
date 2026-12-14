@@ -8,7 +8,7 @@
 //! identical pool principals, or an inverted validity window rejects the
 //! whole configuration.
 
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use chio_finding::{
     FindingAuthorityKeyPolicy, FindingStatusOperatorAuthorization, FindingStatusOperatorRole,
 };
@@ -86,6 +86,31 @@ impl FindingAuthorityPin {
         Ok(key)
     }
 
+    /// The status pin for a signed authority policy. The policy names only a
+    /// key id; the key comes from the market resolver, so a key the
+    /// deployment does not enroll, a rotated-out key included, refuses.
+    pub fn for_policy(
+        policy: &FindingAuthorityKeyPolicy,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self, CliError> {
+        let key = keys
+            .resolve(AuthorityRole::Subject, &policy.key)
+            .ok_or_else(|| {
+                CliError::cli_other_error(format!(
+                    "finding-market {} authority key is not enrolled",
+                    policy.authority_id
+                ))
+            })?;
+        Ok(Self {
+            authority_id: policy.authority_id.clone(),
+            key_hex: key.to_text(),
+            key_epoch: policy.key_epoch,
+            valid_from: policy.valid_from,
+            valid_until: policy.valid_until,
+            revocation_status_ref: policy.revocation_status_ref.clone(),
+        })
+    }
+
     /// The parsed pinned key. Only meaningful after `validate` accepted
     /// the enclosing configuration; parse failures afterward still deny.
     pub fn key(&self) -> Result<PublicKey, CliError> {
@@ -158,6 +183,16 @@ pub struct FindingStatusOperatorPin {
 }
 
 impl FindingStatusOperatorPin {
+    /// The status feed's resolver: the pinned operator under `Subject` and
+    /// nothing else. Feed publishers and proof verifiers hold only this pin,
+    /// so a status epoch never verifies under any other market key.
+    pub fn role_keys(&self) -> Result<DisjointRoleKeys, CliError> {
+        let key = self.validate()?;
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, key)]).map_err(|_| {
+            CliError::cli_other_error("finding-market status operator key is invalid".to_string())
+        })
+    }
+
     fn validate(&self) -> Result<PublicKey, CliError> {
         if self.feed_id.is_empty()
             || self.feed_id.len() > 512
@@ -215,7 +250,7 @@ impl FindingStatusOperatorPin {
             feed_id: self.feed_id.clone(),
             operator: FindingAuthorityKeyPolicy {
                 authority_id: self.authority.authority_id.clone(),
-                key: key.clone(),
+                key: key.id(),
                 key_epoch: self.authority.key_epoch,
                 valid_from: self.authority.valid_from,
                 valid_until: self.authority.valid_until,
@@ -614,6 +649,38 @@ impl FindingMarketConfig {
         Ok(parsed)
     }
 
+    /// The one role-key resolver for the finding market: every pinned
+    /// authority under `Subject`, the role the core table gives
+    /// `chio.finding.*` schemas, and the fee-schedule operators under
+    /// `OperatorConfig`. A key the configuration does not pin resolves to
+    /// nothing, so verification of its artifacts fails closed.
+    pub fn role_keys(&self) -> Result<DisjointRoleKeys, CliError> {
+        self.role_keys_with_parties(core::iter::empty())
+    }
+
+    /// [`Self::role_keys`] plus market parties (sellers, buyers) that a local
+    /// operator profile enrolls under `Subject`. Party keys come only from
+    /// that configuration, never from an envelope.
+    pub fn role_keys_with_parties(
+        &self,
+        parties: impl IntoIterator<Item = PublicKey>,
+    ) -> Result<DisjointRoleKeys, CliError> {
+        let parties = parties.into_iter().map(|key| (AuthorityRole::Subject, key));
+        let subjects = self
+            .roster()?
+            .into_iter()
+            .map(|(_, key)| (AuthorityRole::Subject, key));
+        let operators = self
+            .fee_schedule_operators()?
+            .into_iter()
+            .map(|key| (AuthorityRole::OperatorConfig, key));
+        DisjointRoleKeys::from_pins(subjects.chain(operators).chain(parties)).map_err(|_| {
+            CliError::cli_other_error(
+                "finding-market authority keys must be distinct across roles".to_string(),
+            )
+        })
+    }
+
     /// The parsed pinned fee-schedule signer set.
     pub fn fee_schedule_operators(&self) -> Result<Vec<PublicKey>, CliError> {
         self.fee_schedule_operator_keys
@@ -638,6 +705,14 @@ impl FindingMarketConfig {
             now,
             now,
         )
+    }
+}
+
+/// The configuration is the market's resolver: each lookup goes through
+/// [`FindingMarketConfig::role_keys`], and an invalid roster resolves nothing.
+impl RoleKeyResolver for FindingMarketConfig {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.role_keys().ok()?.resolve(role, id)
     }
 }
 

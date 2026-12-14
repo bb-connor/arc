@@ -8,6 +8,7 @@ use super::{
     SqliteFindingMarketStore, SqliteFindingStatusStore, FINDING_AUTHORITY_STATUS_MAX_AGE_SECS,
     FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
 };
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_store_sqlite::SqliteFindingPurchaseStore;
 
 /// Return the current payable audit epoch only while the stored admission
@@ -33,15 +34,13 @@ pub(super) fn live_admission_epoch(
     Some(now.saturating_sub(snapshot.activated_at) / epoch_length)
 }
 
-pub(super) fn terminal_authority_pin(policy: &FindingAuthorityKeyPolicy) -> FindingAuthorityPin {
-    FindingAuthorityPin {
-        authority_id: policy.authority_id.clone(),
-        key_hex: policy.key.to_text(),
-        key_epoch: policy.key_epoch,
-        valid_from: policy.valid_from,
-        valid_until: policy.valid_until,
-        revocation_status_ref: policy.revocation_status_ref.clone(),
-    }
+/// The status pin for an admitted terminal policy, through the shared
+/// constructor so its key comes from the market resolver.
+pub(super) fn terminal_authority_pin(
+    policy: &FindingAuthorityKeyPolicy,
+    keys: &dyn RoleKeyResolver,
+) -> Result<FindingAuthorityPin, String> {
+    FindingAuthorityPin::for_policy(policy, keys).map_err(|error| error.to_string())
 }
 
 pub(super) fn verify_terminal_authority_lifecycle(
@@ -61,7 +60,7 @@ pub(super) fn verify_terminal_authority_lifecycle(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    chio_finding::verify_signed_authority_status(authority_status, &status_key)
+    chio_finding::verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -110,7 +109,7 @@ pub(super) fn verify_current_admission_authorities(
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    chio_finding::verify_signed_authority_status(&listing_status, &status_key)
+    chio_finding::verify_signed_authority_status(&listing_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &listing_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -118,7 +117,7 @@ pub(super) fn verify_current_admission_authorities(
     }
     if status.status_ref != config.listing.revocation_status_ref
         || status.authority_id != config.listing.authority_id
-        || status.key != listing_key
+        || status.key != listing_key.id()
         || status.key_epoch != config.listing.key_epoch
     {
         return Err("listing authority status does not bind the deployment pin".to_owned());
@@ -143,7 +142,7 @@ pub(super) fn verify_current_admission_authorities(
         &admission.body.failed_delivery_authority,
     ] {
         let authority_status = authority_status_resolver
-            .resolve(&terminal_authority_pin(policy), now)
+            .resolve(&terminal_authority_pin(policy, config)?, now)
             .map_err(|error| format!("terminal authority status resolution failed: {error}"))?;
         verify_terminal_authority_lifecycle(
             policy,
@@ -161,14 +160,24 @@ pub(super) fn verify_current_admission_authorities(
         chio_core::canonical::UntrustedJsonText::from_wire(&authorization_bytes, 64 * 1024 * 1024)
             .and_then(|input| input.decode_signed())
             .map_err(|error| error.code().to_owned())?;
-    chio_finding::verify_signed_seller_authorization(&authorization)
-        .map_err(|error| error.to_string())?;
+    // The seller is a market party, not a configured authority. Its key
+    // resolves only through the market resolver, so an unenrolled seller
+    // refuses here.
+    chio_finding::verify_signed_seller_authorization(
+        &authorization,
+        &authorization.body.issuer,
+        config,
+    )
+    .map_err(|error| error.to_string())?;
+    let seller_key = config
+        .resolve(AuthorityRole::Subject, &authorization.body.issuer)
+        .ok_or_else(|| "seller authorization key is not enrolled".to_owned())?;
     if now < authorization.body.issued_at || now >= authorization.body.expires_at {
         return Err("seller authorization is not live for the admission view".to_owned());
     }
     let seller_pin = FindingAuthorityPin {
         authority_id: authorization.body.authorization_id.clone(),
-        key_hex: authorization.body.issuer.to_hex(),
+        key_hex: seller_key.to_text(),
         key_epoch: FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
         valid_from: authorization.body.issued_at,
         valid_until: authorization.body.expires_at,

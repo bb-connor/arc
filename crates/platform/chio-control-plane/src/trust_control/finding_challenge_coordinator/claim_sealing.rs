@@ -310,17 +310,11 @@ impl FindingChallengeCoordinator {
         policy
             .validate("purchase_authority")
             .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
-        let standing_pin = FindingAuthorityPin {
-            authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_text(),
-            key_epoch: policy.key_epoch,
-            valid_from: policy.valid_from,
-            valid_until: policy.valid_until,
-            revocation_status_ref: policy.revocation_status_ref.clone(),
-        };
+        let standing_pin = FindingAuthorityPin::for_policy(policy, &self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
         let (purchase_authority, purchase_authority_status) =
             self.resolve_live_role(&standing_pin, record.recorded_at, now, "purchase standing")?;
-        verify_signed_purchase_record(signed, &purchase_authority)
+        verify_signed_purchase_record(signed, &purchase_authority.id(), &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
         Ok(Some(purchase_authority_status))
     }
@@ -359,8 +353,13 @@ impl FindingChallengeCoordinator {
             now,
             "historical venue",
         )?;
-        verify_signed_admission(&admission, &venue_authority, &self.venue_id)
-            .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
+        verify_signed_admission(
+            &admission,
+            &venue_authority.id(),
+            &self.venue_id,
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
         if admission.body.finding_id != record.finding_id
             || admission.body.listing_id != record.listing_id
             || admission.body.backing_allocation_id != identity.allocation_id
@@ -374,17 +373,11 @@ impl FindingChallengeCoordinator {
         policy
             .validate("purchase_authority")
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
-        let retained_pin = FindingAuthorityPin {
-            authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_text(),
-            key_epoch: policy.key_epoch,
-            valid_from: policy.valid_from,
-            valid_until: policy.valid_until,
-            revocation_status_ref: policy.revocation_status_ref.clone(),
-        };
+        let retained_pin = FindingAuthorityPin::for_policy(policy, &self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         let purchase_authority =
             self.require_live_role(&retained_pin, record.recorded_at, now, "retained purchase")?;
-        verify_signed_purchase_record(signed, &purchase_authority)
+        verify_signed_purchase_record(signed, &purchase_authority.id(), &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))
     }
 

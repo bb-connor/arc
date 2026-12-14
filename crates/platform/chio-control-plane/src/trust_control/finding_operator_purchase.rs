@@ -388,7 +388,7 @@ impl FindingOperatorPurchaseExecutor {
         self.keys
             .sellers
             .iter()
-            .find(|key| key.public_key() == bundle.seller_authorization.body.seller)
+            .find(|key| key.public_key().id() == bundle.seller_authorization.body.seller)
             .ok_or_else(|| {
                 FindingPurchaseExecutionError::Rejected(
                     "admitted Finding seller has no local signing key".to_owned(),
@@ -414,6 +414,11 @@ impl FindingOperatorPurchaseExecutor {
             &self.market.listing,
             &self.market.venue,
             &self.market.venue_id,
+            Arc::new(
+                self.market
+                    .role_keys_with_parties(self.keys.sellers.iter().map(Keypair::public_key))
+                    .map_err(execution_internal)?,
+            ),
         )
         .map_err(execution_internal)
     }

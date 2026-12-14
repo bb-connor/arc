@@ -46,7 +46,7 @@ pub(super) fn make_signed_finding_report(
     let evidence_status_authority = Keypair::from_seed(&[98_u8; 32]);
     let governance_authority_policy = FindingAuthorityKeyPolicy {
         authority_id: "profile-governance".to_owned(),
-        key: inputs.governance.public_key(),
+        key: inputs.governance.public_key().id(),
         key_epoch: 1,
         valid_from: inputs.profile.body.issued_at,
         valid_until: inputs.profile.body.expires_at,
@@ -55,7 +55,7 @@ pub(super) fn make_signed_finding_report(
     };
     let collateral_authority = FindingAuthorityKeyPolicy {
         authority_id: "authority-collateral".to_owned(),
-        key: inputs.collateral.public_key(),
+        key: inputs.collateral.public_key().id(),
         key_epoch: 1,
         valid_from: inputs.backing.body.issued_at,
         valid_until: inputs.backing.body.expires_at,
@@ -233,7 +233,7 @@ pub(super) fn checkpoint_status_trust(
         signed_statuses,
         status_authority: FindingAuthorityKeyPolicy {
             authority_id: "checkpoint-status-authority".to_owned(),
-            key: status_authority.public_key(),
+            key: status_authority.public_key().id(),
             key_epoch: 1,
             valid_from: observed_at.saturating_sub(86_400),
             valid_until: observed_at.saturating_add(86_400),

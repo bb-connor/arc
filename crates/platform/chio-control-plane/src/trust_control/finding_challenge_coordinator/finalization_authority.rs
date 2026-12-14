@@ -78,8 +78,13 @@ impl FindingChallengeCoordinator {
             now,
             "historical finalization",
         )?;
-        verify_pinned_envelope(enforcement, &authority, "finding challenge enforcement")
-            .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
+        verify_pinned_envelope(
+            enforcement,
+            &authority.id(),
+            "finding challenge enforcement",
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
         Ok((authority, status))
     }
 

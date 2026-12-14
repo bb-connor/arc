@@ -31,7 +31,7 @@ use chio_core::capability::scope::{
     ResourceGrant, ToolGrant,
 };
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{DisjointRoleKeys, Keypair, PublicKey};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, ReceiptInclusionProof};
@@ -245,7 +245,7 @@ fn listing_authority_pin() -> FindingAuthorityPin {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -495,6 +495,15 @@ fn profile_registration_raw(
     }))
 }
 
+/// The single market resolver every coordinator in these tests shares.
+fn market_role_keys() -> Arc<DisjointRoleKeys> {
+    Arc::new(
+        market_config()
+            .role_keys()
+            .unwrap_or_else(|error| panic!("trusted fixture market roster: {error}")),
+    )
+}
+
 fn market_config() -> FindingMarketConfig {
     FindingMarketConfig {
         venue_id: VENUE_ID.to_string(),
@@ -581,6 +590,7 @@ fn market_state(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
@@ -2141,6 +2151,7 @@ fn coordinator_with_status_pin(
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?)
 }
 
@@ -2166,6 +2177,7 @@ fn coordinator_with_venue(
         &market_config().listing,
         venue,
         VENUE_ID,
+        market_role_keys(),
     )?)
 }
 
@@ -4663,6 +4675,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         drifted_purchase.reserve(
@@ -4699,6 +4712,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         drifted_failed_delivery.reserve(
@@ -4740,6 +4754,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
                 &market_config().listing,
                 &market_config().venue,
                 VENUE_ID,
+                market_role_keys(),
             ),
             Err(PurchaseCoordinatorError::AuthorityStatusPin)
         ));
@@ -4767,6 +4782,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
                 &market_config().listing,
                 &aliased_venue_pin,
                 VENUE_ID,
+                market_role_keys(),
             ),
             Err(PurchaseCoordinatorError::VenuePin)
         ));
@@ -4790,6 +4806,7 @@ async fn wedge_purchase_reserve_binds_the_declared_settlement_authorities() -> T
             &market_config().listing,
             &market_config().venue,
             VENUE_ID,
+            market_role_keys(),
         ),
         Err(PurchaseCoordinatorError::AuthorityPinMismatch)
     ));
@@ -4876,6 +4893,7 @@ async fn wedge_purchase_reservation_cannot_outlive_authority_status_signer() -> 
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
 
     coordinator.reserve(
@@ -4973,6 +4991,7 @@ async fn wedge_purchase_reserve_requires_live_terminal_and_status_operator_stand
         &market_config().listing,
         &expired_venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         expired_venue_coordinator.reserve(
@@ -5012,6 +5031,7 @@ async fn wedge_purchase_reserve_requires_live_terminal_and_status_operator_stand
         &market_config().listing,
         &market_config().venue,
         VENUE_ID,
+        market_role_keys(),
     )?;
     assert!(matches!(
         expired_bond_coordinator.reserve(

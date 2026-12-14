@@ -359,7 +359,11 @@ pub(crate) async fn handle_submit_finding_challenge(
                     )
                 }
             };
-            if verify_signed_challenge(&request.challenge, &audit_authority).is_err() {
+            // No independently verified challenger pin reaches this point, so
+            // a buyer submission fails closed until the challenger is enrolled.
+            if verify_signed_challenge(&request.challenge, &audit_authority.id(), None, &config)
+                .is_err()
+            {
                 return plain_http_error(StatusCode::BAD_REQUEST, "signed challenge rejected");
             }
         }
@@ -388,7 +392,9 @@ pub(crate) async fn handle_submit_finding_challenge(
                 )
             }
         };
-        if chio_finding::verify_finding(&stored_finding).is_err()
+        // The seller is a market party; its key resolves only through the
+        // market resolver, so this fails closed until the seller is enrolled.
+        if chio_finding::verify_finding(&stored_finding, &stored_finding.issuer, &config).is_err()
             || stored_finding.finding_id != finding_id
         {
             return plain_http_error(
