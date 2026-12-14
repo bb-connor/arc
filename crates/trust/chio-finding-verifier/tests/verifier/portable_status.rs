@@ -30,8 +30,8 @@ fn portable_status_proof_verifies_and_is_pinned_into_signed_report() -> TestResu
     );
 
     let signed =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &fx.verifier)?;
-    verify_signed_verifier_report(&signed, &fx.verifier.public_key())?;
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    verify_signed_verifier_report(&signed, &fx.verifier.public_key().id(), &role_keys()?)?;
     assert_eq!(
         signed.body.replay_recipe_input_sha256.as_deref(),
         draft.replay_recipe_input_sha256()
@@ -60,7 +60,7 @@ fn portable_status_proof_rejects_revoked_operator_standing() -> TestResult {
         .find(|status| status.body.authority_id == authorization.operator.authority_id)
         .ok_or("status operator standing missing")?;
     standing.body.revoked_from = Some(freshness.now);
-    *standing = SignedExportEnvelope::sign(standing.body.clone(), &fx.checkpoint_status_authority)?;
+    *standing = sign_as(standing.body.clone(), &fx.checkpoint_status_authority)?;
     trust.status_operator_authorization = Some(authorization);
     trust.status_freshness_policy = Some(freshness);
     let mut evidence = bundle(&fx, clone_receipts(&fx));

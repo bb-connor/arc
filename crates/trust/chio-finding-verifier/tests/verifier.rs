@@ -16,7 +16,9 @@ use chio_core_types::capability::runtime_attestation::{
 };
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::capability::trust_policy::{AttestationTrustPolicy, AttestationTrustRule};
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleSigner,
+};
 use chio_core_types::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_core_types::receipt::authoritative_spend::BudgetAuthorityReceiptRef;
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -26,18 +28,19 @@ use chio_core_types::receipt::governance::{
     GovernedTransactionReceiptMetadata, RuntimeAssuranceReceiptMetadata,
 };
 use chio_core_types::receipt::kinds::TrustLevel;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::receipt::metadata::{
     DeliveryContract, DeliveryResult, FindingDelivery, FindingDeliverySettlementMode,
     FindingMediaTypeCheck, FindingTransformProfile, FINDING_DELIVERY_METADATA_KEY,
     FINDING_DELIVERY_SCHEMA,
 };
+use chio_core_types::registered_wrapper_schema_role;
 use chio_core_types::MerkleTree;
 use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
     build_status_non_inclusion_proof_input, compute_allocation_id, compute_finding_id,
     compute_profile_id, compute_status_epoch_id, required_finding_facets, sign_finding,
-    signed_envelope_sha256, verify_signed_verifier_report, Finding, FindingAuthorityKeyPolicy,
+    verify_signed_verifier_report, Finding, FindingAuthorityKeyPolicy,
     FindingAuthorityStatus, FindingBondBacking, FindingBondClass,
     FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
     FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
@@ -61,7 +64,7 @@ use chio_fiscal::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_kernel::checkpoint::{build_checkpoint, build_checkpoint_with_previous};
 use chio_kernel_core::evidence_verify::{
     build_checkpoint_transparency, build_inclusion_proof, checkpoint_chain_leaf_hash,
-    checkpoint_log_id,
+    checkpoint_log_id, CheckpointSigner,
 };
 use chio_revocation_oracle::{
     finding_status_empty_leaf_hash, FindingStatusSparseMap, FINDING_STATUS_BRANCH_DOMAIN,
@@ -77,6 +80,87 @@ const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
+}
+
+fn key_id(seed: u8) -> KeyId {
+    keypair(seed).public_key().id()
+}
+
+/// Dispatch authority that signs execution nonces, distinct from every
+/// receipt key.
+const DISPATCH_SEED: u8 = 24;
+
+fn as_role(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(key.clone()))
+}
+
+fn subject(key: &Keypair) -> RoleSigner {
+    as_role(AuthorityRole::Subject, key)
+}
+
+/// Sign an export body under the role the registry assigns its schema.
+fn sign_as<T: SignedExportPayload + Clone>(
+    body: T,
+    key: &Keypair,
+) -> Result<SignedExportEnvelope<T>, Box<dyn Error>> {
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).ok_or("schema has no signer role")?;
+    Ok(SignedExportEnvelope::sign(body, &as_role(role, key))?)
+}
+
+/// Deployment role enrollments for every fixture signer. Interloper seeds
+/// (9, 44) stay unenrolled.
+fn role_pins() -> Vec<(AuthorityRole, PublicKey)> {
+    let pin = |role, seed| (role, keypair(seed).public_key());
+    vec![
+        pin(AuthorityRole::Subject, 1),
+        pin(AuthorityRole::Subject, 2),
+        pin(AuthorityRole::Subject, 3),
+        pin(AuthorityRole::Subject, 4),
+        pin(AuthorityRole::Subject, 15),
+        pin(AuthorityRole::Subject, 16),
+        pin(AuthorityRole::Subject, 17),
+        pin(AuthorityRole::Subject, 18),
+        pin(AuthorityRole::Subject, 22),
+        pin(AuthorityRole::Subject, 42),
+        pin(AuthorityRole::OperatorConfig, 8),
+        pin(AuthorityRole::Receipt, 12),
+        pin(AuthorityRole::Receipt, 13),
+        pin(AuthorityRole::Receipt, 21),
+        pin(AuthorityRole::Checkpoint, 23),
+        pin(AuthorityRole::Checkpoint, 35),
+        pin(AuthorityRole::Dispatch, DISPATCH_SEED),
+        pin(AuthorityRole::AttestationAuthority, 31),
+        pin(AuthorityRole::TrustServiceAttestation, 32),
+        pin(AuthorityRole::AttestationAuthority, 33),
+    ]
+}
+
+fn role_keys() -> Result<DisjointRoleKeys, Box<dyn Error>> {
+    Ok(DisjointRoleKeys::from_pins(role_pins())?)
+}
+
+fn checkpoint_keys() -> Result<DisjointRoleKeys, Box<dyn Error>> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Checkpoint,
+        keypair(23).public_key(),
+    )])?)
+}
+
+fn build_test_checkpoint(
+    checkpoint_seq: u64,
+    batch_start_seq: u64,
+    batch_end_seq: u64,
+    leaves: &[Vec<u8>],
+    signer: &Keypair,
+) -> Result<KernelCheckpoint, Box<dyn Error>> {
+    let role = as_role(AuthorityRole::Checkpoint, signer);
+    Ok(build_checkpoint(
+        checkpoint_seq,
+        batch_start_seq,
+        batch_end_seq,
+        leaves,
+        CheckpointSigner::new(&role)?,
+    )?)
 }
 
 fn checkpoint_at(
@@ -194,16 +278,17 @@ fn receipt(
         metadata: (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata)),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
-    Ok(ChioReceipt::sign(body, kernel)?)
+    Ok(ChioReceipt::sign(
+        body,
+        &as_role(AuthorityRole::Receipt, kernel),
+    )?)
 }
 
-fn execution_nonce(
-    receipt: &ChioReceipt,
-    kernel: &Keypair,
-) -> Result<SignedExecutionNonce, Box<dyn Error>> {
+fn execution_nonce(receipt: &ChioReceipt) -> Result<SignedExecutionNonce, Box<dyn Error>> {
+    let dispatch = keypair(DISPATCH_SEED);
     let budget = BudgetAuthorityReceiptRef::from_receipt(receipt)
         .ok_or("receipt budget authority missing")?;
     let nonce = ExecutionNonce {
@@ -224,7 +309,7 @@ fn execution_nonce(
         reserved_hold_id: Some(budget.hold_id),
         reserving_request_id: None,
     };
-    let signature = kernel.sign_wrapped(
+    let signature = dispatch.sign_wrapped(
         chio_core_types::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&nonce)?,
     )?;
@@ -273,7 +358,7 @@ struct Fixture {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: key_id(seed),
         key_epoch: 1,
         valid_from: 1_700_000_000,
         valid_until: 1_900_000_000,
@@ -294,13 +379,13 @@ fn resource_caps() -> FindingResourceCaps {
 fn recipe(
     manifest_sha256: &str,
     payload_sha256: &str,
-    profile_envelope_sha256: &str,
+    profile_ref: SignedBodyRef,
     context_sha256: &str,
 ) -> FindingReplayRecipeInput {
     FindingReplayRecipeInput {
         schema: FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1.to_string(),
         decision_rule_ref: "decision/replay-v1".to_string(),
-        verifier_profile_envelope_sha256: profile_envelope_sha256.to_string(),
+        verifier_profile_ref: profile_ref,
         context_sha256: context_sha256.to_string(),
         payload_sha256: payload_sha256.to_string(),
         runner_server: "finding-server".to_string(),
@@ -345,7 +430,7 @@ fn metered_attested_fixture() -> Result<Fixture, Box<dyn Error>> {
     finding.replay_recipe_sha256 = None;
     finding.signature = String::new();
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &fx.issuer)?;
+    let finding = sign_finding(finding, &subject(&fx.issuer))?;
     fx.raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
     fx.finding_payload_sha256 = finding.payload_sha256.clone();
     Ok(fx)
@@ -386,8 +471,8 @@ fn fixture_with_runtime_assurance(
     )?;
     let nonce_resolver = TestNonceResolver {
         nonces: vec![
-            execution_nonce(&first, &kernel)?,
-            execution_nonce(&second, &kernel)?,
+            execution_nonce(&first)?,
+            execution_nonce(&second)?,
         ],
     };
     let first_bytes = canonical_json_bytes(&first)?;
@@ -396,21 +481,19 @@ fn fixture_with_runtime_assurance(
     let tree = MerkleTree::from_leaves(&leaves)?;
     let checkpoint_signer = keypair(23);
     let checkpoint = checkpoint_at(
-        build_checkpoint(1, 1, 2, &leaves, &checkpoint_signer)?,
+        build_test_checkpoint(1, 1, 2, &leaves, &checkpoint_signer)?,
         1_750_000_001,
         &checkpoint_signer,
     )?;
-    let checkpoint_transparency = build_checkpoint_transparency(
-        std::slice::from_ref(&checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency =
+        build_checkpoint_transparency(std::slice::from_ref(&checkpoint), &checkpoint_keys()?)?;
     let log_id = checkpoint_log_id(&checkpoint);
     let evidence_checkpoint_ref = format!("{log_id}#1");
 
     let mut profile_body = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_string(),
         profile_id: String::new(),
-        governance_authority: governance.public_key(),
+        governance_authority: governance.public_key().id(),
         operator: "venue-operator".to_string(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
@@ -446,18 +529,19 @@ fn fixture_with_runtime_assurance(
             FindingFacetKind::GuaranteeConsistency,
         ],
         verifier_report_signer: key_policy(15, "verifier-report"),
+        reservation_authority: key_policy(18, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: 1_700_000_000,
         expires_at: 1_900_000_000,
     };
     profile_body.profile_id = compute_profile_id(&profile_body)?;
-    let profile = SignedExportEnvelope::sign(profile_body, &governance)?;
-    let profile_envelope_sha256 = sha256_hex(&canonical_json_bytes(&profile)?);
+    let profile = sign_as(profile_body, &governance)?;
+    let profile_ref = profile.body_ref()?;
 
     // The recipe commits the admitted profile; the finding then commits
     // the recipe. Reversing either edge would be a hash cycle.
-    let recipe_input = recipe(HEX64, &payload_sha256, &profile_envelope_sha256, HEX64);
+    let recipe_input = recipe(HEX64, &payload_sha256, profile_ref, HEX64);
     let recipe_bytes = canonical_json_bytes(&recipe_input)?;
     let replay_recipe_sha256 = sha256_hex(&recipe_bytes);
 
@@ -486,35 +570,35 @@ fn fixture_with_runtime_assurance(
         status_feed_ref: "status-feed/venue-wedge".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: issuer.public_key().id(),
         issued_at: 1_750_000_002,
         expires_at: 1_900_000_000,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &issuer)?;
+    let finding = sign_finding(finding, &subject(&issuer))?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
 
     let terms =
-        bond_regressions::fixture_terms(&seller, &finding, &raw_finding, &profile_envelope_sha256)?;
-    let terms_envelope_sha256 = signed_envelope_sha256(&terms)?;
+        bond_regressions::fixture_terms(&seller, &finding, profile_ref)?;
+    let terms_ref = terms.body_ref()?;
 
     let (fee_schedule, fee_requirement_sha256) =
         bond_regressions::fixture_fee_schedule(&fee_schedule_authority)?;
-    let fee_schedule_envelope_sha256 = signed_envelope_sha256(&fee_schedule)?;
+    let fee_schedule_ref = fee_schedule.body_ref()?;
 
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: collateral.public_key(),
-        seller: seller.public_key(),
-        authorization_envelope_sha256: HEX64.to_string(),
+        collateral_authority: collateral.public_key().id(),
+        seller: seller.public_key().id(),
+        authorization_ref: SignedBodyRef::from_hex(HEX64)?,
         finding_id: finding.finding_id.clone(),
         listing_id: "finding-listing-01".to_string(),
-        terms_envelope_sha256,
-        profile_envelope_sha256: profile_envelope_sha256.clone(),
+        terms_ref,
+        profile_ref,
         fee_requirement_sha256,
-        fee_schedule_envelope_sha256,
+        fee_schedule_ref,
         bond_class: FindingBondClass::Listing,
         locked_amount: MonetaryAmount {
             units: 500,
@@ -536,14 +620,14 @@ fn fixture_with_runtime_assurance(
         expires_at: 1_900_000_000,
     };
     backing.allocation_id = compute_allocation_id(&backing)?;
-    let backing = SignedExportEnvelope::sign(backing, &collateral)?;
-    let bond_store_snapshot = SignedExportEnvelope::sign(
+    let backing = sign_as(backing, &collateral)?;
+    let bond_store_snapshot = sign_as(
         FindingBondStoreSnapshot {
             schema: FINDING_BOND_STORE_SNAPSHOT_SCHEMA_V1.to_string(),
             finding_id: finding.finding_id.clone(),
             bond_ref: finding.bond_ref.clone(),
             allocation_id: backing.body.allocation_id.clone(),
-            backing_envelope_sha256: sha256_hex(&canonical_json_bytes(&backing)?),
+            backing_ref: backing.body_ref()?,
             live: true,
             accepted_at: 1_749_000_000,
             observed_at: 1_750_000_010,
@@ -566,7 +650,7 @@ fn fixture_with_runtime_assurance(
 
     let checkpoint_status_authority = keypair(22);
     let governance_authority_policy = key_policy(1, "profile-governance");
-    let governance_authority_status = SignedExportEnvelope::sign(
+    let governance_authority_status = sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: governance_authority_policy.revocation_status_ref.clone(),
@@ -579,7 +663,7 @@ fn fixture_with_runtime_assurance(
         &checkpoint_status_authority,
     )?;
     let collateral_authority_policy = key_policy(4, "collateral");
-    let collateral_authority_status = SignedExportEnvelope::sign(
+    let collateral_authority_status = sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: collateral_authority_policy.revocation_status_ref.clone(),
@@ -598,7 +682,7 @@ fn fixture_with_runtime_assurance(
         .ok_or("fixture checkpoint signer policy is missing")?
         .signer
         .clone();
-    let checkpoint_signer_status = SignedExportEnvelope::sign(
+    let checkpoint_signer_status = sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
             status_ref: checkpoint_signer.revocation_status_ref,
@@ -656,7 +740,7 @@ struct RuntimeFixture {
 }
 
 fn runtime_authority_policy(
-    key: chio_core_types::crypto::PublicKey,
+    key: KeyId,
     label: &str,
 ) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
@@ -675,7 +759,7 @@ fn runtime_authority_status(
     status_authority: &Keypair,
     observed_at: u64,
 ) -> Result<SignedFindingAuthorityStatus, Box<dyn Error>> {
-    Ok(SignedExportEnvelope::sign(
+    Ok(sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: policy.revocation_status_ref.clone(),
@@ -719,10 +803,11 @@ fn runtime_fixture(effective_tier: RuntimeAssuranceTier) -> Result<RuntimeFixtur
             required_assertions: BTreeMap::new(),
         }],
     };
-    let signed_evidence = SignedExportEnvelope::sign(evidence.clone(), &attestation_authority)?;
+    let signed_evidence = sign_as(evidence.clone(), &attestation_authority)?;
     let verified = verify_signed_runtime_attestation_record(
         &signed_evidence,
-        &attestation_authority.public_key(),
+        &attestation_authority.public_key().id(),
+        &role_keys()?,
         Some(&policy),
         1_750_000_000,
     )?;
@@ -736,9 +821,9 @@ fn runtime_fixture(effective_tier: RuntimeAssuranceTier) -> Result<RuntimeFixtur
     };
     let fixture = fixture_with_runtime_assurance(Some(effective_tier), Some(&runtime_metadata))?;
     let attestation_authority_policy =
-        runtime_authority_policy(attestation_authority.public_key(), "attestation");
+        runtime_authority_policy(attestation_authority.public_key().id(), "attestation");
     let appraisal_authority_policy =
-        runtime_authority_policy(appraisal_authority.public_key(), "appraisal");
+        runtime_authority_policy(appraisal_authority.public_key().id(), "appraisal");
     let attestation_authority_status = runtime_authority_status(
         &attestation_authority_policy,
         &fixture.checkpoint_status_authority,
@@ -749,8 +834,8 @@ fn runtime_fixture(effective_tier: RuntimeAssuranceTier) -> Result<RuntimeFixtur
         &fixture.checkpoint_status_authority,
         1_750_000_010,
     )?;
-    let attestation = SignedExportEnvelope::sign(evidence, &attestation_authority)?;
-    let appraisal = SignedExportEnvelope::sign(
+    let attestation = sign_as(evidence, &attestation_authority)?;
+    let appraisal = sign_as(
         RuntimeAttestationAppraisalReport {
             schema: RUNTIME_ATTESTATION_APPRAISAL_REPORT_SCHEMA.to_string(),
             generated_at: 1_750_000_000,
@@ -796,12 +881,15 @@ fn runtime_bundle(fx: &RuntimeFixture) -> FindingEvidenceBundle<'_> {
 
 fn trust_roots(fx: &Fixture) -> FindingVerifierTrustRoots {
     FindingVerifierTrustRoots {
-        governance_authority: fx.governance.public_key(),
+        // The fixture enrollments are fixed; a failure here is a test bug.
+        #[allow(clippy::expect_used)]
+        keys: std::sync::Arc::new(role_keys().expect("fixture role pins are disjoint")),
+        governance_authority: fx.governance.public_key().id(),
         governance_authority_policy: fx.governance_authority_policy.clone(),
         profile: fx.profile.clone(),
-        admitted_kernel_keys: vec![keypair(21).public_key(), keypair(12).public_key()],
+        dispatch_authority: key_id(DISPATCH_SEED),
         collateral_authority: fx.collateral_authority_policy.clone(),
-        fee_schedule_authorities: vec![fx.fee_schedule_authority.public_key()],
+        fee_schedule_authorities: vec![fx.fee_schedule_authority.public_key().id()],
         runtime_attestation_authority: None,
         appraisal_authority: None,
         attestation_trust_policy: None,
@@ -815,7 +903,7 @@ fn trust_roots(fx: &Fixture) -> FindingVerifierTrustRoots {
                 .collect(),
             status_authority: FindingAuthorityKeyPolicy {
                 authority_id: "checkpoint-status-authority".to_owned(),
-                key: fx.checkpoint_status_authority.public_key(),
+                key: fx.checkpoint_status_authority.public_key().id(),
                 key_epoch: 1,
                 valid_from: 1_749_999_000,
                 valid_until: 1_750_001_000,
@@ -835,7 +923,7 @@ fn resign_profile(
     mut body: FindingChallengeVerifierProfile,
 ) -> Result<SignedExportEnvelope<FindingChallengeVerifierProfile>, Box<dyn Error>> {
     body.profile_id = compute_profile_id(&body)?;
-    Ok(SignedExportEnvelope::sign(body, &keypair(1))?)
+    Ok(sign_as(body, &keypair(1))?)
 }
 
 fn bundle<'a>(
@@ -898,7 +986,7 @@ fn portable_live_status_proof_for_feed(
         key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
         map_epoch: root.map_epoch,
         operator_id: "venue-status-operator".to_string(),
-        operator_key: operator.public_key(),
+        operator_key: operator.public_key().id(),
         operator_key_epoch: 1,
         root_hash: hex::encode(root.root_hash),
         tree_depth: FINDING_STATUS_SPARSE_DEPTH as u16,
@@ -914,7 +1002,7 @@ fn portable_live_status_proof_for_feed(
         valid_until: 1_750_000_300,
     };
     epoch.status_epoch_id = compute_status_epoch_id(&epoch)?;
-    let signed = SignedExportEnvelope::sign(epoch, &operator)?;
+    let signed = sign_as(epoch, &operator)?;
     let proof =
         build_status_non_inclusion_proof_input(&signed, finding_id, &sparse, 1_750_000_030)?;
     let authorization = FindingStatusOperatorAuthorization {
@@ -922,7 +1010,7 @@ fn portable_live_status_proof_for_feed(
         feed_id: feed_id.to_string(),
         operator: FindingAuthorityKeyPolicy {
             authority_id: "venue-status-operator".to_string(),
-            key: operator.public_key(),
+            key: operator.public_key().id(),
             key_epoch: 1,
             valid_from: 1_749_999_900,
             valid_until: 1_750_000_300,
@@ -947,7 +1035,7 @@ fn install_status_operator_standing(
     authorization: &FindingStatusOperatorAuthorization,
     observed_at: u64,
 ) -> Result<(), Box<dyn Error>> {
-    let standing = SignedExportEnvelope::sign(
+    let standing = sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: authorization.operator.revocation_status_ref.clone(),
@@ -1041,7 +1129,7 @@ fn resolved_delivery_with_times(
     if receipt.timestamp != receipt_time {
         let mut body = receipt.body();
         body.timestamp = receipt_time;
-        receipt = ChioReceipt::sign(body, &keypair(12))?;
+        receipt = ChioReceipt::sign(body, &as_role(AuthorityRole::Receipt, &keypair(12)))?;
     }
     let receipt_bytes = canonical_json_bytes(&receipt)?;
     let tree = MerkleTree::from_leaves(std::slice::from_ref(&receipt_bytes))?;
@@ -1049,15 +1137,16 @@ fn resolved_delivery_with_times(
     let checkpoint_signer = keypair(23);
     let verified_predecessor = chio_kernel_core::evidence_verify::validate_checkpoint(
         &fx.checkpoint,
-        std::slice::from_ref(&fx.checkpoint.body.kernel_key),
+        &checkpoint_keys()?,
     )?;
+    let checkpoint_role = as_role(AuthorityRole::Checkpoint, &checkpoint_signer);
     let checkpoint = checkpoint_at(
         build_checkpoint_with_previous(
             2,
             3,
             3,
             std::slice::from_ref(&receipt_bytes),
-            &checkpoint_signer,
+            CheckpointSigner::new(&checkpoint_role)?,
             Some(&verified_predecessor),
             &[prior_chain_leaf],
         )?,
@@ -1065,13 +1154,7 @@ fn resolved_delivery_with_times(
         &checkpoint_signer,
     )?;
     let checkpoints = vec![fx.checkpoint.clone(), checkpoint];
-    let checkpoint_transparency = build_checkpoint_transparency(
-        &checkpoints,
-        &checkpoints
-            .iter()
-            .map(|checkpoint| checkpoint.body.kernel_key.clone())
-            .collect::<Vec<_>>(),
-    )?;
+    let checkpoint_transparency = build_checkpoint_transparency(&checkpoints, &checkpoint_keys()?)?;
     Ok(ResolvedFindingDeliveryEvidence {
         receipt: ResolvedReceiptEvidence {
             receipt,
@@ -1088,7 +1171,7 @@ fn nonce_resolver_with_delivery(
     delivery: &ResolvedFindingDeliveryEvidence,
 ) -> Result<TestNonceResolver, Box<dyn Error>> {
     let mut nonces = fx.nonce_resolver.nonces.clone();
-    nonces.push(execution_nonce(&delivery.receipt.receipt, &keypair(12))?);
+    nonces.push(execution_nonce(&delivery.receipt.receipt)?);
     Ok(TestNonceResolver { nonces })
 }
 
@@ -1152,8 +1235,8 @@ fn full_evidence_bundle_verifies_the_required_facets() -> TestResult {
     );
 
     let signed =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &fx.verifier)?;
-    verify_signed_verifier_report(&signed, &fx.verifier.public_key())?;
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+    verify_signed_verifier_report(&signed, &fx.verifier.public_key().id(), &role_keys()?)?;
     Ok(())
 }
 
@@ -1193,7 +1276,7 @@ fn production_receipts_must_satisfy_the_profile_receipt_semantics() -> TestResul
         .and_then(serde_json::Value::as_object_mut)
         .ok_or("budget-authority metadata missing")?
         .remove("mediated_spend");
-    first.receipt = ChioReceipt::sign(body, &keypair(21))?;
+    first.receipt = ChioReceipt::sign(body, &as_role(AuthorityRole::Receipt, &keypair(21)))?;
     first.canonical_receipt_bytes = canonical_json_bytes(&first.receipt)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, receipts))?;
@@ -1317,7 +1400,7 @@ fn post_purchase_delivery_is_finding_bound_and_checkpointed_in_the_report() -> T
         Some(expected_receipt_id.as_str())
     );
     let report =
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &fx.verifier)?;
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
     assert_eq!(
         report.body.finding_delivery_receipt_id.as_deref(),
         Some(expected_receipt_id.as_str())
@@ -1443,7 +1526,7 @@ fn production_receipts_cannot_postdate_report_evaluation() -> TestResult {
     let first = receipts.first_mut().ok_or("production receipt missing")?;
     let mut body = first.receipt.body();
     body.timestamp = trust.trusted_time.saturating_add(1);
-    first.receipt = ChioReceipt::sign(body, &keypair(21))?;
+    first.receipt = ChioReceipt::sign(body, &as_role(AuthorityRole::Receipt, &keypair(21)))?;
     first.canonical_receipt_bytes = canonical_json_bytes(&first.receipt)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, receipts))?;
@@ -1465,7 +1548,7 @@ fn production_receipts_cannot_postdate_the_finding() -> TestResult {
     finding.issued_at = fx.receipts[0].receipt.timestamp.saturating_sub(1);
     finding.signature.clear();
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &fx.issuer)?;
+    let finding = sign_finding(finding, &subject(&fx.issuer))?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
 
     let draft = verify_finding_evidence(&raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
@@ -1489,14 +1572,7 @@ fn production_checkpoints_cannot_postdate_the_finding() -> TestResult {
         trust.trusted_time.saturating_add(1),
         &keypair(23),
     )?;
-    evidence.checkpoint_transparency = build_checkpoint_transparency(
-        &evidence.checkpoints,
-        &evidence
-            .checkpoints
-            .iter()
-            .map(|checkpoint| checkpoint.body.kernel_key.clone())
-            .collect::<Vec<_>>(),
-    )?;
+    evidence.checkpoint_transparency = build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let membership = draft
@@ -1523,14 +1599,7 @@ fn production_receipts_cannot_postdate_their_checkpoint() -> TestResult {
         fx.receipts[0].receipt.timestamp,
         &keypair(23),
     )?;
-    evidence.checkpoint_transparency = build_checkpoint_transparency(
-        &evidence.checkpoints,
-        &evidence
-            .checkpoints
-            .iter()
-            .map(|checkpoint| checkpoint.body.kernel_key.clone())
-            .collect::<Vec<_>>(),
-    )?;
+    evidence.checkpoint_transparency = build_checkpoint_transparency(&evidence.checkpoints, &checkpoint_keys()?)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let membership = draft
@@ -1556,7 +1625,7 @@ fn delivery_alone_does_not_verify_production_evidence_facets() -> TestResult {
     finding.evidence_receipt_ids.clear();
     finding.signature.clear();
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &fx.issuer)?;
+    let finding = sign_finding(finding, &subject(&fx.issuer))?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
 
     let delivery = resolved_delivery(
@@ -1674,7 +1743,7 @@ fn resolved_bundle_commitment_includes_assurance_artifacts_pins_and_policy() -> 
     let alternate_attestation_authority = keypair(33);
     let mut alternate_trust = runtime_trust_roots(&fx);
     let alternate_attestation_policy = runtime_authority_policy(
-        alternate_attestation_authority.public_key(),
+        alternate_attestation_authority.public_key().id(),
         "alternate-attestation",
     );
     alternate_trust.runtime_attestation_authority = Some(alternate_attestation_policy.clone());
@@ -1690,7 +1759,7 @@ fn resolved_bundle_commitment_includes_assurance_artifacts_pins_and_policy() -> 
             alternate_trusted_time,
         )?);
     let mut alternate_evidence = runtime_bundle(&fx);
-    alternate_evidence.runtime_attestation = Some(SignedExportEnvelope::sign(
+    alternate_evidence.runtime_attestation = Some(sign_as(
         fx.attestation.body.clone(),
         &alternate_attestation_authority,
     )?);
@@ -1730,7 +1799,7 @@ fn resolved_bundle_commitment_includes_assurance_artifacts_pins_and_policy() -> 
     let mut appraisal_evidence = runtime_bundle(&fx);
     let mut appraisal_body = fx.appraisal.body.clone();
     appraisal_body.generated_at -= 1;
-    appraisal_evidence.runtime_appraisal = Some(SignedExportEnvelope::sign(
+    appraisal_evidence.runtime_appraisal = Some(sign_as(
         appraisal_body,
         &fx.appraisal_authority,
     )?);
@@ -1767,14 +1836,15 @@ fn runtime_assurance_rejects_empty_policy_and_unrelated_signed_evidence() -> Tes
     let mut replacement_evidence = fx.attestation.body.clone();
     replacement_evidence.evidence_sha256 = "1".repeat(64);
     let replacement_attestation =
-        SignedExportEnvelope::sign(replacement_evidence, &fx.attestation_authority)?;
+        sign_as(replacement_evidence, &fx.attestation_authority)?;
     let replacement_record = verify_signed_runtime_attestation_record(
         &replacement_attestation,
-        &fx.attestation_authority.public_key(),
+        &fx.attestation_authority.public_key().id(),
+        &role_keys()?,
         Some(&fx.policy),
         1_750_000_000,
     )?;
-    let replacement_appraisal = SignedExportEnvelope::sign(
+    let replacement_appraisal = sign_as(
         RuntimeAttestationAppraisalReport {
             schema: RUNTIME_ATTESTATION_APPRAISAL_REPORT_SCHEMA.to_string(),
             generated_at: 1_750_000_000,
@@ -1793,6 +1863,138 @@ fn runtime_assurance_rejects_empty_policy_and_unrelated_signed_evidence() -> Tes
         Some(FindingFacetOutcome::Failed)
     );
     assert!(!draft.satisfies_required_facets(&fx.fixture.profile.body));
+    Ok(())
+}
+
+#[test]
+fn appraisal_report_capability_signer_refused() -> TestResult {
+    let fx = runtime_fixture(RuntimeAssuranceTier::Verified)?;
+    let baseline = verify_finding_evidence(
+        &fx.fixture.raw_finding,
+        &runtime_trust_roots(&fx),
+        &runtime_bundle(&fx),
+    )?;
+    assert_eq!(
+        baseline.facet_outcome(FindingFacetKind::RuntimeAssuranceBacking),
+        Some(FindingFacetOutcome::Verified)
+    );
+
+    // Key 34 is enrolled only under Capability. The trust roots pin it as
+    // the appraisal authority with current standing, and it signs the exact
+    // locally derived appraisal. The appraisal id resolves only under
+    // TrustServiceAttestation, so the valid Capability key is refused.
+    let capability_key = keypair(34);
+    let mut pins = role_pins();
+    pins.push((AuthorityRole::Capability, capability_key.public_key()));
+    let mut trust = runtime_trust_roots(&fx);
+    trust.keys = std::sync::Arc::new(DisjointRoleKeys::from_pins(pins)?);
+    let policy =
+        runtime_authority_policy(capability_key.public_key().id(), "capability-appraisal");
+    let standing = runtime_authority_status(
+        &policy,
+        &fx.fixture.checkpoint_status_authority,
+        trust.trusted_time,
+    )?;
+    trust
+        .checkpoint_signer_status
+        .as_mut()
+        .ok_or("missing signer-status trust")?
+        .signed_statuses
+        .push(standing);
+    trust.appraisal_authority = Some(policy);
+    let mut evidence = runtime_bundle(&fx);
+    let report = evidence
+        .runtime_appraisal
+        .take()
+        .ok_or("missing appraisal")?
+        .body;
+    evidence.runtime_appraisal = Some(SignedExportEnvelope::sign(
+        report,
+        &as_role(AuthorityRole::TrustServiceAttestation, &capability_key),
+    )?);
+    let draft = verify_finding_evidence(&fx.fixture.raw_finding, &trust, &evidence)?;
+    assert_eq!(
+        draft.facet_outcome(FindingFacetKind::RuntimeAssuranceBacking),
+        Some(FindingFacetOutcome::Failed)
+    );
+    assert!(!draft.satisfies_required_facets(&fx.fixture.profile.body));
+    Ok(())
+}
+
+#[test]
+fn resigned_profile_preserves_report_input_identity() -> TestResult {
+    let fx = fixture()?;
+    let trust = trust_roots(&fx);
+    let draft =
+        verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
+    let report =
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier))?;
+
+    // Signing the same profile body again yields the same body reference,
+    // so the report inputs and the report's profile binding are unchanged.
+    let resigned = sign_as(fx.profile.body.clone(), &fx.governance)?;
+    assert_eq!(resigned.body_ref()?, fx.profile.body_ref()?);
+    let mut resigned_trust = trust_roots(&fx);
+    resigned_trust.profile = resigned;
+    let resigned_draft = verify_finding_evidence(
+        &fx.raw_finding,
+        &resigned_trust,
+        &bundle(&fx, clone_receipts(&fx)),
+    )?;
+    assert_eq!(
+        resigned_draft.resolved_evidence_bundle_sha256(),
+        draft.resolved_evidence_bundle_sha256()
+    );
+    let resigned_report = sign_finding_verifier_report(
+        &resigned_draft,
+        &resigned_trust,
+        "chio-finding-verifier/0.1",
+        &subject(&fx.verifier),
+    )?;
+    assert_eq!(
+        resigned_report.body.verifier_profile_ref,
+        report.body.verifier_profile_ref
+    );
+    assert_eq!(resigned_report.body.report_id, report.body.report_id);
+    Ok(())
+}
+
+#[test]
+fn checkpoint_same_size_wrong_log_refused() -> TestResult {
+    let fx = fixture()?;
+    let trust = trust_roots(&fx);
+    // A second enrolled Checkpoint key publishes the same receipts at the
+    // same tree size under its own log. The finding names the profile's
+    // log, so the foreign head cannot establish membership.
+    let foreign_signer = keypair(35);
+    let leaves: Vec<Vec<u8>> = fx
+        .receipts
+        .iter()
+        .map(|evidence| evidence.canonical_receipt_bytes.clone())
+        .collect();
+    let foreign = checkpoint_at(
+        build_test_checkpoint(1, 1, 2, &leaves, &foreign_signer)?,
+        fx.checkpoint.body.issued_at,
+        &foreign_signer,
+    )?;
+    assert_eq!(
+        foreign.body.batch_end_seq,
+        fx.checkpoint.body.batch_end_seq
+    );
+    let foreign_keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Checkpoint,
+        foreign_signer.public_key(),
+    )])?;
+    let mut evidence = bundle(&fx, clone_receipts(&fx));
+    evidence.checkpoints = vec![foreign.clone()];
+    evidence.checkpoint_transparency =
+        build_checkpoint_transparency(std::slice::from_ref(&foreign), &foreign_keys)?;
+    let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
+    assert_eq!(
+        draft.facet_outcome(FindingFacetKind::CheckpointMembership),
+        Some(FindingFacetOutcome::Failed)
+    );
+    assert!(!draft.satisfies_required_facets(&fx.profile.body));
     Ok(())
 }
 
@@ -1821,7 +2023,7 @@ fn runtime_assurance_rejects_invalid_or_stale_signed_artifacts() -> TestResult {
         .ok_or("missing attestation")?
         .body;
     stale_attestation.expires_at = trust.trusted_time;
-    stale.runtime_attestation = Some(SignedExportEnvelope::sign(
+    stale.runtime_attestation = Some(sign_as(
         stale_attestation,
         &fx.attestation_authority,
     )?);
@@ -1875,7 +2077,7 @@ fn report_evaluation_must_be_inside_the_finding_validity_window() -> TestResult 
         finding.expires_at = expires_at;
         finding.signature.clear();
         finding.finding_id = compute_finding_id(&finding)?;
-        let finding = sign_finding(finding, &fx.issuer)?;
+        let finding = sign_finding(finding, &subject(&fx.issuer))?;
         let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
         assert_eq!(
             verify_finding_evidence(&raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
@@ -1946,7 +2148,7 @@ fn reordered_receipts_fail_the_exact_binding() -> TestResult {
 fn recipe_digest_mismatch_fails_and_denies_the_deterministic_claim() -> TestResult {
     let fx = fixture()?;
     let trust = trust_roots(&fx);
-    let mut wrong_recipe = recipe(HEX64, HEX64, HEX64, HEX64);
+    let mut wrong_recipe = recipe(HEX64, HEX64, SignedBodyRef::from_hex(HEX64)?, HEX64);
     wrong_recipe.decision_rule_ref = "decision/other".to_string();
     let wrong_bytes = canonical_json_bytes(&wrong_recipe)?;
     let mut evidence_bundle = bundle(&fx, clone_receipts(&fx));

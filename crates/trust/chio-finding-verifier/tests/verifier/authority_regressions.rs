@@ -11,7 +11,7 @@ fn backing_accepted_at_or_after_evaluation_is_not_verified() -> TestResult {
         .ok_or("bond snapshot missing")?;
     snapshot.store_snapshot.body.accepted_at = trust.trusted_time;
     snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     assert_eq!(
         draft.facet_outcome(FindingFacetKind::BondBacking),
@@ -34,12 +34,12 @@ fn backing_cannot_be_accepted_before_its_signed_issue_time() -> TestResult {
     let mut backing = snapshot.backing.body.clone();
     backing.issued_at = snapshot.store_snapshot.body.accepted_at.saturating_add(1);
     backing.allocation_id = compute_allocation_id(&backing)?;
-    snapshot.backing = SignedExportEnvelope::sign(backing, &keypair(4))?;
+    snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_envelope_sha256 =
-        sha256_hex(&canonical_json_bytes(&snapshot.backing)?);
+    snapshot.store_snapshot.body.backing_ref =
+        snapshot.backing.body_ref()?;
     snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     let backing = draft
@@ -69,7 +69,7 @@ fn bond_backing_requires_live_unrevoked_collateral_authority_standing() -> TestR
         .find(|status| status.body.authority_id == collateral_authority_id)
         .ok_or("collateral authority status missing")?;
     status.body.revoked_from = Some(trusted_time);
-    *status = SignedExportEnvelope::sign(status.body.clone(), &fx.checkpoint_status_authority)?;
+    *status = sign_as(status.body.clone(), &fx.checkpoint_status_authority)?;
     let draft =
         verify_finding_evidence(&fx.raw_finding, &revoked, &bundle(&fx, clone_receipts(&fx)))?;
     let backing = draft
@@ -103,14 +103,14 @@ fn bond_backing_must_bind_the_evaluated_verifier_profile() -> TestResult {
         .as_mut()
         .ok_or("bond snapshot missing")?;
     let mut backing = snapshot.backing.body.clone();
-    backing.profile_envelope_sha256 = "ab".repeat(32);
+    backing.profile_ref = SignedBodyRef::from_hex(&"ab".repeat(32))?;
     backing.allocation_id = compute_allocation_id(&backing)?;
-    snapshot.backing = SignedExportEnvelope::sign(backing, &keypair(4))?;
+    snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_envelope_sha256 =
-        sha256_hex(&canonical_json_bytes(&snapshot.backing)?);
+    snapshot.store_snapshot.body.backing_ref =
+        snapshot.backing.body_ref()?;
     snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+        sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence_bundle)?;
     let backing = draft
@@ -129,21 +129,22 @@ fn bond_backing_must_bind_the_evaluated_verifier_profile() -> TestResult {
 }
 
 #[test]
-fn unpinned_profile_or_empty_kernel_keys_reject_outright() -> TestResult {
+fn unpinned_profile_or_empty_resolver_reject_outright() -> TestResult {
     let fx = fixture()?;
 
     let mut trust = trust_roots(&fx);
-    trust.governance_authority = keypair(9).public_key();
+    trust.governance_authority = key_id(9);
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
         Some(FindingVerifierError::ProfileInvalid)
     );
 
+    // An empty resolver enrolls no key, so the profile cannot verify.
     let mut trust = trust_roots(&fx);
-    trust.admitted_kernel_keys.clear();
+    trust.keys = std::sync::Arc::new(DisjointRoleKeys::from_pins([])?);
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
-        Some(FindingVerifierError::NoAdmittedKernelKeys)
+        Some(FindingVerifierError::ProfileInvalid)
     );
     Ok(())
 }
@@ -152,7 +153,7 @@ fn unpinned_profile_or_empty_kernel_keys_reject_outright() -> TestResult {
 fn revoked_profile_governance_authority_cannot_backdate_a_profile() -> TestResult {
     let fx = fixture()?;
     let mut trust = trust_roots(&fx);
-    let revoked = SignedExportEnvelope::sign(
+    let revoked = sign_as(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: trust
@@ -192,7 +193,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
         verify_finding_evidence(&fx.raw_finding, &trusted, &bundle(&fx, clone_receipts(&fx)))?;
 
     let mut profile = fx.profile.body.clone();
-    profile.verifier_report_signer.key = fx.governance.public_key();
+    profile.verifier_report_signer.key = fx.governance.public_key().id();
     profile.profile_id = compute_profile_id(&profile)?;
     assert_eq!(
         validate_supported_finding_verifier_profile(&profile).err(),
@@ -200,7 +201,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
     );
 
     let mut aliased = trust_roots(&fx);
-    aliased.profile = SignedExportEnvelope::sign(profile, &fx.governance)?;
+    aliased.profile = sign_as(profile, &fx.governance)?;
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &aliased, &bundle(&fx, clone_receipts(&fx))).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -210,7 +211,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
             &draft,
             &aliased,
             "chio-finding-verifier/0.1",
-            &fx.governance,
+            &subject(&fx.governance),
         )
         .err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -230,7 +231,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
     );
 
     let mut governance_receipt_aliased = fx.profile.body.clone();
-    governance_receipt_aliased.receipt_signers[0].policy.key = fx.governance.public_key();
+    governance_receipt_aliased.receipt_signers[0].policy.key = fx.governance.public_key().id();
     assert_eq!(
         validate_supported_finding_verifier_profile(&governance_receipt_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -250,7 +251,7 @@ fn report_signing_key_must_be_distinct_from_governance_and_evidence() -> TestRes
     );
 
     let mut governance_checkpoint_aliased = fx.profile.body.clone();
-    governance_checkpoint_aliased.checkpoint_logs[0].signer.key = fx.governance.public_key();
+    governance_checkpoint_aliased.checkpoint_logs[0].signer.key = fx.governance.public_key().id();
     assert_eq!(
         validate_supported_finding_verifier_profile(&governance_checkpoint_aliased).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -395,7 +396,7 @@ fn runtime_assurance_requires_live_unrevoked_authority_standing() -> TestResult 
             .find(|status| status.body.authority_id == authority_id)
             .ok_or("runtime authority status missing")?;
         status.body.revoked_from = Some(trusted_time);
-        *status = SignedExportEnvelope::sign(
+        *status = sign_as(
             status.body.clone(),
             &fx.fixture.checkpoint_status_authority,
         )?;
@@ -439,7 +440,7 @@ fn unsupported_profile_requirements_reject_outright() -> TestResult {
         profile.required_facets.push(facet);
         profile.profile_id = compute_profile_id(&profile)?;
         let mut trust = trust_roots(&fx);
-        trust.profile = SignedExportEnvelope::sign(profile, &fx.governance)?;
+        trust.profile = sign_as(profile, &fx.governance)?;
         assert_eq!(
             verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))
                 .err(),
@@ -455,7 +456,7 @@ fn unsupported_profile_requirements_reject_outright() -> TestResult {
     );
     profile.profile_id = compute_profile_id(&profile)?;
     let mut trust = trust_roots(&fx);
-    trust.profile = SignedExportEnvelope::sign(profile, &fx.governance)?;
+    trust.profile = sign_as(profile, &fx.governance)?;
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -465,7 +466,7 @@ fn unsupported_profile_requirements_reject_outright() -> TestResult {
     profile.predicate_engine = "foreign-replay-v1".to_owned();
     profile.profile_id = compute_profile_id(&profile)?;
     let mut trust = trust_roots(&fx);
-    trust.profile = SignedExportEnvelope::sign(profile, &fx.governance)?;
+    trust.profile = sign_as(profile, &fx.governance)?;
     assert_eq!(
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx))).err(),
         Some(FindingVerifierError::ProfileInvalid)
@@ -481,13 +482,13 @@ fn report_signing_requires_the_profile_authorized_key() -> TestResult {
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     let interloper = keypair(9);
     assert_eq!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &interloper)
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&interloper))
             .err(),
         Some(FindingVerifierError::ReportSignerMismatch)
     );
     // The issuer key is also not the report signer.
     assert!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &fx.issuer)
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.issuer))
             .is_err()
     );
     Ok(())
@@ -536,7 +537,7 @@ fn report_signer_policy_must_cover_the_evaluation_time() -> TestResult {
     let draft =
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     assert_eq!(
-        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &fx.verifier,)
+        sign_finding_verifier_report(&draft, &trust, "chio-finding-verifier/0.1", &subject(&fx.verifier),)
             .err(),
         Some(FindingVerifierError::ReportSignerInactive)
     );
@@ -566,7 +567,7 @@ fn report_signing_rejects_profile_substitution_even_with_the_same_signer() -> Te
             &draft,
             &substituted_trust,
             "chio-finding-verifier/0.1",
-            &fx.verifier,
+            &subject(&fx.verifier),
         )
         .err(),
         Some(FindingVerifierError::ReportProfileMismatch)
@@ -588,7 +589,7 @@ fn report_signing_copies_the_trust_commitments_used_for_evaluation() -> TestResu
     )?;
 
     let mut signing_trust = trust_roots(&fx);
-    signing_trust.collateral_authority.key = keypair(44).public_key();
+    signing_trust.collateral_authority.key = key_id(44);
     signing_trust.trust_root_snapshot_sha256 = "4".repeat(64);
     signing_trust.resolver_policy_sha256 = "5".repeat(64);
     signing_trust.trusted_time_input_sha256 = "6".repeat(64);
@@ -596,7 +597,7 @@ fn report_signing_copies_the_trust_commitments_used_for_evaluation() -> TestResu
         &draft,
         &signing_trust,
         "chio-finding-verifier/0.1",
-        &fx.verifier,
+        &subject(&fx.verifier),
     )?;
 
     assert_eq!(report.body.trust_root_snapshot_sha256, "1".repeat(64));
@@ -609,12 +610,12 @@ fn report_signing_copies_the_trust_commitments_used_for_evaluation() -> TestResu
 fn recipe_must_bind_the_finding_it_is_committed_by() -> TestResult {
     let fx = fixture()?;
     let trust = trust_roots(&fx);
-    let profile_sha256 = sha256_hex(&canonical_json_bytes(&fx.profile)?);
+    let profile_ref = fx.profile.body_ref()?;
 
     // A recipe for a different payload, committed at the right digest,
     // still fails: the digest proves retention, not aboutness.
     let other_payload = "1".repeat(64);
-    let foreign = recipe(HEX64, &other_payload, &profile_sha256, HEX64);
+    let foreign = recipe(HEX64, &other_payload, profile_ref, HEX64);
     let foreign_bytes = canonical_json_bytes(&foreign)?;
     let mut evidence = bundle(&fx, clone_receipts(&fx));
     evidence.recipe_preimage = Some(foreign_bytes.as_slice());
@@ -625,7 +626,7 @@ fn recipe_must_bind_the_finding_it_is_committed_by() -> TestResult {
     );
 
     // A recipe committing an unadmitted profile fails the same way.
-    let wrong_profile = recipe(HEX64, &fx.finding_payload_sha256, HEX64, HEX64);
+    let wrong_profile = recipe(HEX64, &fx.finding_payload_sha256, SignedBodyRef::from_hex(HEX64)?, HEX64);
     let wrong_bytes = canonical_json_bytes(&wrong_profile)?;
     let mut evidence = bundle(&fx, clone_receipts(&fx));
     evidence.recipe_preimage = Some(wrong_bytes.as_slice());
@@ -641,8 +642,8 @@ fn recipe_must_bind_the_finding_it_is_committed_by() -> TestResult {
 fn recipe_preimage_must_fit_its_committed_size_bound() -> TestResult {
     let fx = fixture()?;
     let trust = trust_roots(&fx);
-    let profile_sha256 = sha256_hex(&canonical_json_bytes(&fx.profile)?);
-    let mut bounded = recipe(HEX64, &fx.finding_payload_sha256, &profile_sha256, HEX64);
+    let profile_ref = fx.profile.body_ref()?;
+    let mut bounded = recipe(HEX64, &fx.finding_payload_sha256, profile_ref, HEX64);
     bounded.resource_bounds.max_recipe_bytes = 1;
     let bounded_bytes = canonical_json_bytes(&bounded)?;
 
@@ -650,7 +651,7 @@ fn recipe_preimage_must_fit_its_committed_size_bound() -> TestResult {
     finding.replay_recipe_sha256 = Some(sha256_hex(&bounded_bytes));
     finding.signature.clear();
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &fx.issuer)?;
+    let finding = sign_finding(finding, &subject(&fx.issuer))?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
 
     let mut evidence = bundle(&fx, clone_receipts(&fx));
@@ -670,7 +671,7 @@ fn recipe_preimage_must_fit_its_committed_size_bound() -> TestResult {
 fn backing_signed_by_an_unpinned_authority_is_not_bond_evidence() -> TestResult {
     let fx = fixture()?;
     let mut trust = trust_roots(&fx);
-    trust.collateral_authority.key = keypair(9).public_key();
+    trust.collateral_authority.key = key_id(9);
     let draft =
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     assert_eq!(
@@ -691,11 +692,11 @@ fn receipts_signed_by_an_unpinned_kernel_are_not_authentic() -> TestResult {
     let mut profile_body = fx.profile.body.clone();
     for signer in &mut profile_body.receipt_signers {
         if signer.role == FindingReceiptRole::Production {
-            signer.policy.key = keypair(9).public_key();
+            signer.policy.key = key_id(9);
         }
     }
     profile_body.profile_id = compute_profile_id(&profile_body)?;
-    trust.profile = SignedExportEnvelope::sign(profile_body, &keypair(1))?;
+    trust.profile = sign_as(profile_body, &keypair(1))?;
     let draft =
         verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
     assert_eq!(

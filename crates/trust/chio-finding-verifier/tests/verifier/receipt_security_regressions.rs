@@ -17,7 +17,7 @@ pub(super) fn receipt_signer_statuses(
             )
         })
         .map(|signer| {
-            Ok(SignedExportEnvelope::sign(
+            Ok(sign_as(
                 FindingAuthorityStatus {
                     schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
                     status_ref: signer.policy.revocation_status_ref.clone(),
@@ -48,7 +48,7 @@ fn production_receipt_rejects_nonce_expired_at_receipt_issuance() -> TestResult 
     let mut nonces = fx.nonce_resolver.nonces.clone();
     let nonce = nonces.first_mut().ok_or("production nonce missing")?;
     nonce.nonce.expires_at = i64::try_from(fx.receipts[0].receipt.timestamp)?;
-    nonce.signature = keypair(21).sign_wrapped(
+    nonce.signature = keypair(DISPATCH_SEED).sign_wrapped(
         chio_core_types::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&nonce.nonce)?,
     )?;
@@ -79,7 +79,7 @@ fn delivery_receipt_rejects_nonce_expired_at_receipt_issuance() -> TestResult {
     let mut resolver = nonce_resolver_with_delivery(&fx, &delivery)?;
     let nonce = resolver.nonces.last_mut().ok_or("delivery nonce missing")?;
     nonce.nonce.expires_at = i64::try_from(delivery_timestamp)?;
-    nonce.signature = keypair(12).sign_wrapped(
+    nonce.signature = keypair(DISPATCH_SEED).sign_wrapped(
         chio_core_types::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&nonce.nonce)?,
     )?;
@@ -117,7 +117,7 @@ fn delivery_nonce_envelope_changes_the_bundle_commitment() -> TestResult {
         .last_mut()
         .ok_or("delivery nonce missing")?;
     changed_nonce.nonce.expires_at = changed_nonce.nonce.expires_at.saturating_add(1);
-    changed_nonce.signature = keypair(12).sign_wrapped(
+    changed_nonce.signature = keypair(DISPATCH_SEED).sign_wrapped(
         chio_core_types::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&changed_nonce.nonce)?,
     )?;
@@ -179,17 +179,16 @@ fn production_receipt_rejects_self_signed_status() -> TestResult {
         .as_mut()
         .ok_or("signer status trust missing")?;
     for signed_status in &mut status_trust.signed_statuses {
-        *signed_status = SignedExportEnvelope::sign(signed_status.body.clone(), &signer)?;
+        *signed_status = sign_as(signed_status.body.clone(), &signer)?;
     }
-    status_trust.status_authority.key = signer.public_key();
+    status_trust.status_authority.key = signer.public_key().id();
 
-    let draft =
-        verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)))?;
-    let authenticity = receipt_authenticity(&draft)?;
-    assert_eq!(authenticity.outcome, FindingFacetOutcome::Failed);
-    assert!(authenticity
-        .reason
-        .contains("status authority must be independent"));
+    // The receipt key is enrolled only as a Receipt signer, and disjoint
+    // role enrollment cannot also enroll it as the Subject status authority.
+    // The self-signed readings therefore fail before any facet runs.
+    let result =
+        verify_finding_evidence(&fx.raw_finding, &trust, &bundle(&fx, clone_receipts(&fx)));
+    assert!(matches!(result, Err(FindingVerifierError::ProfileInvalid)));
     Ok(())
 }
 
