@@ -11,7 +11,7 @@ use chio_core_types::PublicKey;
 use super::{KeyLogPolicy, KeyLogState};
 use crate::{
     genesis_derived_log_id, EventId, EventReason, KeyAuthorizationSlot, KeyLogEventBody, KeyLogOperation, KeyStatus,
-    KeyringError, LogId, RecoveryAuthorizerId, Result, KEY_LOG_EVENT_SCHEMA,
+    KeyringError, RecoveryAuthorizerId, Result, KEY_LOG_EVENT_SCHEMA,
 };
 
 /// The log's own id for the event at `sequence`: the operation name and
