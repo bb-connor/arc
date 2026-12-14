@@ -274,7 +274,7 @@ mod mcp_cli;
 pub(crate) use mcp_cli::{cmd_mcp_governed_sim, cmd_mcp_wrap, GovernedSimArgs, McpWrapArgs};
 #[path = "cli/replay.rs"]
 mod replay_cli;
-pub(crate) use replay_cli::{cmd_replay, load_trusted_kernel_pubkey};
+pub(crate) use replay_cli::{cmd_replay, load_trusted_receipt_key};
 
 #[path = "cli/arena.rs"]
 mod arena_cli;

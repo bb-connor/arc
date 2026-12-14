@@ -11,7 +11,7 @@ pub(crate) enum ReceiptCommands {
         /// File containing one independently trusted kernel public key for receipts.
         /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
     },
     /// Bind a process response to a frozen request and independently selected context.
     /// Verifies the receipt, result content and decision. Does not verify execution nonces.
@@ -26,7 +26,7 @@ pub(crate) enum ReceiptCommands {
         /// File containing one independently trusted kernel public key for receipts.
         /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
     },
     /// Verify a released native launch against its signed policy and external pins.
     /// Does not establish target death, call completion or a terminal outcome.
@@ -177,7 +177,7 @@ pub(crate) enum ReceiptCommands {
         /// Repeat for distinct keys during rotation. Without a key, the signature
         /// remains unverified and the receipt is never reported as authorized.
         #[arg(long)]
-        trusted_kernel_pubkey: Vec<PathBuf>,
+        trusted_receipt_key: Vec<PathBuf>,
     },
 }
 

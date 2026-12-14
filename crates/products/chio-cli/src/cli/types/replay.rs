@@ -21,7 +21,7 @@ pub struct ReplayArgs {
     /// Trusted kernel public-key file required for receipt-log replay.
     /// Supply one canonical `pk1.` public key without whitespace or a trailing newline.
     #[arg(long, value_name = "PATH")]
-    pub trusted_kernel_pubkey: Option<PathBuf>,
+    pub trusted_receipt_key: Option<PathBuf>,
 
     /// Assert the recomputed Merkle root matches this hex string.
     #[arg(long, value_name = "HEX")]

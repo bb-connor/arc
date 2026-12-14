@@ -21,7 +21,7 @@ pub(crate) struct ReceiptExplainArgs<'a> {
     pub(crate) inspect_bilateral: bool,
     pub(crate) tenant: Option<&'a str>,
     pub(crate) admin_all: bool,
-    pub(crate) trusted_kernel_pubkeys: &'a [PathBuf],
+    pub(crate) trusted_receipt_keys: &'a [PathBuf],
 }
 
 /// What an explanation establishes about the receipt signer.
@@ -36,10 +36,10 @@ pub(crate) fn cmd_receipt_explain(
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let trusted_kernel_keys = args
-        .trusted_kernel_pubkeys
+        .trusted_receipt_keys
         .iter()
         .map(|path| {
-            crate::load_trusted_kernel_pubkey(path).map_err(|error| {
+            crate::load_trusted_receipt_key(path).map_err(|error| {
                 CliError::cli_other_error(format!("invalid trusted kernel key: {error}"))
             })
         })
@@ -897,7 +897,7 @@ pub(crate) fn explain_authority_line(report: &serde_json::Value) -> String {
         Some(SCOPE_UNTRUSTED_KERNEL_KEY) => {
             format!("Receipt signer unverified ({signer}). Authorized: false")
         }
-        _ => "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
+        _ => "Receipt signature unverified. No --trusted-receipt-key supplied. Authorized: false"
             .to_string(),
     }
 }
@@ -1132,7 +1132,7 @@ mod receipt_explain_tests {
         assert_eq!(explain["result"].as_str(), Some("Unverified"));
         assert_eq!(
             explain_authority_line(&explain),
-            "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
+            "Receipt signature unverified. No --trusted-receipt-key supplied. Authorized: false"
         );
         Ok(())
     }

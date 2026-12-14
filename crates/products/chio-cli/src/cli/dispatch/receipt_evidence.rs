@@ -13,18 +13,18 @@ pub(crate) fn dispatch_receipt(
     match command {
         ReceiptCommands::Verify {
             input,
-            trusted_kernel_pubkey,
-        } => crate::receipt_verify::cmd_receipt_verify(&input, &trusted_kernel_pubkey, json_output),
+            trusted_receipt_key,
+        } => crate::receipt_verify::cmd_receipt_verify(&input, &trusted_receipt_key, json_output),
         ReceiptCommands::VerifyProcessResponse {
             response,
             request,
             context,
-            trusted_kernel_pubkey,
+            trusted_receipt_key,
         } => crate::process_response_verify::cmd_verify_process_response(
             &response,
             &request,
             &context,
-            &trusted_kernel_pubkey,
+            &trusted_receipt_key,
             json_output,
         ),
         ReceiptCommands::VerifyNativeStart {
@@ -170,7 +170,7 @@ pub(crate) fn dispatch_receipt(
             inspect_bilateral,
             tenant,
             admin_all,
-            trusted_kernel_pubkey,
+            trusted_receipt_key,
         } => cmd_receipt_explain(
             receipt_keys.select_for_explanation(control_url.as_deref(), input_file.as_deref())?,
             ReceiptExplainArgs {
@@ -181,7 +181,7 @@ pub(crate) fn dispatch_receipt(
                 inspect_bilateral,
                 tenant: tenant.as_deref(),
                 admin_all,
-                trusted_kernel_pubkeys: &trusted_kernel_pubkey,
+                trusted_receipt_keys: &trusted_receipt_key,
             },
             QueryBackend {
                 json_output,

@@ -120,7 +120,7 @@ pub fn load_tenant_pubkey(path: &std::path::Path) -> Result<PublicKey, ValidateE
 
 /// Read one canonical `pk1.` public key from a trusted kernel key file.
 /// The file must contain exactly the key text, without whitespace or a newline.
-pub fn load_trusted_kernel_pubkey(path: &std::path::Path) -> Result<PublicKey, ValidateError> {
+pub fn load_trusted_receipt_key(path: &std::path::Path) -> Result<PublicKey, ValidateError> {
     read_pk1_file(path, "trusted kernel")
 }
 

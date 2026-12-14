@@ -30,7 +30,7 @@ impl ReportReceiptKeys {
         }
         if !self.trusted_kernel_keys.is_empty() {
             return Err(CliError::policy_error(
-                "--trusted-kernel-key selects a local receipt database, use --trusted-kernel-pubkey for file explanations",
+                "--trusted-kernel-key selects a local receipt database, use --trusted-receipt-key for file explanations",
             ));
         }
         Ok(ReportReceiptTrust(None))

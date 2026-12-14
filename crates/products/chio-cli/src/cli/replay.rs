@@ -39,7 +39,7 @@ mod verdict;
 mod verify;
 
 // Re-export every submodule's crate-internal surface so cross-file
-// references (and the `cmd_replay`/`load_trusted_kernel_pubkey` symbols
+// references (and the `cmd_replay`/`load_trusted_receipt_key` symbols
 // re-exported from `main.rs`) resolve at this module scope. The submodules
 // carry no colliding public item names, so the globs are unambiguous.
 pub(crate) use self::bless::*;
@@ -91,10 +91,10 @@ fn cmd_replay_log(args: &ReplayArgs, log: &Path) -> Result<(), CliError> {
             "chio replay --from-tee requires --tenant-pubkey".to_string(),
         );
     }
-    if !args.from_tee && args.trusted_kernel_pubkey.is_none() {
+    if !args.from_tee && args.trusted_receipt_key.is_none() {
         return finish_replay_failure(
             EXIT_BAD_SIGNATURE,
-            "chio replay receipt logs require --trusted-kernel-pubkey".to_string(),
+            "chio replay receipt logs require --trusted-receipt-key".to_string(),
         );
     }
 
@@ -104,8 +104,8 @@ fn cmd_replay_log(args: &ReplayArgs, log: &Path) -> Result<(), CliError> {
         })?),
         None => None,
     };
-    let trusted_kernel_key = match args.trusted_kernel_pubkey.as_deref() {
-        Some(path) => Some(load_trusted_kernel_pubkey(path).map_err(|e| {
+    let trusted_kernel_key = match args.trusted_receipt_key.as_deref() {
+        Some(path) => Some(load_trusted_receipt_key(path).map_err(|e| {
             CliError::cli_other_error(format!("failed to load trusted kernel pubkey: {e}"))
         })?),
         None => None,

@@ -336,7 +336,7 @@ def result(state, output):
         "verify",
         "--input",
         output / "receipts.ndjson",
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         output / "kernel.pub",
     )
     if verified["receipts_verified"] != len(receipts):
