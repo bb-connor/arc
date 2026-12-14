@@ -131,7 +131,7 @@ fn nitro_verifier(now: SystemTime) -> NitroVerifier {
 
 #[test]
 fn tdx_backend_rejects_sev_snp_and_nitro_fixtures() {
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let v = tdx_verifier(now());
 
@@ -167,7 +167,7 @@ fn tdx_backend_rejects_sev_snp_and_nitro_fixtures() {
 
 #[test]
 fn sev_snp_backend_rejects_tdx_and_nitro_fixtures() {
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let v = sev_snp_verifier(now());
 
@@ -203,7 +203,7 @@ fn sev_snp_backend_rejects_tdx_and_nitro_fixtures() {
 
 #[test]
 fn nitro_backend_rejects_tdx_and_sev_snp_fixtures() {
-    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key().id();
     let receipt_root = RECEIPT_ROOT;
     let v = nitro_verifier(now());
 

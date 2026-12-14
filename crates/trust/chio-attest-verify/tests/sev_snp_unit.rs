@@ -162,8 +162,8 @@ fn now() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
 }
 
-fn kernel_and_root() -> (chio_core_types::crypto::PublicKey, [u8; 32]) {
-    (Keypair::from_seed(&[9u8; 32]).public_key(), [8u8; 32])
+fn kernel_and_root() -> (chio_core_types::crypto::KeyId, [u8; 32]) {
+    (Keypair::from_seed(&[9u8; 32]).public_key().id(), [8u8; 32])
 }
 
 #[test]

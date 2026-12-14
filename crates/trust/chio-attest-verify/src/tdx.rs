@@ -185,7 +185,7 @@ impl QuoteVerifier for TdxDcapVerifier {
                 )))
             }
         }
-        let expected_report_data = expect_report_data(context.kernel_pk, context.receipt_root);
+        let expected_report_data = expect_report_data(context.kernel_key, context.receipt_root);
 
         if parsed.report_data != expected_report_data {
             return Err(AttestError::ReportDataMismatch);
