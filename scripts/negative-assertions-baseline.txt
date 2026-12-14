@@ -577,8 +577,6 @@
 1	crates/security/chio-cage/src/launch/linux.rs	swapped_live_stdio_descriptors_fail_identity_verification	verify_received_descriptor_identity(stdin_entry, stdout).is_err()
 2	crates/security/chio-cage/src/lib.rs	descriptor_purpose_rejects_unknown_nested_fields	serde_json::from_value::<FdPurpose>(encoded).is_err()
 1	crates/security/chio-cage/src/lib.rs	environment_is_minimal_and_credentials_fail_closed	EnvironmentVariableName::new(forbidden).is_err()
-1	crates/security/chio-decoy/tests/watermark_vectors.rs	unsafe_integer_rejection_vector_is_fail_closed_in_rust	SignedWatermarkEnvelope::encode_payload(&payload).is_err()
-1	crates/security/chio-decoy/tests/watermark_vectors.rs	unsafe_integer_rejection_vector_is_fail_closed_in_rust	canonical_json_bytes_from_str(&vector.input_payload_json).is_err()
 1	crates/security/chio-flow/src/lattice.rs	redundant_same_owner_policies_cannot_create_unequal_equivalent_labels	serde_json::from_str::<InformationLabel>(encoded).is_err()
 1	crates/security/chio-keyring/src/storage_identity_tests.rs	custody_sensitive_file_policy_rejects_foreign_owner_writes_links_and_acl	validate_custody_sensitive_file_security_values(501, 501, 0o644, 1, true).is_err()
 1	crates/security/chio-keyring/src/storage_identity_tests.rs	custody_sensitive_file_policy_rejects_foreign_owner_writes_links_and_acl	validate_custody_sensitive_file_security_values(501, 501, 0o644, 2, false).is_err()

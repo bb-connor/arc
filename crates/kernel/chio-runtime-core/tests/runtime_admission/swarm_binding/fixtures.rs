@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn resign(swarm: &mut SwarmAuthorityBundle) -> TestResult {
-    let key = swarm_witness_keypair();
+    let key = swarm_witness_signer();
     swarm.task_graph.signature = sign_swarm_task_graph(&swarm.task_graph, &key)?;
     for chain in &mut swarm.witness_chains {
         for index in 0..chain.hops.len() {
@@ -10,7 +10,7 @@ pub(super) fn resign(swarm: &mut SwarmAuthorityBundle) -> TestResult {
         }
     }
     for token in &mut swarm.continuation_tokens {
-        token.graph_sha256 = canonical_test_hash(&swarm.task_graph)?;
+        token.graph_sha256 = swarm_task_graph_ref(&swarm.task_graph)?;
         if let Some(chain_id) = token.witness_chain_ref.as_deref() {
             let chain = swarm
                 .witness_chains
@@ -54,7 +54,7 @@ pub(super) fn join_bundle() -> TestResult<SwarmAuthorityBundle> {
         .push("route-root".to_string());
     terminal.budget_rollups[0].active_units += 1_000;
     terminal.budget_rollups[0].total_units += 1_000;
-    terminal.signature = sign_swarm_terminal_graph_receipt(terminal, &swarm_witness_keypair())?;
+    terminal.signature = sign_swarm_terminal_graph_receipt(terminal, &swarm_witness_signer())?;
     let mut token = swarm.continuation_tokens[0].clone();
     token.token_id = "continuation-root".to_string();
     token.child_task_id = "task-root".to_string();

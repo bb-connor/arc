@@ -69,9 +69,11 @@ fn collect(
         path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &receipt_trust(),
-        &**static_role_keys(),
-        &**static_role_keys(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         limits,
         |_| Ok(()),
     )
@@ -227,9 +229,11 @@ fn session_certificate_later_checkpointed_append_cannot_change_the_pinned_snapsh
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &receipt_trust(),
-        &**static_role_keys(),
-        &**static_role_keys(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         SessionReadLimits::default(),
         |_| {
             store.append_chio_receipt_returning_seq(&receipt(&key, 2))?;
@@ -261,9 +265,11 @@ fn session_certificate_same_archive_inode_mutation_is_isolated_until_next_read()
         &path,
         "target",
         &ReceiptReadContext::local_operator_admin_all(),
-        &receipt_trust(),
-        &**static_role_keys(),
-        &**static_role_keys(),
+        SessionReadTrust {
+            receipts: &receipt_trust(),
+            checkpoints: &**static_role_keys(),
+            capability_issuers: &**static_role_keys(),
+        },
         SessionReadLimits::default(),
         |_| {
             attacker.execute_batch("DROP TABLE chio_tool_receipts")?;
@@ -358,9 +364,11 @@ fn session_certificate_read_context_is_validated_and_membership_has_no_index_aut
             &path,
             "target",
             &context,
-            &receipt_trust(),
-            &**static_role_keys(),
-            &**static_role_keys(),
+            SessionReadTrust {
+                receipts: &receipt_trust(),
+                checkpoints: &**static_role_keys(),
+                capability_issuers: &**static_role_keys(),
+            },
         )
         .is_err());
     }

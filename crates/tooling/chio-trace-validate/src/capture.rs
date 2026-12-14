@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::KeyId;
 use chio_core_types::receipt::body::ChioReceipt;
 use chio_kernel::{RuntimeTraceEvent, RuntimeTraceObserver};
 use serde::Serialize;
 
 use crate::{
-    encode_observations, ObservationBody, ObservationEvent, SignedObservation, TraceError,
+    encode_observations, Observation, ObservationBody, ObservationEvent, TraceError,
     TRACE_OBSERVATION_SCHEMA,
 };
 
@@ -84,47 +84,35 @@ struct RecorderState {
     finished: bool,
 }
 
-/// Captures the kernel callbacks needed to build an authenticated revocation
-/// trace. The recorder signs only after a complete, unambiguous event stream
-/// has been finalized.
+/// Captures the kernel callbacks needed to build an unsigned revocation
+/// trace. The recorder emits only after a complete, unambiguous event stream
+/// has been finalized. The output is tool output, not an authenticated claim.
 pub struct RuntimeTraceRecorder {
-    authority_key: PublicKey,
-    observer: Keypair,
+    authority: KeyId,
     context: String,
     mutation: RuntimeTraceMutation,
     state: Mutex<RecorderState>,
 }
 
 impl RuntimeTraceRecorder {
-    pub fn new(
-        authority_key: PublicKey,
-        observer: Keypair,
-        context: impl Into<String>,
-    ) -> Result<Self, TraceError> {
-        Self::new_with_mutation(authority_key, observer, context, RuntimeTraceMutation::None)
+    pub fn new(authority: KeyId, context: impl Into<String>) -> Result<Self, TraceError> {
+        Self::new_with_mutation(authority, context, RuntimeTraceMutation::None)
     }
 
     #[doc(hidden)]
     pub fn new_with_mutation(
-        authority_key: PublicKey,
-        observer: Keypair,
+        authority: KeyId,
         context: impl Into<String>,
         mutation: RuntimeTraceMutation,
     ) -> Result<Self, TraceError> {
         let context = context.into();
         validate_context(&context)?;
         Ok(Self {
-            authority_key,
-            observer,
+            authority,
             context,
             mutation,
             state: Mutex::new(RecorderState::default()),
         })
-    }
-
-    #[must_use]
-    pub fn observer_key(&self) -> PublicKey {
-        self.observer.public_key()
     }
 
     pub fn finish(&self) -> Result<Vec<u8>, TraceError> {
@@ -358,8 +346,8 @@ impl RuntimeTraceRecorder {
                     )
                 }
             };
-            observations.push(SignedObservation::sign(
-                ObservationBody {
+            observations.push(Observation {
+                body: ObservationBody {
                     schema: TRACE_OBSERVATION_SCHEMA.to_string(),
                     trace_id: trace_id.clone(),
                     trace_length,
@@ -367,11 +355,10 @@ impl RuntimeTraceRecorder {
                     runtime_event_count: state.max_source_sequence,
                     source_sequence,
                     delegation_depth_limit,
-                    authority_key: self.authority_key.clone(),
+                    authority: self.authority,
                     event,
                 },
-                &self.observer,
-            )?);
+            });
         }
         encode_observations(&observations)
     }

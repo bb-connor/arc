@@ -3294,7 +3294,6 @@ dependencies = [
 name = "chio-decoy"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chacha20poly1305",
  "chio-core-types",
  "chio-file-custody",

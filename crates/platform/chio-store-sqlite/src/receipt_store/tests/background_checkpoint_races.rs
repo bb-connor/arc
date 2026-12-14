@@ -546,8 +546,10 @@ fn cache_miss_uses_locked_replacement_frontier_when_no_build_is_due(
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         &receipt_trust(),
-        test_trusted(),
-        &test_checkpoints(),
+        crate::receipt_store::support::ReceiptVerifyKeys {
+            trusted: test_trusted(),
+            checkpoints: &test_checkpoints(),
+        },
     )?;
     assert!(advanced, "the locked audit must adopt checkpoint B");
     assert_eq!(head.latest_checkpoint.as_ref(), Some(&checkpoint_b));
