@@ -64,7 +64,6 @@ chio-reputation = { workspace = true }
 chio-conformance = { workspace = true }
 chio-mcp-adapter = { workspace = true }
 chio-store-sqlite = { workspace = true }
-chio-risk-comptroller = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
 chio-settle = { workspace = true }

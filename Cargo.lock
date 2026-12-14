@@ -3070,7 +3070,6 @@ dependencies = [
  "chio-reputation",
  "chio-response-model",
  "chio-revocation-oracle",
- "chio-risk-comptroller",
  "chio-runtime-core",
  "chio-secret-broker",
  "chio-security-kernel",
