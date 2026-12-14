@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use chio_attest_buyer_core::claims::{
     LeaseScopeBindingArtifact, PeerLadderBinding, VendorKeyBinding, WorkflowIntersectionArtifact,
@@ -22,7 +23,9 @@ use chio_attest_buyer_core::trust_bundle::{
     WORKFLOW_AGGREGATE_PUBLISH_ACTION_CLASS_ID, WORKFLOW_GRANT_ISSUE_ACTION_CLASS_ID,
 };
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, KeyId, Keypair, PublicKey};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner, Signer,
+};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_governance::authorization::{
     GovernanceReceiptArtifact, GovernanceReceiptCaseKind, SignedGovernanceReceipt,
@@ -378,9 +381,12 @@ impl RevocationPublicationRequest {
         }
         let mut fingerprints = BTreeSet::new();
         for fingerprint in &self.revoked_key_fingerprints {
-            validate_sha256(fingerprint, "revokedKeyFingerprints")
-                .map_err(ChioAuthorityError::Revocation)?;
-            if !fingerprints.insert(fingerprint) {
+            let key_id = KeyId::from_hex(fingerprint).map_err(|_| {
+                ChioAuthorityError::Revocation(
+                    "revokedKeyFingerprints must be canonical key ids".to_string(),
+                )
+            })?;
+            if !fingerprints.insert(key_id) {
                 return Err(ChioAuthorityError::Revocation(format!(
                     "duplicate revoked key fingerprint {fingerprint}"
                 )));
@@ -461,13 +467,8 @@ pub fn issue_authority_bundle(
     signing_keys.validate()?;
 
     let lease_authority = profile.lease_authority(&request.lease_authority_issuer)?;
-    let lease_key = signing_keys.lease_keypair(&lease_authority.issuer)?;
-    ensure_key_matches_authority(
-        &lease_key,
-        &lease_authority.public_key,
-        "lease authority",
-        &lease_authority.issuer,
-    )?;
+    let lease_signer =
+        signing_keys.lease_signer(&lease_authority.issuer, &lease_authority.public_key)?;
     let (lease_valid_from, lease_valid_until) = authority_window(
         lease_authority.valid_from_unix_ms,
         lease_authority.valid_until_unix_ms,
@@ -481,13 +482,9 @@ pub fn issue_authority_bundle(
 
     let governance_authority =
         profile.governance_authority(&request.governance_authority_kernel)?;
-    let governance_key =
-        signing_keys.governance_keypair(&governance_authority.authorizing_kernel)?;
-    ensure_key_matches_authority(
-        &governance_key,
-        &governance_authority.public_key,
-        "governance authority",
+    let governance_signer = signing_keys.governance_signer(
         &governance_authority.authorizing_kernel,
+        &governance_authority.public_key,
     )?;
     let (governance_valid_from, governance_valid_until) = authority_window(
         governance_authority.valid_from_unix_ms,
@@ -562,7 +559,7 @@ pub fn issue_authority_bundle(
         lease_body
             .validate()
             .map_err(|error| ChioAuthorityError::Issuance(error.to_string()))?;
-        let lease = SignedExportEnvelope::sign(lease_body, &lease_key)
+        let lease = SignedExportEnvelope::sign(lease_body, &lease_signer)
             .map_err(|error| ChioAuthorityError::Issuance(error.to_string()))?;
         if step.destructive {
             let receipt_id = step.governance_receipt_id.clone().ok_or_else(|| {
@@ -620,7 +617,7 @@ pub fn issue_authority_bundle(
                 .validate()
                 .map_err(|error| ChioAuthorityError::Issuance(error.to_string()))?;
             governance_receipts.push(
-                SignedExportEnvelope::sign(receipt_body, &governance_key)
+                SignedExportEnvelope::sign(receipt_body, &governance_signer)
                     .map_err(|error| ChioAuthorityError::Issuance(error.to_string()))?,
             );
         }
@@ -659,11 +656,9 @@ pub fn publish_revocation_checkpoint(
         "revocation checkpoint",
         &request.checkpoint_id,
     )?;
-    let revocation_key =
-        keypair_from_seed_hex(signing_keys.revocation_authority_seed_hex.expose_secret())
-            .map_err(ChioAuthorityError::SigningKeys)?;
-    ensure_key_matches_authority(
-        &revocation_key,
+    let revocation_signer = bound_role_signer(
+        signing_keys.revocation_authority_seed_hex.expose_secret(),
+        AuthorityRole::Revocation,
         &profile.revocation_authority.public_key,
         "revocation authority",
         &profile.revocation_authority.authority_id,
@@ -676,7 +671,7 @@ pub fn publish_revocation_checkpoint(
         epoch_height: request.epoch_height,
         revoked_key_fingerprints: request.revoked_key_fingerprints.clone(),
     };
-    SignedExportEnvelope::sign(body, &revocation_key)
+    SignedExportEnvelope::sign(body, &revocation_signer)
         .map_err(|error| ChioAuthorityError::Revocation(error.to_string()))
 }
 
@@ -777,18 +772,27 @@ fn ensure_interval_inside(
     Ok(())
 }
 
-fn ensure_key_matches_authority(
-    keypair: &Keypair,
-    public_key: &PublicKey,
+/// Bind a custody seed to the exact independently provisioned profile key and
+/// scope it to one authority role before any signing. A named seed alone
+/// grants no trust.
+fn bound_role_signer(
+    seed_hex: &str,
+    role: AuthorityRole,
+    pinned: &PublicKey,
     label: &str,
     id: &str,
-) -> Result<(), ChioAuthorityError> {
-    if &keypair.public_key() != public_key {
+) -> Result<RoleSigner, ChioAuthorityError> {
+    let keypair = keypair_from_seed_hex(seed_hex).map_err(ChioAuthorityError::SigningKeys)?;
+    let signer = RoleSigner::new(role, Arc::new(keypair));
+    let selected = signer
+        .public_key()
+        .map_err(|error| ChioAuthorityError::SigningKeys(error.to_string()))?;
+    if selected.id() != pinned.id() {
         return Err(ChioAuthorityError::SigningKeys(format!(
             "{label} {id} signing seed does not match authority public key"
         )));
     }
-    Ok(())
+    Ok(signer)
 }
 
 fn validate_seed_entries(entries: &[NamedSeedHex], label: &str) -> Result<(), ChioAuthorityError> {
@@ -808,28 +812,53 @@ fn validate_seed_entries(entries: &[NamedSeedHex], label: &str) -> Result<(), Ch
 }
 
 impl LocalAuthoritySigningKeysDocument {
-    fn lease_keypair(&self, issuer: &str) -> Result<Keypair, ChioAuthorityError> {
-        keypair_for_named_seed(&self.lease_authority_seeds, issuer, "lease authority")
+    fn lease_signer(
+        &self,
+        issuer: &str,
+        pinned: &PublicKey,
+    ) -> Result<RoleSigner, ChioAuthorityError> {
+        let seed = named_seed(&self.lease_authority_seeds, issuer, "lease authority")?;
+        bound_role_signer(
+            seed,
+            AuthorityRole::Capability,
+            pinned,
+            "lease authority",
+            issuer,
+        )
     }
 
-    fn governance_keypair(&self, kernel: &str) -> Result<Keypair, ChioAuthorityError> {
-        keypair_for_named_seed(
+    fn governance_signer(
+        &self,
+        kernel: &str,
+        pinned: &PublicKey,
+    ) -> Result<RoleSigner, ChioAuthorityError> {
+        let seed = named_seed(
             &self.governance_authority_seeds,
             kernel,
             "governance authority",
+        )?;
+        bound_role_signer(
+            seed,
+            AuthorityRole::GovernanceAuthority,
+            pinned,
+            "governance authority",
+            kernel,
         )
     }
 }
 
-fn keypair_for_named_seed(
-    entries: &[NamedSeedHex],
+fn named_seed<'a>(
+    entries: &'a [NamedSeedHex],
     id: &str,
     label: &str,
-) -> Result<Keypair, ChioAuthorityError> {
-    let entry = entries.iter().find(|entry| entry.id == id).ok_or_else(|| {
-        ChioAuthorityError::SigningKeys(format!("{label} {id} has no local signing seed"))
-    })?;
-    keypair_from_seed_hex(entry.seed_hex.expose_secret()).map_err(ChioAuthorityError::SigningKeys)
+) -> Result<&'a str, ChioAuthorityError> {
+    entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.seed_hex.expose_secret())
+        .ok_or_else(|| {
+            ChioAuthorityError::SigningKeys(format!("{label} {id} has no local signing seed"))
+        })
 }
 
 fn keypair_from_seed_hex(seed_hex: &str) -> Result<Keypair, String> {
