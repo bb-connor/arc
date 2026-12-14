@@ -1,7 +1,7 @@
 //! Exercise the same ordering boundary as non-compacted replay. The event
 //! trace records callbacks without manufacturing a durable admission.
 use super::verified_replay_settlement;
-use crate::finding_purchase::FindingPoolDelivery;
+use crate::finding_pool::FindingPoolDelivery;
 use crate::KernelError;
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
