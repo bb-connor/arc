@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 
 pub(crate) fn receipt_checkpoint_report_error(
     report: &chio_kernel::ReceiptCheckpointStatusReport,
@@ -46,11 +47,13 @@ pub(crate) fn local_receipt_db_path<'a>(
 }
 
 pub(crate) fn local_receipt_store(
+    report_trust: ReportReceiptTrust,
     backend: &QueryBackend<'_>,
     command_name: &str,
 ) -> Result<chio_store_sqlite::SqliteReceiptStore, CliError> {
     let path = local_receipt_db_path(backend, command_name)?;
-    chio_store_sqlite::SqliteReceiptStore::open_existing(path).map_err(CliError::from)
+    chio_store_sqlite::SqliteReceiptStore::open_existing(path, report_trust.local()?.clone())
+        .map_err(CliError::from)
 }
 
 pub(crate) fn load_existing_kernel_checkpoint_keypair(
@@ -69,9 +72,15 @@ pub(crate) fn load_existing_kernel_checkpoint_keypair(
     chio_core::Keypair::from_seed_hex(seed_hex.trim()).map_err(CliError::from)
 }
 
-pub(crate) fn cmd_receipt_health(backend: QueryBackend<'_>) -> Result<(), CliError> {
+pub(crate) fn cmd_receipt_health(
+    report_trust: ReportReceiptTrust,
+    backend: QueryBackend<'_>,
+) -> Result<(), CliError> {
     let path = local_receipt_db_path(&backend, "receipt health")?;
-    let report = chio_store_sqlite::SqliteReceiptStore::receipt_store_health_read_only(path)?;
+    let report = chio_store_sqlite::SqliteReceiptStore::receipt_store_health_read_only(
+        path,
+        report_trust.local()?,
+    )?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_HEALTH_SCHEMA, &report)?;
     } else {
@@ -85,10 +94,11 @@ pub(crate) fn cmd_receipt_health(backend: QueryBackend<'_>) -> Result<(), CliErr
 }
 
 pub(crate) fn cmd_receipt_flush(
+    report_trust: ReportReceiptTrust,
     timeout_ms: u64,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
-    let store = local_receipt_store(&backend, "receipt flush")?;
+    let store = local_receipt_store(report_trust, &backend, "receipt flush")?;
     let report =
         store.flush_receipt_writes_with_timeout(std::time::Duration::from_millis(timeout_ms))?;
     if backend.json_output {
@@ -100,10 +110,11 @@ pub(crate) fn cmd_receipt_flush(
 }
 
 pub(crate) fn cmd_receipt_checkpoint_status(
+    report_trust: ReportReceiptTrust,
     max_batch: u64,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
-    let store = local_receipt_store(&backend, "receipt checkpoint status")?;
+    let store = local_receipt_store(report_trust, &backend, "receipt checkpoint status")?;
     let report = store.receipt_checkpoint_status(Some(max_batch))?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_CHECKPOINT_STATUS_SCHEMA, &report)?;
@@ -118,11 +129,12 @@ pub(crate) fn cmd_receipt_checkpoint_status(
 }
 
 pub(crate) fn cmd_receipt_checkpoint_create(
+    report_trust: ReportReceiptTrust,
     kernel_seed_file: &Path,
     max_batch: u64,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
-    let store = local_receipt_store(&backend, "receipt checkpoint create")?;
+    let store = local_receipt_store(report_trust, &backend, "receipt checkpoint create")?;
     let keypair = load_existing_kernel_checkpoint_keypair(kernel_seed_file)?;
     let report = store.create_next_receipt_checkpoint(max_batch, &keypair)?;
     if backend.json_output {
@@ -142,8 +154,12 @@ pub(crate) fn cmd_receipt_checkpoint_create(
 /// reach that kernel's in-memory writer head, so `--repair` does NOT clear a
 /// live poisoned writer. Run it with the kernel stopped and restart the kernel
 /// to seed a clean verified head from the validated on-disk state.
-pub(crate) fn cmd_receipt_audit(repair: bool, backend: QueryBackend<'_>) -> Result<(), CliError> {
-    let store = local_receipt_store(&backend, "receipt audit")?;
+pub(crate) fn cmd_receipt_audit(
+    report_trust: ReportReceiptTrust,
+    repair: bool,
+    backend: QueryBackend<'_>,
+) -> Result<(), CliError> {
+    let store = local_receipt_store(report_trust, &backend, "receipt audit")?;
     if repair {
         // Revalidate + reseed the ON-DISK state on this throwaway local store.
         // This validates the persisted chain (fail-closed) but cannot reach a
@@ -189,13 +205,14 @@ pub(crate) fn offline_repair_notice() -> &'static str {
 /// skipping backfill), so the recovery tool itself never bricks trying to
 /// diagnose a bricked store.
 pub(crate) fn cmd_receipt_retention_repair(
+    report_trust: ReportReceiptTrust,
     archive: &Path,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let archive = archive
         .to_str()
         .ok_or_else(|| CliError::cli_other_error("archive path is not valid utf-8".to_string()))?;
-    let store = local_receipt_store(&backend, "receipt retention repair")?;
+    let store = local_receipt_store(report_trust, &backend, "receipt retention repair")?;
     let removed = store.retention_repair(archive)?;
     if backend.json_output {
         // `retention_repair` returns Ok as soon as the extra rows are removed,

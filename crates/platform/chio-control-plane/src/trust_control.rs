@@ -52,10 +52,11 @@ use chio_core::crypto::{Keypair, PublicKey};
 use chio_core::listing::GenericTrustAdmissionClass;
 use chio_core::receipt::evidence::{CapabilitySnapshot, EvidenceExportQuery, ReceiptReadBoundary};
 use chio_core::receipt::{
-    body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
-    economics::SettlementStatus, lineage::ChildRequestReceipt,
-    metadata::ReceiptAttributionMetadata,
+    body::ChioReceipt, decision::Decision, economics::SettlementStatus,
+    lineage::ChildRequestReceipt,
 };
+#[cfg(test)]
+use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
 use chio_core::session::{
     ChioIdentityAssertion, EnterpriseIdentityContext, OperationTerminalState,
 };

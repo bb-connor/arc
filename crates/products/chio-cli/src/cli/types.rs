@@ -669,6 +669,9 @@ pub(crate) enum Commands {
     },
     /// Spawn an agent subprocess and enforce policy via the kernel.
     Run {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -684,6 +687,9 @@ pub(crate) enum Commands {
 
     /// Evaluate a single tool call against a policy (no subprocess).
     Check {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         /// Path to the policy YAML file.
         #[arg(long)]
         policy: PathBuf,

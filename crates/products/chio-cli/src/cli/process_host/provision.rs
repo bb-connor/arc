@@ -116,6 +116,7 @@ pub(super) fn init(
     state: &Path,
     aggregate_invocations: Option<u32>,
     swarm_plan: Option<&Path>,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Result<(), CliError> {
     let config = Config::load(config)?;
     if config.native_broker.is_some() && aggregate_invocations.is_none() {
@@ -157,6 +158,7 @@ pub(super) fn init(
             .native_broker
             .as_ref()
             .and_then(|broker| broker.keyring.as_ref()),
+        receipt_trust,
     )?;
     let (servers, manifests, _) = super::serving::connect(
         &config,
@@ -270,8 +272,9 @@ pub(super) fn credential(
     process: &str,
     socket: &Path,
     out: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, false)?;
+    let host = Host::open(state, false, receipt_trust)?;
     let process = host.runtime.process(process).map_err(error)?;
     if process.state != ProcessState::Running {
         return Err(error("cannot issue credentials for a cancelled process"));

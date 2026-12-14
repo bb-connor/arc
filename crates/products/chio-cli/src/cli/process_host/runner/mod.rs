@@ -77,9 +77,13 @@ pub(super) fn completed_snapshot(host: &Host, path: &Path) -> Result<serde_json:
     Ok(serde_json::json!({"plan": plan, "workers": snapshots}))
 }
 
-pub(super) fn run(state: &Path, plan: &Path) -> Result<(), CliError> {
+pub(super) fn run(
+    state: &Path,
+    plan: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+) -> Result<(), CliError> {
     let plan: Plan = read_json(plan)?;
-    let host = Host::open(state, true)?;
+    let host = Host::open(state, true, receipt_trust)?;
     plan.validate(&host)?;
     child::preflight()?;
     let mut journal = Journal::open(&host, &plan)?;

@@ -73,6 +73,14 @@ enum ReceiptCreditAuthority {
     Mismatched,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ReceiptSigner {
+    Independent,
+    BindAuthority,
+    Debtor,
+    Creditor,
+}
+
 fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
     RoleSigner::new(role, Arc::new(key.clone()))
 }
@@ -251,6 +259,7 @@ fn fixture(beneficiary_id: &str, status: SettlementStatus) -> TestResult<Fixture
         true,
         ReceiptCreditAuthority::Exact,
         "facility:working-capital",
+        ReceiptSigner::Independent,
     )
 }
 
@@ -265,6 +274,7 @@ fn fixture_with_authority(
         include_authority,
         ReceiptCreditAuthority::Exact,
         "facility:working-capital",
+        ReceiptSigner::Independent,
     )
 }
 
@@ -275,6 +285,7 @@ fn fixture_with_receipt_facility(facility_id: &str) -> TestResult<Fixture> {
         true,
         ReceiptCreditAuthority::Exact,
         facility_id,
+        ReceiptSigner::Independent,
     )
 }
 
@@ -284,11 +295,17 @@ fn fixture_with_receipt_authority(
     include_authority: bool,
     receipt_credit_authority: ReceiptCreditAuthority,
     receipt_facility_id: &str,
+    receipt_signer: ReceiptSigner,
 ) -> TestResult<Fixture> {
-    let kernel = Keypair::generate();
     let authority = Keypair::generate();
     let debtor = Keypair::generate();
     let creditor = Keypair::generate();
+    let kernel = match receipt_signer {
+        ReceiptSigner::Independent => Keypair::generate(),
+        ReceiptSigner::BindAuthority => authority.clone(),
+        ReceiptSigner::Debtor => debtor.clone(),
+        ReceiptSigner::Creditor => creditor.clone(),
+    };
     let prepared_credit = PreparedCreditAdmission::new(CreditAdmissionInput {
         operation_id: &sha256_hex(b"operation-credit-1"),
         request_id: "request-credit-1",
@@ -770,6 +787,7 @@ fn v2_rejects_payee_substitution_and_paid_receipts() -> TestResult {
             true,
             receipt_credit_authority,
             "facility:working-capital",
+            ReceiptSigner::Independent,
         )?;
         assert_eq!(
             mint(&fixture),
@@ -885,6 +903,72 @@ fn v2_rejects_payee_substitution_and_paid_receipts() -> TestResult {
         ),
         Err(ReceivableIouError::BindingMismatch("signed_body"))
     );
+    Ok(())
+}
+
+// Rebuild the receipt-dependent fields without asking the mint to authorize this fixture.
+fn independently_signed_iou(
+    template: &SignedReceivableIou,
+    fixture: &Fixture,
+) -> TestResult<Vec<u8>> {
+    let mut value = serde_json::to_value(template)?;
+    let bind = &fixture.credit_facility_bind;
+    value["creditFacilityBind"] = serde_json::from_slice(bind.canonical_bytes())?;
+    let body = &mut value["envelope"]["body"];
+    let identity = serde_json::json!({
+        "schema": RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+        "operationId": bind.body().operation_id(),
+        "obligationId": fixture.atom.obligation_id(),
+        "obligationAtomDigest": fixture.atom.digest()?,
+        "receiptDigest": receipt_body_ref(&fixture.receipt)?.to_hex(),
+    });
+    let mut preimage = b"chio.credit.receivable-iou-envelope.id.v1\0".to_vec();
+    preimage.extend_from_slice(&canonical_json_bytes(&identity)?);
+    body.as_object_mut()
+        .ok_or("missing IOU body")?
+        .extend(identity.as_object().ok_or("missing IOU identity")?.clone());
+    body["iouId"] = sha256_hex(&preimage).into();
+    body["receiptId"] = fixture.receipt.id.clone().into();
+    body["creditAuthorityDigest"] = bind.artifact_digest().into();
+    body["currentDispositionDigest"] = fixture.disposition.digest(&fixture.atom)?.into();
+    resign(&mut value, &fixture.issuer)?;
+    Ok(canonical_json_bytes(&value)?)
+}
+
+#[test]
+fn receipt_signer_must_be_distinct_from_each_facility_bind_subject() -> TestResult {
+    let template = mint(&fixture(CREDITOR_ID, SettlementStatus::Pending)?)?;
+    for signer in [
+        ReceiptSigner::Independent,
+        ReceiptSigner::BindAuthority,
+        ReceiptSigner::Debtor,
+        ReceiptSigner::Creditor,
+    ] {
+        let fixture = fixture_with_receipt_authority(
+            CREDITOR_ID,
+            SettlementStatus::Pending,
+            true,
+            ReceiptCreditAuthority::Exact,
+            "facility:working-capital",
+            signer,
+        )?;
+        let bytes = independently_signed_iou(&template, &fixture)?;
+        let minted = mint(&fixture);
+        let verified = verify_minted(&fixture, &bytes);
+        if matches!(signer, ReceiptSigner::Independent) {
+            let verified = verified?;
+            assert_eq!(verified.body(), minted?.body());
+            assert_eq!(
+                verified.body().receipt_timestamp_unix_seconds(),
+                RECEIPT_TIMESTAMP_SECONDS
+            );
+            assert_eq!(verified.body().issued_at_unix_ms(), IOU_ISSUED_AT_MS);
+        } else {
+            let expected = Some(ReceivableIouError::InvalidField("receipt_key_role"));
+            assert_eq!(minted.err(), expected, "mint with {signer:?}");
+            assert_eq!(verified.err(), expected, "verify with {signer:?}");
+        }
+    }
     Ok(())
 }
 

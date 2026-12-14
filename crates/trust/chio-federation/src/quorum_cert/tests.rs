@@ -13,6 +13,7 @@ use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod certificate;
 mod execution;
 mod inclusion;
+mod mixed_history;
 mod rotations;
 
 fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
@@ -432,8 +433,16 @@ impl Fixture {
     }
 
     fn with_proof(roster: QuorumRosterV1, proof: QuorumAuthorizationV1, seeds: &[u8]) -> Self {
+        Self::with_log(roster, proof, seeds, TestLog::default())
+    }
+
+    fn with_log(
+        roster: QuorumRosterV1,
+        proof: QuorumAuthorizationV1,
+        seeds: &[u8],
+        mut log: TestLog,
+    ) -> Self {
         let mut links = Links::default();
-        let mut log = TestLog::default();
         log.insert_link(&mut links, link(roster.clone(), seeds, None), None);
         let trust = trust(vec![(roster.scope_id.clone(), roster.roster_digest)]);
         let epoch = epoch(&roster, &mut log);

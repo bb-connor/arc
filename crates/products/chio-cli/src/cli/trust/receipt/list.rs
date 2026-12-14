@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 
 pub(crate) struct ReceiptListArgs<'a> {
     pub(crate) capability: Option<&'a str>,
@@ -17,6 +18,7 @@ pub(crate) struct ReceiptListArgs<'a> {
 }
 
 pub(crate) fn cmd_receipt_list(
+    report_trust: ReportReceiptTrust,
     args: ReceiptListArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -66,7 +68,10 @@ pub(crate) fn cmd_receipt_list(
             )));
         }
         let read_context = local_receipt_read_context(args.tenant, args.admin_all)?;
-        let store = chio_store_sqlite::SqliteReceiptStore::open_existing(path)?;
+        let store = chio_store_sqlite::SqliteReceiptStore::open_existing(
+            path,
+            report_trust.local()?.clone(),
+        )?;
         let kernel_query = chio_kernel::ReceiptQuery {
             capability_id: args.capability.map(ToOwned::to_owned),
             tool_server: args.tool_server.map(ToOwned::to_owned),

@@ -11,11 +11,12 @@ pub(crate) fn export(
     context: &Path,
     response: &Path,
     output: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Result<(), CliError> {
     let request: Value = crate::process_response_verify::read_document(request)?;
     let context: Value = crate::process_response_verify::read_document(context)?;
     let response: Value = crate::process_response_verify::read_document(response)?;
-    let host = Host::open(state, false)?;
+    let host = Host::open(state, false, receipt_trust)?;
     host.checkpoint_receipts()?;
     let now = host
         .kernel

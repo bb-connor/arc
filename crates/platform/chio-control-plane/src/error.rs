@@ -11,6 +11,8 @@ use chio_errors::_generated::error_codes::{
 use chio_errors::{ChioError, ErrorCodeSpec};
 use chio_kernel::transport::TransportError;
 use chio_kernel::StructuredErrorReport;
+use chio_keyring::seed_file::{SeedBinding, SeedFileError};
+use std::path::PathBuf;
 
 use crate::policy;
 
@@ -80,6 +82,17 @@ pub enum CliError {
 
     #[error(transparent)]
     ControlPlane(#[from] ControlPlaneError),
+
+    #[error(
+        "no seed file at {}; create it with: chio key generate --role {} --out {}",
+        path.display(),
+        binding.as_str(),
+        path.display()
+    )]
+    MissingSeed { binding: SeedBinding, path: PathBuf },
+
+    #[error(transparent)]
+    SeedFile(#[from] SeedFileError),
 
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
@@ -359,6 +372,16 @@ impl CliError {
                 };
                 self.report_with_context(spec.string_code, context, spec.help)
             }
+            Self::MissingSeed { binding, .. } => self.report_with_context(
+                CLI_IO.urn,
+                serde_json::json!({ "binding": binding.as_str() }),
+                "Supply the existing private seed file for the requested binding.",
+            ),
+            Self::SeedFile(_) => self.report_with_context(
+                CLI_IO.urn,
+                serde_json::json!({}),
+                "Check the seed file format and the requested binding.",
+            ),
             Self::Io(error) => self.report_with_context(
                 "CHIO-CLI-IO",
                 serde_json::json!({ "source": error.to_string() }),

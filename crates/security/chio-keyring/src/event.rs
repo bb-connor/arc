@@ -628,6 +628,8 @@ impl SignedKeyLogEvent {
         Ok(())
     }
 
+    /// Check the bootstrap signature and the event's own Genesis invariants.
+    /// Replay separately checks the log and authority against trusted policy.
     pub fn verify_genesis(&self, bootstrap_key: &PublicKey) -> Result<()> {
         if !matches!(self.body.operation, KeyLogOperation::Genesis)
             || !self.authorizations.is_bootstrap_only()
@@ -638,9 +640,16 @@ impl SignedKeyLogEvent {
             .bootstrap
             .as_ref()
             .ok_or(KeyringError::InvalidAuthorizationSet)?
-            .verify(&self.body, bootstrap_key)
+            .verify(&self.body, bootstrap_key)?;
+        self.validate_common(0, None, &self.body.log_id, &self.body.authority_id, None)?;
+        if self.body.key_id == bootstrap_key.id() {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        Ok(())
     }
 
+    /// Verify both authorizations and the replacement key's identity.
+    /// Replay additionally checks reuse of keys from earlier rotations.
     pub fn verify_rotation(&self, old_key: &PublicKey) -> Result<()> {
         let KeyLogOperation::Rotate {
             previous_key_id, ..
@@ -651,7 +660,14 @@ impl SignedKeyLogEvent {
         if old_key.id() != *previous_key_id {
             return Err(KeyringError::InvalidAuthorizationSet);
         }
-        self.verify_dual_key_authorization(old_key, &self.body.public_key)
+        self.verify_dual_key_authorization(old_key, &self.body.public_key)?;
+        if self.body.public_key.id() != self.body.key_id {
+            return Err(KeyringError::KeyIdMismatch);
+        }
+        if self.body.key_id == *previous_key_id {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        Ok(())
     }
 
     /// `Retire` and `Revoke`: the active key alone, in the `active_key` slot.

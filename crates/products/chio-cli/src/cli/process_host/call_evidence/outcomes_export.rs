@@ -4,8 +4,13 @@ use chio_kernel::budget_store::{BudgetQuotaKey, BudgetQuotaProfile, BudgetStore}
 use super::super::super::state::{read_json, write_secret, Host};
 use super::*;
 
-pub(crate) fn export(state: &Path, plan: &Path, output: &Path) -> Result<(), CliError> {
-    let host = Host::open(state, false)?;
+pub(crate) fn export(
+    state: &Path,
+    plan: &Path,
+    output: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+) -> Result<(), CliError> {
+    let host = Host::open(state, false, receipt_trust)?;
     host.checkpoint_receipts()?;
     let directory = host.lease.directory.path();
     let runner = super::super::super::runner::completed_snapshot(&host, plan)?;

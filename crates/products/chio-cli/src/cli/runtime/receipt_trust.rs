@@ -20,6 +20,22 @@ pub(crate) struct ReportReceiptKeys {
 pub(crate) struct ReportReceiptTrust(Option<ReceiptTrustSource>);
 
 impl ReportReceiptKeys {
+    pub(crate) fn select_for_explanation(
+        self,
+        control_url: Option<&str>,
+        input_file: Option<&Path>,
+    ) -> Result<ReportReceiptTrust, CliError> {
+        if input_file.is_none() {
+            return self.select(control_url);
+        }
+        if !self.trusted_kernel_keys.is_empty() {
+            return Err(CliError::policy_error(
+                "--trusted-kernel-key selects a local receipt database, use --trusted-kernel-pubkey for file explanations",
+            ));
+        }
+        Ok(ReportReceiptTrust(None))
+    }
+
     pub(crate) fn select(self, control_url: Option<&str>) -> Result<ReportReceiptTrust, CliError> {
         if control_url.is_some() {
             if !self.trusted_kernel_keys.is_empty() {
@@ -125,6 +141,22 @@ mod tests {
             report_keys(vec![]).select(None),
             Err(CliError::Chio(_))
         ));
+    }
+
+    #[test]
+    fn offline_explanation_never_selects_a_store() -> Result<(), Box<dyn std::error::Error>> {
+        let input = Some(Path::new("unused"));
+        let selection = report_keys(vec![]).select_for_explanation(None, input)?;
+        assert!(selection.source().is_none());
+        assert!(selection.local().is_err());
+        let key = PublicKey::from_bytes(&[5; PUBLIC_KEY_LEN])?.to_text();
+        assert!(report_keys(vec![key])
+            .select_for_explanation(None, input)
+            .is_err());
+        assert!(report_keys(vec![])
+            .select_for_explanation(None, None)
+            .is_err());
+        Ok(())
     }
 
     #[test]

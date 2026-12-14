@@ -682,6 +682,9 @@ pub(crate) enum McpCommands {
 
     /// Wrap an MCP server subprocess and expose a secured MCP edge over stdio.
     Serve {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -743,6 +746,9 @@ pub(crate) enum McpCommands {
 
     /// Wrap an MCP server subprocess and expose a secured MCP edge over Streamable HTTP.
     ServeHttp {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
         #[command(flatten)]
         transport: ServerTransportArgs,
         /// Path to the policy YAML file.

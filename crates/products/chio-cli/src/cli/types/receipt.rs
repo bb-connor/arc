@@ -45,6 +45,8 @@ pub(crate) enum ReceiptCommands {
     },
     /// List receipts with optional filters. Output: one JSON receipt per line (JSON Lines).
     List {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Filter by capability ID.
         #[arg(long)]
         capability: Option<String>,
@@ -87,9 +89,14 @@ pub(crate) enum ReceiptCommands {
         admin_all: bool,
     },
     /// Report receipt-store write health and durability status.
-    Health,
+    Health {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
+    },
     /// Flush pending receipt writes to durable storage, bounded by a timeout.
     Flush {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Maximum time to wait for the flush to complete, in milliseconds.
         #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u64).range(1..))]
         timeout_ms: u64,
@@ -97,6 +104,8 @@ pub(crate) enum ReceiptCommands {
     /// Run the full receipt-log audit: claim-log projection validation plus a
     /// complete checkpoint-chain verification (the deep check).
     Audit {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// OFFLINE on-disk repair: revalidate the on-disk receipt chain on a
         /// local connection before reporting. Run this with the kernel STOPPED.
         /// A running kernel keeps its verified head in-memory in a separate
@@ -130,6 +139,8 @@ pub(crate) enum ReceiptCommands {
     /// does not carry the org A / org B passport public keys, so the
     /// trace makes no cryptographic-verification claim.
     Explain {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Receipt ID. Use a sentinel (e.g. `bilateral`) when reading a
         /// bilateral artifact via `--input-file`; the receipt_id is
         /// informational for that path.
@@ -173,6 +184,8 @@ pub(crate) enum ReceiptRetentionCommands {
     /// archived and deleted, restoring a writable, reopenable store.
     /// Fail-closed.
     Repair {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Archive file that holds the co-archived claim-log rows to validate
         /// the removal against.
         #[arg(long)]
@@ -184,12 +197,16 @@ pub(crate) enum ReceiptRetentionCommands {
 pub(crate) enum ReceiptCheckpointCommands {
     /// Report the current receipt-checkpoint chain status.
     Status {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Maximum number of receipts to consider per checkpoint batch.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..))]
         max_batch: u64,
     },
     /// Create the next receipt checkpoint, signed by the kernel keypair.
     Create {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Kernel checkpoint signing-seed file.
         #[arg(long)]
         kernel_seed_file: PathBuf,

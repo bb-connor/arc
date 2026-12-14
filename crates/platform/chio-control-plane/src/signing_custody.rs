@@ -1,5 +1,6 @@
 //! Existing private signing custody with bounded reads and zeroizing ownership.
 use crate::{CliError, Keypair};
+use chio_keyring::seed_file::{RoleSeed, SeedBinding, SEED_FILE_MAX_BYTES};
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
 use std::{
@@ -7,6 +8,44 @@ use std::{
     io::Read,
     path::Path,
 };
+
+/// Load an existing private seed for one explicitly requested binding.
+///
+/// # Errors
+/// Missing custody, unsafe metadata, invalid encoding and a different binding
+/// all refuse the load. The caller must provision the seed separately.
+pub fn load_role_seed(path: &Path, expected: SeedBinding) -> Result<RoleSeed, CliError> {
+    if !cfg!(unix) {
+        return Err(CliError::cli_io_error(
+            "private role seed files require a Unix host to enforce file modes",
+        ));
+    }
+    checked_role_seed(
+        path,
+        expected,
+        read_private_signing_custody(path, SEED_FILE_MAX_BYTES),
+    )
+}
+
+fn checked_role_seed(
+    path: &Path,
+    expected: SeedBinding,
+    custody: Result<zeroize::Zeroizing<Vec<u8>>, CliError>,
+) -> Result<RoleSeed, CliError> {
+    let bytes = match custody {
+        Err(CliError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(CliError::MissingSeed {
+                binding: expected,
+                path: path.to_path_buf(),
+            });
+        }
+        result => result?,
+    };
+    let seed = RoleSeed::parse(bytes.as_slice())?;
+    drop(bytes);
+    seed.require(expected)?;
+    Ok(seed)
+}
 
 /// Load existing seed-file signing custody without creating or repairing it.
 pub fn load_existing_authority_keypair(path: &Path) -> Result<Keypair, CliError> {
@@ -127,5 +166,103 @@ fn authority_seed_file_identity(metadata: &fs::Metadata) -> AuthoritySeedFileIde
         #[cfg(unix)]
         inode: metadata.ino(),
         length: metadata.len(),
+    }
+}
+
+#[cfg(test)]
+mod role_seed_tests {
+    use super::*;
+    use chio_core::crypto::AuthorityRole;
+    use chio_keyring::seed_file::SeedFileError;
+    use std::io::ErrorKind;
+    use zeroize::Zeroizing;
+
+    const RECEIPT: SeedBinding = SeedBinding::Role(AuthorityRole::Receipt);
+
+    fn receipt_line() -> Zeroizing<Vec<u8>> {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(SEED_FILE_MAX_BYTES));
+        bytes.extend_from_slice(b"chio-seed.v1 receipt ");
+        bytes.extend_from_slice(&[b'a'; 64]);
+        bytes.push(b'\n');
+        bytes
+    }
+
+    #[test]
+    fn missing_custody_reports_the_requested_binding_and_path(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new("operator/receipt.seed");
+        let missing = CliError::Io(ErrorKind::NotFound.into());
+        let error = checked_role_seed(path, RECEIPT, Err(missing))
+            .err()
+            .ok_or("missing custody must fail")?;
+        assert!(
+            matches!(&error, CliError::MissingSeed { binding, path: found }
+            if *binding == RECEIPT && found.as_path() == path)
+        );
+        assert_eq!(error.to_string(),
+            "no seed file at operator/receipt.seed; create it with: chio key generate --role receipt --out operator/receipt.seed");
+        let report = error.report();
+        assert_eq!(report.message, error.to_string());
+        assert_eq!(report.context, serde_json::json!({ "binding": "receipt" }));
+        assert_eq!(error.exit_code(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn other_custody_refusals_are_never_missing_or_reparsed() {
+        let path = Path::new("operator/receipt.seed");
+        let denied = CliError::Io(ErrorKind::PermissionDenied.into());
+        assert!(matches!(
+            checked_role_seed(path, RECEIPT, Err(denied)),
+            Err(CliError::Io(error)) if error.kind() == ErrorKind::PermissionDenied
+        ));
+        let unsafe_file = CliError::cli_io_error("unsafe file metadata");
+        assert!(matches!(
+            checked_role_seed(path, RECEIPT, Err(unsafe_file)),
+            Err(CliError::Chio(_))
+        ));
+    }
+
+    #[test]
+    fn loaded_seed_must_match_the_requested_role_or_bootstrap_slot(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new("operator/receipt.seed");
+        let loaded = checked_role_seed(path, RECEIPT, Ok(receipt_line()))?;
+        assert_eq!(loaded.binding(), RECEIPT);
+        for requested in [
+            SeedBinding::Role(AuthorityRole::Capability),
+            SeedBinding::KeyLogBootstrap,
+        ] {
+            assert!(matches!(
+                checked_role_seed(path, requested, Ok(receipt_line())),
+                Err(CliError::SeedFile(SeedFileError::BindingMismatch { expected, found }))
+                    if expected == requested && found == RECEIPT
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_and_unbound_input_is_refused_without_echoing_bytes(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new("operator/receipt.seed");
+        let mut extra = receipt_line();
+        extra.extend_from_slice(b"UNRECOGNIZED_INPUT");
+        let mut unbound = Zeroizing::new(Vec::with_capacity(65));
+        unbound.extend_from_slice(&[b'a'; 64]);
+        unbound.push(b'\n');
+        for input in [extra, unbound, Zeroizing::new(vec![0x61; 32])] {
+            let error = checked_role_seed(path, RECEIPT, Ok(input))
+                .err()
+                .ok_or("invalid seed must fail")?;
+            assert!(matches!(
+                error,
+                CliError::SeedFile(SeedFileError::Malformed)
+            ));
+            let diagnostic = format!("{error:?} {error} {:?}", error.report());
+            assert!(!diagnostic.contains("UNRECOGNIZED_INPUT"));
+            assert!(!diagnostic.contains("aaaaaaaa"));
+        }
+        Ok(())
     }
 }

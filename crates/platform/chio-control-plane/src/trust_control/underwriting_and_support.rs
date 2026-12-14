@@ -1577,12 +1577,29 @@ mod underwriting_and_support_tests {
         assert!(error.contains("compliance report subject mismatch"));
     }
 
-    fn minimal_trust_service_config() -> TrustServiceConfig {
-        TrustServiceConfig {
+    fn minimal_trust_service_config(
+        directory: &std::path::Path,
+    ) -> (
+        TrustServiceConfig,
+        chio_kernel::receipt_store::ReceiptTrustController,
+        SqliteReceiptStore,
+    ) {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+        use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
+
+        let key = Keypair::from_seed(&[71; 32]).public_key();
+        let pins =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).test_unwrap();
+        let (controller, receipt_trust) =
+            ReceiptTrustController::new(TrustedKernelKeys::new([key], &pins).test_unwrap());
+        let path = directory.join("receipts.sqlite3");
+        let store = SqliteReceiptStore::open(&path, receipt_trust.clone()).test_unwrap();
+        let config = TrustServiceConfig {
             transport: Default::default(),
             listen: "127.0.0.1:0".parse().test_unwrap(),
             access: crate::trust_control::caller_credentials::tests::test_access("token"),
-            receipt_db_path: None,
+            receipt_trust,
+            receipt_db_path: Some(path),
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
             authority_seed_path: None,
@@ -1614,60 +1631,133 @@ mod underwriting_and_support_tests {
             capital_authority: None,
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             finding_market: None,
-        }
+        };
+        (config, controller, store)
     }
 
     #[test]
-    fn trusted_kernel_keys_none_without_authority_material() {
-        let keys =
-            trusted_kernel_keys_from_service_config(&minimal_trust_service_config()).test_unwrap();
-        assert_eq!(keys, None);
+    fn enrolled_receipt_reads_do_not_require_signing_authority() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (config, _, store) = minimal_trust_service_config(directory.path());
+        let query = UnderwritingPolicyInputQuery {
+            capability_id: Some("cap-underwriting-read".into()),
+            ..Default::default()
+        };
+        let input = build_underwriting_policy_input(
+            &store,
+            None,
+            None,
+            &query,
+            chio_kernel::ReceiptReadContext::local_operator_admin_all(),
+            &config.receipt_trust,
+        )
+        .test_unwrap();
+        assert_eq!(input.filters, query);
+        let error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            config.authority_seed_path.as_deref(),
+            config.authority_db_path.as_deref(),
+            None,
+            &query,
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(error
+            .to_string()
+            .contains("requires --authority-seed-file or --authority-db"));
     }
 
     #[test]
-    fn trusted_kernel_keys_loads_configured_authority_seed() {
-        let seed_path = unique_temp_path("chio-trusted-kernel-seed", "yaml");
-        let keypair = load_or_create_authority_keypair(&seed_path).test_unwrap();
-        let mut config = minimal_trust_service_config();
-        config.authority_seed_path = Some(seed_path.clone());
+    fn signing_authority_cannot_replace_withdrawn_receipt_enrollment() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, controller, store) = minimal_trust_service_config(directory.path());
+        let path = directory.path().join("authority.sqlite3");
+        let local = SqliteCapabilityAuthority::open(&path)
+            .test_unwrap()
+            .local_keypair()
+            .test_unwrap();
+        config.authority_db_path = Some(path);
+        let signer =
+            load_behavioral_feed_signing_keypair(None, config.authority_db_path.as_deref())
+                .test_unwrap();
+        assert_eq!(signer.public_key(), local.public_key());
 
-        let keys = trusted_kernel_keys_from_service_config(&config).test_unwrap();
-        assert_eq!(
-            keys,
-            Some(vec![keypair.public_key().to_hex()]),
-            "configured authority seed must surface the local kernel key"
-        );
+        let selected = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
+        controller.withdraw().test_unwrap();
+        let stale = selected.current().test_unwrap_err();
+        assert_eq!(stale.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(stale.message.contains("TrustedKernelSetEmpty"));
 
-        let _ = fs::remove_file(seed_path);
+        let error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            None,
+            config.authority_db_path.as_deref(),
+            None,
+            &UnderwritingPolicyInputQuery {
+                capability_id: Some("cap-underwriting-read".into()),
+                ..Default::default()
+            },
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(error.to_string().contains("TrustedKernelSetEmpty"));
     }
 
     #[test]
-    fn trusted_kernel_keys_propagates_malformed_authority_seed_failure() {
-        let seed_path = unique_temp_path("chio-trusted-kernel-bad-seed", "yaml");
-        fs::write(&seed_path, "not-a-valid-seed").test_unwrap();
-        let mut config = minimal_trust_service_config();
-        config.authority_seed_path = Some(seed_path.clone());
-
-        let error = trusted_kernel_keys_from_service_config(&config).test_unwrap_err();
-        let message = error.to_string();
-        assert!(
-            !message.is_empty(),
-            "malformed authority seed must fail at load time"
-        );
-
-        let _ = fs::remove_file(seed_path);
+    fn enrolled_receipt_keys_do_not_mask_malformed_signing_custody() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
+        let path = directory.path().join("bad.seed");
+        crate::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
+        config.authority_seed_path = Some(path);
+        let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
+        let error =
+            load_behavioral_feed_signing_keypair(config.authority_seed_path.as_deref(), None)
+                .err()
+                .test_unwrap();
+        let report_error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            config.authority_seed_path.as_deref(),
+            None,
+            None,
+            &UnderwritingPolicyInputQuery {
+                capability_id: Some("cap-underwriting-read".into()),
+                ..Default::default()
+            },
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(!error.to_string().is_empty());
+        assert_eq!(report_error.to_string(), error.to_string());
+        selection.current().test_unwrap();
     }
 
     #[test]
-    fn trusted_kernel_keys_rejects_dual_authority_sources() {
-        let mut config = minimal_trust_service_config();
+    fn enrolled_receipt_keys_do_not_override_dual_signing_sources() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
         config.authority_seed_path = Some(unique_temp_path("chio-trusted-kernel-seed", "yaml"));
         config.authority_db_path = Some(unique_temp_path("chio-trusted-kernel-db", "sqlite"));
-
-        let error = trusted_kernel_keys_from_service_config(&config).test_unwrap_err();
-        assert!(
-            error.to_string().contains("not both"),
-            "dual authority sources must fail closed"
-        );
+        let error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            config.authority_seed_path.as_deref(),
+            config.authority_db_path.as_deref(),
+            None,
+            &UnderwritingPolicyInputQuery {
+                capability_id: Some("cap-underwriting-read".into()),
+                ..Default::default()
+            },
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(error.to_string().contains("not both"));
     }
 }

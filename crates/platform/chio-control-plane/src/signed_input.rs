@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use chio_core::canonical::UntrustedJsonText;
+use chio_core_types::rng::{Rng, RngError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -430,8 +431,16 @@ pub(crate) enum ReplaceStage {
 /// is `CliError::PersistedWithoutDurability`. The directory sync is performed
 /// on Unix only; other platforms rely on the file sync and the atomic rename.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    let random = chio_core::Keypair::generate().public_key().to_hex();
+    let random = random_hex_32().map_err(|error| CliError::cli_io_error(error.to_string()))?;
     replace_file_via(path, bytes, &random)
+}
+
+/// 32 bytes from the operating-system CSPRNG as 64 lowercase hex characters.
+/// A failed draw is an error; nothing substitutes other bytes.
+pub(crate) fn random_hex_32() -> Result<String, RngError> {
+    let mut bytes = [0u8; 32];
+    chio_kernel::rng::OsEntropyRng.fill_bytes(&mut bytes)?;
+    Ok(hex::encode(bytes))
 }
 
 pub(crate) fn replace_file_via(path: &Path, bytes: &[u8], nonce: &str) -> Result<(), CliError> {
@@ -520,5 +529,36 @@ mod tests {
                 ))
             ));
         }
+    }
+
+    #[test]
+    fn replace_file_uses_distinct_temporary_names() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("registry.json");
+        let observed = std::cell::RefCell::new(Vec::new());
+        for contents in [b"first".as_slice(), b"second".as_slice()] {
+            let nonce = random_hex_32()?;
+            assert_eq!(nonce.len(), 64);
+            assert!(nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+            replace_file_with(&path, contents, &nonce, &|stage| {
+                if stage == ReplaceStage::BeforeRename {
+                    for entry in std::fs::read_dir(directory.path())? {
+                        let name = entry?.file_name().to_string_lossy().into_owned();
+                        if name.ends_with(".tmp") {
+                            observed.borrow_mut().push(name);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        let names = observed.into_inner();
+        assert_eq!(names.len(), 2, "one temporary per replacement: {names:?}");
+        assert_ne!(names[0], names[1]);
+        assert_eq!(names[0].len(), names[1].len());
+        assert_eq!(std::fs::read(&path)?, b"second");
+        Ok(())
     }
 }

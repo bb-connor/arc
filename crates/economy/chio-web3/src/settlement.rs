@@ -489,6 +489,15 @@ pub fn validate_web3_settlement_execution_receipt(
                     "anchor proof chain_id must match settlement dispatch chain_id",
                 ));
             }
+        } else if !anchor_proof
+            .key_binding_certificate
+            .certificate
+            .chain_scope
+            .contains(&receipt.dispatch.chain_id)
+        {
+            return Err(Web3ContractError::invalid_settlement(
+                "operator binding must cover the settlement dispatch chain_id",
+            ));
         }
     }
     if let Some(oracle_evidence) = receipt.oracle_evidence.as_ref() {

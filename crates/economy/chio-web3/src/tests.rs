@@ -1461,6 +1461,53 @@ fn merkle_settlement_receipt_requires_anchor_proof() {
 }
 
 #[test]
+fn settlement_checks_operator_scope_without_chain_anchor() -> Result<(), Web3ContractError> {
+    let sample = sample_execution_receipt();
+    let pins = operator_pins();
+    let keys = fixture_keys();
+    let authority = fixture_capital_authority();
+    let verify = |scope: &str, include_anchor: bool| {
+        let mut receipt = sample.clone();
+        let proof = receipt
+            .reconciled_anchor_proof
+            .as_mut()
+            .ok_or(Web3ContractError::MissingField("reconciled_anchor_proof"))?;
+        if include_anchor {
+            let anchor = proof
+                .chain_anchor
+                .as_mut()
+                .ok_or(Web3ContractError::MissingField("chain_anchor"))?;
+            anchor.chain_id = scope.to_string();
+        } else {
+            proof.chain_anchor = None;
+        }
+        let certificate = &proof.key_binding_certificate.certificate;
+        proof.key_binding_certificate = signed_identity_binding(
+            operator_keypair(),
+            &certificate.settlement_address,
+            certificate.purpose.clone(),
+            vec![scope],
+            &certificate.nonce,
+        );
+        verify_anchor_inclusion_proof(proof, &pins, &keys)?;
+        validate_web3_settlement_execution_receipt(&receipt, &pins, &keys, &authority)
+    };
+
+    verify(&sample.dispatch.chain_id, false)?;
+    assert!(matches!(
+        verify("eip155:42161", false),
+        Err(Web3ContractError::InvalidSettlement(message))
+            if message == "operator binding must cover the settlement dispatch chain_id"
+    ));
+    assert!(matches!(
+        verify("eip155:42161", true),
+        Err(Web3ContractError::InvalidSettlement(message))
+            if message == "anchor proof chain_id must match settlement dispatch chain_id"
+    ));
+    Ok(())
+}
+
+#[test]
 fn merkle_settlement_receipt_rejects_tampered_anchor_signature() {
     let mut receipt = sample_execution_receipt();
     let Some(anchor_proof) = receipt.reconciled_anchor_proof.as_mut() else {

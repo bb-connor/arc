@@ -686,6 +686,18 @@ fn build_body(
     credit_facility_bind
         .ensure_current_at(atom.created_at_unix_ms())
         .map_err(|_| ReceivableIouError::CreditAuthorityVerification)?;
+    // Minting and verification must agree with assignment on role separation.
+    let signed_bind = credit_facility_bind.signed();
+    if [
+        signed_bind.authority_signature().signer(),
+        signed_bind.debtor_signature().signer(),
+        signed_bind.creditor_signature().signer(),
+    ]
+    .into_iter()
+    .any(|party| party == &receipt.signer)
+    {
+        return Err(ReceivableIouError::InvalidField("receipt_key_role"));
+    }
     let bind = credit_facility_bind.body();
     if credit_facility_bind.artifact_digest() != credit_authority_digest
         || bind.economic_intent_digest() != atom.economic_intent_digest()

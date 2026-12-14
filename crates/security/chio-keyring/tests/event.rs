@@ -348,6 +348,136 @@ fn genesis_and_rotation_require_exact_authorization_sets() {
 }
 
 #[test]
+fn direct_genesis_verification_rejects_invalid_bodies_even_when_freshly_signed() {
+    let bootstrap = keypair(1);
+    let key = bootstrap.public_key();
+    let mut event = genesis(&bootstrap, &keypair(2));
+    event.verify_genesis(&key).test_unwrap();
+    let verify_signed = |body: KeyLogEventBody| {
+        let authorization = BootstrapAuthorization::sign(&body, &*bootstrap).test_unwrap();
+        SignedKeyLogEvent {
+            body,
+            authorizations: KeyLogAuthorizations::bootstrap(authorization),
+        }
+        .verify_genesis(&key)
+    };
+
+    let body = event.body.clone();
+    event.body.sequence = 1;
+    assert!(matches!(
+        event.verify_genesis(&key),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        verify_signed(event.body),
+        Err(KeyringError::SequenceMismatch {
+            expected: 0,
+            actual: 1
+        })
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            previous_event_hash: Some(Hash::zero()),
+            ..body.clone()
+        }),
+        Err(KeyringError::PredecessorMismatch)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            key_id: keypair(3).public_key().id(),
+            ..body.clone()
+        }),
+        Err(KeyringError::KeyIdMismatch)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            issued_at: 1_001,
+            ..body.clone()
+        }),
+        Err(KeyringError::InvalidTimeOrdering)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            verify_until: Some(body.effective_at),
+            ..body.clone()
+        }),
+        Err(KeyringError::InvalidTimeOrdering)
+    ));
+    assert!(matches!(
+        verify_signed(KeyLogEventBody {
+            schema: KEY_AUTHORIZATION_SCHEMA.to_string(),
+            ..body
+        }),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == KEY_AUTHORIZATION_SCHEMA
+    ));
+}
+
+#[test]
+fn direct_genesis_verification_requires_distinct_bootstrap_and_leaf_keys() {
+    let bootstrap = keypair(1);
+    let key = bootstrap.public_key();
+    genesis(&bootstrap, &keypair(2))
+        .verify_genesis(&key)
+        .test_unwrap();
+    assert!(matches!(
+        genesis(&bootstrap, &bootstrap).verify_genesis(&key),
+        Err(KeyringError::DuplicateIdentifier)
+    ));
+}
+
+#[test]
+fn direct_rotation_verification_requires_distinct_old_and_new_keys() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let active = old.public_key();
+    rotation(&genesis, &old, &new)
+        .verify_rotation(&active)
+        .test_unwrap();
+
+    let mut reused = rotation(&genesis, &old, &old);
+    assert!(matches!(
+        reused.verify_rotation(&active),
+        Err(KeyringError::DuplicateIdentifier)
+    ));
+
+    // A bad second authorization must still fail before the reuse check.
+    reused.authorizations.new_key =
+        Some(NewKeyProofOfPossession::sign(&reused.body, &*new).test_unwrap());
+    assert!(matches!(
+        reused.verify_rotation(&active),
+        Err(KeyringError::InvalidSignature)
+    ));
+}
+
+#[test]
+fn direct_rotation_verification_rejects_a_freshly_signed_mismatched_key_id() {
+    let old = keypair(2);
+    let new = keypair(3);
+    let genesis = genesis(&keypair(1), &old);
+    let active = old.public_key();
+    let mut event = rotation(&genesis, &old, &new);
+    event.verify_rotation(&active).test_unwrap();
+
+    // Replay checks the derived id before deciding whether an id was reused.
+    for claimed_id in [active.id(), keypair(4).public_key().id()] {
+        event.body.key_id = claimed_id;
+        assert!(matches!(
+            event.verify_rotation(&active),
+            Err(KeyringError::InvalidSignature)
+        ));
+        event.authorizations = KeyLogAuthorizations::rotation(
+            OldKeyAuthorization::sign(&event.body, &*old).test_unwrap(),
+            NewKeyProofOfPossession::sign(&event.body, &*new).test_unwrap(),
+        );
+        assert!(matches!(
+            event.verify_rotation(&active),
+            Err(KeyringError::KeyIdMismatch)
+        ));
+    }
+}
+
+#[test]
 fn key_authorization_for_another_event_is_refused() {
     let bootstrap = keypair(1);
     let old = keypair(2);

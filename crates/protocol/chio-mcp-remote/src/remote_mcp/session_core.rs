@@ -229,6 +229,8 @@ pub struct RemoteServeHttpConfig {
     pub auth_code_ttl_secs: u64,
     pub auth_access_token_ttl_secs: u64,
     pub receipt_db_path: Option<PathBuf>,
+    /// Operator-enrolled reader shared by session creation, recovery and local admin reads.
+    pub receipt_trust: Option<chio_kernel::receipt_store::ReceiptTrustSource>,
     pub revocation_db_path: Option<PathBuf>,
     pub authority_seed_path: Option<PathBuf>,
     pub authority_db_path: Option<PathBuf>,
@@ -1154,6 +1156,26 @@ mod session_core_writer;
 use session_core_writer::BroadcastJsonRpcWriter;
 
 impl RemoteServeHttpConfig {
+    fn validate_receipt_enrollment(&self) -> Result<(), CliError> {
+        if self.control_url.is_some()
+            && (self.receipt_db_path.is_some() || self.receipt_trust.is_some())
+        {
+            return Err(CliError::cli_other_error(
+                "local receipt storage and enrollment cannot be combined with --control-url",
+            ));
+        }
+        if let Some(reader) = &self.receipt_trust {
+            reader
+                .snapshot()
+                .map_err(chio_kernel::ReceiptStoreError::from)?;
+        } else if self.receipt_db_path.is_some() {
+            return Err(CliError::policy_error(
+                "the local MCP receipt database requires explicit Receipt enrollment",
+            ));
+        }
+        Ok(())
+    }
+
     fn lifecycle_policy(&self) -> Result<SessionLifecyclePolicy, CliError> {
         #[cfg(test)]
         if let Some(policy) = &self.test_lifecycle_policy {

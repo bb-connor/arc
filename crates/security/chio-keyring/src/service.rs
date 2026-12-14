@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::Path;
-use std::sync::Arc;
 
-use chio_core_types::{AuthorityRole, Keypair, PublicKey, RoleSigner, SealPublicKey};
+use chio_core_types::{AuthorityRole, PublicKey, RoleSigner, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
+use crate::seed_file::{RoleSeed, SeedFileError, SEED_FILE_MAX_BYTES};
 use crate::{
     AnchorId, AuthorityId, CheckpointGossip, KeyLogPin, KeyLogPolicy, KeyLogPolicyConfig,
     KeyLogSyncResponse, KeyringError, LogId, RecoveryAuthorizerId, RecoveryPolicyId, Result,
@@ -101,53 +101,58 @@ pub fn load_key_log_policy(path: impl AsRef<Path>) -> Result<KeyLogPolicy> {
     document.into_policy()
 }
 
-const WITNESS_SEED_BYTES: usize = 32;
+#[cfg(test)]
+mod witness_seed_tests;
 
-/// Load a witness's ML-DSA-87 signing seed, bound to
-/// [`AuthorityRole::KeyLogWitness`]. The seed file must be an owner-only
-/// regular file, and the read buffer is wiped on every path.
+/// Load a role-bound witness seed from an owner-only file or a verified
+/// systemd credential. Both sources require the same `key_log_witness` binding.
 pub fn load_witness_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
-    Ok(RoleSigner::new(
-        AuthorityRole::KeyLogWitness,
-        load_seed_keypair(path.as_ref())?,
-    ))
+    let bytes = read_service_seed(path.as_ref())?;
+    witness_signer_from_seed(&bytes)
 }
 
-/// Load an audit monitor's ML-DSA-87 signing seed, bound to
-/// [`AuthorityRole::KeyLogAuditor`]. The seed file must be an owner-only
-/// regular file, and the read buffer is wiped on every path.
+fn witness_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
+    RoleSeed::parse(bytes)
+        .and_then(|seed| seed.role_signer(AuthorityRole::KeyLogWitness))
+        .map_err(service_seed_error)
+}
+
+/// Load an audit monitor seed from the same custody paths. The seed
+/// must carry its own `key_log_auditor` binding.
 pub fn load_auditor_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
-    Ok(RoleSigner::new(
-        AuthorityRole::KeyLogAuditor,
-        load_seed_keypair(path.as_ref())?,
-    ))
+    let bytes = read_service_seed(path.as_ref())?;
+    auditor_signer_from_seed(&bytes)
 }
 
-/// A service's seed, as a keypair no caller holds unbound. An ordinary seed
-/// file must be an owner-only regular file, checked on its descriptor
-/// before any content is read. The buffer the seed is read into is wiped
-/// when dropped, on success and on every error path, and the seed is
-/// borrowed from it without a copy; the keypair keeps its own zeroizing
-/// copy.
-fn load_seed_keypair(path: &Path) -> Result<Arc<Keypair>> {
+fn auditor_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
+    RoleSeed::parse(bytes)
+        .and_then(|seed| seed.role_signer(AuthorityRole::KeyLogAuditor))
+        .map_err(service_seed_error)
+}
+
+fn service_seed_error(error: SeedFileError) -> KeyringError {
+    match error {
+        SeedFileError::BindingMismatch { .. } => KeyringError::RoleRefused,
+        SeedFileError::Malformed => KeyringError::StateInvariant("malformed service seed"),
+    }
+}
+
+/// Choose the custody path before parsing. A format or role failure must
+/// never trigger another read. The returned buffer is wiped on drop.
+fn read_service_seed(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     let ordinary = crate::read_custody_file(
         path,
-        WITNESS_SEED_BYTES,
+        SEED_FILE_MAX_BYTES,
         crate::CustodyFileAccess::OwnerOnly,
     );
     #[cfg(target_os = "linux")]
-    let bytes = match ordinary {
-        Ok(bytes) => bytes,
-        Err(original) => match read_systemd_seed(path) {
-            Ok(bytes) => bytes,
-            Err(_) => return Err(original),
-        },
-    };
+    {
+        ordinary.or_else(|original| read_systemd_seed(path).map_err(|_| original))
+    }
     #[cfg(not(target_os = "linux"))]
-    let bytes = ordinary?;
-    let seed = <&[u8; WITNESS_SEED_BYTES]>::try_from(bytes.as_slice())
-        .map_err(|_| KeyringError::StateInvariant("service seed must contain exactly 32 bytes"))?;
-    Ok(Arc::new(Keypair::from_seed(seed)))
+    {
+        ordinary
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -175,12 +180,15 @@ fn read_systemd_seed(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
             "invalid systemd credential custody",
         ));
     }
-    if file.metadata()?.len() != 32 {
-        return Err(KeyringError::StateInvariant(
-            "service seed must contain exactly 32 bytes",
-        ));
+    let length = usize::try_from(file.metadata()?.len()).map_err(|_| KeyringError::NumericRange)?;
+    if length > SEED_FILE_MAX_BYTES {
+        return Err(KeyringError::StateInvariant("invalid service seed length"));
     }
-    crate::read_bounded_zeroizing(&mut file, WITNESS_SEED_BYTES)
+    let bytes = crate::read_bounded_zeroizing(&mut file, SEED_FILE_MAX_BYTES)?;
+    if bytes.len() != length {
+        return Err(KeyringError::StateInvariant("service seed length changed"));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn read_bounded_regular_file(

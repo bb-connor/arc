@@ -859,7 +859,13 @@ fn open_receipt_store(
             "remote receipt admin requires --receipt-db",
         ));
     };
-    chio_store_sqlite::SqliteReceiptStore::open(path).map_err(admin_backend_failure)
+    let reader = state.factory.config.receipt_trust.as_ref().ok_or_else(|| {
+        plain_http_error(
+            StatusCode::CONFLICT,
+            "remote receipt admin requires explicit Receipt enrollment",
+        )
+    })?;
+    chio_store_sqlite::SqliteReceiptStore::open(path, reader.clone()).map_err(admin_backend_failure)
 }
 
 fn open_revocation_store(

@@ -134,6 +134,7 @@ pub struct ScimLifecycleUserRecord {
     pub tracked_capability_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_capability_ids: Vec<String>,
+    /// Historical reference retained when reading and rewriting older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprovision_receipt_id: Option<String>,
 }
@@ -256,11 +257,18 @@ impl ScimLifecycleRegistry {
         user_id: &str,
         now: u64,
         revoked_capability_ids: &[String],
-        receipt_id: Option<&str>,
     ) -> Result<Option<ScimLifecycleUserRecord>, CliError> {
         let Some(record) = self.users.get_mut(user_id) else {
             return Ok(None);
         };
+        if !record.active() {
+            return Ok(Some(record.clone()));
+        }
+        if revoked_capability_ids != record.tracked_capability_ids.as_slice() {
+            return Err(CliError::cli_other_error(
+                "scim deprovisioning requires all tracked revocations",
+            ));
+        }
         record.scim_user.active = false;
         record.updated_at = now;
         record.deprovisioned_at = Some(now);
@@ -277,14 +285,28 @@ impl ScimLifecycleRegistry {
                 record.revoked_capability_ids.push(capability_id.clone());
             }
         }
-        if let Some(receipt_id) = receipt_id {
-            record.deprovision_receipt_id = Some(receipt_id.to_string());
-        }
         Ok(Some(record.clone()))
     }
 }
 
 impl ScimLifecycleUserRecord {
+    pub(crate) fn deprovision_tenant(&self, user_id: &str) -> Option<&str> {
+        let tenant = self.enterprise_identity.tenant_id.as_deref()?;
+        if tenant.trim().is_empty()
+            || self.user_id != user_id
+            || self.scim_user.id.as_deref().is_some_and(|id| id != user_id)
+            || self
+                .scim_user
+                .chio
+                .as_ref()
+                .and_then(|extension| extension.tenant_id.as_deref())
+                .is_some_and(|id| id != tenant)
+        {
+            return None;
+        }
+        Some(tenant)
+    }
+
     pub fn active(&self) -> bool {
         self.scim_user.active
     }

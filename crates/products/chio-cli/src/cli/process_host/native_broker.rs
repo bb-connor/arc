@@ -62,6 +62,7 @@ pub(super) fn prepare_call(
     capability_path: &Path,
     request_path: &Path,
     output: &Path,
+    receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Result<(), CliError> {
     use chio_secret_broker::protocol::{
         BrokerExecuteRequest, BrokerRequest, SignedBrokerCapability,
@@ -69,7 +70,7 @@ pub(super) fn prepare_call(
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let host = super::state::Host::open(state, false)?;
+    let host = super::state::Host::open(state, false, receipt_trust)?;
     let config = host
         .record
         .config

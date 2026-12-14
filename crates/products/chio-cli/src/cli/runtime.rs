@@ -10,6 +10,7 @@ mod remote_mcp_auth_egress;
 #[path = "runtime/session_subject.rs"]
 mod session_subject;
 use chio_api_protect::DEFAULT_UPSTREAM_REQUEST_TIMEOUT;
+use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource};
 use remote_mcp_auth_egress::remote_mcp_auth_egress_contract;
 pub(crate) use session_subject::resolve_agent_subject;
 use std::sync::Arc;
@@ -129,12 +130,80 @@ fn open_cli_durable_admission_runtime(
     Ok(runtime)
 }
 
+/// Receipt enrollment for a local launch. Neither flag conveys signing authority.
+#[derive(clap::Args)]
+pub(crate) struct LaunchReceiptKeys {
+    /// Canonical pk1. Receipt public key. Repeat for each signer. Required with --receipt-db unless a file is supplied.
+    #[arg(
+        long = "trusted-kernel-key",
+        value_name = "PK1_PUBLIC_KEY",
+        conflicts_with = "trusted_kernel_keys_file"
+    )]
+    trusted_kernel_keys: Vec<String>,
+
+    /// JSON list of distinct canonical pk1. Receipt public keys for local storage or issuance.
+    #[arg(long = "trusted-kernel-keys-file", value_name = "FILE")]
+    trusted_kernel_keys_file: Option<std::path::PathBuf>,
+}
+
+/// The launch owns publication authority for the lifetime of the command.
+/// Downstream consumers share only the reader.
+struct LaunchReceiptTrust(Option<(ReceiptTrustController, ReceiptTrustSource)>);
+
+impl LaunchReceiptKeys {
+    fn enroll(
+        self,
+        receipt_db_path: Option<&Path>,
+        control_url: Option<&str>,
+    ) -> Result<LaunchReceiptTrust, CliError> {
+        let supplied =
+            !self.trusted_kernel_keys.is_empty() || self.trusted_kernel_keys_file.is_some();
+        if control_url.is_some() {
+            if receipt_db_path.is_some() {
+                return Err(CliError::cli_other_error(
+                    "use either --receipt-db or --control-url for receipt persistence, not both",
+                ));
+            }
+            if supplied {
+                return Err(CliError::policy_error(
+                    "Receipt enrollment flags apply only to local storage or issuance",
+                ));
+            }
+        }
+        if receipt_db_path.is_none() && !supplied {
+            return Ok(LaunchReceiptTrust(None));
+        }
+        receipt_trust::operator_receipt_trust(
+            &self.trusted_kernel_keys,
+            self.trusted_kernel_keys_file.as_deref(),
+        )
+        .map(|enrollment| LaunchReceiptTrust(Some(enrollment)))
+    }
+}
+
+impl LaunchReceiptTrust {
+    fn reader(
+        &self,
+        policy: &policy::LoadedPolicy,
+        control_url: Option<&str>,
+    ) -> Result<Option<&ReceiptTrustSource>, CliError> {
+        let source = self.0.as_ref().map(|(_, source)| source);
+        if control_url.is_none() && policy.issuance_policy.is_some() && source.is_none() {
+            return Err(CliError::policy_error(
+                "local reputation issuance requires --trusted-kernel-key or --trusted-kernel-keys-file",
+            ));
+        }
+        Ok(source)
+    }
+}
+
 pub(crate) fn cmd_run(
     policy_path: &Path,
     command: &[String],
     agent_public_key: Option<&str>,
     json_output: bool,
     receipt_db_path: Option<&Path>,
+    receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
@@ -144,7 +213,9 @@ pub(crate) fn cmd_run(
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let enrollment = receipt_keys.enroll(receipt_db_path, control_url)?;
     let loaded_policy = load_policy(policy_path)?;
+    let receipt_trust = enrollment.reader(&loaded_policy, control_url)?;
     let policy_identity = loaded_policy.identity.clone();
     let default_capabilities = loaded_policy.default_capabilities.clone();
     let agent_pk = resolve_agent_subject(agent_public_key, &default_capabilities)?;
@@ -176,7 +247,13 @@ pub(crate) fn cmd_run(
         .map(DurableAdmissionRuntime::kernel_keypair)
         .unwrap_or_else(Keypair::generate);
     let mut kernel = build_kernel(loaded_policy, &kernel_kp);
-    configure_receipt_store(&mut kernel, receipt_db_path, control_url, control_token)?;
+    configure_receipt_store(
+        &mut kernel,
+        receipt_db_path,
+        receipt_trust,
+        control_url,
+        control_token,
+    )?;
     if durable_admission.is_none() {
         configure_revocation_store(&mut kernel, revocation_db_path, control_url, control_token)?;
         opt_in_ephemeral_revocation_for_local_session(&mut kernel, revocation_db_path, control_url);
@@ -192,6 +269,7 @@ pub(crate) fn cmd_run(
         authority_seed_path,
         authority_db_path,
         receipt_db_path,
+        receipt_trust,
         budget_db_path,
         control_url,
         control_token,
@@ -385,6 +463,7 @@ pub(crate) fn opt_in_ephemeral_revocation_for_local_session(
 /// Durable store and authority paths for the long-running MCP edge kernel.
 pub(crate) struct McpEdgeStores<'a> {
     pub receipt_db_path: Option<&'a Path>,
+    pub receipt_trust: Option<&'a ReceiptTrustSource>,
     pub revocation_db_path: Option<&'a Path>,
     pub authority_seed_path: Option<&'a Path>,
     pub authority_db_path: Option<&'a Path>,
@@ -410,6 +489,14 @@ pub(crate) fn build_mcp_edge_kernel(
     kernel_kp: &Keypair,
     stores: &McpEdgeStores<'_>,
 ) -> Result<ChioKernel, CliError> {
+    if stores.receipt_trust.is_none()
+        && (stores.receipt_db_path.is_some()
+            || (stores.control_url.is_none() && loaded_policy.issuance_policy.is_some()))
+    {
+        return Err(CliError::policy_error(
+            "local MCP receipt storage or issuance requires explicit Receipt enrollment",
+        ));
+    }
     let issuance_policy = loaded_policy.issuance_policy.clone();
     let runtime_assurance_policy = loaded_policy.runtime_assurance_policy.clone();
     let dpop_authority = policy_dpop_replay_authority(&loaded_policy)?;
@@ -417,6 +504,7 @@ pub(crate) fn build_mcp_edge_kernel(
     configure_receipt_store(
         &mut kernel,
         stores.receipt_db_path,
+        stores.receipt_trust,
         stores.control_url,
         stores.control_token,
     )?;
@@ -439,6 +527,7 @@ pub(crate) fn build_mcp_edge_kernel(
         stores.authority_seed_path,
         stores.authority_db_path,
         stores.receipt_db_path,
+        stores.receipt_trust,
         stores.budget_db_path,
         stores.control_url,
         stores.control_token,
@@ -752,6 +841,7 @@ pub(crate) fn cmd_check(
     output_fixture: Option<&Path>,
     json_output: bool,
     receipt_db_path: Option<&Path>,
+    receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
@@ -761,7 +851,9 @@ pub(crate) fn cmd_check(
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let enrollment = receipt_keys.enroll(receipt_db_path, control_url)?;
     let loaded_policy = load_policy(policy_path)?;
+    let receipt_trust = enrollment.reader(&loaded_policy, control_url)?;
     let check_output = validate_check_mode(&loaded_policy, mode, output_fixture)?;
     let policy_identity = loaded_policy.identity.clone();
     let default_capabilities = loaded_policy.default_capabilities.clone();
@@ -785,7 +877,13 @@ pub(crate) fn cmd_check(
         .map(DurableAdmissionRuntime::kernel_keypair)
         .unwrap_or_else(Keypair::generate);
     let mut kernel = build_kernel(loaded_policy, &kernel_kp);
-    configure_receipt_store(&mut kernel, receipt_db_path, control_url, control_token)?;
+    configure_receipt_store(
+        &mut kernel,
+        receipt_db_path,
+        receipt_trust,
+        control_url,
+        control_token,
+    )?;
     if durable_admission.is_none() {
         configure_revocation_store(&mut kernel, revocation_db_path, control_url, control_token)?;
         opt_in_ephemeral_revocation_for_local_session(&mut kernel, revocation_db_path, control_url);
@@ -801,6 +899,7 @@ pub(crate) fn cmd_check(
         authority_seed_path,
         authority_db_path,
         receipt_db_path,
+        receipt_trust,
         budget_db_path,
         control_url,
         control_token,
@@ -1053,6 +1152,7 @@ pub(crate) fn cmd_mcp_serve(
     tools_list_changed: bool,
     command: &[String],
     receipt_db_path: Option<&Path>,
+    receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
@@ -1062,6 +1162,7 @@ pub(crate) fn cmd_mcp_serve(
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let enrollment = receipt_keys.enroll(receipt_db_path, control_url)?;
     // Resolve `--preset` to a materialized YAML on disk so the rest
     // of the plumbing can use `load_policy` unchanged. Keeping the
     // preset on disk also keeps the source_policy_hash deterministic
@@ -1126,6 +1227,7 @@ pub(crate) fn cmd_mcp_serve(
     }
 
     let loaded_policy = load_policy(resolved_policy_path)?;
+    let receipt_trust = enrollment.reader(&loaded_policy, control_url)?;
     let policy_identity = loaded_policy.identity.clone();
     let default_capabilities = loaded_policy.default_capabilities.clone();
     let agent_pk = resolve_agent_subject(agent_public_key, &default_capabilities)?;
@@ -1160,6 +1262,7 @@ pub(crate) fn cmd_mcp_serve(
         &kernel_kp,
         &McpEdgeStores {
             receipt_db_path,
+            receipt_trust,
             revocation_db_path,
             authority_seed_path,
             authority_db_path,
@@ -1290,6 +1393,7 @@ pub(crate) fn cmd_mcp_serve_http(
     auth_access_token_ttl_secs: u64,
     command: &[String],
     receipt_db_path: Option<&Path>,
+    receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
@@ -1302,9 +1406,11 @@ pub(crate) fn cmd_mcp_serve_http(
     control_authority_public_key: Option<&chio_core::PublicKey>,
     control_authority_trusted_public_keys: &[chio_core::PublicKey],
 ) -> Result<(), CliError> {
+    let enrollment = receipt_keys.enroll(receipt_db_path, control_url)?;
     // Validate identity before CLI-side key creation or policy/store work.
     chio_control_plane::server_transport::prepare(&transport, listen)?;
     let loaded_policy = load_policy(policy_path)?;
+    let receipt_trust = enrollment.reader(&loaded_policy, control_url)?;
     info!(
         policy_path = %policy_path.display(),
         policy_format = loaded_policy.format_name(),
@@ -1378,6 +1484,7 @@ pub(crate) fn cmd_mcp_serve_http(
         auth_code_ttl_secs,
         auth_access_token_ttl_secs,
         receipt_db_path: receipt_db_path.map(std::path::Path::to_path_buf),
+        receipt_trust: receipt_trust.cloned(),
         revocation_db_path: revocation_db_path.map(std::path::Path::to_path_buf),
         authority_seed_path: authority_seed_path.map(std::path::Path::to_path_buf),
         authority_db_path: authority_db_path.map(std::path::Path::to_path_buf),

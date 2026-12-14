@@ -224,9 +224,10 @@ pub(crate) async fn handle_scim_delete_user(
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
     };
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::ScimWrite) {
-        return response;
-    }
+    let caller = match validate_caller(&headers, &state.config, Scope::ScimWrite) {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
     match forward_scim_delete_to_leader(&state, &headers, &scim_user_location(&user_id)).await {
         Ok(Some(response)) => return response,
         Ok(None) => {}
@@ -242,6 +243,15 @@ pub(crate) async fn handle_scim_delete_user(
             &format!("scim user `{user_id}` was not found"),
         );
     };
+    let Some(tenant_id) = record.deprovision_tenant(&user_id) else {
+        return scim_error_response(
+            StatusCode::CONFLICT,
+            "scim deprovisioning requires a consistent user and enterprise tenant",
+        );
+    };
+    if let Err(error) = caller.tenant_for_request(Some(tenant_id)) {
+        return error.into_response();
+    }
     if !record.active() {
         return scim_json_response(StatusCode::OK, &record.scim_user);
     }
@@ -250,56 +260,46 @@ pub(crate) async fn handle_scim_delete_user(
         Ok(store) => store,
         Err(response) => return response,
     };
-    let mut revoked_capability_ids = Vec::new();
     for capability_id in &record.tracked_capability_ids {
         match revocation_store.is_revoked(capability_id) {
             Ok(true) => {}
-            Ok(false) => match revocation_store.revoke(capability_id) {
-                Ok(_) => revoked_capability_ids.push(capability_id.clone()),
-                Err(error) => {
+            Ok(false) => {
+                if let Err(error) = revocation_store.revoke(capability_id) {
                     return scim_error_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         &error.to_string(),
                     );
                 }
-            },
+            }
             Err(error) => {
                 return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
             }
         }
     }
-    let receipt_store = match state.receipt_store() {
-        Ok(store) => store,
-        Err(response) => return response,
+    // A prior attempt may have revoked some or all capabilities before its
+    // registry save failed. The audit records every confirmed revocation.
+    let updated = match registry.deactivate(&user_id, now, &record.tracked_capability_ids) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return scim_error_response(
+                StatusCode::NOT_FOUND,
+                &format!("scim user `{user_id}` was not found"),
+            );
+        }
+        Err(error) => {
+            return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
     };
-    let receipt = match build_scim_deprovision_receipt(
-        &state.config,
-        &record,
-        &revoked_capability_ids,
-        now,
-    ) {
-        Ok(receipt) => receipt,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
-    };
-    if let Err(error) = receipt_store.append_chio_receipt(&receipt) {
-        return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    let updated =
-        match registry.deactivate(&user_id, now, &revoked_capability_ids, Some(&receipt.id)) {
-            Ok(Some(record)) => record,
-            Ok(None) => {
-                return scim_error_response(
-                    StatusCode::NOT_FOUND,
-                    &format!("scim user `{user_id}` was not found"),
-                );
-            }
-            Err(error) => {
-                return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-            }
-        };
     if let Err(error) = registry.save(&path) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    // Tenant and identity attribution stay in the durable lifecycle record.
+    info!(
+        event = "scim_deprovision",
+        revoked_capabilities = updated.revoked_capability_ids.len(),
+        deprovisioned_at = now,
+        "scim user deprovisioned"
+    );
     scim_json_response(StatusCode::OK, &updated.scim_user)
 }
 

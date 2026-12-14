@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 
 pub(crate) struct ReceiptExplainArgs<'a> {
     pub(crate) receipt_id: &'a str,
@@ -21,6 +22,7 @@ const SCOPE_UNTRUSTED_KERNEL_KEY: &str = "untrusted_kernel_key";
 const SCOPE_TRUSTED_KERNEL_AUTHORITY: &str = "trusted_kernel_authority";
 
 pub(crate) fn cmd_receipt_explain(
+    report_trust: ReportReceiptTrust,
     args: ReceiptExplainArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -36,7 +38,13 @@ pub(crate) fn cmd_receipt_explain(
     let value = if let Some(input_file) = args.input_file {
         crate::input::json::<serde_json::Value>(&crate::input::read(input_file)?)?
     } else {
-        load_receipt_for_explain(args.receipt_id, args.tenant, args.admin_all, &backend)?
+        load_receipt_for_explain(
+            report_trust,
+            args.receipt_id,
+            args.tenant,
+            args.admin_all,
+            &backend,
+        )?
     };
     if is_dsse_envelope_value(&value) {
         return render_bilateral_explain(&value, &args, &backend);
@@ -583,6 +591,7 @@ pub(crate) fn print_bilateral_human(report: &serde_json::Value, with_trace: bool
 }
 
 pub(crate) fn load_receipt_for_explain(
+    report_trust: ReportReceiptTrust,
     receipt_id: &str,
     tenant: Option<&str>,
     admin_all: bool,
@@ -645,7 +654,8 @@ pub(crate) fn load_receipt_for_explain(
         )));
     }
     let read_context = local_receipt_read_context(tenant, admin_all)?;
-    let store = chio_store_sqlite::SqliteReceiptStore::open_existing(path)?;
+    let store =
+        chio_store_sqlite::SqliteReceiptStore::open_existing(path, report_trust.local()?.clone())?;
     let mut cursor = None;
     let mut matches = Vec::new();
     loop {

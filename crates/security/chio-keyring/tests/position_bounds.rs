@@ -89,6 +89,40 @@ fn last_tree_size_excludes_revoked_retired_and_suspended_keys() -> Result<()> {
 }
 
 #[test]
+fn verification_only_requires_both_exclusive_rotation_bounds() -> Result<()> {
+    let position = LogPosition::including_sequence(u64::MAX - 3)?;
+    let mut key = record(KeyStatus::VerificationOnly)?;
+    for (stop, until) in [(20, 30), (30, 20), (20, 20)] {
+        key.deactivated_at = Some(stop);
+        key.verify_until = Some(until);
+        assert!(!key.verifies_at(position, 9));
+        assert!(key.verifies_at(position, 10));
+        assert!(key.verifies_at(position, 19));
+        assert!(!key.verifies_at(position, 20));
+        assert!(!key.verifies_at(position, 30));
+    }
+    Ok(())
+}
+
+#[test]
+fn omitted_rotation_bounds_never_restore_verification_authority() -> Result<()> {
+    let position = LogPosition::including_sequence(u64::MAX - 3)?;
+    for (stop, until) in [(None, Some(30)), (Some(20), None), (None, None)] {
+        let mut record = record(KeyStatus::VerificationOnly)?;
+        record.deactivated_at = stop;
+        record.verify_until = until;
+        let decoded: KeyRecord = serde_json::from_value(serde_json::to_value(&record)?)?;
+        for time in [30, 31, 10, 19, 20] {
+            assert!(
+                !decoded.verifies_at(position, time),
+                "{stop:?} {until:?} at {time}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_activation_never_opens_an_interval() -> Result<()> {
     let first = anchor(0).position()?;
     for status in [

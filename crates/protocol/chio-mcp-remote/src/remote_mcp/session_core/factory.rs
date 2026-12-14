@@ -13,11 +13,20 @@ impl RemoteSessionFactory {
     }
 
     pub(super) fn new(mut config: RemoteServeHttpConfig) -> Result<Self, CliError> {
+        config.validate_receipt_enrollment()?;
         session_core_authority_mode::validate_remote_authority_config(&config)?;
         if let Some(proxy) = &config.trusted_proxy {
             proxy.validate_separation(&config)?;
         }
         let loaded_policy = load_policy(&config.policy_path)?;
+        if config.control_url.is_none()
+            && loaded_policy.issuance_policy.is_some()
+            && config.receipt_trust.is_none()
+        {
+            return Err(CliError::policy_error(
+                "local MCP reputation issuance requires explicit Receipt enrollment",
+            ));
+        }
         chio_control_plane::require_configured_dpop_replay_authority(
             &loaded_policy,
             config.dpop_replay_authority.as_ref(),
@@ -286,6 +295,7 @@ impl RemoteSessionFactory {
             self.config.authority_seed_path.as_deref(),
             self.config.authority_db_path.as_deref(),
             self.config.receipt_db_path.as_deref(),
+            self.config.receipt_trust.as_ref(),
             self.config.budget_db_path.as_deref(),
             None,
             None,
@@ -430,6 +440,7 @@ impl RemoteSessionFactory {
         configure_receipt_store(
             &mut kernel,
             self.config.receipt_db_path.as_deref(),
+            self.config.receipt_trust.as_ref(),
             self.config.control_url.as_deref(),
             self.config.control_token.as_deref(),
         )?;
@@ -637,6 +648,7 @@ impl RemoteSessionFactory {
         configure_receipt_store(
             &mut kernel,
             self.config.receipt_db_path.as_deref(),
+            self.config.receipt_trust.as_ref(),
             self.config.control_url.as_deref(),
             self.config.control_token.as_deref(),
         )?;

@@ -430,7 +430,9 @@ impl KeyRecord {
             .is_some_and(|activated| activated <= position)
             && deactivation_bound.is_none_or(|deactivated| position < deactivated);
         let in_rotation_window = match self.deactivated_at {
-            None => true,
+            // A rotation must record both boundaries. An omitted cutoff
+            // cannot restore an unrestricted verification window.
+            None => self.status != KeyStatus::VerificationOnly,
             Some(deactivated) => {
                 anchored_at < deactivated
                     && self.verify_until.is_some_and(|until| anchored_at < until)

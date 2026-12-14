@@ -29,6 +29,7 @@ mod retained;
 mod router;
 mod runtime;
 mod seal;
+pub mod seed_file;
 mod service;
 mod signing;
 mod sqlite;
