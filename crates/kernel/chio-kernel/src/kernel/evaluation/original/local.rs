@@ -9,10 +9,9 @@ use chio_core_types::capability::scope::ChioScope;
 use chio_core_types::capability::token::CapabilityToken;
 use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 
-use super::{
-    plain_evaluation_scope, ChioKernel, EvaluationPurpose, Input, KernelAuthoritySnapshot,
-    KernelError, OriginalEvaluationAuthority, ReceiptTenant, ToolCallRequest,
-};
+use super::{plain_evaluation_scope, ChioKernel, KernelError, ToolCallRequest};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::{EvaluationAuthority, EvaluationDisposition};
 use crate::admission_operation::{AdmissionIdentifier, DurableAdmissionMode};
 use crate::kernel::{
     current_receipt_evaluation_scope_key, current_scoped_receipt_federation_admission,
@@ -244,18 +243,21 @@ impl ChioKernel {
         {
             return Err(invalid_call());
         }
-        let original = OriginalEvaluationAuthority {
-            owner: self,
-            snapshot: &enrolled.snapshot,
-            tenant: ReceiptTenant::LocalSystem,
-            purpose: EvaluationPurpose::Evaluate,
-            input: Input::Request(request),
-        };
         if !enrolled.requests.reserve(id) {
             return Err(invalid_call());
         }
         // The same immutable borrow, including arguments, goes straight into
-        // the ordinary stop, signature, revocation, guard and dispatch path.
-        self.evaluate_tool_call(original, request).await
+        // the ordinary stop, signature, revocation, guard and dispatch path
+        // under the enrolled snapshot.
+        self.evaluate_tool_call_async_with_session_context(
+            EvaluationAuthority::local(&enrolled.snapshot),
+            request,
+            None,
+            None,
+            None,
+            None,
+            EvaluationDisposition::kernel(),
+        )
+        .await
     }
 }
