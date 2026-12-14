@@ -37,8 +37,8 @@ pub struct McpAdapterConfig {
     /// Version string for the adapted server.
     pub server_version: String,
 
-    /// Hex-encoded Ed25519 public key for the manifest.
-    pub public_key: String,
+    /// Manifest-role key ID provisioned for this server independently of discovery.
+    pub signer: chio_core::KeyId,
 }
 
 /// Adapter that wraps an MCP server as a Chio tool server.
@@ -286,7 +286,8 @@ impl McpAdapter {
         self.native_enforcement_receipt.as_ref()
     }
 
-    /// Query the MCP server for its tool list and generate a Chio manifest.
+    /// Project the discovered tools into an unsigned manifest.
+    /// Registration still requires the verified publisher manifest for this server.
     pub fn generate_manifest(&self) -> Result<ToolManifest, AdapterError> {
         let mcp_tools = self.transport.list_tools()?;
         manifest::generate_manifest(&self.config, mcp_tools)

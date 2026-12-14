@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chio_core::crypto::{Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, SigningBackend};
 use chio_security_types::clock::{Clock, SystemClock};
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
@@ -35,6 +35,7 @@ pub struct KeyringRuntimeComposition {
     independent_services: Arc<chio_keyring::IndependentKeyLogServices>,
     rotation_runtime: Arc<chio_keyring::WitnessedRotationRuntime>,
     migration_binding: KeyLogMigrationBinding,
+    migration_pins: MigrationSignerPins,
     authority_backend: Arc<MigrationGuardedSigningBackend>,
     operator_backend: Arc<dyn SigningBackend>,
     receipt_store: Arc<Mutex<Option<AttachedReceiptStore>>>,
@@ -362,6 +363,8 @@ impl KeyringRuntimeComposition {
         &self,
         new_keypair: &Keypair,
     ) -> Result<chio_keyring::WitnessedRotationOutcome, CliError> {
+        self.migration_pins
+            .require_distinct(&new_keypair.public_key())?;
         self.require_key_log_verification()?;
         let new_inner: Arc<dyn SigningBackend> =
             Arc::new(chio_core::crypto::Ed25519Backend::new(new_keypair.clone()));
@@ -473,6 +476,8 @@ impl KeyringRuntimeComposition {
         })?;
         let (active_keypair, active_identity) =
             load_existing_authority_keypair_with_identity(active_seed_path)?;
+        self.migration_pins
+            .require_distinct(&active_keypair.public_key())?;
         let state = self
             .store
             .load_state()
@@ -490,6 +495,10 @@ impl KeyringRuntimeComposition {
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let pending_path = keyring_pending_authority_seed_path(active_seed_path);
         let pending = load_optional_authority_seed_handoff(&pending_path)?;
+        if let Some((_, keypair, _)) = &pending {
+            self.migration_pins
+                .require_distinct(&keypair.public_key())?;
+        }
         if active_key_id != active_record.key_id {
             let Some((handoff, recovered, pending_identity)) = pending else {
                 return Err(CliError::cli_other_error(
@@ -563,6 +572,8 @@ impl KeyringRuntimeComposition {
                     ));
                 }
                 let keypair = Keypair::generate();
+                self.migration_pins
+                    .require_distinct(&keypair.public_key())?;
                 let target_epoch = state.signing_epoch().checked_add(1).ok_or_else(|| {
                     CliError::cli_other_error("authority signing epoch overflow".to_string())
                 })?;
@@ -654,7 +665,7 @@ impl chio_keyring::KeyEnterpriseReceiptSink for ControlPlaneKeyEnterpriseReceipt
     }
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyringRuntimeConfig {
     schema: String,
@@ -770,37 +781,92 @@ fn require_distinct_key_log_and_migration_databases(
     Ok(())
 }
 
+// Keep the configured public pins for vetoing later authority selections, including
+// resumed handoffs. These keys only authorize the independent migration ledger.
+#[derive(Clone)]
+struct MigrationSignerPins(Arc<[chio_core::PublicKey]>);
+
+impl MigrationSignerPins {
+    fn require_distinct(&self, key: &chio_core::PublicKey) -> Result<(), CliError> {
+        if self
+            .0
+            .iter()
+            .any(|pin| pin.as_bytes() == key.as_bytes() || pin.id() == key.id())
+        {
+            return Err(CliError::cli_other_error(
+                "migration signers must be distinct from all key-log keys".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct KeyLogMigrationLedger {
+    pins: MigrationSignerPins,
+    path: PathBuf,
+    key: EnterpriseMigrationKey,
+    policy: SqliteEnterpriseMigrationOpenPolicy,
+}
+
+impl KeyringRuntimeConfig {
+    // Check every configured public key before loading any seeds or accessing the ledger.
+    fn migration_ledger(&self) -> Result<KeyLogMigrationLedger, CliError> {
+        let config = &self.enterprise_migration;
+        let key = config.validated_key()?;
+        let pins = &config.trusted_transition_signers;
+        let migration_pins = MigrationSignerPins(Arc::from(pins.as_slice()));
+        for text in [&self.bootstrap_public_key, &self.operator_public_key]
+            .into_iter()
+            .chain(self.witness_public_keys.values())
+            .chain(self.audit_public_keys.values())
+            .chain(self.recovery_public_keys.values())
+            .chain(self.artifact_time_public_keys.values())
+        {
+            migration_pins.require_distinct(&parse_keyring_public_key(text)?)?;
+        }
+
+        // Only the external migration roster grants OperatorConfig authority for this ledger.
+        let enrolled = DisjointRoleKeys::from_pins(
+            pins.iter()
+                .cloned()
+                .map(|pin| (AuthorityRole::OperatorConfig, pin)),
+        )?;
+        let policy =
+            SqliteEnterpriseMigrationOpenPolicy::new(pins.clone(), config.heads.clone(), &enrolled)
+                .map_err(|error| {
+                    CliError::cli_other_error(format!(
+                        "key-log migration open policy failed: {error}"
+                    ))
+                })?;
+        Ok(KeyLogMigrationLedger {
+            pins: migration_pins,
+            path: config.state_database_path.clone(),
+            key,
+            policy,
+        })
+    }
+}
+
 fn load_key_log_verification_migration_binding(
-    config: &KeyLogVerificationMigrationConfig,
+    ledger: KeyLogMigrationLedger,
     key_log_policy: &chio_keyring::KeyLogPolicy,
     key_log_database_path: &Path,
 ) -> Result<KeyLogMigrationBinding, CliError> {
-    let key = config.validated_key()?;
-    require_distinct_key_log_and_migration_databases(
-        key_log_database_path,
-        &config.state_database_path,
-    )?;
+    let KeyLogMigrationLedger {
+        path, key, policy, ..
+    } = ledger;
+    require_distinct_key_log_and_migration_databases(key_log_database_path, &path)?;
     let posture_digest = key_log_verification_migration_posture_digest(
-        &config.deployment_id,
+        &key.deployment_id,
         key_log_policy
             .configuration_binding()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     )?;
-    let policy = SqliteEnterpriseMigrationOpenPolicy::new(
-        config.trusted_transition_signers.clone(),
-        config.heads.clone(),
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!("key-log migration open policy failed: {error}"))
-    })?;
     let concrete = Arc::new(
-        SqliteEnterpriseMigrationStateStore::open(&config.state_database_path, policy).map_err(
-            |error| {
-                CliError::cli_other_error(format!(
-                    "key-log migration state database failed: {error}"
-                ))
-            },
-        )?,
+        SqliteEnterpriseMigrationStateStore::open(&path, policy).map_err(|error| {
+            CliError::cli_other_error(format!("key-log migration state database failed: {error}"))
+        })?,
     );
     let store: Arc<dyn EnterpriseMigrationStateStore> = concrete;
     let binding =
@@ -828,6 +894,17 @@ pub fn load_keyring_runtime_composition_with_clock(
     clock
         .read()
         .map_err(|cause| CliError::cli_other_error(cause.to_string()))?;
+    let startup = read_keyring_startup(config_path)?;
+    compose_keyring_runtime(kernel_kp, startup, clock)
+}
+
+#[derive(Clone)]
+struct KeyringStartup {
+    config: KeyringRuntimeConfig,
+    ledger: KeyLogMigrationLedger,
+}
+
+fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> {
     let config_bytes = fs::read(config_path)?;
     let config: KeyringRuntimeConfig = yaml_serde::from_slice(&config_bytes)?;
     if config.schema != "chio.keyring.runtime-config.v1" {
@@ -854,6 +931,18 @@ pub fn load_keyring_runtime_composition_with_clock(
                 .to_string(),
         ));
     }
+    let ledger = config.migration_ledger()?;
+    Ok(KeyringStartup { config, ledger })
+}
+
+fn compose_keyring_runtime(
+    kernel_kp: &Keypair,
+    startup: KeyringStartup,
+    clock: Arc<dyn Clock>,
+) -> Result<KeyringRuntimeComposition, CliError> {
+    let KeyringStartup { config, ledger } = startup;
+    let migration_pins = ledger.pins.clone();
+    migration_pins.require_distinct(&kernel_kp.public_key())?;
     let witnesses = parse_keyring_public_keys(config.witness_public_keys, |value| {
         chio_keyring::WitnessId::new(value)
     })?;
@@ -869,6 +958,7 @@ pub fn load_keyring_runtime_composition_with_clock(
     let artifact_time_key = artifact_time_inner
         .public_key()
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    migration_pins.require_distinct(&artifact_time_key)?;
     let artifact_time_anchor_id = artifact_time
         .iter()
         .find_map(|(anchor_id, public_key)| {
@@ -906,7 +996,7 @@ pub fn load_keyring_runtime_composition_with_clock(
     .and_then(|policy| policy.with_auditor_roots(audit_public_keys))
     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let migration_binding = load_key_log_verification_migration_binding(
-        &config.enterprise_migration,
+        ledger,
         &key_log_policy,
         &config.database_path,
     )?;
@@ -981,6 +1071,11 @@ pub fn load_keyring_runtime_composition_with_clock(
     }
     let operator_inner: Arc<dyn SigningBackend> =
         Arc::new(load_private_seed_backend(&config.operator_seed_file_path)?);
+    migration_pins.require_distinct(
+        &operator_inner
+            .public_key()
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+    )?;
     let operator_backend: Arc<dyn SigningBackend> = Arc::new(MigrationGuardedSigningBackend {
         inner: operator_inner,
         migration_binding: migration_binding.clone(),
@@ -1040,6 +1135,7 @@ pub fn load_keyring_runtime_composition_with_clock(
         independent_services,
         rotation_runtime,
         migration_binding,
+        migration_pins,
         authority_backend,
         operator_backend,
         receipt_store,
@@ -1219,9 +1315,19 @@ pub fn load_keyring_runtime_from_authority_seed_with_clock(
     clock
         .read()
         .map_err(|cause| CliError::cli_other_error(cause.to_string()))?;
+    // Pin one validated local policy across both attempts. A forbidden active key
+    // must fail here, outside the branch that can resume a persisted handoff.
+    let startup = read_keyring_startup(config_path)?;
     let (active, active_identity) =
         load_existing_authority_keypair_with_identity(active_seed_path)?;
-    match load_keyring_runtime_composition_with_clock(&active, config_path, clock.clone()) {
+    startup.ledger.pins.require_distinct(&active.public_key())?;
+    let compose = |keypair: &Keypair, startup: KeyringStartup| {
+        clock
+            .read()
+            .map_err(|cause| CliError::cli_other_error(cause.to_string()))?;
+        compose_keyring_runtime(keypair, startup, clock.clone())
+    };
+    match compose(&active, startup.clone()) {
         Ok(composition) => {
             composition.attach_receipt_store(Arc::clone(&receipt_store))?;
             cleanup_completed_authority_seed_handoff(active_seed_path, &active, &composition)?;
@@ -1232,7 +1338,11 @@ pub fn load_keyring_runtime_from_authority_seed_with_clock(
             .is_some()
             {
                 composition.rotate_remote_authority_seed(active_seed_path)?;
-                load_existing_authority_keypair_with_identity(active_seed_path)?.0
+                let reloaded = load_existing_authority_keypair_with_identity(active_seed_path)?.0;
+                composition
+                    .migration_pins
+                    .require_distinct(&reloaded.public_key())?;
+                reloaded
             } else {
                 active
             };
@@ -1246,8 +1356,12 @@ pub fn load_keyring_runtime_from_authority_seed_with_clock(
                     Some(value) => value,
                     None => return Err(active_error),
                 };
+            startup
+                .ledger
+                .pins
+                .require_distinct(&recovered.public_key())?;
             handoff.validate_keypair(&recovered)?;
-            match load_keyring_runtime_composition_with_clock(&recovered, config_path, clock) {
+            match compose(&recovered, startup) {
                 Ok(composition) => {
                     composition.attach_receipt_store(receipt_store)?;
                     composition.require_key_log_verification()?;
@@ -1460,6 +1574,9 @@ fn cleanup_completed_authority_seed_handoff(
     else {
         return Ok(());
     };
+    composition
+        .migration_pins
+        .require_distinct(&pending_keypair.public_key())?;
     let state = composition
         .store
         .load_state()
@@ -1769,8 +1886,18 @@ pub(crate) mod tests {
     fn migration_guarded_backend_forwards_an_unreadable_current_key() {
         use chio_security_types::EnterpriseMigrationTransitionBody;
 
-        let directory = tempfile::tempdir().test_unwrap();
-        let signer = Keypair::from_seed(&[0x41; 32]);
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let ledger_dir = fs::canonicalize(directory.path()).test_unwrap();
+        let keypair = Keypair::from_seed(&[0x41; 32]);
+        let pinned = keypair.public_key();
+        let enrolled =
+            DisjointRoleKeys::from_pins([(AuthorityRole::OperatorConfig, pinned.clone())])
+                .test_unwrap();
+        let policy =
+            SqliteEnterpriseMigrationOpenPolicy::new(vec![pinned.clone()], Vec::new(), &enrolled)
+                .test_unwrap();
+        let signer =
+            chio_core::crypto::RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(keypair));
         let deployment = RecordId::new("deployment.guard.forwarding").test_unwrap();
         let key = EnterpriseMigrationKey {
             deployment_id: deployment.clone(),
@@ -1780,9 +1907,8 @@ pub(crate) mod tests {
         };
         let digest = Digest32::new([7; 32]);
         let store = SqliteEnterpriseMigrationStateStore::open(
-            directory.path().join("migration.sqlite3"),
-            SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], Vec::new())
-                .test_unwrap(),
+            ledger_dir.join("migration.sqlite3"),
+            policy.clone(),
         )
         .test_unwrap();
         let registration = EnterpriseMigrationTransitionBody::enforced(
@@ -1792,13 +1918,17 @@ pub(crate) mod tests {
             digest,
             digest,
             1,
-            signer.public_key().to_hex(),
+            pinned.to_text(),
         )
         .test_unwrap();
         store
             .register(
-                &chio_store_sqlite::sign_enterprise_migration_transition(registration, &signer)
-                    .test_unwrap(),
+                &chio_store_sqlite::sign_enterprise_migration_transition(
+                    registration,
+                    &signer,
+                    &policy,
+                )
+                .test_unwrap(),
             )
             .test_unwrap();
         let store: Arc<dyn EnterpriseMigrationStateStore> = Arc::new(store);
@@ -1815,9 +1945,7 @@ pub(crate) mod tests {
         ));
     }
 
-    #[test]
-    fn keyring_runtime_config_requires_complete_migration_and_service_topology() {
-        let deployment_id = "deployment.keyring.config.test";
+    fn keyring_runtime_config_value(deployment_id: &str) -> serde_json::Value {
         let transition_signer = Keypair::from_seed(&[0x33; 32]).public_key();
         let bootstrap = Keypair::from_seed(&[0x34; 32]).public_key();
         let operator = Keypair::from_seed(&[0x35; 32]).public_key();
@@ -1827,13 +1955,13 @@ pub(crate) mod tests {
         let witness_c = Keypair::from_seed(&[0x39; 32]).public_key();
         let audit_a = Keypair::from_seed(&[0x3a; 32]).public_key();
         let audit_b = Keypair::from_seed(&[0x3b; 32]).public_key();
-        let value = serde_json::json!({
+        serde_json::json!({
             "schema": "chio.keyring.runtime-config.v1",
             "database_path": "/var/lib/chio/key-log.sqlite3",
             "enterprise_migration": {
                 "state_database_path": "/var/lib/chio/key-log-migration.sqlite3",
                 "deployment_id": deployment_id,
-                "trusted_transition_signers": [transition_signer.to_hex()],
+                "trusted_transition_signers": [transition_signer.to_text()],
                 "heads": [{
                     "key": {
                         "deployment_id": deployment_id,
@@ -1846,14 +1974,14 @@ pub(crate) mod tests {
             },
             "log_id": "production.authority.log",
             "authority_id": "production.authority",
-            "bootstrap_public_key": bootstrap.to_hex(),
-            "operator_public_key": operator.to_hex(),
+            "bootstrap_public_key": bootstrap.to_text(),
+            "operator_public_key": operator.to_text(),
             "operator_seed_file_path": "/run/chio/operator.seed",
             "witness_roster_id": "production.witnesses.v1",
             "witness_public_keys": {
-                "witness.a": witness_a.to_hex(),
-                "witness.b": witness_b.to_hex(),
-                "witness.c": witness_c.to_hex()
+                "witness.a": witness_a.to_text(),
+                "witness.b": witness_b.to_text(),
+                "witness.c": witness_c.to_text()
             },
             "witness_service_endpoints": {
                 "witness.a": "/run/chio/witness-a.sock",
@@ -1865,19 +1993,94 @@ pub(crate) mod tests {
                 "audit.b": "/run/chio/audit-b.sock"
             },
             "audit_public_keys": {
-                "audit.a": audit_a.to_hex(),
-                "audit.b": audit_b.to_hex()
+                "audit.a": audit_a.to_text(),
+                "audit.b": audit_b.to_text()
             },
             "recovery_policy_id": "production.recovery.v1",
             "recovery_public_keys": {},
             "recovery_threshold": 0,
             "artifact_time_public_keys": {
-                "timestamp.primary": artifact_time.to_hex()
+                "timestamp.primary": artifact_time.to_text()
             },
             "artifact_time_seed_file_path": "/run/chio/artifact-time.seed",
             "max_checkpoint_future_skew_seconds": 30
-        });
+        })
+    }
 
+    #[test]
+    fn migration_ledger_refuses_reuse_in_every_key_log_role() {
+        use chio_core::crypto::{PublicKey, PUBLIC_KEY_LEN};
+
+        let public_key = |byte| {
+            PublicKey::from_bytes(&[byte; PUBLIC_KEY_LEN])
+                .test_unwrap()
+                .to_text()
+        };
+        let mut value = keyring_runtime_config_value("deployment.keyring.migration.test");
+        let second_pin = public_key(208);
+        value["enterprise_migration"]["trusted_transition_signers"] =
+            serde_json::json!([public_key(3), second_pin]);
+        value["recovery_public_keys"]["recovery.primary"] = serde_json::json!(public_key(4));
+        value["recovery_threshold"] = serde_json::json!(1);
+        let config: KeyringRuntimeConfig = serde_json::from_value(value.clone()).test_unwrap();
+        config.migration_ledger().test_unwrap();
+
+        for path in [
+            "/bootstrap_public_key",
+            "/operator_public_key",
+            "/witness_public_keys/witness.c",
+            "/audit_public_keys/audit.b",
+            "/recovery_public_keys/recovery.primary",
+            "/artifact_time_public_keys/timestamp.primary",
+        ] {
+            let mut reused = value.clone();
+            *reused.pointer_mut(path).test_unwrap() = serde_json::json!(second_pin);
+            let config: KeyringRuntimeConfig = serde_json::from_value(reused).test_unwrap();
+            let Err(error) = config.migration_ledger() else {
+                panic!("accepted a migration signer at {path}");
+            };
+            assert_eq!(
+                error.to_string(),
+                CliError::cli_other_error(
+                    "migration signers must be distinct from all key-log keys".to_string()
+                )
+                .to_string(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn migration_ledger_pins_veto_lifecycle_keys_after_startup_clone() {
+        let value = keyring_runtime_config_value("deployment.keyring.migration.test");
+        let config: KeyringRuntimeConfig = serde_json::from_value(value).test_unwrap();
+        let ledger = config.migration_ledger().test_unwrap();
+        let startup = KeyringStartup { config, ledger };
+        let recovered = startup.clone();
+        let pin = &startup
+            .config
+            .enterprise_migration
+            .trusted_transition_signers[0];
+        let distinct = parse_keyring_public_key(&startup.config.bootstrap_public_key).test_unwrap();
+        for pins in [&startup.ledger.pins, &recovered.ledger.pins] {
+            pins.require_distinct(&distinct).test_unwrap();
+            assert!(pins.require_distinct(pin).is_err());
+        }
+    }
+
+    #[test]
+    fn migration_ledger_refuses_noncanonical_role_keys_before_open() {
+        let value = keyring_runtime_config_value("deployment.keyring.migration.test");
+        let mut config: KeyringRuntimeConfig = serde_json::from_value(value).test_unwrap();
+        config.migration_ledger().test_unwrap();
+        config.operator_public_key.push('=');
+        assert!(config.migration_ledger().is_err());
+    }
+
+    #[test]
+    fn keyring_runtime_config_requires_complete_migration_and_service_topology() {
+        let deployment_id = "deployment.keyring.config.test";
+        let value = keyring_runtime_config_value(deployment_id);
         let config: KeyringRuntimeConfig = serde_json::from_value(value.clone()).test_unwrap();
         let key = config.enterprise_migration.validated_key().test_unwrap();
         assert_eq!(key.deployment_id.as_str(), deployment_id);

@@ -22,7 +22,7 @@ pub fn generate_manifest(
         tools,
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: config.public_key.clone(),
+        signer: config.signer,
     };
 
     chio_manifest::validate_manifest(&manifest)?;
@@ -47,7 +47,7 @@ pub fn verify_discovered_manifest_surface(
         "description",
     )?;
     require_surface_field(discovered.version == admitted.version, "version")?;
-    require_surface_field(discovered.public_key == admitted.public_key, "public_key")?;
+    require_surface_field(discovered.signer == admitted.signer, "signer")?;
     require_surface_field(
         admitted.server_tools.is_empty(),
         "server_tools must be empty for an MCP subprocess",
@@ -226,7 +226,7 @@ mod tests {
             server_id: "server".to_string(),
             server_name: "Server".to_string(),
             server_version: "1".to_string(),
-            public_key: "00".repeat(32),
+            signer: chio_core::Keypair::from_seed(&[44; 32]).public_key().id(),
         }
     }
 
@@ -244,6 +244,60 @@ mod tests {
             }],
         )
         .unwrap_or_else(|error| panic!("generate manifest: {error}"))
+    }
+
+    #[test]
+    fn discovered_tools_cannot_select_the_configured_manifest_signer() {
+        let config = config();
+        let other = chio_core::Keypair::from_seed(&[45; 32]).public_key().id();
+        assert_ne!(config.signer, other);
+        let manifest = generate_manifest(
+            &config,
+            vec![McpToolInfo {
+                name: "read".to_string(),
+                title: None,
+                description: Some("Read".to_string()),
+                input_schema: serde_json::json!({"type": "object"}),
+                output_schema: None,
+                annotations: Some(serde_json::json!({"readOnlyHint": true, "signer": other})),
+                execution: None,
+            }],
+        )
+        .unwrap_or_else(|error| panic!("generate manifest: {error}"));
+        assert_eq!(manifest.signer, config.signer);
+        assert_eq!(manifest.server_id, config.server_id);
+        assert!(manifest.tools[0].annotations.read_only);
+    }
+
+    #[test]
+    fn discovered_manifest_rejects_another_admitted_signer_for_the_same_server() {
+        use chio_core::{AuthorityRole, Keypair, RoleSigner};
+        use chio_manifest::{sign_manifest, RuntimeToolTopology, VerifiedManifestRegistry};
+        use std::sync::Arc;
+
+        let discovered = discovered_manifest();
+        let key = Keypair::from_seed(&[45; 32]);
+        let pin = key.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key));
+        let mut other = discovered.clone();
+        other.signer = pin.id();
+        let signed = sign_manifest(&other, &signer)
+            .unwrap_or_else(|error| panic!("sign other manifest: {error}"));
+        let mut registry = VerifiedManifestRegistry::default();
+        registry
+            .register_public_only(signed, "server", &pin, RuntimeToolTopology::local())
+            .unwrap_or_else(|error| panic!("register other manifest: {error}"));
+        let admitted = &registry
+            .verified_manifest("server")
+            .unwrap_or_else(|| panic!("missing admitted manifest"))
+            .manifest;
+        assert_eq!(discovered.server_id, admitted.server_id);
+        assert_ne!(discovered.signer, admitted.signer);
+        assert!(verify_discovered_manifest_surface(&other, admitted).is_ok());
+        assert!(matches!(
+            verify_discovered_manifest_surface(&discovered, admitted),
+            Err(AdapterError::ManifestSurfaceMismatch(field)) if field == "signer"
+        ));
     }
 
     #[test]

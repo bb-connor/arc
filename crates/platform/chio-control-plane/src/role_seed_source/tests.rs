@@ -119,3 +119,132 @@ fn directory_preserves_every_requested_identity() -> Result<(), Box<dyn std::err
     }
     Ok(())
 }
+
+#[test]
+fn pinned_loader_uses_the_requested_role_filename_and_binding() -> Result<(), CliError> {
+    let directory = RoleSeedDirectory::new("operator");
+    for (role, digit, filename) in [
+        (AuthorityRole::Manifest, b'1', "manifest.seed"),
+        (AuthorityRole::Receipt, b'2', "receipt.seed"),
+        (AuthorityRole::OperatorConfig, b'3', "operator_config.seed"),
+        (AuthorityRole::Capability, b'4', "capability.seed"),
+        (AuthorityRole::KeyLogOperator, b'5', "key_log_operator.seed"),
+        (
+            AuthorityRole::KeyLogTimeAnchor,
+            b'6',
+            "key_log_time_anchor.seed",
+        ),
+    ] {
+        let expected = present(role, digit)?.public_key();
+        let enrolled = DisjointRoleKeys::from_pins([(role, expected.clone())])?;
+        let signer = directory.read_pinned(role, &expected, &enrolled, |path, binding| {
+            assert_eq!(
+                path.as_os_str(),
+                Path::new("operator").join(filename).as_os_str()
+            );
+            assert_eq!(binding, SeedBinding::Role(role));
+            present(role, digit)
+        })?;
+        let loaded = signer.public_key()?;
+        assert_eq!(signer.role(), role);
+        assert_eq!(loaded.id(), expected.id());
+        assert!(loaded.as_bytes() == expected.as_bytes());
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_directory_and_exempt_roles_refuse_before_reading() -> Result<(), CliError> {
+    for (dir, role) in [
+        ("", AuthorityRole::OperatorConfig),
+        ("operator", AuthorityRole::ExemptJws),
+        ("operator", AuthorityRole::ExemptDsse),
+    ] {
+        let expected = present(role, b'7')?.public_key();
+        let enrolled = DisjointRoleKeys::from_pins([(role, expected.clone())])?;
+        assert!(RoleSeedDirectory::new(dir)
+            .read_pinned(role, &expected, &enrolled, |_, _| panic!("unexpected read"))
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn absent_or_swapped_role_enrollment_refuses_before_reading() -> Result<(), CliError> {
+    let role = AuthorityRole::Manifest;
+    let expected = present(role, b'a')?.public_key();
+    let other = present(AuthorityRole::Receipt, b'b')?.public_key();
+    let directory = RoleSeedDirectory::new("operator");
+    for enrollment in [
+        DisjointRoleKeys::from_pins([])?,
+        DisjointRoleKeys::from_pins([(role, other.clone())])?,
+        DisjointRoleKeys::from_pins([(role, other), (AuthorityRole::Receipt, expected.clone())])?,
+    ] {
+        assert!(matches!(
+            directory.read_pinned(role, &expected, &enrollment, |_, _| panic!(
+                "unexpected read"
+            )),
+            Err(CliError::Core(chio_core::Error::SignerKeyMismatch))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn pinned_loader_rejects_a_swapped_label_and_another_enrolled_key() -> Result<(), CliError> {
+    let role = AuthorityRole::KeyLogOperator;
+    let expected = present(role, b'c')?.public_key();
+    let alternate = present(role, b'd')?.public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(role, expected.clone()), (role, alternate)])?;
+    let directory = RoleSeedDirectory::new("operator");
+    assert!(matches!(
+        directory.read_pinned(role, &expected, &enrolled, |_, _| present(
+            AuthorityRole::KeyLogTimeAnchor,
+            b'c'
+        )),
+        Err(CliError::SeedFile(
+            chio_keyring::seed_file::SeedFileError::BindingMismatch {
+                expected: SeedBinding::Role(AuthorityRole::KeyLogOperator),
+                found: SeedBinding::Role(AuthorityRole::KeyLogTimeAnchor),
+            }
+        ))
+    ));
+    assert!(matches!(
+        directory.read_pinned(role, &expected, &enrolled, |_, _| present(role, b'd')),
+        Err(CliError::Core(chio_core::Error::SignerKeyMismatch))
+    ));
+    Ok(())
+}
+
+#[test]
+fn pinned_loader_retains_typed_custody_failures() -> Result<(), CliError> {
+    let role = AuthorityRole::OperatorConfig;
+    let expected = present(role, b'e')?.public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(role, expected.clone())])?;
+    let directory = RoleSeedDirectory::new("operator");
+    let absent = directory.read_pinned(role, &expected, &enrolled, |path, binding| {
+        Err(CliError::MissingSeed {
+            binding,
+            path: path.into(),
+        })
+    });
+    assert!(matches!(
+        absent,
+        Err(CliError::MissingSeed { binding, path })
+            if binding == SeedBinding::Role(role) && path == Path::new("operator/operator_config.seed")
+    ));
+    assert!(matches!(
+        directory.read_pinned(role, &expected, &enrolled, |_, _| present(role, b'g')),
+        Err(CliError::SeedFile(
+            chio_keyring::seed_file::SeedFileError::Malformed
+        ))
+    ));
+    let denied = directory.read_pinned(role, &expected, &enrolled, |_, _| {
+        Err(CliError::Io(std::io::ErrorKind::PermissionDenied.into()))
+    });
+    assert!(matches!(
+        denied,
+        Err(CliError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied
+    ));
+    Ok(())
+}
