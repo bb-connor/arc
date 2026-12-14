@@ -111,6 +111,7 @@ pub fn verify_checkpoint_membership(
 /// Verify production evidence against the Finding's pinned checkpoint. The
 /// checkpoint must already exist when the Finding is issued, and its signer
 /// must have fresh independently authenticated standing at evaluation time.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_production_checkpoint_membership(
     receipts: &[ResolvedReceiptEvidence],
     checkpoints: &[KernelCheckpoint],
@@ -157,6 +158,7 @@ pub(crate) fn verify_post_finding_checkpoint_membership(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_checkpoint_membership_inner(
     keys: &dyn RoleKeyResolver,
     receipts: &[ResolvedReceiptEvidence],
