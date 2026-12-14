@@ -136,7 +136,7 @@ fn injected_authority_signs_and_commits_the_exact_channel_projection() -> TestRe
         .map_err(|_| "signed outcome lock poisoned")?
         .clone()
         .ok_or("authority did not receive the signed terminal outcome")?;
-    assert_eq!(&signed.kernel_key, &kernel.receipt_key().public_key());
+    assert_eq!(signed.signer, kernel.receipt_key().public_key().id());
     assert_eq!(
         signed.body.reservation_digest,
         fixture.base.reservation.artifact().digest()?

@@ -1,9 +1,10 @@
-use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
-use chio_core::crypto::{sha256_hex, verify_wrapped_bytes, Keypair, PublicKey, Signature};
+use chio_core::canonical::canonical_json_bytes;
+use chio_core::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver, RoleSigner, Signature};
 use chio_core::economic_continuity::EconomicTerminalResultV1;
 use chio_core::receipt::body::ChioReceipt;
 use serde::{Deserialize, Serialize};
 
+use super::signed::{resolve_signer, sign_as_key_id, signer_key_id, verify_resolved};
 use super::validation::{validate_digest, validate_positive};
 use super::{ChannelError, VerifiedAdmittedChannelReservationV1};
 
@@ -62,33 +63,65 @@ impl ChannelTerminalOutcomeCommitmentBodyV1 {
         Ok(())
     }
 
-    fn signing_body(&self) -> Result<CanonicalBytes, ChannelError> {
-        self.validate()?;
-        CanonicalBytes::from_serializable(self)
-            .map_err(|error| ChannelError::Canonicalization(error.to_string()))
-    }
-
-    /// Kernel signature over the signing wrapper of this body under
-    /// `chio.channel.terminal-outcome-commitment.v1`.
-    pub fn sign(&self, kernel_keypair: &Keypair) -> Result<Signature, ChannelError> {
-        kernel_keypair
-            .sign_wrapped(
-                CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
-                &self.signing_body()?,
-            )
-            .map_err(|error| ChannelError::Canonicalization(error.to_string()))
-    }
 }
 
+/// The signed bytes: the kernel's `KeyId` bound to the body.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalOutcomeSigningPayloadV1<'a> {
+    signer: KeyId,
+    body: &'a ChannelTerminalOutcomeCommitmentBodyV1,
+}
+
+/// The kernel signs the commitment under the Receipt role. The key comes
+/// from the verifier's role resolver, never from the artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedChannelTerminalOutcomeCommitmentV1 {
     pub body: ChannelTerminalOutcomeCommitmentBodyV1,
-    pub kernel_key: PublicKey,
+    pub signer: KeyId,
     pub kernel_signature: Signature,
 }
 
 impl SignedChannelTerminalOutcomeCommitmentV1 {
+    /// Sign `body` with the kernel's Receipt-role signer.
+    pub fn sign(
+        body: ChannelTerminalOutcomeCommitmentBodyV1,
+        kernel: &RoleSigner,
+    ) -> Result<Self, ChannelError> {
+        body.validate()?;
+        let signer = signer_key_id(kernel)?;
+        let kernel_signature = sign_as_key_id(
+            CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
+            &TerminalOutcomeSigningPayloadV1 {
+                signer,
+                body: &body,
+            },
+            signer,
+            kernel,
+        )?;
+        Ok(Self {
+            body,
+            signer,
+            kernel_signature,
+        })
+    }
+
+    fn verify_signature(&self, keys: &dyn RoleKeyResolver) -> Result<(), ChannelError> {
+        self.body.validate()?;
+        verify_resolved(
+            CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
+            AuthorityRole::Receipt,
+            &self.signer,
+            &TerminalOutcomeSigningPayloadV1 {
+                signer: self.signer,
+                body: &self.body,
+            },
+            &self.kernel_signature,
+            keys,
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn sign_for_test(
         reservation: &VerifiedAdmittedChannelReservationV1,
@@ -96,7 +129,7 @@ impl SignedChannelTerminalOutcomeCommitmentV1 {
         terminal_result: EconomicTerminalResultV1,
         outcome_recorded_at_unix_ms: u64,
         terminalized_at_unix_ms: u64,
-        kernel_keypair: &Keypair,
+        kernel: &RoleSigner,
     ) -> Result<Self, ChannelError> {
         let artifact = reservation.artifact();
         let body = ChannelTerminalOutcomeCommitmentBodyV1 {
@@ -110,29 +143,7 @@ impl SignedChannelTerminalOutcomeCommitmentV1 {
             outcome_recorded_at_unix_ms,
             terminalized_at_unix_ms,
         };
-        let kernel_signature = body.sign(kernel_keypair)?;
-        Ok(Self {
-            body,
-            kernel_key: kernel_keypair.public_key(),
-            kernel_signature,
-        })
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<(), ChannelError> {
-        if verify_wrapped_bytes(
-            &self.kernel_key,
-            CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA,
-            &self.body.signing_body()?,
-            &self.kernel_signature,
-        )
-        .is_ok()
-        {
-            Ok(())
-        } else {
-            Err(ChannelError::AuthorityVerification)
-        }
+        Self::sign(body, kernel)
     }
 }
 
@@ -163,19 +174,24 @@ impl VerifiedChannelTerminalOutcomeCommitmentV1 {
     }
 }
 
+/// Verify the commitment and its receipt against the pinned kernel `KeyId`,
+/// resolved under the Receipt role.
 pub fn verify_channel_terminal_outcome_commitment(
     artifact: &SignedChannelTerminalOutcomeCommitmentV1,
-    trusted_kernel_key: &PublicKey,
+    trusted_kernel_key_id: &KeyId,
     reservation: &VerifiedAdmittedChannelReservationV1,
     receipt: &ChioReceipt,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelTerminalOutcomeCommitmentV1, ChannelError> {
-    artifact.body.validate()?;
-    artifact.verify_integrity_embedded_key()?;
+    if &artifact.signer != trusted_kernel_key_id {
+        return Err(ChannelError::AuthorityVerification);
+    }
+    artifact.verify_signature(keys)?;
+    let kernel_key = resolve_signer(AuthorityRole::Receipt, trusted_kernel_key_id, keys)?;
     let reservation = reservation.artifact();
-    if &artifact.kernel_key != trusted_kernel_key
-        || receipt.signer != trusted_kernel_key.id()
+    if &receipt.signer != trusted_kernel_key_id
         || !receipt
-            .verify_signature(trusted_kernel_key)
+            .verify_signature(&kernel_key)
             .map_err(|_| ChannelError::AuthorityVerification)?
         || artifact.body.operation_id != reservation.body.operation_id
         || artifact.body.reservation_id != reservation.body.reservation_id
