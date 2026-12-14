@@ -26,11 +26,11 @@
     },
     "issuer": {
       "type": "string",
-      "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$"
+      "pattern": "^[0-9a-f]{64}$"
     },
     "subject": {
       "type": "string",
-      "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$"
+      "pattern": "^[0-9a-f]{64}$"
     },
     "scope": {
       "$ref": "#/$defs/chioScope"
@@ -91,7 +91,9 @@
     },
     "signature": {
       "type": "string",
-      "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+):[0-9a-f]{6618}:(ed25519|p256|p384)\\+mldsa65)$"
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
     }
   },
   "$defs": {
@@ -355,7 +357,9 @@
         },
         "sig": {
           "type": "string",
-          "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+):[0-9a-f]{6618}:(ed25519|p256|p384)\\+mldsa65)$"
+          "minLength": 6175,
+          "maxLength": 6175,
+          "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
         }
       },
       "allOf": [
@@ -419,11 +423,11 @@
         },
         "delegator": {
           "type": "string",
-          "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+)$"
+          "pattern": "^[0-9a-f]{64}$"
         },
         "delegatee": {
           "type": "string",
-          "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+)$"
+          "pattern": "^[0-9a-f]{64}$"
         },
         "attenuations": {
           "type": "array",
@@ -447,7 +451,9 @@
         },
         "signature": {
           "type": "string",
-          "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+:[0-9a-f]+)$"
+          "minLength": 6175,
+          "maxLength": 6175,
+          "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
         },
         "scope_hash": {
           "type": "string",

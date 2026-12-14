@@ -89,7 +89,7 @@
         },
         "beneficiary_chio_identity": {
           "type": "string",
-          "pattern": "^did:chio:[0-9a-fA-F]{64}$"
+          "pattern": "^did:chio:[0-9a-f]{64}$"
         }
       }
     },
