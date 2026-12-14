@@ -235,18 +235,23 @@ fn checkpoint_range(
             Ok(())
         },
     )?;
-    // This legacy equality still refuses separate Checkpoint and Receipt keys.
-    // Replacing it requires the independently verified S-S4 receipt key log.
-    match range_signer {
-        Some(key) if key == checkpoint.body.kernel_key => Ok(rows),
-        Some(key) => Err(ReceiptStoreError::Conflict(format!(
-            "checkpoint {} kernel key {} does not match receipt signer key {} for claim receipt log range {}..={}",
+    // The checkpoint signer is a `Checkpoint` role key the caller already
+    // verified. A checkpoint signature never establishes receipt authority, so
+    // a signer that also resolves as a trusted `Receipt` key is refused.
+    if trusted
+        .resolve(AuthorityRole::Receipt, &checkpoint.body.signer)
+        .is_some()
+    {
+        return Err(ReceiptStoreError::Conflict(format!(
+            "checkpoint {} signer {} also resolves as a Receipt key for claim receipt log range {}..={}",
             checkpoint.body.checkpoint_seq,
-            checkpoint.body.kernel_key.id(),
-            key.id(),
+            checkpoint.body.signer.to_hex(),
             checkpoint.body.batch_start_seq,
             checkpoint.body.batch_end_seq,
-        ))),
+        )));
+    }
+    match range_signer {
+        Some(_) => Ok(rows),
         None => Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} covers no receipt signer keys in claim receipt log range {}..={}",
             checkpoint.body.checkpoint_seq,

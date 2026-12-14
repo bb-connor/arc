@@ -646,6 +646,7 @@ impl SqliteReceiptStore {
             )?;
 
             receipt_trust.require_current(&enrollment)?;
+            let checkpoint_signer_keys = CheckpointKeySlot::default();
             return Ok(Self {
                 receipt_trust: receipt_trust.clone(),
                 clock: clock.clone(),
@@ -656,6 +657,7 @@ impl SqliteReceiptStore {
                     rollback_anchor.clone(),
                     receipt_sink_qualification.clone(),
                     receipt_trust.clone(),
+                    checkpoint_signer_keys.clone(),
                 ),
                 rollback_anchor,
                 pool: reader_pool,
@@ -664,6 +666,7 @@ impl SqliteReceiptStore {
                 receipt_sink_qualification,
                 incremental_verification: options.incremental_verification,
                 export_signer_keys: None,
+                checkpoint_signer_keys,
             });
         }
 
@@ -683,7 +686,10 @@ impl SqliteReceiptStore {
         super::super::openings::validate_receipt_store_identity(schema.connection())?;
         validate_receipt_catalog(schema.connection(), namespaces.len() == 2)?;
         super::support::validate_claim_receipt_log_entries_in_transaction(schema.connection())?;
-        super::support::validate_checkpoint_transparency_projections(schema.connection())?;
+        // Checkpoint signatures verify only under the `Checkpoint` keys pinned
+        // after open by `with_checkpoint_signer_keys`. The writer seed and
+        // every checkpoint read re-verify the chain and its projections under
+        // those keys, and refuse while none are pinned.
         crate::capability_lineage::reject_unsigned_projection_lineage(schema.connection(), "main")?;
         verify_receipt_cost_projection(schema.connection())?;
         let internal_sink_id = load_receipt_sink_identity(schema.connection())?;
@@ -719,6 +725,7 @@ impl SqliteReceiptStore {
         )?;
 
         receipt_trust.require_current(&enrollment)?;
+        let checkpoint_signer_keys = CheckpointKeySlot::default();
         Ok(Self {
             receipt_trust: receipt_trust.clone(),
             clock: clock.clone(),
@@ -729,6 +736,7 @@ impl SqliteReceiptStore {
                 rollback_anchor.clone(),
                 receipt_sink_qualification.clone(),
                 receipt_trust.clone(),
+                checkpoint_signer_keys.clone(),
             ),
             rollback_anchor,
             pool: reader_pool,
@@ -737,6 +745,7 @@ impl SqliteReceiptStore {
             receipt_sink_qualification,
             incremental_verification: options.incremental_verification,
             export_signer_keys: None,
+            checkpoint_signer_keys,
         })
     }
 
@@ -2001,7 +2010,10 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
     super::support::ensure_receipt_retention_tombstones(transaction)?;
     super::support::drop_transparency_projection_guards(transaction)?;
     super::support::validate_claim_receipt_log_entries_in_transaction(transaction)?;
-    super::support::validate_checkpoint_transparency_projections(transaction)?;
+    super::support::validate_checkpoint_transparency_projections(
+        transaction,
+        &super::support::CheckpointKeys::unconfigured(),
+    )?;
     super::support::ensure_transparency_projection_guards(transaction)?;
     verify_receipt_cost_projection(transaction)?;
     initialize_receipt_rollback_generation(transaction)?;

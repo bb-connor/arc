@@ -55,6 +55,11 @@ impl SqliteReceiptStore {
     /// or returned on the strength of a key it carries. Each artifact is
     /// verified under the key these resolve for the role the schema table
     /// names.
+    ///
+    /// The same resolver pins the trusted `Capability` issuers for capability
+    /// lineage. Without it, every lineage write and lineage read refuses, so
+    /// no snapshot's signed token is accepted on the strength of the issuer
+    /// key it names.
     #[must_use]
     pub fn with_export_signer_keys(
         mut self,
@@ -70,6 +75,50 @@ impl SqliteReceiptStore {
         self.export_signer_keys.clone().ok_or_else(|| {
             ReceiptStoreError::Conflict("signed export signer keys are not configured".to_owned())
         })
+    }
+
+    /// The trusted `Capability` issuer resolver for lineage snapshots, pinned
+    /// by [`Self::with_export_signer_keys`].
+    pub(crate) fn capability_issuer_keys(
+        &self,
+    ) -> Result<Arc<dyn RoleKeyResolver + Send + Sync>, ReceiptStoreError> {
+        self.export_signer_keys.clone().ok_or_else(|| {
+            ReceiptStoreError::Conflict(
+                "capability lineage issuer keys are not configured".to_owned(),
+            )
+        })
+    }
+
+    /// Pin the service's trusted `Checkpoint` role keys for kernel
+    /// checkpoints. The writer actor shares them.
+    ///
+    /// Fail closed: a store opened without this builder refuses every
+    /// checkpoint write, every checkpoint read and every checkpoint
+    /// verification, so no checkpoint is accepted or returned on the strength
+    /// of a key it names. Each checkpoint is verified under the key these
+    /// resolve for the `Checkpoint` role. A signer id that also resolves as a
+    /// `Receipt` key in the trusted kernel keys is refused: a checkpoint
+    /// signature never establishes receipt authority.
+    ///
+    /// The writer re-verifies its head under the new keys before it serves
+    /// the next queued command. Until that reseed succeeds the head stays
+    /// poisoned and every append refuses.
+    #[must_use]
+    pub fn with_checkpoint_signer_keys(self, keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
+        self.checkpoint_signer_keys.install(keys);
+        let (response, _result) = std::sync::mpsc::sync_channel(1);
+        // A refused enqueue leaves the head as the writer last seeded it,
+        // which refuses every checkpoint while it was seeded without keys.
+        let _ = self
+            .receipt_commit_actor
+            .sender
+            .try_send(ReceiptCommitCommand::ReseedHead(response));
+        self
+    }
+
+    /// The pinned `Checkpoint` keys, scoped to `trusted` receipt keys.
+    pub(crate) fn checkpoint_signer_keys(&self) -> Option<Arc<dyn RoleKeyResolver + Send + Sync>> {
+        self.checkpoint_signer_keys.get()
     }
 }
 

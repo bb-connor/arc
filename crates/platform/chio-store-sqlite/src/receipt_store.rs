@@ -135,6 +135,35 @@ pub struct SqliteReceiptStore {
     /// The service's role-scoped keys for signed export artifacts. Absent,
     /// every signed export write and read refuses.
     export_signer_keys: Option<Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>>,
+    /// The service's trusted `Checkpoint` role keys, shared with the writer
+    /// actor. Empty, every checkpoint read, write and verification refuses.
+    checkpoint_signer_keys: CheckpointKeySlot,
+}
+
+type CheckpointSignerKeys = Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>;
+
+/// The store's pinned `Checkpoint` role keys, shared between store handles and
+/// the writer actor. Each value is replaced whole, so a poisoned lock still
+/// holds a complete value.
+#[derive(Clone, Default)]
+pub(crate) struct CheckpointKeySlot(Arc<std::sync::RwLock<Option<CheckpointSignerKeys>>>);
+
+impl CheckpointKeySlot {
+    fn install(&self, keys: CheckpointSignerKeys) {
+        let mut slot = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some(keys);
+    }
+
+    /// The pinned keys, or `None` when none are configured.
+    pub(crate) fn get(&self) -> Option<CheckpointSignerKeys> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 type FederatedShareSubjectCorpus = (
@@ -609,6 +638,7 @@ impl ReceiptCommitActor {
         rollback_anchor: Option<Arc<chio_rollback_anchor::RollbackGenerationAnchor>>,
         sink_qualification: Option<Arc<ReceiptSinkQualification>>,
         trust: ReceiptTrustSource,
+        checkpoint_keys: CheckpointKeySlot,
     ) -> Self {
         let (sender, receiver) = receipt_commit_channel_with_clock(clock);
         let health = Arc::clone(&sender.health);
@@ -643,6 +673,7 @@ impl ReceiptCommitActor {
                     rollback_anchor: actor_rollback_anchor.as_deref(),
                     sink_qualification: actor_sink_qualification.as_deref(),
                     trust: &trust,
+                    checkpoint_keys: &checkpoint_keys,
                 },
                 &mut checkpoint_signer,
             )
@@ -1319,6 +1350,7 @@ fn receipt_commit_actor_loop(
         incremental_verification,
         rollback_anchor,
         sink_qualification,
+        checkpoint_keys,
     } = qualification;
     health.set_seed_settled(false);
     let mut head_state =
@@ -1330,10 +1362,13 @@ fn receipt_commit_actor_loop(
                 trust.require_current(&trusted)?;
                 #[cfg(test)]
                 test_hooks::fail_seed(&connection)?;
+                let checkpoint_resolver = checkpoint_keys.get();
+                let checkpoints =
+                    CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
                 if incremental_verification {
-                    seed_verified_head(&connection, &trusted)
+                    seed_verified_head(&connection, &trusted, &checkpoints)
                 } else {
-                    seed_head_snapshot(&connection)
+                    seed_head_snapshot(&connection, &checkpoints)
                 }
             }) {
             Ok(head) if health.critical_write_poisoned.load(Ordering::SeqCst) => {
@@ -1473,6 +1508,7 @@ fn receipt_commit_actor_loop(
                             rollback_anchor,
                             sink_qualification,
                             trust,
+                            checkpoint_keys,
                         ) {
                             flush_barrier_error = Some(error);
                         }
@@ -1541,6 +1577,7 @@ fn handle_non_append_command(
         incremental_verification,
         rollback_anchor,
         sink_qualification,
+        checkpoint_keys,
     } = qualification;
     match command {
         ReceiptCommitCommand::Write {
@@ -1575,6 +1612,8 @@ fn handle_non_append_command(
                     return None;
                 }
             };
+            let checkpoint_resolver = checkpoint_keys.get();
+            let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
             match head_state {
                 WriterHeadState::Poisoned(message) => {
                     let (respond, _) = job.reject(poisoned_head_error(message));
@@ -1598,23 +1637,30 @@ fn handle_non_append_command(
                         // stale/invalid baseline BEFORE its durable insert, the
                         // same way the append path does, not durably write and
                         // only poison the head in the post-write resync.
-                        match verify_head_against_latest_checkpoint(&connection, head, &trusted) {
+                        match verify_head_against_latest_checkpoint(
+                            &connection,
+                            head,
+                            &trusted,
+                            &checkpoints,
+                        ) {
                             Ok(()) => validate_writer_adopted_claim_log_baseline(
                                 &connection,
                                 head,
                                 appends_receipts,
                                 &trusted,
+                                &checkpoints,
                             ),
                             Err(error) => Err(error),
                         }
                     } else {
-                        verify_latest_checkpoint_integrity(&connection, &trusted).and_then(|()| {
-                            if appends_receipts {
-                                validate_claim_receipt_log_entries(&connection)
-                            } else {
-                                Ok(())
-                            }
-                        })
+                        verify_latest_checkpoint_integrity(&connection, &trusted, &checkpoints)
+                            .and_then(|()| {
+                                if appends_receipts {
+                                    validate_claim_receipt_log_entries(&connection)
+                                } else {
+                                    Ok(())
+                                }
+                            })
                     }
                     .and_then(|()| verify_rollback(&connection, rollback_anchor, appends_receipts))
                     .and_then(|()| {
@@ -1659,6 +1705,7 @@ fn handle_non_append_command(
                             job,
                             trust,
                             &trusted,
+                            &checkpoints,
                         )
                     } else {
                         let (respond, succeeded) = match job {
@@ -1696,7 +1743,7 @@ fn handle_non_append_command(
                     // (claim-log rows via projection triggers, checkpoint
                     // rows via the manual path) so the next append's
                     // cross-check cannot false-Conflict.
-                    match resync_head_after_write(&connection, head, &trusted) {
+                    match resync_head_after_write(&connection, head, &trusted, &checkpoints) {
                         Ok(()) => {
                             // Health reflects the resynced head before the
                             // caller observes the response, so a caller that
@@ -1754,6 +1801,7 @@ fn handle_non_append_command(
                                     rollback_anchor,
                                     sink_qualification,
                                     trust,
+                                    checkpoint_keys,
                                 );
                             }
                         }
@@ -1830,8 +1878,10 @@ fn handle_non_append_command(
             // and stamp a watermark the archive cannot back. The full chain audit
             // rejects exactly that. Rotation is off the append hot path, so the O(N)
             // rebuild is affordable here even in incremental mode.
+            let checkpoint_resolver = checkpoint_keys.get();
+            let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
             let verified_latest_checkpoint =
-                match verify_checkpoint_chain_integrity(&connection, &trusted) {
+                match verify_checkpoint_chain_integrity(&connection, &trusted, &checkpoints) {
                     Ok(latest) => latest,
                     Err(error) => {
                         completion.complete();
@@ -1893,6 +1943,7 @@ fn handle_non_append_command(
                     rollback_anchor,
                     &health.clock,
                     &trusted,
+                    &checkpoints,
                 )
             }))
             .unwrap_or_else(|payload| Err(receipt_writer_job_panic_error(&payload)));
@@ -1955,6 +2006,7 @@ fn handle_non_append_command(
                         rollback_anchor,
                         sink_qualification,
                         trust,
+                        checkpoint_keys,
                     );
                 }
             }
@@ -1989,7 +2041,10 @@ fn handle_non_append_command(
                         // `incremental_verification = false` because `seed_head_snapshot`
                         // leaves the head UNVALIDATED; reseed full-verifies, so it does
                         // not defer.
-                        let head = seed_verified_head(&connection, &trusted)?;
+                        let checkpoint_resolver = checkpoint_keys.get();
+                        let checkpoints =
+                            CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+                        let head = seed_verified_head(&connection, &trusted, &checkpoints)?;
                         trust.require_current(&trusted)?;
                         Ok::<_, ReceiptStoreError>(head)
                     })
@@ -2035,6 +2090,7 @@ fn handle_non_append_command(
                             rollback_anchor,
                             sink_qualification,
                             trust,
+                            checkpoint_keys,
                         );
                     }
                     Ok(())
@@ -2067,11 +2123,15 @@ fn handle_non_append_command(
                 .and_then(|()| {
                     let mut connection = receipt_pool_connection(pool, sink_qualification)?;
                     trust.require_current(&trusted)?;
+                    let checkpoint_resolver = checkpoint_keys.get();
+                    let checkpoints =
+                        CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
                     evidence_retention::retention_repair_on_writer(
                         &mut connection,
                         &archive_path,
                         &health.clock,
                         &trusted,
+                        &checkpoints,
                     )
                 });
             if outcome.is_ok() {
@@ -2098,7 +2158,12 @@ fn handle_non_append_command(
                             // Recovery must prove a clean head in both modes. The
                             // cheap snapshot defers integrity checks to an append.
                             support::audit_receipt_cost_projection(&connection, &trusted)?;
-                            let head = seed_verified_head(&connection, &trusted)?;
+                            let checkpoint_resolver = checkpoint_keys.get();
+                            let checkpoints = CheckpointKeys::from_slot(
+                                checkpoint_resolver.as_deref(),
+                                &trusted,
+                            );
+                            let head = seed_verified_head(&connection, &trusted, &checkpoints)?;
                             trust.require_current(&trusted)?;
                             Ok::<_, ReceiptStoreError>(head)
                         })
@@ -2173,6 +2238,7 @@ fn build_due_checkpoints_and_record(
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     sink_qualification: Option<&ReceiptSinkQualification>,
     trust: &ReceiptTrustSource,
+    checkpoint_keys: &CheckpointKeySlot,
 ) -> Option<ReceiptStoreError> {
     let signer = checkpoint_signer.as_ref()?;
     // Panic isolation: a panic mid-build
@@ -2188,6 +2254,7 @@ fn build_due_checkpoints_and_record(
             sink_qualification,
             &health.clock,
             trust,
+            checkpoint_keys,
         )
     }))
     .unwrap_or_else(|payload| Err(receipt_writer_job_panic_error(&payload)));
@@ -2221,11 +2288,15 @@ fn build_due_checkpoints(
     sink_qualification: Option<&ReceiptSinkQualification>,
     clock: &crate::store_clock::StoreClock,
     trust: &ReceiptTrustSource,
+    checkpoint_keys: &CheckpointKeySlot,
 ) -> Result<bool, ReceiptStoreError> {
     if signer.max_batch == 0 {
         return Ok(false); // ADR-0008: batch_size 0 disables checkpointing
     }
     let trusted = trust.snapshot()?;
+    let checkpoint_resolver = checkpoint_keys.get();
+    let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+    checkpoints.require_configured()?;
     let mut connection = receipt_pool_connection(pool, sink_qualification)?;
     trust.require_current(&trusted)?;
     let checkpoint_seq_before_refresh = head.checkpoint_seq();
@@ -2241,7 +2312,7 @@ fn build_due_checkpoints(
     // This is an O(1) latest-row read + digest adopt (plus bounded catch-up),
     // NOT a full chain verify, so the incremental hot path stays flat per
     // append.
-    verify_head_against_latest_checkpoint(&connection, head, &trusted)?;
+    verify_head_against_latest_checkpoint(&connection, head, &trusted, &checkpoints)?;
     let refreshed = head.checkpoint_seq() > checkpoint_seq_before_refresh;
     maybe_build_checkpoint(
         &mut connection,
@@ -2251,6 +2322,7 @@ fn build_due_checkpoints(
         clock,
         trust,
         &trusted,
+        &checkpoints,
     )
     .map(|advanced| refreshed || advanced)
 }
@@ -2269,6 +2341,7 @@ fn maybe_build_checkpoint(
     clock: &crate::store_clock::StoreClock,
     trust: &ReceiptTrustSource,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<bool, ReceiptStoreError> {
     if signer.max_batch == 0 {
         return Ok(false);
@@ -2300,7 +2373,12 @@ fn maybe_build_checkpoint(
         Some(frontier) => frontier,
         None => {
             let (frontier, cache_advanced) = build_checkpoint_after_frontier_cache_miss(
-                connection, head, signer, clock, trusted,
+                connection,
+                head,
+                signer,
+                clock,
+                trusted,
+                checkpoints,
             )?;
             advanced = cache_advanced;
             frontier
@@ -2344,9 +2422,11 @@ fn maybe_build_checkpoint(
         let predecessor = head
             .latest_checkpoint
             .as_ref()
-            .map(chio_kernel_core::evidence_verify::verify_integrity_embedded_key)
-            .transpose()
-            .map_err(checkpoint_error_to_receipt_store)?;
+            .map(|checkpoint| verify_trusted_checkpoint(checkpoint, checkpoints))
+            .transpose()?;
+        let checkpoint_signer =
+            chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer.signer)
+                .map_err(checkpoint_error_to_receipt_store)?;
         trust.require_current(trusted)?;
         let checkpoint =
             chio_kernel_core::evidence_verify::build_checkpoint_with_chain_frontier_at(
@@ -2355,7 +2435,7 @@ fn maybe_build_checkpoint(
                 end_seq,
                 &receipt_bytes,
                 chio_kernel_core::evidence_verify::CheckpointSigningContext {
-                    keypair: &signer.keypair,
+                    signer: checkpoint_signer,
                     issued_at: clock.unix_millis()?,
                 },
                 predecessor.as_ref(),
@@ -2385,6 +2465,7 @@ fn maybe_build_checkpoint(
             &checkpoint,
             rollback_anchor,
             trusted,
+            checkpoints,
         )?;
         chain_frontier = adopted_frontier;
         head.latest_checkpoint = Some(adopted);
@@ -2400,6 +2481,7 @@ fn resync_head_after_write(
     connection: &Connection,
     head: &mut VerifiedHead,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let pre_resync_max = head.claim_log_max_seq;
     let (delta_count, post_max) = claim_log_delta_count_and_max_seq(connection, pre_resync_max)?;
@@ -2416,11 +2498,17 @@ fn resync_head_after_write(
     // orphan/divergent delta returns the error, which the Write arm turns into
     // a poisoned head.
     if delta_count > 0 {
-        validate_adopted_claim_log_delta(connection, pre_resync_max, post_max, trusted)?;
+        validate_adopted_claim_log_delta(
+            connection,
+            pre_resync_max,
+            post_max,
+            trusted,
+            checkpoints,
+        )?;
     }
     head.claim_log_count = checked_claim_count(head.claim_log_count, &[delta_count])?;
     head.claim_log_max_seq = post_max;
-    verify_head_against_latest_checkpoint(connection, head, trusted)
+    verify_head_against_latest_checkpoint(connection, head, trusted, checkpoints)
 }
 
 #[cfg(test)]
@@ -2432,6 +2520,7 @@ fn commit_receipt_batch(
     requests: Vec<ReceiptCommitRequest>,
     health: &ReceiptCommitWriterHealth,
     trust: &ReceiptTrustSource,
+    checkpoint_keys: &CheckpointKeySlot,
 ) -> Option<ReceiptStoreError> {
     commit_receipt_batch_with_completions(
         pool,
@@ -2441,6 +2530,7 @@ fn commit_receipt_batch(
             incremental_verification,
             rollback_anchor,
             sink_qualification: None,
+            checkpoint_keys,
         },
         requests,
         health,
@@ -2619,7 +2709,9 @@ fn receipt_store_healthy(
 /// checkpointing (ADR-0008 semantics).
 #[derive(Clone)]
 pub struct BackgroundCheckpointSigner {
-    pub keypair: Arc<Keypair>,
+    /// Bound to the `Checkpoint` role; any other role is refused at install
+    /// and at every build.
+    pub signer: Arc<chio_core::crypto::RoleSigner>,
     pub max_batch: u64,
 }
 
@@ -2711,6 +2803,7 @@ fn append_receipt_batch(
         incremental_verification,
         rollback_anchor,
         sink_qualification,
+        checkpoint_keys,
     } = qualification;
     let trusted = match writer_policy::batch_selection(
         trust,
@@ -2721,6 +2814,8 @@ fn append_receipt_batch(
         // Reject the whole mixed or stale batch without poisoning a sound head.
         Err(error) => return Ok(receipt_batch_error_results(requests.len(), error)),
     };
+    let checkpoint_resolver = checkpoint_keys.get();
+    let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
     let mut connection = receipt_pool_connection(pool, sink_qualification)?;
     if let Err(error) = trust.require_current(trusted) {
         return Ok(receipt_batch_error_results(requests.len(), error.into()));
@@ -2728,7 +2823,7 @@ fn append_receipt_batch(
     ensure_checkpoint_transparency_guards(&connection)?;
     if incremental_verification {
         // O(1) predecessor check (+ bounded catch-up), not a chain rebuild.
-        verify_head_against_latest_checkpoint(&connection, head, trusted)?;
+        verify_head_against_latest_checkpoint(&connection, head, trusted, &checkpoints)?;
     } else {
         validate_claim_receipt_log_entries(&connection)?;
     }
@@ -2748,7 +2843,7 @@ fn append_receipt_batch(
         })
         .transpose()?;
     if !incremental_verification {
-        verify_latest_checkpoint_integrity(&tx, trusted)?;
+        verify_latest_checkpoint_integrity(&tx, trusted, &checkpoints)?;
     }
     // Baseline inside the IMMEDIATE tx: rows another store instance committed
     // since our last look are adopted as pre-existing, so the cross-check
@@ -2764,7 +2859,13 @@ fn append_receipt_batch(
     // single-writer hot path the head is never stale, so pre_delta is 0 and
     // this is a no-op (zero added cost).
     if pre_delta > 0 {
-        validate_adopted_claim_log_delta(&tx, head.claim_log_max_seq, baseline_max, trusted)?;
+        validate_adopted_claim_log_delta(
+            &tx,
+            head.claim_log_max_seq,
+            baseline_max,
+            trusted,
+            &checkpoints,
+        )?;
     }
     if let Err(error) = trust.require_current(trusted) {
         return Ok(receipt_batch_error_results(requests.len(), error.into()));
@@ -2850,7 +2951,7 @@ fn append_receipt_batch(
     // batch projects nothing, so this is a no-op). Fail-closed: a divergent row
     // returns the Conflict before `tx.commit()`, so the head never advances.
     if delta_count > 0 {
-        validate_adopted_claim_log_delta(&tx, baseline_max, post_max, trusted)?;
+        validate_adopted_claim_log_delta(&tx, baseline_max, post_max, trusted, &checkpoints)?;
     }
     let next_claim_count = checked_claim_count(head.claim_log_count, &[pre_delta, delta_count])?;
     // A duplicate can still mutate lineage, so anchor every successful write.
@@ -2923,6 +3024,7 @@ fn execute_anchored_receipt_write(
     job: WriterClosure,
     trust: &ReceiptTrustSource,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> (WriterResponder, ReceiptWriterJobState) {
     let tx = match connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
         Ok(tx) => tx,
@@ -2936,10 +3038,11 @@ fn execute_anchored_receipt_write(
         return (respond, ReceiptWriterJobState::Failed);
     }
     let pre_check = if incremental_verification {
-        verify_head_against_latest_checkpoint(&tx, head, trusted)
-            .and_then(|()| validate_writer_adopted_claim_log_baseline(&tx, head, true, trusted))
+        verify_head_against_latest_checkpoint(&tx, head, trusted, checkpoints).and_then(|()| {
+            validate_writer_adopted_claim_log_baseline(&tx, head, true, trusted, checkpoints)
+        })
     } else {
-        verify_latest_checkpoint_integrity(&tx, trusted)
+        verify_latest_checkpoint_integrity(&tx, trusted, checkpoints)
             // The actor already owns an IMMEDIATE transaction. Validate in
             // that snapshot instead of trying to open a nested transaction.
             .and_then(|()| validate_claim_receipt_log_entries_in_transaction(&tx))
@@ -3485,6 +3588,13 @@ impl SqliteReceiptStore {
         &self,
         signer: BackgroundCheckpointSigner,
     ) -> Result<(), ReceiptStoreError> {
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer.signer)
+            .map_err(checkpoint_error_to_receipt_store)?;
+        if self.checkpoint_signer_keys().is_none() {
+            return Err(ReceiptStoreError::Conflict(
+                "checkpoint signer keys are not configured".to_owned(),
+            ));
+        }
         self.receipt_commit_actor
             .sender
             .try_send(ReceiptCommitCommand::InstallSigner(signer))
@@ -3618,8 +3728,10 @@ impl SqliteReceiptStore {
     pub fn receipt_store_health_read_only(
         path: &Path,
         receipt_trust: &ReceiptTrustSource,
+        checkpoint_signer_keys: &(dyn chio_core::crypto::RoleKeyResolver + Send + Sync),
     ) -> Result<ReceiptStoreHealthReport, ReceiptStoreError> {
         let trusted = receipt_trust.snapshot()?;
+        let checkpoints = CheckpointKeys::new(checkpoint_signer_keys, &trusted);
         let connection = Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -3654,7 +3766,7 @@ impl SqliteReceiptStore {
         // emits a large-backlog gauge (checkpointed defaults to 0 -> the
         // uncheckpointed range spans the whole committed log) with the
         // checkpoint_error attached.
-        match verify_checkpoint_chain_integrity(&connection, &trusted) {
+        match verify_checkpoint_chain_integrity(&connection, &trusted, &checkpoints) {
             Ok(latest) => {
                 let latest_checkpoint_seq = latest
                     .as_ref()
@@ -3732,7 +3844,9 @@ impl SqliteReceiptStore {
         let trusted = self.trusted_kernel_keys()?;
         let reader = self.connection()?;
         let connection = reader.unchecked_transaction()?;
-        latest_checkpointed_entry_seq(&connection, &trusted)
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+        latest_checkpointed_entry_seq(&connection, &trusted, &checkpoints)
     }
 
     pub fn next_checkpoint_range(
@@ -3742,7 +3856,9 @@ impl SqliteReceiptStore {
         let trusted = self.trusted_kernel_keys()?;
         let reader = self.connection()?;
         let connection = reader.unchecked_transaction()?;
-        verified_next_range(&connection, max_batch, &trusted)
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+        verified_next_range(&connection, max_batch, &trusted, &checkpoints)
     }
 
     pub fn receipt_checkpoint_status(
@@ -3758,6 +3874,8 @@ impl SqliteReceiptStore {
         max_batch: Option<u64>,
         trusted: &TrustedKernelKeys,
     ) -> Result<ReceiptCheckpointStatusReport, ReceiptStoreError> {
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
         let reader = self.connection()?;
         let connection = reader.unchecked_transaction()?;
         validate_claim_receipt_log_entries_in_transaction(&connection)?;
@@ -3774,7 +3892,7 @@ impl SqliteReceiptStore {
         // receipt_store_health_read_only.
         let latest_committed_entry_seq = latest_claim_log_entry_seq(&connection)?
             .max(retention_watermark_entry_seq.unwrap_or(0));
-        match verify_checkpoint_chain_integrity(&connection, trusted) {
+        match verify_checkpoint_chain_integrity(&connection, trusted, &checkpoints) {
             Ok(latest) => {
                 let latest_checkpoint_seq = latest
                     .as_ref()
@@ -3802,7 +3920,9 @@ impl SqliteReceiptStore {
                     }
                 }
                 let next_range = match max_batch {
-                    Some(max_batch) => verified_next_range(&connection, max_batch, trusted)?,
+                    Some(max_batch) => {
+                        verified_next_range(&connection, max_batch, trusted, &checkpoints)?
+                    }
                     None => None,
                 };
                 Ok(ReceiptCheckpointStatusReport {
@@ -3827,24 +3947,46 @@ impl SqliteReceiptStore {
         }
     }
 
+    /// Build, sign and persist the next due checkpoint. The candidate is
+    /// signed on this thread from one read snapshot; the writer then
+    /// re-verifies the chain and the candidate before it persists, so a chain
+    /// that moved in between refuses the candidate.
     pub fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
-        keypair: &Keypair,
+        signer: chio_kernel_core::evidence_verify::CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         let trusted = self.trusted_kernel_keys()?;
-        let keypair = keypair.clone();
-        let clock = self.clock.clone();
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let next = {
+            let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+            let reader = self.connection()?;
+            let connection = reader.unchecked_transaction()?;
+            sign_next_receipt_checkpoint(
+                &connection,
+                max_batch,
+                signer,
+                &self.clock,
+                &trusted,
+                &checkpoints,
+            )?
+        };
+        let checkpoint = match next {
+            NextReceiptCheckpoint::NotDue(report) => return Ok(report),
+            NextReceiptCheckpoint::Signed(checkpoint) => checkpoint,
+        };
         let anchor = self.rollback_anchor.clone();
+        let job_trusted = Arc::clone(&trusted);
         self.writer_handle_with_trust(&trusted)
             .run_write(move |connection| {
-                create_checkpoint_anchored(
+                let checkpoints =
+                    CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &job_trusted);
+                store_signed_receipt_checkpoint_anchored(
                     connection,
-                    max_batch,
-                    &keypair,
+                    &checkpoint,
                     anchor.as_deref(),
-                    &clock,
-                    &trusted,
+                    &job_trusted,
+                    &checkpoints,
                 )
             })
     }
@@ -3922,12 +4064,15 @@ impl SqliteReceiptStore {
         // up. `trusted_retention_watermark` is fail-closed (0 unless the boundary,
         // the absent live prefix, and the backing archive all check out), so a
         // forged watermark cannot suppress the rebuild for an unarchived range.
-        let trusted_watermark = trusted_retention_watermark(&connection, trusted)?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
+        let trusted_watermark = trusted_retention_watermark(&connection, trusted, &checkpoints)?;
         let verified_persisted = match load_latest_persisted_checkpoint_row(&connection)?
-            .and_then(|row| parse_persisted_checkpoint_row(row).ok())
+            .and_then(|row| parse_persisted_checkpoint_row(row, &checkpoints).ok())
         {
             Some(checkpoint)
-                if latest_checkpoint_is_chain_connected(&connection, &checkpoint).is_ok() =>
+                if latest_checkpoint_is_chain_connected(&connection, &checkpoint, &checkpoints)
+                    .is_ok() =>
             {
                 if checkpoint.body.batch_end_seq <= trusted_watermark {
                     Some(checkpoint)
@@ -4023,8 +4168,9 @@ fn latest_claim_log_entry_seq(connection: &Connection) -> Result<u64, ReceiptSto
 fn latest_checkpointed_entry_seq(
     connection: &Connection,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<u64, ReceiptStoreError> {
-    verify_checkpoint_chain_integrity(connection, trusted)
+    verify_checkpoint_chain_integrity(connection, trusted, checkpoints)
         .map(|latest| latest.map_or(0, |checkpoint| checkpoint.body.batch_end_seq))
 }
 
@@ -4032,6 +4178,7 @@ fn next_checkpoint_range_for_connection(
     connection: &Connection,
     max_batch: u64,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<Option<ReceiptCheckpointRange>, ReceiptStoreError> {
     if max_batch == 0 {
         return Err(ReceiptStoreError::Conflict(
@@ -4039,7 +4186,7 @@ fn next_checkpoint_range_for_connection(
         ));
     }
     let latest_committed = latest_claim_log_entry_seq(connection)?;
-    let latest_checkpointed = latest_checkpointed_entry_seq(connection, trusted)?;
+    let latest_checkpointed = latest_checkpointed_entry_seq(connection, trusted, checkpoints)?;
     if latest_committed <= latest_checkpointed {
         return Ok(None);
     }
