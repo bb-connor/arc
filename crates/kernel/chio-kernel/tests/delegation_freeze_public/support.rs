@@ -6,9 +6,9 @@ use chio_core::capability::caveat::{
 };
 use chio_core::capability::scope::{ChioScope, Operation, ResourceGrant, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, KeySet, RoleSigner, Signer};
 use chio_core::receipt::evidence::CapabilitySnapshot;
 use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, KeySet, RoleSigner, Signer};
 use chio_core::{Keypair, PublicKey, ResourceContent, ResourceDefinition, SessionId};
 use chio_kernel::{
     CapabilityIssuanceAdmissionAuthority, ChioKernel, KernelConfig, KernelError,
@@ -202,8 +202,7 @@ impl Fixture {
         };
         let root = kernel.issue_capability(&root_holder.public_key(), scope.clone(), 300)?;
         let directory = tempfile::tempdir()?;
-        let issuers =
-            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())])?;
+        let issuers = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())])?;
         let store = Arc::new(
             SqliteReceiptStore::open(
                 directory.path().join("receipts.sqlite3"),
@@ -240,8 +239,8 @@ impl Fixture {
         }
     }
 
-    pub fn delegated(&self, id: &str, lineage: Option<&str>) -> TestResult<CapabilityToken> {
-        self.delegated_from(&self.root, id, lineage)
+    pub fn delegated(&self, id: &str) -> TestResult<CapabilityToken> {
+        self.delegated_from(&self.root, id)
     }
 
     /// The parent must share the root holder as its subject.
@@ -249,27 +248,19 @@ impl Fixture {
         &self,
         parent: &CapabilityToken,
         id: &str,
-        lineage: Option<&str>,
     ) -> TestResult<CapabilityToken> {
-        self.delegated_by(parent, &self.root_holder, id, lineage)
+        self.delegated_by(parent, &self.root_holder, id)
             .map(|(token, _holder)| token)
     }
 
+    /// Signed delegation carries no security binding: only a directly
+    /// issued token can be bound, so every delegated child is unbound.
     pub fn delegated_by(
         &self,
         parent: &CapabilityToken,
         parent_holder: &Keypair,
         id: &str,
-        lineage: Option<&str>,
     ) -> TestResult<(CapabilityToken, Keypair)> {
-        // Signed delegation no longer carries a security binding: only a
-        // directly issued token can be bound.
-        if let Some(lineage) = lineage {
-            return Err(format!(
-                "delegated capabilities cannot carry a security binding (lineage {lineage})"
-            )
-            .into());
-        }
         let child_holder = Keypair::generate();
         let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_holder.clone()));
         let link = DelegationLink::sign(
