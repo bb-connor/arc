@@ -54,7 +54,6 @@ issuers. It declares no Cargo features and is unpublished (`publish = false`).
 
 - [Architecture](ARCHITECTURE.md)
 - [Trust-control contract](../../../spec/PROTOCOL.md#9-trust-control-contract)
-- [Pheromone substrate](../chio-pheromone/README.md)
 - [Core receipt types](../../core/chio-core-types/README.md)
 
 [License](../../../LICENSE)

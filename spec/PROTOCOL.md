@@ -502,11 +502,6 @@ Wrapper schema ids, one per signed artifact type:
 | `PasskeyCapability` | `chio.passkey-capability.v1` |
 | `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` |
 | `DkgPackage` transport signature | `chio.frost.dkg-package.v1` |
-| `RelayAlertAssuranceArchivePackageManifest` | `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1` |
-| `RelayAlertAssuranceExportManifest` | `chio.pheromone.relay-alert-assurance-export-manifest.v1` |
-| `PeerDirectoryBundleDocument` | `chio.pheromone.peer-directory-bundle.v1` |
-| `PheromoneRelayHttpRequest` | `chio.pheromone.relay-http-request.v1` |
-| `PheromoneDeposit` | `chio.pheromone-deposit.v1` |
 | `TeeBlessAuditEntry` | `chio.tee-bless-audit.v1` |
 | tool-server ack | `chio.runtime.tool-server-ack-signature.v1` |
 | public settlement proof bundle | `chio.web3-settlement-proof-bundle.v1` |
@@ -4608,15 +4603,6 @@ count is capped, and blocking negative events require corroboration when the
 policy says so. Shared clearing is still operator-local evaluation truth, not a
 universal oracle or automatic runtime admission.
 
-Chio runtime admission may consume pheromone concentration as evidence only
-when a verifier-owned runtime policy explicitly enables it. The runtime policy,
-peer weights, runtime trust input, and trusted verifier keys are local verifier
-inputs. Request JSON may reference stable ids and hashes, but it cannot carry
-trust roots or widen admission. Observe-only pheromone reports remain receipt
-metadata and cannot change the verdict. Enforced policy can allow, deny, or
-escalate before tool dispatch, but it does not issue leases, create governance
-receipts, mutate trust, settle payments, or perform peer discovery.
-
 Chio runtime proof-parity reports bind local admission output to structured
 step evidence before claiming proof regeneration success. A runtime workflow
 run report records per-step admission report hashes, tool receipt ids and
@@ -4644,8 +4630,8 @@ evidence sink health, and ready/degraded state without widening admission
 authority. Drift reports compare repeated verifier-accepted local proof outputs
 by manifest closure, proof-regeneration reports, source records, verifier
 report hashes, and stable semantic fields. Drift is operator evidence only; it
-does not mutate policy, trust, leases, governance, settlement, pheromone state,
-or provider routing.
+does not mutate policy, trust, leases, governance, settlement, or provider
+routing.
 
 Chio runtime operations hardening supervises local orchestration runs
 without changing admission authority. A supervisor profile controls local run
@@ -4736,8 +4722,7 @@ regeneration accepted by the existing proof verification implementation. Hash-on
 self-attestation, copied static proof packages, compatibility-only bilateral
 predicates, and package-carried trust roots do not satisfy closure. The
 boundary remains local evidence only and does not add dynamic trust, settlement
-finality, hidden predicates, new transports, FROST, or pheromone-driven
-authority decisions.
+finality, hidden predicates, new transports, or FROST.
 
 `POST /v1/registry/market/fees/issue`,
 `POST /v1/registry/market/penalties/issue`, and

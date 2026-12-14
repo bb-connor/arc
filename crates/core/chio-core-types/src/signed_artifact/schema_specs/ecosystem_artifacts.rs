@@ -420,56 +420,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.passport-verifier-policy.v1",
         "passport_verifier_policy",
     ),
-    (
-        "chio.pheromone-deposit.v1",
-        Some(("chio_pheromone_deposit", "chio-pheromone-transit/v1")),
-    ),
-    (
-        "chio.pheromone-observation-cost-statement.v1",
-        Some((
-            "chio_pheromone_observation_cost_statement",
-            "chio-final-architecture/v1",
-        )),
-    ),
-    (
-        "chio.pheromone-observation-cost-verifier-root.v1",
-        Some((
-            "chio_pheromone_observation_cost_verifier_root",
-            "chio-final-architecture/v1",
-        )),
-    ),
-    (
-        "chio.pheromone-transit-policy.v1",
-        Some(("chio_pheromone_transit_policy", "chio-pheromone-transit/v1")),
-    ),
-    (
-        "chio.pheromone.peer-directory-bundle.v1",
-        Some((
-            "chio_pheromone_peer_directory_bundle",
-            "chio-pheromone-relay-operations/v1",
-        )),
-    ),
-    (
-        "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
-        Some((
-            "chio_pheromone_relay_alert_assurance_archive_package_manifest",
-            "chio-pheromone-relay-alert-assurance-archive-package/v1",
-        )),
-    ),
-    (
-        "chio.pheromone.relay-alert-assurance-export-manifest.v1",
-        Some((
-            "chio_pheromone_relay_alert_assurance_export_manifest",
-            "chio-pheromone-relay-alert-assurance-export/v1",
-        )),
-    ),
-    (
-        "chio.pheromone.relay-http-request.v1",
-        Some((
-            "chio_pheromone_relay_http_request",
-            "chio-pheromone-relay/v1",
-        )),
-    ),
     signing_wrapper(
         "chio.policy.activation-receipt-signature.v1",
         "policy_activation_receipt_signature",

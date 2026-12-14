@@ -197,10 +197,6 @@ audited_as = "0.1.2"
 version = "0.1.0"
 audited_as = "0.1.2"
 
-[[unpublished.chio-pheromone]]
-version = "0.1.0"
-audited_as = "0.1.2"
-
 [[unpublished.chio-proof-room]]
 version = "0.1.0"
 audited_as = "0.1.2"
@@ -928,13 +924,6 @@ user-name = "connor"
 [[publisher.chio-otel-receipt-exporter]]
 version = "0.1.2"
 when = "2026-08-02"
-user-id = 386786
-user-login = "bb-connor"
-user-name = "connor"
-
-[[publisher.chio-pheromone]]
-version = "0.1.2"
-when = "2026-08-01"
 user-id = 386786
 user-login = "bb-connor"
 user-name = "connor"

@@ -285,9 +285,6 @@ audit-as-crates-io = true
 [policy.chio-otel-receipt-exporter]
 audit-as-crates-io = true
 
-[policy.chio-pheromone]
-audit-as-crates-io = true
-
 [policy.chio-policy]
 audit-as-crates-io = true
 
