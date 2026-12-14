@@ -575,7 +575,7 @@ pub(crate) enum GuardMarketCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Show price, reputation floor, cosign status, recent settlements.
+    /// Show price, reputation floor and recent settlements.
     Info {
         /// Path to the marketplace catalog JSON file.
         #[arg(long, value_name = "PATH")]
