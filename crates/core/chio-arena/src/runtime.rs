@@ -291,7 +291,7 @@ fn response_was_rewritten(response: &ToolCallResponse) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         kinds::TrustLevel,
@@ -324,7 +324,10 @@ mod tests {
     fn response_with_metadata(
         metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, Box<dyn std::error::Error>> {
-        let keypair = Keypair::generate();
+        let signer = RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(&[0xa1; 32])),
+        );
         let action = ToolCallAction::from_parameters(json!({"path": "/tmp/chio-arena.txt"}))?;
         let receipt = ChioReceipt::sign(
             ChioReceiptBody {
@@ -347,10 +350,10 @@ mod tests {
                 metadata,
                 trust_level: TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: signer.public_key()?.id(),
+                subject: None,
             },
-            &keypair,
+            &signer,
         )?;
         Ok(ToolCallResponse {
             request_id: "arena-request-1".to_string(),

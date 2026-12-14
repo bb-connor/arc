@@ -28,17 +28,19 @@ use chio_arena::{
     DeterministicScheduler, KernelStepRequest, Scenario, ScenarioVerdict, ScheduledStep,
     VirtualClock,
 };
-use chio_core::{
-    capability::scope::{ChioScope, Operation, ToolGrant},
-    Keypair,
-};
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core::receipt::body::ChioReceipt;
+use chio_core::receipt::decision::ToolCallAction;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
 };
 use rand::RngCore;
 use serde_json::json;
+
+mod support;
+use support::TestResult;
 
 const REFERENCE_SCENARIOS: &[&str] = &[
     "../../../arena/scenarios/walking_skeleton.toml",
@@ -171,12 +173,23 @@ fn clock_trace(
 async fn run_verdict_trace(
     scenario: &Scenario,
 ) -> Result<Vec<(String, String, ScenarioVerdict)>, Box<dyn std::error::Error>> {
+    let run = run_scenario(scenario).await?;
+    Ok(run
+        .receipts
+        .into_iter()
+        .map(|receipt| (receipt.step_id, receipt.request_id, receipt.verdict))
+        .collect())
+}
+
+/// Run the scenario and verify every receipt against the pinned Receipt key
+/// and the request that produced it before any verdict is compared.
+async fn run_scenario(scenario: &Scenario) -> TestResult<ArenaRun> {
     let kernel = Arc::new(build_kernel()?);
     let bindings = shared_kernel_bindings(scenario, kernel.clone());
     let mut requests = Vec::with_capacity(scenario.steps.len());
     for step in &scenario.steps {
         let capability = kernel.issue_capability(
-            &Keypair::generate().public_key(),
+            &support::subject(),
             ChioScope {
                 grants: vec![ToolGrant {
                     server_id: step.server.clone(),
@@ -216,6 +229,16 @@ async fn run_verdict_trace(
         });
     }
 
+    let expected: Vec<_> = requests
+        .iter()
+        .map(|step| {
+            (
+                step.request.request_id.clone(),
+                step.request.tool_name.clone(),
+                step.request.arguments.clone(),
+            )
+        })
+        .collect();
     let run: ArenaRun = if scenario.agents.len() == 1 {
         ArenaRuntime::new(kernel.clone())
             .run(scenario, requests)
@@ -224,15 +247,59 @@ async fn run_verdict_trace(
         ArenaRuntime::run_multi_agent(scenario, bindings, requests).await?
     };
 
-    Ok(run
-        .receipts
-        .into_iter()
-        .map(|receipt| (receipt.step_id, receipt.request_id, receipt.verdict))
-        .collect())
+    let trust = support::receipt_trust()?;
+    for receipt in &run.receipts {
+        let (_, tool_name, arguments) = expected
+            .iter()
+            .find(|(request_id, _, _)| *request_id == receipt.request_id)
+            .ok_or("receipt for an unknown request")?;
+        verify_receipt(&trust, &receipt.receipt, tool_name, arguments)?;
+    }
+    Ok(run)
+}
+
+fn verify_receipt(
+    trust: &TrustedKernelKeys,
+    receipt: &ChioReceipt,
+    tool_name: &str,
+    arguments: &serde_json::Value,
+) -> TestResult {
+    trust.verify_tool_receipt(receipt)?;
+    let expected = ToolCallAction::from_parameters(arguments.clone())?;
+    if receipt.tool_name != tool_name || receipt.action.parameter_hash != expected.parameter_hash {
+        return Err("receipt does not bind the expected request".into());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn corrupted_or_substituted_receipts_are_refused() -> TestResult {
+    let scenario_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_SCENARIOS[0]);
+    let scenario = load_scenario(&scenario_path)?;
+    let run = run_scenario(&scenario).await?;
+    let step = scenario.steps.first().ok_or("scenario has no steps")?;
+    let genuine = run.receipts.first().ok_or("run has no receipts")?.receipt.clone();
+    let trust = support::receipt_trust()?;
+    verify_receipt(&trust, &genuine, &step.tool, &step.arguments)?;
+
+    let mut altered = genuine.clone();
+    altered.action.parameters = json!({ "path": "/etc/shadow" });
+    assert!(trust.verify_tool_receipt(&altered).is_err());
+    assert!(verify_receipt(&trust, &genuine, &step.tool, &json!({ "path": "/other" })).is_err());
+
+    let substitute = RoleSigner::new(
+        AuthorityRole::Receipt,
+        Arc::new(Keypair::from_seed(&[0xee; 32])),
+    );
+    let mut body = genuine.body();
+    body.signer = substitute.public_key()?.id();
+    let substituted = ChioReceipt::sign(body, &substitute)?;
+    assert!(trust.verify_tool_receipt(&substituted).is_err());
+    Ok(())
 }
 
 fn build_kernel() -> Result<ChioKernel, Box<dyn std::error::Error>> {
-    let mut kernel = ChioKernel::new(kernel_config());
+    let mut kernel = support::kernel()?;
     kernel.register_tool_server(Box::new(EchoServer {
         id: "filesystem".to_string(),
     }));
@@ -263,26 +330,5 @@ impl ToolServerConnection for EchoServer {
             "tool": tool_name,
             "echo": arguments,
         }))
-    }
-}
-
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "arena-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
     }
 }

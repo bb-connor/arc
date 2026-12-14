@@ -12,12 +12,14 @@ use chio_arena::{
     write_arena_bundle, AdversaryClass, ArenaReceipt, ArenaRun, BlessEnv, Leaderboard,
     ScenarioVerdict, ARENA_PROMOTE_CAP_DEFAULT,
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::sha256_hex;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
 use serde_json::{json, Value};
+
+mod support;
 
 #[derive(Default)]
 struct StubEnv {
@@ -68,7 +70,7 @@ expect_verdict = "deny"
 }
 
 fn deny_receipt() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
-    let keypair = Keypair::generate();
+    let signer = support::receipt_signer();
     let action = ToolCallAction::from_parameters(json!({"path": "/tmp/smoke-deny.txt"}))?;
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
@@ -94,10 +96,10 @@ fn deny_receipt() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: support::receipt_pin().id(),
+            subject: None,
         },
-        &keypair,
+        &signer,
     )?;
     Ok(ArenaReceipt {
         step_id: "step-deny".to_string(),
