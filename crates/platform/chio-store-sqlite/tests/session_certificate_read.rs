@@ -12,7 +12,8 @@ use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{build_checkpoint, ReceiptReadContext, ReceiptStoreError};
 use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_store_sqlite::{
-    collect_retained_session_receipts_read_only, RetainedSessionReceipts, SqliteReceiptStore,
+    collect_retained_session_receipts_read_only, RetainedSessionReceipts, SessionReadTrust,
+    SqliteReceiptStore,
 };
 use chio_test_support::prelude::*;
 use serde_json::json;
@@ -62,9 +63,11 @@ impl Enrollment {
             path,
             session_id,
             read_context,
-            &self.trust,
-            &*self.roles,
-            &*self.roles,
+            SessionReadTrust {
+                receipts: &self.trust,
+                checkpoints: &*self.roles,
+                capability_issuers: &*self.roles,
+            },
         )
     }
 }

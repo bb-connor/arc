@@ -1200,7 +1200,7 @@ fn cognition_market_pool_resigned_allocation_reuses_balance_and_retains_original
 }
 
 fn assert_pool_receipt(receipt: &ChioReceipt, pinned: &PublicKey) {
-    const SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
+    const SCHEMA: &str = chio_core::receipt::body::CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA;
     ensure_schema_role(SCHEMA, AuthorityRole::FindingPool)
         .test_expect("mutation receipts must be registered for the FindingPool role");
     assert_eq!(receipt.signer, pinned.id());
