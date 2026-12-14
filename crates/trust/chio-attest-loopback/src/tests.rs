@@ -116,7 +116,9 @@ fn runtime_artifacts_from_package_rejects_fixture_length_mismatch() {
 #[test]
 fn fresh_package_verifies() {
     let package = fresh_proof_package().expect("fresh package builds");
-    let trust_bundle = verifier_trust_bundle().expect("verifier trust bundle builds");
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     let context = verification_context();
     let report = verify_package(&package, &trust_bundle, &context).expect("fresh package verifies");
     assert!(report.accepted);
@@ -151,7 +153,7 @@ fn authority_issuance_request_hashes_signed_receipt_body_for_governance(
 #[test]
 fn authority_issuance_request_for_package_uses_package_receipt_hashes(
 ) -> Result<(), ChioPackageError> {
-    let package = fixture_proof_package()?;
+    let package = fresh_proof_package()?;
     let request = authority_issuance_request_for_package(&package)?;
 
     for request_step in &request.steps {
@@ -308,11 +310,13 @@ fn runtime_receipt_package_rejects_cross_workflow_action_payload() -> Result<(),
 #[test]
 fn missing_ladder_ref_fails_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package
         .workflow_intersection
         .pairwise_intersection_refs
         .retain(|peer| peer.peer_kernel_id != "did:chio:vendor-a");
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("pairwise ref") || error.to_string().contains("hash"));
@@ -321,7 +325,9 @@ fn missing_ladder_ref_fails_closed() {
 #[test]
 fn package_peer_pin_not_present_in_trust_bundle_fails_closed() {
     let package = fresh_proof_package().unwrap();
-    let mut document = verifier_trust_bundle_document().unwrap();
+    // Hedged signatures differ per build, so the trust bundle document is
+    // derived from this package.
+    let mut document = verifier_trust_bundle_document_for_package(&package).unwrap();
     document
         .peers
         .retain(|binding| binding.kernel_id != "did:chio:vendor-a");
@@ -335,7 +341,9 @@ fn package_peer_pin_not_present_in_trust_bundle_fails_closed() {
 #[test]
 fn workflow_intersection_hash_mismatch_fails_closed() {
     let package = fresh_proof_package().unwrap();
-    let mut document = verifier_trust_bundle_document().unwrap();
+    // Hedged signatures differ per build, so the trust bundle document is
+    // derived from this package.
+    let mut document = verifier_trust_bundle_document_for_package(&package).unwrap();
     document.workflow_intersections[0].sha256 = "f".repeat(64);
     let trust_bundle = ChioVerifierTrustBundle::from_document(document).unwrap();
     let context = verification_context();
@@ -346,6 +354,9 @@ fn workflow_intersection_hash_mismatch_fails_closed() {
 #[test]
 fn stale_lease_fails_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package.capability_leases[0].body.expires_at_unix_ms = GENERATED_AT_UNIX_MS;
     package.lease_scope_bindings[0].expires_at_unix_ms = GENERATED_AT_UNIX_MS;
     package.capability_leases[0].body.scope_digest = package.lease_scope_bindings[0]
@@ -356,7 +367,6 @@ fn stale_lease_fails_closed() {
         &role_signer(AuthorityRole::Capability, BUYER_SEED),
     )
     .expect("lease re-signs");
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("expired") || error.to_string().contains("signature"));
@@ -365,8 +375,10 @@ fn stale_lease_fails_closed() {
 #[test]
 fn mismatched_governance_receipt_fails_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package.governance_receipts[0].body.workflow_id = "wf-other".to_string();
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("signature") || error.to_string().contains("workflow"));
@@ -375,9 +387,11 @@ fn mismatched_governance_receipt_fails_closed() {
 #[test]
 fn tampered_step_parent_hash_fails_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package.workflow_receipt.steps[1].parent_receipt_sha256 = Some("0".repeat(64));
     resign_workflow_receipt(&mut package).expect("workflow resigns");
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(
@@ -389,13 +403,15 @@ fn tampered_step_parent_hash_fails_closed() {
 #[test]
 fn bad_vendor_signature_fails_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package.workflow_receipt.vendor_signatures[0].signature = Keypair::from_seed(&[99; 32])
         .sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-            b"not the workflow body",
+            b"bm90.dGhlLXdvcmtmbG93LWJvZHk",
         )
         .unwrap();
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("vendor signature"));
@@ -404,8 +420,10 @@ fn bad_vendor_signature_fails_closed() {
 #[test]
 fn unsupported_claims_fail_closed() {
     let mut package = fresh_proof_package().unwrap();
+    // Hedged signatures differ per build, so the trust bundle is
+    // derived from this package before any mutation.
+    let trust_bundle = trust_bundle_for(&package);
     package.claims.zkvm = true;
-    let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("zkVM"));
@@ -497,4 +515,11 @@ fn bilateral_envelope_deny_verdict_fails_package_verification() {
         message.contains("deny"),
         "expected deny verdict, got: {message}"
     );
+}
+
+fn trust_bundle_for(package: &ChioProofPackage) -> ChioVerifierTrustBundle {
+    ChioVerifierTrustBundle::from_document(
+        verifier_trust_bundle_document_for_package(package).expect("trust bundle document builds"),
+    )
+    .expect("trust bundle builds")
 }
