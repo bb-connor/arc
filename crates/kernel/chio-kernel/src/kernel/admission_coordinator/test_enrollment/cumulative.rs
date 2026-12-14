@@ -371,55 +371,6 @@ impl TestAdmissionEnrollment {
         self.entry.set(entry).map_err(|_| mismatch())
     }
 
-    /// Confirm the fixture's own original or its authenticated vote attempt.
-    /// Admission still runs the live directory, time, guard and budget checks.
-    pub(in crate::kernel) fn require_cumulative_enrollment(
-        &self,
-        kernel: &ChioKernel,
-        snapshot: &Arc<KernelAuthoritySnapshot>,
-        request: &ToolCallRequest,
-        verified: &VerifiedCapability,
-    ) -> Result<(), KernelError> {
-        let entry = self.entry.get().ok_or_else(mismatch)?;
-        let runtime = kernel.durable_runtime()?;
-        let evidence = entry.evidence()?;
-        if evidence.original.governed_intent.is_none()
-            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_authorities))
-            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_tool_recoveries))
-            || !Arc::ptr_eq(snapshot, &entry.original)
-            || !verified.same_verified_body(&entry.verified)
-            || !verified.matches_verified_token_body(&request.capability)
-            || !entry
-                .profile
-                .permits(kernel, entry.verified.scope(), request, None)
-        {
-            return Err(mismatch());
-        }
-
-        let authority = runtime.original_authority(&entry.binding, AdmissionAuthorityUse::Fresh)?;
-        entry
-            .recovery(AdmissionAuthorityUse::Fresh)
-            .map_err(durable_store_error)?
-            .require_original_fresh(&entry.binding, request, &authority)?;
-        let receipt = authority.frozen_receipt().map_err(durable_store_error)?;
-        let (binding, _) = prepare_local(
-            kernel,
-            snapshot,
-            request,
-            &receipt,
-            None,
-            entry.profile,
-            None,
-        )?;
-        self.exact(&binding).map_err(durable_store_error)?;
-        if request.threshold_approval_proposal.is_some() {
-            entry.verify_attempt(request)?;
-        } else {
-            evidence.require_initial(request)?;
-        }
-        Ok(())
-    }
-
     pub(in crate::kernel) fn observe_cumulative_initial(
         &self,
         binding: &AdmissionOperationBindingV1,
