@@ -339,8 +339,8 @@ fn proof_export_admin_full_evidence_v1_preserves_manifested_private_evidence() {
 fn proof_export_public_redaction_preserves_collected_catalog_negative_artifacts() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let artifact_dir =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let collected_bundle = tempdir.path().join("collected-commerce-passport");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let collected_bundle = tempdir.path().join("collected-settlement-passport");
     let collect = chio(&[
         "proof",
         "collect",
@@ -352,7 +352,7 @@ fn proof_export_public_redaction_preserves_collected_catalog_negative_artifacts(
         utf8_path(&collected_bundle).as_str(),
     ]);
     assert_success(&collect);
-    let output_file = tempdir.path().join("collected-commerce-public.tgz");
+    let output_file = tempdir.path().join("collected-settlement-public.tgz");
 
     let export = chio(&[
         "proof",

@@ -70,53 +70,9 @@ fn proof_explain_reports_swarm_claims_as_verified() {
 }
 
 #[test]
-fn proof_explain_reports_agent_web_projection_reasoning() {
-    let bundle = workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&[
-        "proof",
-        "explain",
-        bundle.as_str(),
-        "--claim",
-        "claim.agent_web.unsupported_claims_limited",
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let stdout = stdout(output);
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("explain report parses");
-    assert_eq!(
-        report["claim_id"],
-        "claim.agent_web.unsupported_claims_limited"
-    );
-    assert_eq!(report["status"], "verified");
-    let agent_web = &report["agent_web"];
-    assert!(agent_web["projections"]
-        .as_array()
-        .test_expect("Agent Web projections array")
-        .iter()
-        .any(|projection| projection["source_protocol"] == "mcp"
-            && projection["external_subject_digest"].as_str().is_some()));
-    assert!(agent_web["unsupported_claims"]
-        .as_array()
-        .test_expect("Agent Web unsupported claims array")
-        .iter()
-        .any(|claim| claim == "claim.external.mcp_tool_call_is_chio_authority"));
-    assert!(agent_web["limitations"]
-        .as_array()
-        .test_expect("Agent Web limitations array")
-        .iter()
-        .any(|limitation| limitation
-            .as_str()
-            .is_some_and(|limitation| limitation.contains("not Chio capability authority"))));
-}
-
-#[test]
 fn proof_explain_reports_risk_facility_reasoning() {
     let bundle =
-        workspace_root().join("fixtures/proof-room/enterprise-export/valid-autonomous-commerce");
+        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
     let bundle = utf8_path(&bundle);
 
     let output = chio(&[
@@ -186,7 +142,7 @@ fn proof_explain_reports_risk_sanction_reserve_ledger() {
 #[test]
 fn proof_explain_reports_domain_claim_evidence_graph() {
     let bundle =
-        workspace_root().join("fixtures/proof-room/enterprise-export/valid-autonomous-commerce");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
     let bundle = utf8_path(&bundle);
 
     let output = chio(&[
@@ -194,7 +150,7 @@ fn proof_explain_reports_domain_claim_evidence_graph() {
         "explain",
         bundle.as_str(),
         "--claim",
-        "claim.enterprise.control_map_bound",
+        "claim.public_settlement.finality_verified",
         "--json",
     ]);
 
@@ -202,7 +158,7 @@ fn proof_explain_reports_domain_claim_evidence_graph() {
     let stdout = stdout(output);
     let report: serde_json::Value =
         serde_json::from_str(&stdout).test_expect("explain report parses");
-    assert_eq!(report["claim_id"], "claim.enterprise.control_map_bound");
+    assert_eq!(report["claim_id"], "claim.public_settlement.finality_verified");
     assert_eq!(report["status"], "verified");
     let evidence_paths = report["evidence_paths"]
         .as_array()

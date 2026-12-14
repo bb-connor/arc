@@ -1,4 +1,4 @@
-use super::super::unit_tests::{TestEnvGuard, AGENT_WEB_ENV_LOCK};
+use super::super::unit_tests::{TestEnvGuard, PROOF_ENV_LOCK};
 use super::*;
 use chio_errors::_generated::error_codes::{CLI_IO, TRANSACTION_VERIFIER_CONTEXT_INVALID};
 
@@ -19,7 +19,7 @@ fn assert_context_rejection(error: CliError) {
 }
 
 fn with_pinned_document<T>(name: &'static str, bytes: &[u8], read: impl FnOnce() -> T) -> T {
-    let _lock = AGENT_WEB_ENV_LOCK
+    let _lock = PROOF_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = tempfile::NamedTempFile::new().unwrap();

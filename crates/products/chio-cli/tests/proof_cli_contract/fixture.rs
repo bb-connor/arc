@@ -20,7 +20,6 @@ fn proof_fixture_list_reports_proof_fixtures() {
 
     for expected_fixture_id in [
         "single-call-authority",
-        "commerce-transaction-passport",
         "minimal-passport-valid",
         "runtime-side-effecting-call",
         "runtime-attack-simulation-confused-deputy-route-metadata",
@@ -41,12 +40,10 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "runtime-chaos-registry-split-brain",
         "runtime-chaos-clock-skew-expiry-bypass",
         "runtime-chaos-sandbox-profile-drift",
-        "commerce-offline-psp",
         "workflow-preflight-valid",
         "workflow-preflight-broader-child-scope",
         "workflow-preflight-planning-artifact-claims-authority",
         "recursive-runtime-swarm",
-        "disclosure-and-agent-web-envelope",
         "recursive-runtime-swarm-stale-continuation",
         "recursive-runtime-swarm-budget-allocations-exceed-pool",
         "recursive-runtime-swarm-graph-cycle",
@@ -69,28 +66,6 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "public-settlement-missing-independent-head",
         "public-settlement-independent-head-block-hash-mismatch",
         "public-settlement-wrong-chain-id",
-        "agent-web-interop",
-        "agent-web-external-digest-mismatch",
-        "agent-web-missing-required-signature",
-        "agent-web-cloudevents-specversion-mismatch",
-        "agent-web-graphql-http-draft-version-missing",
-        "agent-web-graphql-errors-projected-as-success",
-        "agent-web-mcp-authority-claim-not-limited",
-        "agent-web-sidecar-claim-marked-native",
-        "agent-web-unsupported-claim-not-limited",
-        "agent-web-external-subject-schema-mismatch",
-        "agent-web-acp-client-unsupported-bridge-allowed",
-        "agent-web-email-send-missing-message-digest",
-        "agent-web-calendar-time-range-mismatch",
-        "agent-web-slack-failed-provider-response",
-        "agent-web-kubernetes-admission-uid-mismatch",
-        "agent-web-oci-tag-only-ref",
-        "agent-web-slsa-unverified-provenance",
-        "agent-web-a2a-authority-claim-not-limited",
-        "agent-web-ap2-detached-from-order",
-        "agent-web-vc-unbound-receipt",
-        "enterprise-autonomous-commerce",
-        "trust-market-context",
         "minimal-passport-evidence-graph-digest-mismatch",
         "minimal-passport-policy-digest-mismatch",
         "minimal-passport-unknown-schema",
@@ -102,43 +77,6 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "runtime-reused-nonce",
         "runtime-sandbox-mismatch",
         "runtime-stale-revocation",
-        "commerce-payment-wrong-merchant",
-        "commerce-expired-mandate",
-        "commerce-payment-before-budget",
-        "commerce-quote-evidence-mismatch",
-        "commerce-open-dispute-completed",
-        "commerce-fraud-declined",
-        "commerce-currency-mismatch",
-        "commerce-payment-amount-mismatch",
-        "commerce-mandate-occurrence-limit",
-        "commerce-intent-evidence-mismatch",
-        "commerce-provider-admission-mismatch",
-        "commerce-settlement-packet-mismatch",
-        "commerce-reconciliation-mismatch",
-        "enterprise-coverage-subject-mismatch",
-        "enterprise-risk-reserve-state-missing",
-        "enterprise-settlement-counterparty-mismatch",
-        "enterprise-control-map-missing-gate",
-        "enterprise-double-consumed-reserve",
-        "enterprise-duplicate-reserve-receipt-id",
-        "enterprise-export-bundle-digest-mismatch",
-        "enterprise-market-slash-facility-reserve",
-        "enterprise-reverse-slash-without-prior-penalty",
-        "enterprise-missing-approval-case",
-        "enterprise-open-appeal-reserve-release",
-        "enterprise-risk-payout-preobserved-instruction",
-        "enterprise-pii-overdisclosure",
-        "enterprise-telemetry-digest-mismatch",
-        "enterprise-telemetry-passport-mismatch",
-        "enterprise-telemetry-siem-without-receipt",
-        "enterprise-facility-lifecycle-final-state-mismatch",
-        "enterprise-insurance-copy-exceeds-actuarial-support",
-        "enterprise-risk-exposure-exceeds-capital",
-        "enterprise-risk-portfolio-capital-overallocated",
-        "enterprise-actuarial-backtest-breach",
-        "enterprise-mixed-currency-risk",
-        "enterprise-claim-outside-coverage",
-        "enterprise-payout-amount-mismatch",
         "disclosure-lineage-missing-ledger-entry",
         "disclosure-lineage-unknown-lineage-root",
         "disclosure-lineage-excess-disclosed-field",
@@ -151,22 +89,23 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "disclosure-lineage-frontier-mismatch",
         "disclosure-lineage-checkpoint-mismatch",
         "disclosure-lineage-evidence-below-floor",
-        "trust-market-guarantee-wrong-beneficiary",
-        "trust-market-unsupported-guarantee-type",
-        "trust-market-unsupported-collateral-source",
-        "trust-market-guarantee-without-backing",
-        "trust-market-reputation-import-overweight",
-        "trust-market-required-unsupported-market-claim",
-        "trust-market-score-recompute-mismatch",
-        "trust-market-selected-provider-absent",
-        "trust-market-sla-wrong-order",
-        "trust-market-slash-authority-outside-jurisdiction",
-        "trust-market-stale-discovery",
-        "trust-market-stale-reputation",
     ] {
         assert!(
             fixture_ids.contains(expected_fixture_id),
             "missing proof fixture id: {expected_fixture_id}"
+        );
+    }
+    for removed_fixture_id in [
+        "commerce-transaction-passport",
+        "commerce-offline-psp",
+        "disclosure-and-agent-web-envelope",
+        "agent-web-interop",
+        "enterprise-autonomous-commerce",
+        "trust-market-context",
+    ] {
+        assert!(
+            !fixture_ids.contains(removed_fixture_id),
+            "removed proof fixture id is still listed: {removed_fixture_id}"
         );
     }
 }
@@ -402,187 +341,6 @@ fn proof_fixture_generate_reports_verifiable_single_call_authority_entrypoint() 
 }
 
 #[test]
-fn proof_fixture_generate_reports_verifiable_commerce_transaction_stage_entrypoint() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("commerce-transaction-passport");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "commerce-transaction-passport",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let generate_stdout = stdout(output);
-    let report: serde_json::Value =
-        serde_json::from_str(&generate_stdout).test_expect("fixture generate report parses");
-    assert_eq!(
-        report["fixture_id"].as_str(),
-        Some("commerce-transaction-passport")
-    );
-    let verify_path = report["verify_path"]
-        .as_str()
-        .test_expect("fixture generate report includes verify path");
-    assert!(out_path.join("proof-room-bundle/manifest.json").exists());
-    assert!(out_path
-        .join("proof-room-bundle/bundle-signature.dsse.json")
-        .exists());
-    assert!(out_path
-        .join("proof-room-bundle/verifier/report.json")
-        .exists());
-    let readme = std::fs::read_to_string(out_path.join("proof-room-bundle/README.md"))
-        .test_expect("read generated Proof Room README");
-    assert!(readme.contains("commerce-transaction-passport"));
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("proof-room-bundle/manifest.json"))
-            .test_expect("read generated Proof Room manifest"),
-    )
-    .test_expect("generated Proof Room manifest parses");
-    assert_eq!(
-        manifest["fixture_id"].as_str(),
-        Some("commerce-transaction-passport")
-    );
-    assert_eq!(
-        manifest["source_command"].as_str(),
-        Some("chio proof fixture generate commerce-transaction-passport")
-    );
-    assert!(
-        out_path
-            .join("proof-room-bundle/anchor-proof-bundle.json")
-            .exists(),
-        "commerce stage should ship the typed anchor proof bundle artifact"
-    );
-    assert!(
-        out_path
-            .join("proof-room-bundle/order-passport.json")
-            .exists(),
-        "commerce stage should ship the graph-bound order passport artifact"
-    );
-    assert!(
-        out_path
-            .join("proof-room-bundle/roots/order-passport.json")
-            .exists(),
-        "commerce stage roots should ship the graph-bound order passport artifact"
-    );
-    let artifacts = manifest["artifacts"]
-        .as_array()
-        .test_expect("commerce stage artifacts array");
-    assert!(
-        artifacts.iter().any(|artifact| {
-            artifact["path"] == "anchor-proof-bundle.json"
-                && artifact["schema"] == "chio.anchor-proof-bundle.v1"
-                && artifact["renderer_hint"] == "anchor-proof-bundle"
-        }),
-        "commerce stage manifest should expose the typed anchor proof bundle artifact"
-    );
-    let evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("proof-room-bundle/evidence-graph.json"))
-            .test_expect("read generated commerce evidence graph"),
-    )
-    .test_expect("generated commerce evidence graph parses");
-    assert_commerce_mandate_projects_to_chio_authority_projection(&evidence_graph);
-    let receipt_coverage = manifest["receipt_coverage"]
-        .as_array()
-        .test_expect("commerce stage receipt coverage array");
-    for category in ["runtime_terminal_allow", "runtime_terminal_denial"] {
-        assert!(
-            receipt_coverage.iter().any(|entry| {
-                entry["category"] == category
-                    && entry["status"] == "covered"
-                    && entry
-                        .get("artifact_path")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some()
-            }),
-            "{category} should be covered by the generated commerce stage"
-        );
-    }
-    let claims = manifest["claims"]
-        .as_array()
-        .test_expect("commerce stage claims array");
-    assert!(
-        claims
-            .iter()
-            .any(|claim| claim["claim_id"] == "claim.proof_room.allow_and_deny_visible"),
-        "commerce stage should render allow and deny receipt evidence"
-    );
-    let load_report: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("proof-room-bundle/ui/proof-room-static/load-report.json"))
-            .test_expect("read generated Proof Room load report"),
-    )
-    .test_expect("generated Proof Room load report parses");
-    let rendered_claims = load_report["rendered_claims"]
-        .as_array()
-        .test_expect("commerce stage rendered claims array");
-    assert!(
-        rendered_claims
-            .iter()
-            .any(|claim| claim["claim_id"] == "claim.proof_room.allow_and_deny_visible"),
-        "commerce stage load report should render allow and deny receipt evidence"
-    );
-
-    let verify_output = chio(&[
-        "proof",
-        "verify",
-        verify_path,
-        "--require",
-        "commerce",
-        "--require",
-        "settlement",
-        "--require",
-        "denials",
-    ]);
-
-    assert_success(&verify_output);
-    let verify_stdout = stdout(verify_output);
-    assert!(verify_stdout.contains("\"claim.commerce.order_replay_consistent\""));
-    assert!(verify_stdout.contains("\"claim.public_settlement.finality_verified\""));
-}
-
-#[test]
-fn proof_fixture_generate_keeps_commerce_stage_available_with_installed_fixture_root() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let fixture_root = workspace_root().join("fixtures/proof-room");
-    let out_path = tempdir.path().join("commerce-transaction-passport");
-
-    let output = chio_command()
-        .env("CHIO_PROOF_FIXTURE_ROOT", &fixture_root)
-        .arg("proof")
-        .arg("fixture")
-        .arg("generate")
-        .arg("commerce-transaction-passport")
-        .arg("--out")
-        .arg(&out_path)
-        .arg("--json")
-        .output()
-        .test_expect("chio command runs");
-
-    assert_success(&output);
-    let generate_stdout = stdout(output);
-    let report: serde_json::Value =
-        serde_json::from_str(&generate_stdout).test_expect("fixture generate report parses");
-    let verify_path = report["verify_path"]
-        .as_str()
-        .test_expect("fixture generate report includes verify path");
-    let verify_output = chio(&[
-        "proof",
-        "verify",
-        verify_path,
-        "--require",
-        "commerce",
-        "--require",
-        "settlement",
-    ]);
-
-    assert_success(&verify_output);
-}
-
-#[test]
 fn proof_fixture_generate_reports_verifiable_recursive_runtime_swarm_stage_entrypoint() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let out_path = tempdir.path().join("recursive-runtime-swarm");
@@ -746,126 +504,16 @@ fn proof_verify_runtime_parity_rejects_tampered_regeneration_report() {
 }
 
 #[test]
-fn proof_fixture_generate_reports_verifiable_disclosure_agent_web_stage_entrypoint() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("disclosure-and-agent-web-envelope");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "disclosure-and-agent-web-envelope",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let generate_stdout = stdout(output);
-    let report: serde_json::Value =
-        serde_json::from_str(&generate_stdout).test_expect("fixture generate report parses");
-    assert_eq!(
-        report["fixture_id"].as_str(),
-        Some("disclosure-and-agent-web-envelope")
-    );
-    let verify_path = report["verify_path"]
-        .as_str()
-        .test_expect("fixture generate report includes verify path");
-    assert!(out_path.join("proof-room-bundle/manifest.json").exists());
-    assert!(out_path
-        .join("proof-room-bundle/bundle-signature.dsse.json")
-        .exists());
-    assert!(out_path
-        .join("proof-room-bundle/verifier/report.json")
-        .exists());
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("proof-room-bundle/manifest.json"))
-            .test_expect("read generated Proof Room manifest"),
-    )
-    .test_expect("generated Proof Room manifest parses");
-    assert_eq!(
-        manifest["fixture_id"].as_str(),
-        Some("disclosure-and-agent-web-envelope")
-    );
-    assert_eq!(
-        manifest["source_command"].as_str(),
-        Some("chio proof fixture generate disclosure-and-agent-web-envelope")
-    );
-    let bundle = out_path.join("proof-room-bundle");
-    let in_toto_statement: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(bundle.join("external/in-toto-statement.json"))
-            .test_expect("read generated in-toto statement"),
-    )
-    .test_expect("generated in-toto statement parses");
-    assert_eq!(
-        in_toto_statement
-            .get("predicate_type")
-            .and_then(serde_json::Value::as_str),
-        Some("chio.bilateral-cosign-invocation.v1")
-    );
-    for required_field in [
-        "peer_pin_digest",
-        "policy_summary_digest",
-        "capability_lease_ref",
-    ] {
-        assert!(
-            in_toto_statement.get(required_field).is_some(),
-            "generated in-toto statement missing {required_field}"
-        );
-    }
-    let evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(bundle.join("evidence-graph.json"))
-            .test_expect("read generated evidence graph"),
-    )
-    .test_expect("generated evidence graph parses");
-    for node in evidence_graph["nodes"]
-        .as_array()
-        .test_expect("evidence graph nodes array")
-    {
-        let path = node["path"]
-            .as_str()
-            .test_expect("evidence graph node path is string");
-        let artifact_path = bundle.join(path);
-        assert!(
-            artifact_path.exists(),
-            "generated disclosure graph node path missing: {path}"
-        );
-        let artifact_sha256 = sha256_file(&artifact_path);
-        assert_eq!(
-            node["sha256"].as_str(),
-            Some(artifact_sha256.as_str()),
-            "generated disclosure graph node digest mismatch: {path}"
-        );
-    }
-
-    let verify_output = chio(&[
-        "proof",
-        "verify",
-        verify_path,
-        "--require",
-        "disclosure",
-        "--require",
-        "external-envelope",
-    ]);
-
-    assert_success(&verify_output);
-    let verify_stdout = stdout(verify_output);
-    assert!(verify_stdout.contains("\"claim.disclosure.lineage_subgraph_bound\""));
-    assert!(verify_stdout.contains("\"claim.agent_web.projection_manifest_bound\""));
-}
-
-#[test]
 fn proof_fixture_generate_copies_domain_passport_fixture() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("commerce-offline-psp");
+    let out_path = tempdir.path().join("public-settlement-offline-finality");
     let out_dir = utf8_path(&out_path);
 
     let output = chio(&[
         "proof",
         "fixture",
         "generate",
-        "commerce-offline-psp",
+        "public-settlement-offline-finality",
         "--out",
         out_dir.as_str(),
         "--json",
@@ -874,11 +522,10 @@ fn proof_fixture_generate_copies_domain_passport_fixture() {
     assert_success(&output);
     assert!(out_path.join("transaction-passport.json").exists());
     assert!(out_path.join("evidence-graph.json").exists());
-    assert!(out_path.join("order-context.json").exists());
-    assert!(out_path.join("order-passport.json").exists());
-    assert!(out_path.join("roots/order-passport.json").exists());
+    assert!(out_path.join("settlement-proof-bundle.json").exists());
+    assert!(out_path.join("anchor-proof-bundle.json").exists());
     let stdout = stdout(output);
-    assert!(stdout.contains("\"fixture_id\":\"commerce-offline-psp\""));
+    assert!(stdout.contains("\"fixture_id\":\"public-settlement-offline-finality\""));
     let report: serde_json::Value =
         serde_json::from_str(&stdout).test_expect("fixture generate report parses");
     let verifier_report_path = out_path.join("verifier/report.json");
@@ -913,89 +560,6 @@ fn proof_fixture_generate_copies_domain_passport_fixture() {
             .and_then(serde_json::Value::as_str),
         Some("verified")
     );
-}
-
-#[test]
-fn proof_fixture_generate_refreshes_agent_web_subject_hashes() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("agent-web-interop");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "agent-web-interop",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let envelope_path = out_path.join("bbs-envelope.json");
-    let envelope: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&envelope_path).test_expect("read BBS envelope"))
-            .test_expect("BBS envelope parses");
-    assert_eq!(
-        envelope
-            .get("external_subject_digest")
-            .and_then(serde_json::Value::as_str),
-        Some(sha256_file(&out_path.join("external/bbs-receipt-disclosure.json")).as_str())
-    );
-
-    let verify_output = chio(&["proof", "verify", out_dir.as_str()]);
-    assert_success(&verify_output);
-}
-
-#[test]
-fn proof_fixture_generate_outputs_servable_enterprise_bundle() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out_path = tempdir.path().join("enterprise-autonomous-commerce");
-    let out_dir = utf8_path(&out_path);
-
-    let output = chio(&[
-        "proof",
-        "fixture",
-        "generate",
-        "enterprise-autonomous-commerce",
-        "--out",
-        out_dir.as_str(),
-        "--json",
-    ]);
-    assert_success(&output);
-
-    let mut missing_financial_invariants = Vec::new();
-    collect_risk_reports_missing_financial_invariants(&out_path, &mut missing_financial_invariants)
-        .test_expect("scan generated enterprise risk reports");
-    assert!(
-        missing_financial_invariants.is_empty(),
-        "generated risk reports missing financial invariants: {}",
-        missing_financial_invariants.join(", ")
-    );
-
-    let disclosure_report: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("disclosure-capsule.json"))
-            .test_expect("read disclosure crypto context report"),
-    )
-    .test_expect("disclosure crypto context report parses");
-    assert_eq!(
-        disclosure_report
-            .get("projection_manifest_ref")
-            .and_then(serde_json::Value::as_str),
-        Some("chio.bbs-projection.receipt.v1")
-    );
-
-    let serve_output = chio(&[
-        "proof",
-        "serve",
-        out_dir.as_str(),
-        "--listen",
-        "127.0.0.1:0",
-        "--dry-run",
-        "--json",
-    ]);
-
-    assert_success(&serve_output);
 }
 
 #[test]
@@ -1270,21 +834,20 @@ fn proof_fixture_generate_rejects_negative_fixture_expected_failure_mismatch() {
 fn proof_fixture_generate_rejects_negative_fixture_failure_prefix() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let installed_root = tempdir.path().join("installed-proof-room");
-    let installed_fixture = installed_root.join("commerce-payments/payment-wrong-merchant");
-    let installed_metadata = installed_root.join("commerce-payments/negatives");
-    let source =
-        workspace_root().join("fixtures/proof-room/commerce-payments/payment-wrong-merchant");
+    let installed_fixture = installed_root.join("public-settlement/wrong-chain-id");
+    let installed_metadata = installed_root.join("public-settlement/negatives");
+    let source = workspace_root().join("fixtures/proof-room/public-settlement/wrong-chain-id");
     copy_dir_all(&source, &installed_fixture).test_expect("copy installed negative fixture");
     std::fs::create_dir_all(&installed_metadata).test_expect("create negative metadata directory");
     std::fs::write(
-        installed_metadata.join("payment-wrong-merchant.json"),
+        installed_metadata.join("wrong-chain-id.json"),
         serde_json::json!({
-            "schema": "chio.commerce.negative-fixture.v1",
-            "id": "payment-wrong-merchant",
-            "claim_ref": "claim.commerce.payment_lifecycle_bound",
-            "base_fixture": "fixtures/proof-room/commerce-payments/offline-psp-valid/transaction-passport.json",
-            "case": "PaymentWrongMerchant",
-            "expected_failure_code": "proof-room.negative.payment-merchant"
+            "schema": "chio.public-settlement.negative-fixture.v1",
+            "id": "wrong-chain-id",
+            "claim_ref": "claim.public_settlement.chain_context_verified",
+            "base_fixture": "fixtures/proof-room/public-settlement/valid-offline-finality/settlement-proof-bundle.json",
+            "case": "WrongChainId",
+            "expected_failure_code": "proof-room.negative.settlement-chain-id"
         })
         .to_string(),
     )
@@ -1295,24 +858,24 @@ fn proof_fixture_generate_rejects_negative_fixture_failure_prefix() {
             "schema": "chio.proof-room.fixture-root-catalog.v1",
             "fixtures": [
                 {
-                    "id": "commerce-payment-wrong-merchant",
+                    "id": "public-settlement-wrong-chain-id",
                     "kind": "negative-transaction-passport",
-                    "path": "commerce-payments/payment-wrong-merchant",
-                    "description": "Packaged commerce payment mismatch fixture"
+                    "path": "public-settlement/wrong-chain-id",
+                    "description": "Packaged public settlement chain id mismatch fixture"
                 }
             ]
         })
         .to_string(),
     )
     .test_expect("write installed fixture catalog");
-    let out_path = tempdir.path().join("generated-commerce-mismatch");
+    let out_path = tempdir.path().join("generated-settlement-mismatch");
 
     let output = chio_command()
         .env("CHIO_PROOF_FIXTURE_ROOT", &installed_root)
         .arg("proof")
         .arg("fixture")
         .arg("generate")
-        .arg("commerce-payment-wrong-merchant")
+        .arg("public-settlement-wrong-chain-id")
         .arg("--out")
         .arg(&out_path)
         .arg("--json")
@@ -1323,7 +886,7 @@ fn proof_fixture_generate_rejects_negative_fixture_failure_prefix() {
         &output,
         "negative proof fixture failed for the wrong reason",
     );
-    assert_failure(&output, "proof-room.negative.payment-merchant-mismatch");
+    assert_failure(&output, "proof-room.negative.settlement-chain-id-mismatch");
 }
 
 #[test]
@@ -1546,51 +1109,6 @@ fn proof_fixture_generate_copies_runnable_negative_passport_fixtures() {
             "revocation freshness stale",
         ),
         (
-            "commerce-payment-wrong-merchant",
-            "payment-lifecycle.json",
-            "payment merchant mismatch",
-        ),
-        (
-            "commerce-expired-mandate",
-            "mandate-allowance-ledger.json",
-            "mandate expired before payment capture",
-        ),
-        (
-            "commerce-payment-before-budget",
-            "event-log.json",
-            "unknown commerce transition",
-        ),
-        (
-            "commerce-quote-evidence-mismatch",
-            "event-log.json",
-            "quote event missing quote evidence",
-        ),
-        (
-            "commerce-open-dispute-completed",
-            "payment-lifecycle.json",
-            "unresolved payment recovery state",
-        ),
-        (
-            "commerce-fraud-declined",
-            "payment-lifecycle.json",
-            "fraud outcome was not accepted",
-        ),
-        (
-            "commerce-currency-mismatch",
-            "payment-lifecycle.json",
-            "payment amount or currency mismatch",
-        ),
-        (
-            "commerce-payment-amount-mismatch",
-            "payment-lifecycle.json",
-            "payment amount or currency mismatch",
-        ),
-        (
-            "commerce-mandate-occurrence-limit",
-            "mandate-allowance-ledger.json",
-            "mandate occurrence limit exceeded",
-        ),
-        (
             "recursive-runtime-swarm-stale-continuation",
             "continuation-child-a.json",
             "swarm continuation token is stale",
@@ -1701,236 +1219,6 @@ fn proof_fixture_generate_copies_runnable_negative_passport_fixtures() {
             "public settlement independent head block hash mismatch",
         ),
         (
-            "agent-web-external-digest-mismatch",
-            "cloudevents-envelope.json",
-            "external subject digest mismatch",
-        ),
-        (
-            "agent-web-missing-required-signature",
-            "standard-webhooks-envelope.json",
-            "missing external signature",
-        ),
-        (
-            "agent-web-cloudevents-specversion-mismatch",
-            "external/cloudevent.json",
-            "CloudEvents specversion mismatch",
-        ),
-        (
-            "agent-web-graphql-http-draft-version-missing",
-            "graphql-http-manifest.json",
-            "GraphQL over HTTP version must be draft-labeled",
-        ),
-        (
-            "agent-web-graphql-errors-projected-as-success",
-            "external/graphql-operation.json",
-            "GraphQL response contains errors",
-        ),
-        (
-            "agent-web-mcp-authority-claim-not-limited",
-            "mcp-envelope.json",
-            "missing Agent Web unsupported authority limitation: claim.external.mcp_tool_call_is_chio_authority",
-        ),
-        (
-            "agent-web-sidecar-claim-marked-native",
-            "cloudevents-manifest.json",
-            "sidecar claim presented as native external proof",
-        ),
-        (
-            "agent-web-unsupported-claim-not-limited",
-            "cloudevents-envelope.json",
-            "unsupported claim was not limited",
-        ),
-        (
-            "agent-web-x402-detached-from-order",
-            "evidence-graph.json",
-            "missing x402 order binding",
-        ),
-        (
-            "agent-web-external-subject-schema-mismatch",
-            "evidence-graph.json",
-            "external subject schema mismatch",
-        ),
-        (
-            "agent-web-acp-client-unsupported-bridge-allowed",
-            "external/acp-client-permission.json",
-            "unsupported ACP-Client bridge allowed",
-        ),
-        (
-            "agent-web-email-send-missing-message-digest",
-            "external/email-message.json",
-            "missing email message digest",
-        ),
-        (
-            "agent-web-calendar-time-range-mismatch",
-            "external/calendar-event.json",
-            "Calendar time range changed after approval",
-        ),
-        (
-            "agent-web-slack-failed-provider-response",
-            "external/slack-message.json",
-            "Slack response was not successful",
-        ),
-        (
-            "agent-web-kubernetes-admission-uid-mismatch",
-            "external/kubernetes-admission-review.json",
-            "Kubernetes admission response UID mismatch",
-        ),
-        (
-            "agent-web-oci-tag-only-ref",
-            "external/oci-ref.json",
-            "OCI reference must be digest-pinned",
-        ),
-        (
-            "agent-web-slsa-unverified-provenance",
-            "external/slsa-provenance.json",
-            "unsupported SLSA verification status",
-        ),
-        (
-            "agent-web-a2a-authority-claim-not-limited",
-            "a2a-envelope.json",
-            "missing Agent Web unsupported authority limitation: claim.external.a2a_task_is_chio_authority",
-        ),
-        (
-            "agent-web-ap2-detached-from-order",
-            "evidence-graph.json",
-            "missing ap2 order binding",
-        ),
-        (
-            "agent-web-vc-unbound-receipt",
-            "vc-envelope.json",
-            "VC receipt ref is not bound",
-        ),
-        (
-            "enterprise-coverage-subject-mismatch",
-            "risk-comptroller-report.json",
-            "risk coverage subject mismatch",
-        ),
-        (
-            "enterprise-coverage-order-mismatch",
-            "risk-comptroller-report.json",
-            "risk coverage order mismatch",
-        ),
-        (
-            "enterprise-risk-reserve-state-missing",
-            "risk-comptroller-report.json",
-            "risk reserve state missing",
-        ),
-        (
-            "enterprise-settlement-counterparty-mismatch",
-            "risk-comptroller-report.json",
-            "risk settlement counterparty mismatch",
-        ),
-        (
-            "enterprise-control-map-missing-gate",
-            "control-evidence-map.json",
-            "control gate did not run",
-        ),
-        (
-            "enterprise-double-consumed-reserve",
-            "risk-comptroller-report.json",
-            "risk reserve double consumption",
-        ),
-        (
-            "enterprise-duplicate-reserve-receipt-id",
-            "risk-comptroller-report.json",
-            "risk reserve ledger duplicate receipt",
-        ),
-        (
-            "enterprise-export-bundle-digest-mismatch",
-            "evidence-export-bundle.json",
-            "export bundle digest mismatch",
-        ),
-        (
-            "enterprise-market-slash-facility-reserve",
-            "risk-comptroller-report.json",
-            "risk market slash requires sanction bridge",
-        ),
-        (
-            "enterprise-reverse-slash-without-prior-penalty",
-            "risk-comptroller-report.json",
-            "risk reverse slash missing prior reserve slash",
-        ),
-        (
-            "enterprise-missing-approval-case",
-            "evidence-graph.json",
-            "missing approval case",
-        ),
-        (
-            "enterprise-open-appeal-reserve-release",
-            "risk-comptroller-report.json",
-            "risk open appeal blocks reserve action",
-        ),
-        (
-            "enterprise-open-appeal-claim-payout",
-            "risk-comptroller-report.json",
-            "risk open appeal blocks reserve action",
-        ),
-        (
-            "enterprise-risk-payout-preobserved-instruction",
-            "risk-comptroller-report.json",
-            "risk payout preobserved instruction",
-        ),
-        (
-            "enterprise-open-appeal-facility-closure",
-            "risk-comptroller-report.json",
-            "risk open appeal blocks facility closure",
-        ),
-        (
-            "enterprise-pii-overdisclosure",
-            "data-governance-report.json",
-            "PII field was not redacted",
-        ),
-        (
-            "enterprise-telemetry-digest-mismatch",
-            "telemetry-projection.json",
-            "telemetry artifact digest mismatch",
-        ),
-        (
-            "enterprise-facility-lifecycle-final-state-mismatch",
-            "risk-comptroller-report.json",
-            "risk facility lifecycle final state mismatch",
-        ),
-        (
-            "enterprise-insurance-copy-exceeds-actuarial-support",
-            "risk-comptroller-report.json",
-            "risk insurance copy exceeds actuarial support",
-        ),
-        (
-            "enterprise-risk-exposure-exceeds-capital",
-            "risk-comptroller-report.json",
-            "risk exposure exceeds capital",
-        ),
-        (
-            "enterprise-risk-capital-adequacy-breach",
-            "risk-comptroller-report.json",
-            "risk capital adequacy breach",
-        ),
-        (
-            "enterprise-risk-portfolio-capital-overallocated",
-            "risk-comptroller-report-secondary.json",
-            "risk portfolio capital adequacy breach",
-        ),
-        (
-            "enterprise-actuarial-backtest-breach",
-            "risk-comptroller-report.json",
-            "risk actuarial backtest breach",
-        ),
-        (
-            "enterprise-mixed-currency-risk",
-            "risk-comptroller-report.json",
-            "risk coverage currency mismatch",
-        ),
-        (
-            "enterprise-claim-outside-coverage",
-            "risk-comptroller-report.json",
-            "risk claim outside coverage",
-        ),
-        (
-            "enterprise-payout-amount-mismatch",
-            "risk-comptroller-report.json",
-            "risk payout settlement mismatch",
-        ),
-        (
             "disclosure-lineage-missing-ledger-entry",
             "leakage-ledger.json",
             "disclosed field absent from leakage ledger",
@@ -1980,66 +1268,6 @@ fn proof_fixture_generate_copies_runnable_negative_passport_fixtures() {
             "signed-lineage-subgraph.json",
             "lineage node evidence class below floor",
         ),
-        (
-            "trust-market-guarantee-wrong-beneficiary",
-            "guarantee-decision.json",
-            "guarantee beneficiary mismatch",
-        ),
-        (
-            "trust-market-unsupported-guarantee-type",
-            "guarantee-decision.json",
-            "guarantee type unsupported",
-        ),
-        (
-            "trust-market-unsupported-collateral-source",
-            "collateral-position-report.json",
-            "collateral source type unsupported",
-        ),
-        (
-            "trust-market-guarantee-without-backing",
-            "guarantee-decision.json",
-            "guarantee backing missing",
-        ),
-        (
-            "trust-market-reputation-import-overweight",
-            "reputation-import-report.json",
-            "reputation import local weight exceeds policy",
-        ),
-        (
-            "trust-market-required-unsupported-market-claim",
-            "verifier-policy.json",
-            "unsupported market claim cannot be required",
-        ),
-        (
-            "trust-market-score-recompute-mismatch",
-            "trust-scorecard-snapshot.json",
-            "scorecard recompute mismatch",
-        ),
-        (
-            "trust-market-selected-provider-absent",
-            "provider-selection-report.json",
-            "selected provider absent from discovery snapshot",
-        ),
-        (
-            "trust-market-sla-wrong-order",
-            "sla-commitment.json",
-            "SLA order mismatch",
-        ),
-        (
-            "trust-market-slash-authority-outside-jurisdiction",
-            "collateral-position-report.json",
-            "slash authority not bound to jurisdiction",
-        ),
-        (
-            "trust-market-stale-discovery",
-            "provider-discovery-snapshot.json",
-            "discovery snapshot is stale",
-        ),
-        (
-            "trust-market-stale-reputation",
-            "trust-scorecard-snapshot.json",
-            "scorecard component evidence is stale",
-        ),
     ] {
         let tempdir = tempfile::tempdir().test_expect("tempdir");
         let out_path = tempdir.path().join(fixture_id);
@@ -2078,55 +1306,4 @@ fn proof_fixture_generate_copies_runnable_negative_passport_fixtures() {
             .test_expect("chio command runs");
         assert_failure(&verify_output, expected_failure);
     }
-}
-
-fn assert_commerce_mandate_projects_to_chio_authority_projection(
-    evidence_graph: &serde_json::Value,
-) {
-    let mandate_ids = graph_node_ids_for_path(evidence_graph, "mandate-allowance-ledger.json");
-    let chio_projection_ids = graph_node_ids_for_path(
-        evidence_graph,
-        "protocol-payloads/chio-authority-projection.json",
-    );
-
-    assert!(
-        !mandate_ids.is_empty(),
-        "commerce evidence graph should include mandate ledger node ids"
-    );
-    assert!(
-        !chio_projection_ids.is_empty(),
-        "commerce evidence graph should include Chio authority projection node ids"
-    );
-
-    let edges = evidence_graph["edges"]
-        .as_array()
-        .test_expect("commerce evidence graph edges array");
-    assert!(
-        edges.iter().any(|edge| {
-            edge["predicate"] == "projects-to"
-                && edge["from"]
-                    .as_str()
-                    .is_some_and(|from| mandate_ids.contains(from))
-                && edge["to"]
-                    .as_str()
-                    .is_some_and(|to| chio_projection_ids.contains(to))
-        }),
-        "commerce mandate ledger must project to the Chio authority projection payload"
-    );
-}
-
-fn graph_node_ids_for_path(evidence_graph: &serde_json::Value, path: &str) -> BTreeSet<String> {
-    evidence_graph["nodes"]
-        .as_array()
-        .test_expect("commerce evidence graph nodes array")
-        .iter()
-        .filter(|node| node["path"] == path)
-        .flat_map(|node| {
-            [
-                node["id"].as_str().map(str::to_owned),
-                node["sha256"].as_str().map(str::to_owned),
-            ]
-        })
-        .flatten()
-        .collect()
 }

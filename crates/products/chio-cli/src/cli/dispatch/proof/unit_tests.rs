@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) static AGENT_WEB_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static PROOF_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(super) struct TestEnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
@@ -388,7 +388,7 @@ fn only_verified_finding_claim_set_rows_force_cognition_market_routing() {
 
 #[test]
 fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
-    let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
+    let _env_lock = match PROOF_ENV_LOCK.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
@@ -523,7 +523,7 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
 
 #[test]
 fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
-    let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
+    let _env_lock = match PROOF_ENV_LOCK.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
@@ -647,90 +647,9 @@ fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
     );
 }
 
-fn agent_web_replay_test_env(replay_store_path: &std::path::Path) -> TestEnvGuard {
-    let host_now = proof_test_ok(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH),
-        "read host clock",
-    )
-    .as_secs();
-    let verifier_now = host_now.saturating_add(60);
-    let replay_max_age = verifier_now
-        .saturating_sub(1_770_508_800)
-        .saturating_add(300);
-    let verifier_now = verifier_now.to_string();
-    let replay_max_age = replay_max_age.to_string();
-    let env_values = [
-        (
-            "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-            std::ffi::OsStr::new("chio-agent-web-standard-webhooks-fixture-secret-v1"),
-        ),
-        (
-            "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-            std::ffi::OsStr::new(verifier_now.as_str()),
-        ),
-        (
-            "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-            std::ffi::OsStr::new(replay_max_age.as_str()),
-        ),
-        (
-            "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-            std::ffi::OsStr::new(concat!(
-                "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-                "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-                "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-                "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-                "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-            )),
-        ),
-        (
-            "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-            std::ffi::OsStr::new(concat!(
-                "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-                "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-            )),
-        ),
-        (
-            "CHIO_AGENT_WEB_REPLAY_STORE_PATH",
-            replay_store_path.as_os_str(),
-        ),
-        (
-            collect::PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX_ENV,
-            std::ffi::OsStr::new(
-                "1111111111111111111111111111111111111111111111111111111111111111",
-            ),
-        ),
-    ];
-    TestEnvGuard::set(&env_values)
-}
-
-#[test]
-fn agent_web_receipt_scope_uses_schema_not_fixture_filename() {
-    assert!(is_agent_web_evidence_graph_node_parts(
-        "receipt",
-        "receipts/webhook-allow.json",
-        Some("chio.receipt.v1"),
-    ));
-}
-
-#[test]
-fn enterprise_artifact_loader_includes_retained_jurisdiction_receipts() {
-    assert!(is_enterprise_evidence_graph_role(
-        "adjudication-jurisdiction-receipt"
-    ));
-    assert!(is_enterprise_artifact_role(
-        "adjudication-jurisdiction-receipt"
-    ));
-}
-
-#[test]
-fn trust_market_artifact_loader_includes_retained_receipts() {
-    assert!(is_trust_market_evidence_graph_role("receipt"));
-    assert!(is_trust_market_artifact_role("receipt"));
-}
-
 #[test]
 fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
-    let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
+    let _env_lock = match PROOF_ENV_LOCK.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
@@ -1026,161 +945,6 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
 }
 
 #[test]
-fn later_root_claim_failure_does_not_reserve_agent_web_replay_ids() {
-    let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let tempdir = proof_test_ok(tempfile::tempdir(), "create tempdir");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle = tempdir.path().join("bundle");
-    proof_test_ok(
-        fixture::copy_dir_contents(&source, &bundle),
-        "copy Agent Web fixture",
-    );
-    let replay_store_path = tempdir.path().join("agent-web-replay.sqlite");
-    let _env = agent_web_replay_test_env(&replay_store_path);
-    let passport_path = bundle.join("transaction-passport.json");
-    let expected_report = proof_test_ok(
-        verify_transaction_passport_file(&passport_path),
-        "read-only Agent Web verification",
-    );
-    fail_before_root_claim_set_verification_once();
-
-    let error = match verify_transaction_passport_file_and_consume_agent_web_replays(
-        &passport_path,
-        &expected_report,
-    ) {
-        Ok(_) => panic!("later root claim failure must reject consuming verification"),
-        Err(error) => error,
-    };
-    assert!(
-        error.to_string().contains("claim set"),
-        "unexpected later verification error: {error}"
-    );
-    assert!(
-        replay_store_path.is_file(),
-        "consuming verification must reach the Agent Web branch before the root claim failure"
-    );
-
-    proof_test_ok(
-        verify_transaction_passport_file_and_consume_agent_web_replays(
-            &passport_path,
-            &expected_report,
-        ),
-        "retry after later failure must still reserve replay ids",
-    );
-}
-
-#[test]
-fn proof_collect_consumes_replays_only_after_sealing_succeeds() {
-    let _env_lock = match AGENT_WEB_ENV_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let tempdir = proof_test_ok(tempfile::tempdir(), "create tempdir");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle = tempdir.path().join("bundle");
-    proof_test_ok(
-        fixture::copy_dir_contents(&source, &bundle),
-        "copy Agent Web fixture",
-    );
-    let replay_store_path = tempdir.path().join("agent-web-replay.sqlite");
-    let _env = agent_web_replay_test_env(&replay_store_path);
-
-    let verifier_path = bundle.join("verifier");
-    proof_test_ok(
-        std::fs::remove_dir_all(&verifier_path),
-        "remove fixture verifier directory",
-    );
-    proof_test_ok(
-        std::fs::write(&verifier_path, b"not a directory"),
-        "block verifier report directory",
-    );
-    let sealing_error =
-        collect::seal_collected_proof_bundle(ProofCollectKind::AgentWebEnvelope, &bundle);
-    assert!(
-        sealing_error.is_err(),
-        "unwritable verifier output must fail sealing"
-    );
-
-    proof_test_ok(
-        std::fs::remove_file(&verifier_path),
-        "remove verifier path blocker",
-    );
-    collect::fail_after_replay_reservation_once();
-    let interrupted =
-        collect::seal_collected_proof_bundle(ProofCollectKind::AgentWebEnvelope, &bundle);
-    assert!(interrupted.is_err_and(|error| error
-        .to_string()
-        .contains("injected failure after Agent-Web replay reservation")));
-    let pending_signature_path = bundle.join(".bundle-signature.dsse.json.pending");
-    assert!(pending_signature_path.is_file());
-    assert!(!bundle.join("bundle-signature.dsse.json").exists());
-    let replay_reservation_id = chio_core::sha256_hex(&proof_test_ok(
-        std::fs::read(&pending_signature_path),
-        "read pending bundle signature",
-    ));
-    let replay_store = proof_test_ok(
-        chio_store_sqlite::SqliteAgentWebReplayStore::open(&replay_store_path),
-        "open replay reservation store",
-    );
-    assert_eq!(
-        proof_test_ok(
-            replay_store.replay_reservation_state(&replay_reservation_id),
-            "read pending replay reservation state",
-        ),
-        Some(chio_store_sqlite::SqliteAgentWebReplayReservationState::Pending)
-    );
-    collect::fail_after_final_signature_link_once();
-    let link_interrupted =
-        collect::seal_collected_proof_bundle(ProofCollectKind::AgentWebEnvelope, &bundle);
-    assert!(link_interrupted.is_err_and(|error| error
-        .to_string()
-        .contains("injected failure after final bundle signature link")));
-    assert!(pending_signature_path.is_file());
-    assert!(bundle.join("bundle-signature.dsse.json").is_file());
-    assert_eq!(
-        proof_test_ok(
-            replay_store.replay_reservation_state(&replay_reservation_id),
-            "read replay reservation after final link failure",
-        ),
-        Some(chio_store_sqlite::SqliteAgentWebReplayReservationState::Pending)
-    );
-    proof_test_ok(
-        collect::seal_collected_proof_bundle(ProofCollectKind::AgentWebEnvelope, &bundle),
-        "retry after post-reservation failure",
-    );
-    assert_eq!(
-        proof_test_ok(
-            replay_store.replay_reservation_state(&replay_reservation_id),
-            "read completed replay reservation state",
-        ),
-        Some(chio_store_sqlite::SqliteAgentWebReplayReservationState::Complete)
-    );
-
-    let replay_error =
-        collect::seal_collected_proof_bundle(ProofCollectKind::AgentWebEnvelope, &bundle);
-    assert!(replay_error
-        .is_err_and(|error| error.to_string().contains("replayed Standard Webhooks id")));
-    for relative_path in [
-        "bundle-signature.dsse.json",
-        ".bundle-signature.dsse.json.pending",
-        "manifest.json",
-        "verifier/report.json",
-    ] {
-        assert!(
-            !bundle.join(relative_path).exists(),
-            "replay failure must remove uncommitted output {relative_path}"
-        );
-    }
-}
-
-#[test]
 fn merge_family_reports_rejects_ok_but_unverified_family_report() {
     let passport = chio_control_plane::transaction_passport::TransactionPassport {
         schema: "chio.transaction.passport.v1".to_string(),
@@ -1227,40 +991,4 @@ fn merge_family_reports_rejects_ok_but_unverified_family_report() {
         merged.get("state").and_then(serde_json::Value::as_str),
         Some("verified")
     );
-}
-
-#[test]
-fn repeated_commerce_payload_references_consume_one_retention_budget() {
-    let dir = proof_test_ok(tempfile::tempdir(), "tempdir");
-    let bytes = b"{}";
-    proof_test_ok(
-        std::fs::write(dir.path().join("payload.json"), bytes),
-        "payload",
-    );
-    let nodes = vec![GraphArtifactNode {
-        id: None,
-        path: "payload.json".into(),
-        role: "payload".into(),
-        schema: Some(chio_commerce_order::COMMERCE_PROTOCOL_PAYLOAD_SCHEMA_ID.into()),
-        sha256: Some(chio_core::sha256_hex(bytes)),
-    }];
-    let ledger = br#"{"protocol_projections":[{"protocol":"one","purpose":"pay","payload_path":"payload.json"},{"protocol":"two","purpose":"pay","payload_path":"payload.json"}]}"#;
-    let mut budget = crate::input::collection::Budget::default();
-    proof_test_ok(
-        budget.charge(crate::input::collection::MAX_BYTES - 3),
-        "reserve",
-    );
-    assert!(
-        load_commerce_mandate_protocol_payloads(dir.path(), &mut budget, &nodes, ledger).is_err()
-    );
-    let mut budget = crate::input::collection::Budget::default();
-    proof_test_ok(
-        budget.charge(crate::input::collection::MAX_BYTES - 4),
-        "reserve",
-    );
-    let payloads = proof_test_ok(
-        load_commerce_mandate_protocol_payloads(dir.path(), &mut budget, &nodes, ledger),
-        "exact budget",
-    );
-    assert_eq!(payloads.len(), 2);
 }

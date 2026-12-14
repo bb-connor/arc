@@ -303,8 +303,9 @@ fn proof_serve_dry_run_rejects_broad_proof_room_negative_case_failure_code() {
 #[test]
 fn proof_serve_rejects_collected_family_report_not_recomputed_from_passport() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let (_source_tempdir, passport_bundle) = build_commerce_settlement_passport_bundle();
-    let collected_bundle = tempdir.path().join("collected-commerce-settlement");
+    let passport_bundle =
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let collected_bundle = tempdir.path().join("collected-settlement");
     let collect = chio(&[
         "proof",
         "collect",
@@ -325,8 +326,8 @@ fn proof_serve_rejects_collected_family_report_not_recomputed_from_passport() {
         .as_array_mut()
         .test_expect("family reports array");
     assert!(
-        family_reports.len() > 1,
-        "collected report should carry multiple family reports"
+        !family_reports.is_empty(),
+        "collected report should carry its family report"
     );
     family_reports[0]["verdict"] = serde_json::Value::String("failed".to_string());
     write_json(&verifier_report_path, &verifier_report);
@@ -397,7 +398,7 @@ fn proof_serve_hosts_static_ui_and_verifier_bundle_assets() {
         })
         .collect::<BTreeSet<_>>();
     assert!(available_fixture_ids.contains("minimal-passport-valid"));
-    assert!(available_fixture_ids.contains("commerce-offline-psp"));
+    assert!(available_fixture_ids.contains("public-settlement-offline-finality"));
     assert!(available_fixture_ids.contains("recursive-runtime-swarm"));
 }
 
