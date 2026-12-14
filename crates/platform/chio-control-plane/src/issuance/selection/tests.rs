@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn kernel() -> TestResult<(ChioKernel, Arc<KernelAuthorities>)> {
+pub(super) fn kernel() -> TestResult<(ChioKernel, Arc<KernelAuthorities>)> {
     let policy = policy::LoadedPolicy {
         format: policy::PolicyFormat::ChioYaml,
         identity: policy::PolicyIdentity {
@@ -210,7 +210,8 @@ fn admission_receives_one_verified_selection_and_cannot_replace_it() -> TestResu
     let host = TestHead::new(slots);
     let source = Arc::new(host.source(&kernel));
     let checked = Arc::clone(&host);
-    let admitted = source.with_admission(move |backend, key, generation| {
+    let admitted = source.with_admission(move |backend, key, generation, sqlite| {
+        assert!(sqlite.is_none());
         assert_eq!(checked.reads.load(SeqCst), 1);
         assert_eq!(checked.released.load(SeqCst), 0);
         assert_eq!(key, &checked.expected);
@@ -222,7 +223,7 @@ fn admission_receives_one_verified_selection_and_cannot_replace_it() -> TestResu
     drop(selection);
     assert_eq!(host.released.load(SeqCst), 1);
     let other = Arc::clone(&host);
-    let replaced = source.with_admission(move |_, _, _| {
+    let replaced = source.with_admission(move |_, _, _, _| {
         Ok(Box::new(Backend {
             signer: Keypair::from_seed(&[46; 32]).public_key().id(),
             head: Arc::clone(&other),
@@ -238,11 +239,11 @@ fn admission_refusal_or_retirement_cannot_return_a_live_batch() -> TestResult {
     let (kernel, slots) = kernel()?;
     let host = TestHead::new(slots);
     let source = Arc::new(host.source(&kernel));
-    let denied = source.with_admission(|_, _, _| Err(KernelError::UntrustedIssuer));
+    let denied = source.with_admission(|_, _, _, _| Err(KernelError::UntrustedIssuer));
     assert!(denied.select().is_err());
     assert_eq!(host.released.load(SeqCst), 1);
     let retired = Arc::clone(&host);
-    let changed = source.with_admission(move |backend, _, _| {
+    let changed = source.with_admission(move |backend, _, _, _| {
         retired.live.store(false, SeqCst);
         Ok(backend)
     });
@@ -263,8 +264,11 @@ fn startup_observes_only_verified_heads_under_both_guards() -> TestResult {
         generation.get()
     })?;
     assert_eq!(observed, host.generation);
+    assert!(source.sqlite_host().is_none());
+    assert!(source.observe_sqlite_startup().is_err());
+    assert!(source.rotate_sqlite().is_err());
     assert_eq!(host.released.load(SeqCst), 1);
-    let admitted = source.with_admission(|backend, _, _| Ok(backend));
+    let admitted = source.with_admission(|backend, _, _, _| Ok(backend));
     assert!(Arc::ptr_eq(&source.clock(), &admitted.clock()));
     let result = admitted.with_current_head(|_, _| host.live.store(false, SeqCst));
     assert!(result.is_err());

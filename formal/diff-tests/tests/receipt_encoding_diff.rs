@@ -147,6 +147,10 @@ fn rust_canonical_receipt_body_matches_blessed_vector_bytes() {
 /// vector, the canonical encoding has drifted.
 #[test]
 fn signed_vector_receipts_verify_against_canonical_bytes() {
+    // Test-only Receipt key fixed independently in the binding helper's vector producer.
+    // No field supplied by the corpus can choose the verifier.
+    let pinned = Keypair::from_seed(&[7u8; 32]).public_key();
+    let mut verified = 0;
     let fixture = read_receipt_vectors();
     let cases = fixture["cases"].as_array().expect("cases array");
 
@@ -165,13 +169,18 @@ fn signed_vector_receipts_verify_against_canonical_bytes() {
             .unwrap_or_else(|err| panic!("parse receipt for case {id}: {err}"));
 
         let signature_valid = receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&pinned)
             .unwrap_or_else(|err| panic!("verify_signature for case {id}: {err}"));
         assert!(
             signature_valid,
             "case {id}: vector marks signature_valid=true but verify_signature returned false"
         );
+        verified += 1;
     }
+    assert!(
+        verified > 0,
+        "corpus has no positive receipt signature cases"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -317,10 +326,14 @@ fn build_receipt(scaffold: &ReceiptScaffold, keypair: &Keypair) -> ChioReceipt {
         metadata: Some(json!({"surface": "receipt-encoding-diff"})),
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, keypair).expect("sign receipt")
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Receipt,
+        std::sync::Arc::new(keypair.clone()),
+    );
+    ChioReceipt::sign(body, &signer).expect("sign receipt")
 }
 
 proptest! {
@@ -361,13 +374,142 @@ proptest! {
     #[test]
     fn signed_receipt_signature_verifies(scaffold in arb_receipt_scaffold()) {
         let keypair = Keypair::from_seed(&[33u8; 32]);
+        let pin = keypair.public_key();
         let receipt = build_receipt(&scaffold, &keypair);
 
         let valid = receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&pin)
             .expect("verify_signature");
         prop_assert!(valid, "signed receipt failed self-verification");
     }
+}
+
+fn fixed_scaffold() -> ReceiptScaffold {
+    ReceiptScaffold {
+        id: "rcpt-diff-hedged".to_string(),
+        timestamp: 1_710_000_000,
+        capability_id: "cap-diff".to_string(),
+        tool_server: "srv-diff".to_string(),
+        tool_name: "file_read".to_string(),
+        parameters: json!({"z": true, "name": "résumé", "a": 17}),
+        decision: Decision::Allow,
+        evidence: Vec::new(),
+    }
+}
+
+#[test]
+fn hedged_receipt_identity_agrees_across_encoders() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core::{
+        canonical::CanonicalBytes,
+        crypto::{verify_wrapper, SigningWrapper},
+        receipt::{body::CHIO_RECEIPT_SCHEMA, signing::ChioReceiptSigningBody},
+    };
+
+    let keypair = Keypair::from_seed(&[42; 32]);
+    let pin = keypair.public_key();
+    let scaffold = fixed_scaffold();
+    let first = build_receipt(&scaffold, &keypair);
+    let second = build_receipt(&scaffold, &keypair);
+    assert_ne!(first.signature, second.signature);
+    assert_eq!(first.id, second.id);
+
+    let bytes = canonical_json_bytes(&first.body())?;
+    let text = canonical_json_string(&second.body())?;
+    assert_eq!(bytes.as_slice(), text.as_bytes());
+
+    // Reconstruct the signing input from the stored envelope without rebinding its nonce.
+    let mut stored = serde_json::to_value(&second)?;
+    let fields = stored.as_object_mut().ok_or("expected receipt object")?;
+    assert!(fields.remove("signature").is_some());
+    assert_eq!(canonical_json_bytes(fields)?, bytes);
+    let id = fields.remove("id").ok_or("missing receipt id")?;
+    assert_eq!(id.as_str(), Some(first.id.as_str()));
+    assert_eq!(sha256_hex(&canonical_json_bytes(fields)?), first.id);
+    let input = CanonicalBytes::from_value(&json!({"id": id, "body": fields}))?;
+    let typed = ChioReceiptSigningBody::from(&first.body());
+    assert_eq!(input.as_bytes(), canonical_json_string(&typed)?.as_bytes());
+    let wrapper = SigningWrapper::new(CHIO_RECEIPT_SCHEMA, &input)?;
+    assert!(wrapper.as_bytes().starts_with(b"chio.signing-wrapper.v2\0"));
+    for receipt in [&first, &second] {
+        assert_eq!(receipt.signer, pin.id());
+        assert!(receipt.verify_signature(&pin)?);
+        verify_wrapper(&pin, &wrapper, &receipt.signature)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_signature_encoding_refuses_before_key_lookup() {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
+    use std::cell::Cell;
+
+    struct CountedPins {
+        keys: DisjointRoleKeys,
+        calls: Cell<usize>,
+    }
+
+    impl RoleKeyResolver for CountedPins {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.calls.set(self.calls.get() + 1);
+            self.keys.resolve(role, id)
+        }
+    }
+
+    fn decode_and_verify(bytes: &[u8], pins: &dyn RoleKeyResolver) -> serde_json::Result<bool> {
+        let receipt: ChioReceipt = serde_json::from_slice(bytes)?;
+        let pin = pins
+            .resolve(AuthorityRole::Receipt, &receipt.signer)
+            .expect("independently enrolled receipt signer");
+        Ok(receipt.verify_signature(&pin).expect("verify receipt"))
+    }
+
+    let keypair = Keypair::generate();
+    let pins = CountedPins {
+        keys: DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())])
+            .expect("enroll receipt key"),
+        calls: Cell::new(0),
+    };
+    let scaffold = fixed_scaffold();
+    let receipt = build_receipt(&scaffold, &keypair);
+    let mut wire = serde_json::to_value(&receipt).expect("serialize signed receipt");
+    let verify =
+        |value: &Value| decode_and_verify(&serde_json::to_vec(value).expect("receipt JSON"), &pins);
+    assert!(verify(&wire).expect("decode valid receipt"));
+    assert_eq!(pins.calls.replace(0), 1);
+
+    let text = receipt.signature.to_text();
+    let payload = text.strip_prefix("sig1.").expect("signature label");
+    let mut noncanonical = text.clone();
+    // A 4,627-byte signature leaves four unused bits in its last base64url digit.
+    let tail = match noncanonical.pop() {
+        Some('A') => 'B',
+        Some('Q') => 'R',
+        Some('g') => 'h',
+        Some('w') => 'x',
+        _ => panic!("unexpected canonical signature tail"),
+    };
+    noncanonical.push(tail);
+    for (case, malformed) in [
+        ("truncated", text[..text.len() - 1].to_owned()),
+        ("padded", format!("{text}=")),
+        ("wrong label", format!("sig2.{payload}")),
+        ("wrong alphabet", format!("sig1.+{}", &payload[1..])),
+        ("nonzero unused bits", noncanonical),
+    ] {
+        wire["signature"] = json!(malformed);
+        let error = verify(&wire).expect_err("malformed signature must fail during decoding");
+        assert!(
+            error.is_data() && error.to_string().contains("invalid signature"),
+            "{case}: {error}"
+        );
+        assert_eq!(pins.calls.get(), 0, "{case}");
+    }
+
+    // A well-encoded signature from another issuer reaches the verifier and fails there.
+    let other = build_receipt(&scaffold, &Keypair::generate());
+    wire["signature"] = json!(other.signature);
+    assert!(!verify(&wire).expect("decode well-formed signature"));
+    assert_eq!(pins.calls.get(), 1);
 }
 
 // ---------------------------------------------------------------------------

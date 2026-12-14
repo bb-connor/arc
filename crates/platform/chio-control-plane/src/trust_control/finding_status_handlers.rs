@@ -936,6 +936,7 @@ fn service_state(
             access: crate::trust_control::caller_credentials::tests::test_access("service-secret"),
             receipt_trust: TrustServiceConfig::test_receipt_trust(),
             capability_issuance: None,
+            sqlite_authority: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2 * 1024 * 1024 * 1024,
             revocation_db_path: None,

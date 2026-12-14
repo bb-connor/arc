@@ -5,6 +5,9 @@ use super::*;
 mod generic_listing;
 #[path = "config_and_public/public_authority_read.rs"]
 mod public_authority_read;
+#[cfg(test)]
+#[path = "config_and_public/public_authority_read/tests.rs"]
+mod public_authority_tests;
 
 use chio_security_types::clock::Clock;
 pub(crate) use generic_listing::{
@@ -890,6 +893,7 @@ pub(crate) fn authority_status_for_config(
         );
     }
 
+    config.validate_sqlite_authority()?;
     let Some(path) = config.authority_seed_path.as_deref() else {
         return Err(CliError::cli_other_error(
             "OID4VP verifier trust material requires --authority-seed-file or --authority-db"
@@ -1306,15 +1310,7 @@ pub(crate) fn build_oid4vp_request_for_service(
 pub(crate) fn resolve_oid4vp_verifier_signing_key(
     config: &TrustServiceConfig,
 ) -> Result<Keypair, CliError> {
-    if let Some(path) = config.authority_db_path.as_deref() {
-        return Ok(SqliteCapabilityAuthority::open(path)?.local_keypair()?);
-    }
-    let path = config.authority_seed_path.as_deref().ok_or_else(|| {
-        CliError::cli_other_error(
-            "OID4VP verifier requests require a configured authority signing seed".to_string(),
-        )
-    })?;
-    load_or_create_authority_keypair(path)
+    public_authority_read::resolve_public_authority_signing_key(config, &config.authority_clock())
 }
 
 #[path = "config_and_public/portable_issuer_fetch.rs"]
@@ -1520,6 +1516,7 @@ mod config_and_public_tests {
             access: crate::trust_control::caller_credentials::tests::test_access("token"),
             receipt_trust: TrustServiceConfig::test_receipt_trust(),
             capability_issuance: None,
+            sqlite_authority: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -1643,7 +1640,7 @@ mod config_and_public_tests {
             .to_string()
             .contains("requires a configured authority"));
 
-        let current = Keypair::generate().public_key().to_hex();
+        let current = Keypair::generate().public_key().to_text();
         let trusted = trusted_public_keys_from_status(&TrustAuthorityStatus {
             configured: true,
             backend: Some("seed_file".to_string()),
@@ -1656,7 +1653,7 @@ mod config_and_public_tests {
         })
         .test_expect("current key should be trusted once");
         assert_eq!(trusted.len(), 1);
-        assert_eq!(trusted[0].to_hex(), current);
+        assert_eq!(trusted[0].to_text(), current);
 
         let missing_material = trusted_public_keys_from_status(&TrustAuthorityStatus {
             configured: true,
@@ -1726,6 +1723,47 @@ mod config_and_public_tests {
     }
 
     #[test]
+    fn enrolled_public_reads_reject_a_different_clock_path_and_seed_fallback() {
+        let _time = chio_test_support::clock::scope_unix_secs(30);
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let path = directory.path().join("uninitialized.sqlite3");
+        let mut config = base_config();
+        let observer = public_authority_tests::observer(&mut config, &path);
+        let different: Arc<dyn Clock> = Arc::new(chio_security_types::clock::SystemClock);
+        let clock_error = public_authority_status(&config, &different).test_unwrap_err();
+        assert!(clock_error.to_string().contains("enrolled host clock"));
+        assert!(
+            public_replicated_authority_verification_status(&path, &config, &different).is_err()
+        );
+        let other_path = directory.path().join("other.sqlite3");
+        assert!(
+            public_authority_verification_status(&other_path, &config, &observer.host.clock())
+                .is_err()
+        );
+        let denial = resolve_oid4vp_verifier_signing_key(&config).test_unwrap_err();
+        assert!(matches!(denial, CliError::Chio(_)));
+        assert!(denial
+            .to_string()
+            .contains("does not export a raw signing key"));
+        assert!(!denial.to_string().contains("uninitialized.sqlite3"));
+        assert_eq!(
+            resolve_public_registry_signing_key(&config, &observer.host.clock())
+                .test_unwrap_err()
+                .to_string(),
+            denial.to_string(),
+        );
+        #[cfg(target_os = "linux")]
+        assert!(authority_status_for_config(&config)
+            .test_unwrap_err()
+            .to_string()
+            .contains("database its owner has initialized"));
+        config.authority_seed_path = Some(directory.path().join("unused.seed"));
+        assert!(resolve_oid4vp_verifier_signing_key(&config).is_err());
+        assert!(resolve_public_registry_signing_key(&config, &observer.host.clock()).is_err());
+        assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
+    }
+
+    #[test]
     fn configured_authority_status_checks_replication_policy_before_reading() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let mut config = base_config();
@@ -1748,19 +1786,20 @@ mod config_and_public_tests {
         let public_error =
             public_authority_status(&config, &config.authority_clock()).test_unwrap_err();
         assert_eq!(error.to_string(), public_error.to_string());
+        assert!(resolve_oid4vp_verifier_signing_key(&config).is_err());
         assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn configured_authority_status_matches_the_existing_owner_and_live_keys() {
+        let _time = chio_test_support::clock::scope_unix_secs(30);
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let mut config = base_config();
         let path = directory.path().join("authority.sqlite3");
-        let owner = SqliteCapabilityAuthority::open_with_clock(&path, config.authority_clock())
-            .test_expect("provision the test owner before inspection");
+        let observer = public_authority_tests::observer(&mut config, &path);
+        let owner = observer.import(&config);
         let expected = owner.status().test_unwrap();
-        config.authority_db_path = Some(path);
         let status = authority_status_for_config(&config).test_unwrap();
         assert!(status.configured);
         assert_eq!(status.backend.as_deref(), Some("sqlite"));
@@ -1773,6 +1812,15 @@ mod config_and_public_tests {
             trusted_public_keys_from_status(&status).test_unwrap(),
             expected.trusted_public_keys
         );
+        let expires_at = observer.snapshot.proof.as_ref().test_unwrap().expires_at;
+        let _expired = chio_test_support::clock::scope_unix_secs(expires_at);
+        assert!(authority_status_for_config(&config).is_err());
+        assert!(public_replicated_authority_verification_status(
+            &path,
+            &config,
+            &config.authority_clock()
+        )
+        .is_err());
     }
 
     #[test]
@@ -1824,47 +1872,38 @@ mod config_and_public_tests {
 
     #[test]
     fn public_discovery_refuses_local_db_signer_after_replica_snapshot() {
+        let _time = chio_test_support::clock::scope_unix_secs(30);
         let directory = chio_test_support::private_tempdir().test_unwrap();
-        let source_path = directory.path().join("source.sqlite3");
         let follower_path = directory.path().join("follower.sqlite3");
-        let source =
-            SqliteCapabilityAuthority::open(&source_path).test_expect("open source authority");
-        let follower =
-            SqliteCapabilityAuthority::open(&follower_path).test_expect("open follower authority");
-        let follower_local_key = follower.local_keypair().test_expect("read follower seed");
-
-        let anchor = source
-            .initialize_replication("local-custody-test")
-            .test_unwrap();
-        follower.pin_replication_anchor(&anchor).test_unwrap();
-        source.rotate().test_expect("rotate source authority");
-        let snapshot = source
-            .signed_snapshot()
-            .test_expect("snapshot source authority");
-        assert!(follower
-            .apply_signed_snapshot(&snapshot)
-            .test_expect("apply source snapshot"));
-        let current_custody = follower.current_keypair().test_unwrap_err();
+        let mut config = base_config();
+        config.advertise_url = Some("https://trust.example.com".to_string());
+        let observer = public_authority_tests::observer(&mut config, &follower_path);
+        let current_custody = observer
+            .former
+            .require_current(&observer.snapshot.snapshot)
+            .test_unwrap_err();
         assert!(matches!(
             current_custody,
             chio_kernel::AuthorityStoreError::Fence(reason)
-                if reason == format!(
-                    "local signing seed public key {} does not match replicated authority public key {}",
-                    follower_local_key.public_key().to_hex(),
-                    snapshot.snapshot.public_key_hex,
-                )
+                if reason == "authority signing head differs from verified state"
         ));
-
-        let mut config = base_config();
-        config.advertise_url = Some("https://trust.example.com".to_string());
-        config.authority_db_path = Some(follower_path.clone());
-
-        let signing_key =
-            resolve_oid4vp_verifier_signing_key(&config).test_expect("resolve follower signer");
-        assert_eq!(signing_key.public_key(), follower_local_key.public_key());
-
-        let error = build_public_issuer_discovery(&config, &chio_test_support::clock::clock())
-            .test_expect_err("former local signer must not sign admitted replica discovery");
+        let clock = observer.host.clock();
+        #[cfg(target_os = "linux")]
+        let error = {
+            let _follower = observer.import(&config);
+            build_public_issuer_discovery(&config, &clock)
+                .test_expect_err("former local signer must not sign admitted replica discovery")
+        };
+        #[cfg(not(target_os = "linux"))]
+        let error = observer.discovery_refusal_without_linux_custody(&config);
+        assert!(matches!(
+            resolve_oid4vp_verifier_signing_key(&config),
+            Err(CliError::Chio(_))
+        ));
+        assert!(matches!(
+            resolve_public_registry_signing_key(&config, &clock),
+            Err(CliError::Chio(_))
+        ));
         assert!(
             matches!(error, CliError::Chio(_)),
             "unexpected refusal: {error}"

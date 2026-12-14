@@ -145,9 +145,9 @@ impl SqliteCapabilityAuthority {
         let local = selected.as_ref().map(AuthoritySigningLease::head);
         let policy = replication_policy(self.replication_clock_policy, local);
         let relay = history.validate_time(&transaction, now, policy, local, selected.is_none())?;
-        let (envelope, expires_at) = if let Some(lease) = &selected {
+        let (envelope, expires_at, election) = if let Some(lease) = &selected {
             history.check_replay(now.as_secs(), now, policy)?;
-            lease.require_current(&history.current)?;
+            let election = SnapshotElection::capture(&transaction, &history.current, lease.head())?;
             let signed = SignedAuthoritySnapshot::sign(
                 self.enrollment.anchor(),
                 history.state.chain.clone(),
@@ -155,28 +155,43 @@ impl SqliteCapabilityAuthority {
                 lease.signer(),
                 self.enrollment.keys(),
             )?;
-            lease.require_current(&history.current)?;
+            election.require_unchanged(&transaction, &history.current)?;
             let expires_at = history.verify_current(&signed, now, policy)?.expires_at;
-            (signed, expires_at)
+            (signed, expires_at, Some(election))
         } else {
             let (existing, expires_at) =
                 relay.ok_or_else(|| refused("no live authority envelope to relay"))?;
-            (existing.clone(), expires_at)
+            (existing.clone(), expires_at, None)
         };
         let verified_at = self.clock.unix_millis()?;
         require_fresh(now, verified_at, expires_at)?;
         history.state.latest = Some(envelope.clone());
-        history.persist(&transaction, verified_at)?;
+        history.persist(&transaction, verified_at, election.as_ref())?;
         self.custody.validate(&transaction)?;
         let commit_at = self.clock.unix_millis()?;
         require_fresh(verified_at, commit_at, expires_at)?;
-        if let Some(lease) = &selected {
-            lease.require_current(&history.current)?;
+        if let Some(election) = &election {
+            election.require_unchanged(&transaction, &history.current)?;
         }
         transaction.commit()?;
-        require_fresh(commit_at, self.clock.unix_millis()?, expires_at)?;
-        if let Some(lease) = &selected {
-            lease.require_current(&history.current)?;
+        let committed_at = self.clock.unix_millis()?;
+        require_fresh(commit_at, committed_at, expires_at)?;
+        if let Some(election) = &election {
+            // A writer can advance between commit and publication. Authenticate
+            // the durable head afresh. A refusal here cannot undo the commit.
+            let readback = connection.transaction()?;
+            let durable = AuthenticatedHistory::load(&readback, &self.enrollment)?;
+            durable.require_snapshot(&history.current)?;
+            if durable.state.commitment != history.state.commitment {
+                return Err(refused("authority history changed after snapshot commit"));
+            }
+            let _ = durable.validate_time(&readback, committed_at, policy, local, false)?;
+            self.custody.validate(&readback)?;
+            election.require_unchanged(&readback, &durable.current)?;
+            readback.commit()?;
+            require_fresh(committed_at, self.clock.unix_millis()?, expires_at)?;
+            // Refresh after the clock callback, outside the prior read snapshot.
+            election.require_unchanged(&connection, &durable.current)?;
         }
         Ok(envelope)
     }
@@ -215,7 +230,7 @@ impl SqliteCapabilityAuthority {
         history.state.latest = Some(snapshot.clone());
         let verified_at = self.clock.unix_millis()?;
         require_fresh(now, verified_at, proof.expires_at)?;
-        history.persist(&transaction, verified_at)?;
+        history.persist(&transaction, verified_at, None)?;
         Self::read_status_from_connection(&transaction, &self.enrollment)?;
         self.custody.validate(&transaction)?;
         require_fresh(verified_at, self.clock.unix_millis()?, proof.expires_at)?;
@@ -224,6 +239,40 @@ impl SqliteCapabilityAuthority {
         }
         transaction.commit()?;
         Ok(changed)
+    }
+}
+
+/// Retain the exact row validated against the independent publication. An
+/// IMMEDIATE transaction excludes external writers, but the transaction's
+/// own writes may still change the fence. Never adopt a replacement row.
+struct SnapshotElection<'a> {
+    head: &'a AuthorityHeadLease,
+    fence: AuthorityClusterFence,
+}
+
+impl<'a> SnapshotElection<'a> {
+    fn capture(
+        connection: &Connection,
+        current: &AuthoritySnapshot,
+        head: &'a AuthorityHeadLease,
+    ) -> Result<Self, AuthorityStoreError> {
+        let fence = SqliteCapabilityAuthority::read_cluster_fence_from_connection(connection)?;
+        issuance::check_election(&fence, current, head)?;
+        Ok(Self { head, fence })
+    }
+
+    fn require_unchanged(
+        &self,
+        connection: &Connection,
+        current: &AuthoritySnapshot,
+    ) -> Result<(), AuthorityStoreError> {
+        if SqliteCapabilityAuthority::read_cluster_fence_from_connection(connection)? != self.fence
+        {
+            return Err(refused(
+                "authority election changed during snapshot signing",
+            ));
+        }
+        issuance::check_election(&self.fence, current, self.head)
     }
 }
 
@@ -359,9 +408,17 @@ impl<'a> AuthenticatedHistory<'a> {
         &mut self,
         connection: &Connection,
         now: UnixMillis,
+        election: Option<&SnapshotElection<'_>>,
     ) -> Result<(), AuthorityStoreError> {
         self.state.observed_ms = now.get();
+        if let Some(election) = election {
+            election.require_unchanged(connection, &self.current)?;
+        }
         super::lifecycle::persist_observed_time(connection, now)?;
+        if let Some(election) = election {
+            self.require_snapshot(&read_snapshot(connection)?)?;
+            election.require_unchanged(connection, &self.current)?;
+        }
         write_replication(connection, &self.state)?;
         self.require_snapshot(&read_snapshot(connection)?)?;
         if super::lifecycle::persisted_time_floor(connection)?

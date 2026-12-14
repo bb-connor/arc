@@ -221,11 +221,28 @@ impl SqliteCapabilityAuthority {
         )?;
         validate_enrolled_state(&next, self.enrollment.keys())?;
         let issuer = successor.head().issuer();
-        // Each selection owns its own generation fence through commit. Refresh
-        // only these guards here, without reacquiring a lock or asking a signer.
+        // A rotation advances the issuer generation, never the election.
+        // Keep the predecessor fence intact until the host explicitly reseeds
+        // it against the new head. Neither lease may change the leader or term.
+        let fence = Self::read_cluster_fence_from_connection(&transaction)?;
+        if selected.head().election() != successor.head().election() {
+            return Err(AuthorityStoreError::Fence(
+                "authority successor election differs from the current head".into(),
+            ));
+        }
         let require_both = || {
-            selected.require_current(&current)?;
+            issuance::check_election(&fence, &current, selected.head())?;
             successor.require_current(&next)
+        };
+        // An IMMEDIATE transaction excludes other writers, but a write in
+        // this transaction can still alter the persisted fence via a trigger.
+        let require_unchanged = |connection: &Connection| {
+            if Self::read_cluster_fence_from_connection(connection)? != fence {
+                return Err(AuthorityStoreError::Fence(
+                    "authority election changed during lifecycle mutation".into(),
+                ));
+            }
+            require_both()
         };
         require_both()?;
         replication::record_lifecycle_change(
@@ -236,7 +253,7 @@ impl SqliteCapabilityAuthority {
             now,
             &self.enrollment,
         )?;
-        require_both()?;
+        require_unchanged(&transaction)?;
         replication::persist_snapshot(&transaction, &next)?;
         let observed = self.clock.unix_millis()?;
         observe_time(&transaction, observed)?;
@@ -260,7 +277,7 @@ impl SqliteCapabilityAuthority {
             Some(successor.head()),
         )?;
         self.custody.validate(&transaction)?;
-        require_both()?;
+        require_unchanged(&transaction)?;
         transaction.commit()?;
 
         // A post-commit refusal suppresses publication. It cannot roll back a

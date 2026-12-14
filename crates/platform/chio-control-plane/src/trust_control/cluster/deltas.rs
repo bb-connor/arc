@@ -649,11 +649,18 @@ pub(crate) fn sync_peer_authority(
     let Some(path) = state.config.authority_db_path.as_deref() else {
         return Ok(None);
     };
-    let authority = SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-        path,
-        state.finding_challenge_clock.clone(),
-        state.config.authority_replication_clock_policy()?,
-    )?;
+    let host = state.config.sqlite_authority_for(path)?;
+    if !Arc::ptr_eq(&state.finding_challenge_clock, &host.clock()) {
+        return Err(CliError::cli_other_error(
+            "peer import requires the enrolled SQLite authority clock",
+        ));
+    }
+    if host.is_issuer() {
+        return Err(CliError::cli_other_error(
+            "peer authority import requires a verification-only SQLite host",
+        ));
+    }
+    let authority = host.open_existing()?;
     let snapshot = client.authority_snapshot()?;
     authority.apply_signed_snapshot(&snapshot)?;
     Ok(Some(snapshot.envelope_digest()?))

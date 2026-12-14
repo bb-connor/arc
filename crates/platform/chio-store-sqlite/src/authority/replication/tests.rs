@@ -893,3 +893,231 @@ fn a_locally_leased_head_refuses_peer_replacement_and_borrowed_skew() -> TestRes
     assert!(observer.apply_signed_snapshot(&replacement)?);
     Ok(())
 }
+
+// Count actual signing attempts separately from identity checks.
+struct SnapshotSignatures(RoleSigner, Arc<AtomicU64>);
+
+impl Signer for SnapshotSignatures {
+    fn public_key(&self) -> Result<PublicKey, chio_core::Error> {
+        self.0.public_key()
+    }
+
+    fn sign(
+        &self,
+        message: chio_core::crypto::SigningMessage<'_>,
+    ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.sign(message)
+    }
+}
+
+struct CountedSnapshotSource(Arc<dyn AuthoritySignerSource>, Arc<AtomicU64>);
+
+impl AuthoritySignerSource for CountedSnapshotSource {
+    fn acquire(&self, head: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
+        let signer = self.0.acquire(head)?;
+        Ok(RoleSigner::new(
+            signer.role(),
+            Arc::new(SnapshotSignatures(signer, Arc::clone(&self.1))),
+        ))
+    }
+}
+
+fn counted_issuer(
+    path: &Path,
+    time: Arc<TestClock>,
+    host: &TestAuthorityHost,
+) -> Result<(SqliteCapabilityAuthority, Arc<AtomicU64>), AuthorityStoreError> {
+    let attempts = Arc::new(AtomicU64::new(0));
+    let counted = CountedSnapshotSource(host.signers(), Arc::clone(&attempts));
+    let source = SqliteCapabilityAuthority::provision(
+        path,
+        time,
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Some(Arc::new(counted)),
+    )?;
+    Ok((source, attempts))
+}
+
+fn assert_election_refusal(source: &SqliteCapabilityAuthority, attempts: &AtomicU64) -> TestResult {
+    let before = image(source)?;
+    let count = attempts.load(Ordering::SeqCst);
+    assert!(matches!(
+        source.signed_snapshot(),
+        Err(AuthorityStoreError::Fence(message))
+            if message == "authority election differs from the enrolled signing head"
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), count);
+    assert_eq!(image(source)?, before);
+    Ok(())
+}
+
+#[test]
+fn snapshot_signing_requires_matching_local_and_persisted_elections() -> TestResult {
+    use std::num::NonZeroU64;
+    let leader = Some(("https://leader.test", NonZeroU64::MIN));
+    for (local, persisted, term) in [
+        (None, Some("https://leader.test"), 1),
+        (None, None, 1),
+        (leader, None, 0),
+        (leader, Some("https://other.test"), 1),
+        (leader, Some("https://leader.test"), 2),
+    ] {
+        let root = chio_test_support::private_tempdir()?;
+        let host = TestAuthorityHost::with_elections(PLAN, START, local, local)?;
+        let (source, attempts) = counted_issuer(&root.path().join("source.db"), clock(), &host)?;
+        if term != 0 {
+            assert!(source.seed_cluster_fence(persisted, term)?);
+        }
+        assert_election_refusal(&source, &attempts)?;
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn stale_election_blocks_export_after_rotation_and_forbids_cached_relay() -> TestResult {
+    let root = chio_test_support::private_tempdir()?;
+    let time = clock();
+    let leader = "https://leader.test";
+    let election = Some((leader, std::num::NonZeroU64::MIN));
+    let host = TestAuthorityHost::with_elections(PLAN, START, election, election)?;
+    let (source, attempts) = counted_issuer(&root.path().join("source.db"), time.clone(), &host)?;
+    assert!(source.seed_cluster_fence(Some(leader), 1)?);
+    let first = source.signed_snapshot()?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    rotate(&source, &host)?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_election_refusal(&source, &attempts)?;
+    assert!(source.seed_cluster_fence(Some(leader), 1)?);
+    let next = source.signed_snapshot()?;
+    assert_eq!(next.snapshot.generation, first.snapshot.generation + 1);
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    // A local issuer losing the election cannot relay its still-fresh copy.
+    assert!(source.seed_cluster_fence(Some("https://other.test"), 2)?);
+    assert_election_refusal(&source, &attempts)?;
+    let follower = observer(
+        &root.path().join("follower.db"),
+        time.clone(),
+        AuthorityEnvelopeClockPolicy::default(),
+        &host,
+    )?;
+    assert!(follower.apply_signed_snapshot(&next)?);
+    assert!(follower.select_signer().is_err());
+    assert_eq!(follower.signed_snapshot()?, next);
+    time.0.store(401_000, Ordering::SeqCst);
+    assert!(follower.signed_snapshot().is_err());
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[test]
+fn snapshot_election_drift_during_clock_or_history_write_rolls_back() -> TestResult {
+    let during_clock = "
+        CREATE TEMP TRIGGER shift_term AFTER UPDATE OF observed_ms ON main.authority_state
+        BEGIN UPDATE authority_cluster_fence SET election_term = election_term + 1; END;
+        CREATE TEMP TRIGGER stale_write BEFORE UPDATE OF latest_envelope_json ON main.authority_replication
+        BEGIN SELECT RAISE(ABORT, 'stale election reached envelope write'); END;";
+    // Only the update timestamp changes. Checking leader and term alone misses it.
+    let during_history = "
+        CREATE TEMP TRIGGER touch_fence AFTER UPDATE OF latest_envelope_json ON main.authority_replication
+        BEGIN UPDATE authority_cluster_fence SET updated_at = updated_at + 1; END;";
+    for local in [
+        None,
+        Some(("https://leader.test", std::num::NonZeroU64::MIN)),
+    ] {
+        let root = chio_test_support::private_tempdir()?;
+        let host = TestAuthorityHost::with_elections(PLAN, START, local, local)?;
+        let time = clock();
+        let (source, attempts) =
+            counted_issuer(&root.path().join("source.db"), time.clone(), &host)?;
+        if let Some((leader, term)) = local {
+            assert!(source.seed_cluster_fence(Some(leader), term.get())?);
+        }
+        let original = source.signed_snapshot()?;
+        let before = image(&source)?;
+        time.0.store(101_000, Ordering::SeqCst);
+        for (trigger, count) in [(during_clock, 2), (during_history, 3)] {
+            let result = test_fault::during(trigger, || source.signed_snapshot());
+            assert!(matches!(
+                result,
+                Err(AuthorityStoreError::Fence(message))
+                    if message == "authority election changed during snapshot signing"
+            ));
+            assert_eq!(attempts.load(Ordering::SeqCst), count);
+            assert_eq!(image(&source)?, before);
+        }
+        let refreshed = source.signed_snapshot()?;
+        assert_eq!(refreshed.snapshot, original.snapshot);
+        assert_ne!(refreshed.envelope_digest()?, original.envelope_digest()?);
+        assert_eq!(attempts.load(Ordering::SeqCst), 4);
+    }
+    Ok(())
+}
+
+#[test]
+fn election_change_after_commit_suppresses_publication_without_claiming_rollback() -> TestResult {
+    struct ChangeLeader {
+        remaining: AtomicU64,
+        replica: SqliteCapabilityAuthority,
+    }
+
+    impl Clock for ChangeLeader {
+        fn read(&self) -> Result<ClockReading, ClockError> {
+            let previous = self
+                .remaining
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            if previous == Ok(1) {
+                // Use a separate connection and clock after the writer released
+                // its IMMEDIATE transaction. The new term does not change keys.
+                self.replica
+                    .enforce_cluster_fence("https://other.test", 2)
+                    .map_err(|_| ClockError::Unavailable)?;
+            }
+            FixedClock::from_millis(100_000).read()
+        }
+    }
+
+    let root = chio_test_support::private_tempdir()?;
+    let path = root.path().join("source.db");
+    let election = Some(("https://leader.test", std::num::NonZeroU64::MIN));
+    let host = TestAuthorityHost::with_elections(PLAN, START, election, election)?;
+    let replica = observer(
+        &path,
+        clock(),
+        AuthorityEnvelopeClockPolicy::default(),
+        &host,
+    )?;
+    assert!(replica.seed_cluster_fence(Some("https://leader.test"), 1)?);
+    let time = Arc::new(ChangeLeader {
+        remaining: AtomicU64::new(0),
+        replica,
+    });
+    let attempts = Arc::new(AtomicU64::new(0));
+    let source = SqliteCapabilityAuthority::open_issuer(
+        &path,
+        time.clone(),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Arc::new(CountedSnapshotSource(host.signers(), Arc::clone(&attempts))),
+    )?;
+    // The first three samples are selection, signature verification and commit.
+    time.remaining.store(4, Ordering::SeqCst);
+    assert!(matches!(
+        source.signed_snapshot(),
+        Err(AuthorityStoreError::Fence(message))
+            if message == "authority election changed during snapshot signing"
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(source.cluster_fence()?.election_term, 2);
+    let connection = SqliteCapabilityAuthority::open_connection(&source.custody)?;
+    let durable = require_replication(&connection)?
+        .latest
+        .ok_or("committed envelope missing")?;
+    drop(connection);
+    assert_eq!(time.replica.signed_snapshot()?, durable);
+    assert_election_refusal(&source, &attempts)?;
+    Ok(())
+}

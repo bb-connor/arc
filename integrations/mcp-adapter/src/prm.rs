@@ -18,7 +18,6 @@ pub struct ProtectedResourceMetadata {
     pub authorization_servers: Vec<String>,
     pub scopes_supported: Vec<String>,
     pub bearer_methods_supported: Vec<String>,
-    pub resource_signing_alg_values_supported: Vec<String>,
 }
 
 impl ProtectedResourceMetadata {
@@ -40,7 +39,6 @@ impl ProtectedResourceMetadata {
             authorization_servers: vec![authorization_server],
             scopes_supported,
             bearer_methods_supported: vec!["header".to_string()],
-            resource_signing_alg_values_supported: vec!["Ed25519".to_string()],
         })
     }
 

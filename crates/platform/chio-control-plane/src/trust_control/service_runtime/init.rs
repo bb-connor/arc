@@ -321,7 +321,8 @@ async fn serve_async_inner(
     // Check before spawning replication or accepting either listener.
     if let Some(keyring) = state.authority_keyring.as_ref() {
         check_witnessed_head(&state.config, keyring)?;
-    } else if state.config.capability_issuance.is_some() {
+    } else if state.config.authority_db_path.is_some() || state.config.capability_issuance.is_some()
+    {
         provision_service_authority(&state.config, state.finding_challenge_clock.clone())?;
     }
     state.config.require_current_receipt_trust(&selected)?;
@@ -628,6 +629,7 @@ mod windows_authority_tests {
             access: crate::trust_control::caller_credentials::tests::test_access("service-token"),
             receipt_trust: TrustServiceConfig::test_receipt_trust(),
             capability_issuance: None,
+            sqlite_authority: None,
             receipt_db_path: None,
             receipt_query_snapshot_quota_bytes: 2_147_483_648,
             revocation_db_path: None,
@@ -737,19 +739,29 @@ pub(super) fn provision_service_authority(
     config: &TrustServiceConfig,
     clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<(), CliError> {
+    config.validate_sqlite_authority()?;
     if config.authority_keyring_config_path.is_some() {
         // Keyring startup alone owns its handoff file. Never reopen the seed
         // from this general service path.
         return Ok(());
     }
     if let Some(path) = config.authority_db_path.as_deref() {
-        let policy = config.authority_replication_clock_policy()?;
-        let observe =
-            |head| SqliteCapabilityAuthority::observe_existing_startup(path, clock, policy, head);
+        let host = config.sqlite_authority_for(path)?;
+        if !Arc::ptr_eq(&clock, &host.clock()) {
+            return Err(CliError::cli_other_error(
+                "SQLite startup clock differs from enrollment",
+            ));
+        }
         if let Some(source) = &config.capability_issuance {
-            source.with_current_head(|generation, key| observe(Some((generation, key.id()))))??;
+            source.observe_sqlite_startup()?;
         } else {
-            observe(None)?;
+            SqliteCapabilityAuthority::observe_existing_startup(
+                path,
+                clock,
+                host.policy(),
+                None,
+                host.enrollment(),
+            )?;
         }
     } else if config.capability_issuance.is_some() {
         return Err(CliError::cli_other_error(

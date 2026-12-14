@@ -1,9 +1,11 @@
 use std::fs;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::test_support::TestAuthorityHost;
 use super::*;
 use chio_core::capability::scope::{Operation, ToolGrant};
-use chio_core::crypto::AuthorityRole;
+use chio_core::crypto::{AuthorityRole, Signer, SigningMessage, SigningOutcome};
 use chio_kernel::GovernedCapabilityAuthority;
 use chio_security_types::clock::FixedClock;
 
@@ -28,6 +30,67 @@ fn rotate(host: &TestAuthorityHost, authority: &SqliteCapabilityAuthority) -> Au
     assert!(authority.authority_key_id().is_err());
     host.activate_successor(&status).unwrap();
     status
+}
+
+fn elected_host() -> TestAuthorityHost {
+    let elected = Some(("http://leader-a", NonZeroU64::new(7).unwrap()));
+    TestAuthorityHost::with_elections(13, 100, elected, elected).unwrap()
+}
+
+// Count actual signing attempts separately from the identity checks at open
+// and lease acquisition. A refusal after signing is too late for a stale term.
+struct CountedBackend {
+    inner: RoleSigner,
+    attempts: Arc<AtomicUsize>,
+}
+
+impl Signer for CountedBackend {
+    fn public_key(&self) -> Result<PublicKey, chio_core::Error> {
+        self.inner.public_key()
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome, chio_core::Error> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        self.inner.sign(message)
+    }
+}
+
+struct CountedSource {
+    inner: Arc<dyn AuthoritySignerSource>,
+    attempts: Arc<AtomicUsize>,
+}
+
+impl AuthoritySignerSource for CountedSource {
+    fn acquire(&self, head: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
+        let inner = self.inner.acquire(head)?;
+        Ok(RoleSigner::new(
+            inner.role(),
+            Arc::new(CountedBackend {
+                inner,
+                attempts: Arc::clone(&self.attempts),
+            }),
+        ))
+    }
+}
+
+fn provision_counted(
+    host: &TestAuthorityHost,
+    path: &Path,
+) -> (SqliteCapabilityAuthority, Arc<AtomicUsize>) {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let source = CountedSource {
+        inner: host.signers(),
+        attempts: Arc::clone(&attempts),
+    };
+    let authority = SqliteCapabilityAuthority::provision(
+        path,
+        clock(),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Some(Arc::new(source)),
+    )
+    .unwrap();
+    (authority, attempts)
 }
 
 fn authority_db_path(prefix: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -232,14 +295,24 @@ fn sqlite_capability_authority_same_term_snapshot_does_not_clear_fenced_leader()
 #[test]
 fn sqlite_capability_authority_enforce_cluster_fence_rejects_stale_rotation() {
     let (_path_dir, path) = authority_db_path("chio-authority-fence-stale-rotation");
-    let host = TestAuthorityHost::new(13, 100).unwrap();
-    let authority = provision(&host, &path);
+    let host = elected_host();
+    let (authority, attempts) = provision_counted(&host, &path);
 
     assert!(authority
         .seed_cluster_fence(Some("http://leader-a"), 7)
         .unwrap());
     let fence = authority.cluster_fence().unwrap();
-    rotate(&host, &authority);
+    let rotated = rotate(&host, &authority);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(authority.cluster_fence().unwrap(), fence);
+    assert!(authority.authority_key_id().is_err());
+    assert!(matches!(
+        authority.rotate(host.successor().unwrap()),
+        Err(AuthorityStoreError::Fence(message))
+            if message == "authority election differs from the enrolled signing head"
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(authority.status().unwrap(), rotated);
 
     let error = authority
         .enforce_cluster_fence("http://leader-a", 7)
@@ -254,13 +327,19 @@ fn sqlite_capability_authority_enforce_cluster_fence_rejects_stale_rotation() {
 #[test]
 fn sqlite_capability_authority_seed_cluster_fence_refreshes_same_term_authority_state() {
     let (_path_dir, path) = authority_db_path("chio-authority-fence-same-term-refresh");
-    let host = TestAuthorityHost::new(13, 100).unwrap();
+    let host = elected_host();
     let authority = provision(&host, &path);
 
     assert!(authority
         .seed_cluster_fence(Some("http://leader-a"), 7)
         .unwrap());
+    let original = authority.authority_key_id().unwrap();
     rotate(&host, &authority);
+    assert!(matches!(
+        authority.revoke_issuer(&original, host.revocation_successor(&original).unwrap()),
+        Err(AuthorityStoreError::Fence(message))
+            if message == "authority election differs from the enrolled signing head"
+    ));
 
     assert!(authority
         .seed_cluster_fence(Some("http://leader-a"), 7)
@@ -275,8 +354,98 @@ fn sqlite_capability_authority_seed_cluster_fence_refreshes_same_term_authority_
     assert_eq!(fence.leader_url.as_deref(), Some("http://leader-a"));
     assert_eq!(fence.authority_generation, status.generation);
     assert_eq!(fence.authority_rotated_at, status.rotated_at);
+    assert_eq!(
+        authority.authority_key_id().unwrap(),
+        status.public_key.id()
+    );
+    let revoked = authority
+        .revoke_issuer(&original, host.revocation_successor(&original).unwrap())
+        .unwrap();
+    host.activate_successor(&revoked).unwrap();
+    assert_eq!(revoked.generation, status.generation + 1);
+    assert_eq!(revoked.public_key, status.public_key);
+    assert!(authority.authority_key_id().is_err());
 
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn rotation_refuses_unmatched_current_and_successor_elections_before_signing() {
+    let leader = Some(("http://leader-a", NonZeroU64::new(7).unwrap()));
+    let other = Some(("http://leader-b", NonZeroU64::new(7).unwrap()));
+    let later = Some(("http://leader-a", NonZeroU64::new(8).unwrap()));
+    let current_error = "authority election differs from the enrolled signing head";
+    let successor_error = "authority successor election differs from the current head";
+    for (current, next, persisted, expected) in [
+        (None, None, leader, current_error),
+        (leader, leader, None, current_error),
+        (leader, leader, other, current_error),
+        (leader, leader, later, current_error),
+        (leader, None, leader, successor_error),
+        (None, leader, None, successor_error),
+        (leader, other, leader, successor_error),
+        (leader, later, leader, successor_error),
+    ] {
+        let (_dir, path) = authority_db_path("chio-authority-election-mismatch");
+        let host = TestAuthorityHost::with_elections(13, 100, current, next).unwrap();
+        let (authority, attempts) = provision_counted(&host, &path);
+        if let Some((url, term)) = persisted {
+            assert!(authority.seed_cluster_fence(Some(url), term.get()).unwrap());
+        }
+        let initial = authority.snapshot().unwrap();
+        let fence = authority.cluster_fence().unwrap();
+        assert!(
+            matches!(
+                authority.rotate(host.successor().unwrap()),
+                Err(AuthorityStoreError::Fence(message)) if message == expected
+            ),
+            "current={current:?}, next={next:?}, persisted={persisted:?}"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(authority.snapshot().unwrap(), initial);
+        assert_eq!(authority.cluster_fence().unwrap(), fence);
+    }
+}
+
+#[test]
+fn rotation_rolls_back_election_changes_during_transition_and_before_commit() {
+    let (_dir, path) = authority_db_path("chio-authority-election-readback");
+    let host = elected_host();
+    let (authority, attempts) = provision_counted(&host, &path);
+    assert!(authority
+        .seed_cluster_fence(Some("http://leader-a"), 7)
+        .unwrap());
+    let initial = authority.snapshot().unwrap();
+    let fence = authority.cluster_fence().unwrap();
+    // First change the term as the signed transition lands. The second
+    // trigger would fail differently if the writer continued to the head.
+    let after_signature = "
+        CREATE TEMP TRIGGER move_election AFTER UPDATE OF head_commitment ON main.authority_replication
+        BEGIN UPDATE authority_cluster_fence SET election_term = 8; END;
+        CREATE TEMP TRIGGER reject_late_check BEFORE UPDATE OF generation ON main.authority_state
+        BEGIN SELECT RAISE(ABORT, 'stale election reached head write'); END;";
+    // A timestamp-only change passes the leader and generation predicates.
+    // The final check must compare the entire row after the last mutation.
+    let before_commit = "
+        CREATE TEMP TRIGGER touch_election AFTER UPDATE OF observed_ms ON main.authority_state
+        WHEN NEW.generation = 2
+        BEGIN UPDATE authority_cluster_fence SET updated_at = updated_at + 1; END;";
+    for (index, inject) in [after_signature, before_commit].into_iter().enumerate() {
+        let successor = host.successor().unwrap();
+        let result = test_fault::during(inject, || authority.rotate(successor));
+        assert!(matches!(
+            result,
+            Err(AuthorityStoreError::Fence(message))
+                if message == "authority election changed during lifecycle mutation"
+        ));
+        assert_eq!(attempts.load(Ordering::SeqCst), index + 1);
+        assert_eq!(authority.cluster_fence().unwrap(), fence);
+        assert_eq!(authority.snapshot().unwrap(), initial);
+        assert_eq!(authority.authority_key_id().unwrap(), initial.key_id);
+    }
+    let rotated = rotate(&host, &authority);
+    assert_eq!(rotated.generation, initial.generation + 1);
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
 
 #[test]

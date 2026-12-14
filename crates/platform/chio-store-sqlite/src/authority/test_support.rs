@@ -63,14 +63,18 @@ impl Installation {
         seed: u8,
         index: u8,
         generation: NonZeroU64,
+        election: Option<(&str, NonZeroU64)>,
     ) -> Result<Self, AuthorityStoreError> {
-        let publication = Arc::new(AuthorityPublication::new(enrollment, id, generation)?);
+        let mut publication = AuthorityPublication::new(enrollment, id, generation)?;
+        if let Some((leader, term)) = election {
+            publication = publication.elected(leader.to_owned(), term)?;
+        }
         let backend = Arc::new(fixture_key(seed, index));
         if !same_key(publication.issuer(), &backend.public_key()) {
             return Err(refused("fixture backend does not match enrolled issuer"));
         }
         Ok(Self {
-            publication,
+            publication: Arc::new(publication),
             backend,
             index,
         })
@@ -98,6 +102,7 @@ impl AuthoritySignerSource for Installation {
     fn acquire(&self, head: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
         if head.publication_id() != self.publication.publication_id()
             || head.generation() != self.publication.generation()
+            || head.election() != self.publication.election()
             || !same_key(head.issuer(), self.publication.issuer())
         {
             return Err(refused("fixture signing head does not match installation"));
@@ -166,12 +171,24 @@ impl AuthoritySignerSource for Publisher {
 pub(super) struct TestAuthorityHost {
     seed: u8,
     pins: Vec<KeyId>,
+    successor_election: Option<(String, NonZeroU64)>,
     enrollment: Arc<AuthorityEnrollment>,
     publisher: Arc<Publisher>,
 }
 
 impl TestAuthorityHost {
     pub(super) fn new(seed: u8, activated_at: u64) -> Result<Self, AuthorityStoreError> {
+        Self::with_elections(seed, activated_at, None, None)
+    }
+
+    /// Select both publications' elections before any store is provisioned.
+    /// Different selections exercise the store's refusal path.
+    pub(super) fn with_elections(
+        seed: u8,
+        activated_at: u64,
+        active_election: Option<(&str, NonZeroU64)>,
+        successor_election: Option<(&str, NonZeroU64)>,
+    ) -> Result<Self, AuthorityStoreError> {
         let issuers: Vec<_> = (0..=ALTERNATE)
             .map(|index| fixture_key(seed, index).public_key())
             .collect();
@@ -195,7 +212,14 @@ impl TestAuthorityHost {
         let anchor =
             AuthorityReplicationAnchor::new(format!("test-authority-{seed}"), snapshot.clone())?;
         let enrollment = AuthorityEnrollment::new(anchor, keys)?;
-        let active = Installation::new(&enrollment, pins[0], seed, 0, NonZeroU64::MIN)?;
+        let active = Installation::new(
+            &enrollment,
+            pins[0],
+            seed,
+            0,
+            NonZeroU64::MIN,
+            active_election,
+        )?;
         let publisher = Arc::new(Publisher(Mutex::new(State {
             active,
             prepared: None,
@@ -204,6 +228,7 @@ impl TestAuthorityHost {
         Ok(Self {
             seed,
             pins,
+            successor_election: successor_election.map(|(leader, term)| (leader.to_owned(), term)),
             enrollment: Arc::new(enrollment.with_local_head(publisher.clone())),
             publisher,
         })
@@ -264,8 +289,18 @@ impl TestAuthorityHost {
             // commit time is checked again against the original state below.
             let at = state.snapshot.rotated_at;
             apply_lifecycle_change(&state.snapshot, &intent.change(at)?, *id, at)?;
-            let installation =
-                Installation::new(&self.enrollment, *id, self.seed, index, generation)?;
+            let election = self
+                .successor_election
+                .as_ref()
+                .map(|(leader, term)| (leader.as_str(), *term));
+            let installation = Installation::new(
+                &self.enrollment,
+                *id,
+                self.seed,
+                index,
+                generation,
+                election,
+            )?;
             state.prepared = Some(Preparation {
                 intent,
                 installation,
@@ -300,6 +335,9 @@ impl TestAuthorityHost {
             .as_mut()
             .ok_or_else(|| refused("no prepared fixture successor"))?;
         pending.installation.require_idle()?;
+        if pending.installation.publication.election() != active.publication.election() {
+            return Err(refused("fixture activation cannot change the election"));
+        }
         let next = self.expected_status(snapshot, pending, status.rotated_at)?;
         if next.issuer_state != status.issuer_state
             || next.generation != status.generation

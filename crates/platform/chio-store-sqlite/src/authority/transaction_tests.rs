@@ -435,6 +435,74 @@ fn failed_snapshot_head_write_rolls_back_already_inserted_history() -> TestResul
 }
 
 #[test]
+fn paired_status_rolls_back_the_clock_write_when_the_fence_changes() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("authority.db");
+    let host = TestAuthorityHost::new(23, NOW)?;
+    let _initial_time = chio_test_support::clock::scope_unix_secs(NOW);
+    let authority = provision(&path, chio_test_support::clock::clock(), &host)?;
+    let connection = Connection::open(&path)?;
+    let before = authority.status_and_cluster_fence()?;
+    let floor = lifecycle::persisted_time_floor(&connection)?;
+    assert_eq!(floor, (NOW * 1000, NOW));
+    assert_eq!(before.0.issuer_state, host.enrollment().anchor().snapshot);
+
+    // A split status commit would durably publish the corrupt fence before
+    // the second read notices it. The failing read must roll back both writes.
+    let _advanced_time = chio_test_support::clock::scope_unix_secs(NOW + 1);
+    let result = test_fault::during(
+        "CREATE TEMP TRIGGER corrupt_fence AFTER UPDATE OF observed_ms ON main.authority_state
+         BEGIN UPDATE authority_cluster_fence SET election_term = -1 WHERE singleton_id = 1; END;",
+        || authority.status_and_cluster_fence(),
+    );
+    assert!(matches!(
+        result, Err(AuthorityStoreError::Fence(message))
+        if message == "persisted authority election term must be nonnegative"
+    ));
+    assert_eq!(lifecycle::persisted_time_floor(&connection)?, floor);
+    assert_eq!(authority.cluster_fence()?, before.1);
+    assert_eq!(authority.status_and_cluster_fence()?, before);
+    assert_eq!(
+        lifecycle::persisted_time_floor(&connection)?,
+        ((NOW + 1) * 1000, NOW)
+    );
+    Ok(())
+}
+
+#[test]
+fn paired_status_requires_the_current_owner_and_exposes_a_stale_fence() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("authority.db");
+    let host = TestAuthorityHost::new(24, NOW)?;
+    let authority = provision(&path, Arc::new(FixedClock::new(NOW)), &host)?;
+    assert!(authority.seed_cluster_fence(Some("https://node-b"), 7)?);
+    let (previous, fence) = authority.status_and_cluster_fence()?;
+    assert!(fence.matches_head(&previous.issuer_state));
+    assert_eq!(fence.election_term, 7);
+
+    let rotated = authority.rotate(host.successor()?)?;
+    assert!(matches!(
+        authority.status_and_cluster_fence(),
+        Err(AuthorityStoreError::Fence(message))
+        if message == "authority signing head differs from verified state"
+    ));
+    host.activate_successor(&rotated)?;
+    let (current, recovered) = authority.status_and_cluster_fence()?;
+    assert_eq!(current, rotated);
+    assert_eq!(current, authority.status()?);
+    assert_eq!(recovered, fence);
+    assert!(recovered.stale(&current.issuer_state));
+
+    let observer = SqliteCapabilityAuthority::open_with_clock(
+        &path,
+        Arc::new(FixedClock::new(NOW)),
+        host.observer(),
+    )?;
+    assert_eq!(observer.status_and_cluster_fence()?, (current, recovered));
+    Ok(())
+}
+
+#[test]
 fn same_term_competing_leaders_have_exactly_one_winner() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("authority.db");
@@ -582,6 +650,10 @@ fn injected_clock_failure_preserves_authority_and_cluster_fence() -> TestResult 
     ));
     assert!(matches!(
         authority.snapshot(),
+        Err(AuthorityStoreError::Clock(ClockError::Unavailable))
+    ));
+    assert!(matches!(
+        authority.status_and_cluster_fence(),
         Err(AuthorityStoreError::Clock(ClockError::Unavailable))
     ));
     check_persisted(&Connection::open(&path)?, &before)?;

@@ -14,6 +14,7 @@ fn config() -> TrustServiceConfig {
         access: crate::trust_control::caller_credentials::tests::test_access("token"),
         receipt_trust: TrustServiceConfig::test_receipt_trust(),
         capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,

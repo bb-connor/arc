@@ -90,7 +90,7 @@ impl SqliteCapabilityAuthority {
     }
 }
 
-fn check_election(
+pub(super) fn check_election(
     fence: &AuthorityClusterFence,
     snapshot: &AuthoritySnapshot,
     head: &AuthorityHeadLease,

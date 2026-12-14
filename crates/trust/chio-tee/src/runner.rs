@@ -336,6 +336,10 @@ impl ShadowRunner {
             )?
             .decode_signed()?;
 
+        // Draw the event ID before writing either blob so entropy failure leaves no traffic.
+        let unix_millis = receipt.timestamp.saturating_mul(1000);
+        let event_id = new_event_id(unix_millis)?;
+
         // 3. Persist redacted blobs encrypted, then hash the redacted bytes.
         self.spool
             .persist_traffic(
@@ -357,9 +361,8 @@ impl ShadowRunner {
         };
 
         // 5. Build, sign, and append the frame.
-        let unix_millis = receipt.timestamp.saturating_mul(1000);
         let inputs = FrameInputs {
-            event_id: new_event_id(unix_millis),
+            event_id,
             ts: rfc3339_millis(unix_millis),
             tee_id: self.config.tee_id.clone(),
             upstream: self.upstream_for(receipt),

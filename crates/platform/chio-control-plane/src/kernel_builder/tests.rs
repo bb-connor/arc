@@ -45,11 +45,34 @@ fn policy_fixture() -> policy::LoadedPolicy {
 fn boot_uses_exact_slots_and_host_clock() -> Result<(), Box<dyn std::error::Error>> {
     let source = inputs(Keypair::from_seed(&[41; 32]))?;
     let expected = Arc::clone(&source.authorities);
-    let clock: Arc<dyn chio_security_types::clock::Clock> =
-        Arc::new(chio_security_types::clock::SystemClock);
-    let kernel = build_kernel_with_clock(policy_fixture(), source, Arc::clone(&clock))?;
+    use chio_security_types::clock::{Clock, ClockError, ClockReading, FixedClock};
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+    struct HostTime(AtomicU64);
+    impl Clock for HostTime {
+        fn read(&self) -> Result<ClockReading, ClockError> {
+            FixedClock::from_millis(self.0.load(SeqCst)).read()
+        }
+    }
+    let clock = Arc::new(HostTime(AtomicU64::new(100_001)));
+    let kernel = build_kernel_with_clock(policy_fixture(), source, clock.clone())?;
     assert!(kernel.has_installed_authorities(&expected));
-    assert!(Arc::ptr_eq(&kernel.authority_clock(), &clock));
+    let service = kernel.authority_clock();
+    assert_eq!(service.unix_millis()?.get(), 100_001);
+    clock.0.store(101_002, SeqCst);
+    assert_eq!(
+        kernel.authority_clock_reading()?.unix_millis().get(),
+        101_002
+    );
+    clock.0.store(100_500, SeqCst);
+    assert_eq!(service.read(), Err(ClockError::WallClockRegression));
+    clock.0.store(102_000, SeqCst);
+    assert_eq!(service.unix_millis()?.get(), 102_000);
+    clock.0.store(101_500, SeqCst);
+    assert_eq!(
+        kernel.authority_clock_reading(),
+        Err(ClockError::WallClockRegression)
+    );
     Ok(())
 }
 

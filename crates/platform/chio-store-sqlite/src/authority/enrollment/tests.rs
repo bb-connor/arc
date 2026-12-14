@@ -192,3 +192,190 @@ fn provider_failure_is_redacted_and_withdrawal_during_acquisition_refuses() -> C
     );
     Ok(())
 }
+
+struct SingleAcquisition {
+    source: Controller,
+    calls: AtomicU64,
+}
+
+impl AuthorityHeadSource for SingleAcquisition {
+    fn observe_head(&self) -> Result<AuthorityHeadLease, AuthorityStoreError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) != 0 {
+            return Err(refused("test host cannot be re-entered"));
+        }
+        self.source.observe_head()
+    }
+}
+
+#[test]
+fn nested_operations_share_one_acquisition_and_recheck_its_guard() -> Check {
+    let e = enrolled()?;
+    let publication = Arc::new(
+        AuthorityPublication::new(&e, e.anchor().snapshot.key_id, NonZeroU64::MIN)?
+            .elected("https://leader.test".into(), NonZeroU64::MIN)?,
+    );
+    let provider = Arc::new(SingleAcquisition {
+        source: Controller {
+            publication: Arc::clone(&publication),
+            active: Arc::new(AtomicBool::new(true)),
+        },
+        calls: AtomicU64::new(0),
+    });
+    let source = Arc::clone(&provider);
+    let host = e.with_local_head(source);
+    assert!(host.has_local_head());
+    assert!(!host.is_bound());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    let bound = host.bind_current_head()?;
+    assert!(bound.has_local_head());
+    assert!(bound.is_bound());
+    let first = bound.observe_head()?.ok_or("missing held head")?;
+    let nested = bound.bind_current_head()?.bind_current_head()?;
+    let second = nested.observe_head()?.ok_or("missing nested head")?;
+    assert!(Arc::ptr_eq(&first.held, &second.held));
+    assert!(Arc::ptr_eq(&publication, &second.held.publication));
+    assert_eq!(second.election(), publication.election());
+    bound.require_held_head(&second)?;
+    nested.require_held_head(&first)?;
+    assert!(host.require_held_head(&first).is_err());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+
+    // A second host acquisition refuses even while the first is current.
+    assert!(host.bind_current_head().is_err());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    bound.require_held_head(&nested.observe_head()?.ok_or("missing nested head")?)?;
+    provider.source.active.store(false, Ordering::SeqCst);
+    assert!(bound.has_local_head());
+    assert!(bound.is_bound());
+    assert!(bound.observe_head().is_err());
+    assert!(nested.observe_head().is_err());
+    assert!(nested.bind_current_head().is_err());
+    assert!(bound.require_held_head(&second).is_err());
+    assert!(nested.require_held_head(&first).is_err());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
+fn independent_guards_and_identical_key_reinstallations_do_not_match() -> Check {
+    let e = enrolled()?;
+    let original = installation(&e)?;
+    let replacement = installation(&e)?;
+    let host = e.with_local_head(Arc::new(Controller {
+        publication: original,
+        active: Arc::new(AtomicBool::new(true)),
+    }));
+    let bound = host.bind_current_head()?;
+    let head = bound.observe_head()?.ok_or("missing held head")?;
+    let other = host.bind_current_head()?;
+    let separate = other.observe_head()?.ok_or("missing independent head")?;
+    assert_eq!(separate.publication_id(), head.publication_id());
+    other.require_held_head(&separate)?;
+    assert!(other.require_held_head(&head).is_err());
+    assert!(bound.require_held_head(&separate).is_err());
+
+    let replacement_host = host.observer().with_local_head(Arc::new(Controller {
+        publication: replacement,
+        active: Arc::new(AtomicBool::new(true)),
+    }));
+    let next = replacement_host.bind_current_head()?;
+    let installed = next.observe_head()?.ok_or("missing replacement")?;
+    assert_eq!(installed.issuer().as_bytes(), head.issuer().as_bytes());
+    assert_eq!(installed.generation(), head.generation());
+    assert_ne!(installed.publication_id(), head.publication_id());
+    installed.require_enrolled(&bound)?;
+    installed.require_current(&bound.anchor().snapshot)?;
+    next.require_held_head(&installed)?;
+    assert!(bound.require_held_head(&installed).is_err());
+    assert!(next.require_held_head(&head).is_err());
+    Ok(())
+}
+
+#[test]
+fn observer_and_reconfigured_source_clear_the_held_acquisition() -> Check {
+    let e = enrolled()?;
+    let original = installation(&e)?;
+    let replacement = installation(&e)?;
+    let host = e.with_local_head(Arc::new(Controller {
+        publication: original,
+        active: Arc::new(AtomicBool::new(true)),
+    }));
+    let bound = host.bind_current_head()?;
+    let head = bound.observe_head()?.ok_or("missing held head")?;
+    let observer = bound.observer();
+    assert!(!observer.has_local_head());
+    assert!(!observer.is_bound());
+    assert!(observer.observe_head()?.is_none());
+    assert!(observer.bind_current_head().is_err());
+    assert!(observer.require_held_head(&head).is_err());
+    head.require_enrolled(&observer)?;
+
+    let source = Arc::try_unwrap(bound)
+        .map_err(|_| "unexpected enrollment reference")?
+        .with_local_head(Arc::new(Controller {
+            publication: Arc::clone(&replacement),
+            active: Arc::new(AtomicBool::new(true)),
+        }));
+    assert!(source.has_local_head());
+    assert!(!source.is_bound());
+    let current = source.observe_head()?.ok_or("missing replacement")?;
+    assert_eq!(current.publication_id(), replacement.publication_id());
+    assert!(source.require_held_head(&head).is_err());
+    assert!(source.require_held_head(&current).is_err());
+    Ok(())
+}
+
+#[test]
+fn binding_rejects_foreign_policy_and_withdrawal_before_provider_return() -> Check {
+    struct WithdrawOnReturn(Controller);
+    impl AuthorityHeadSource for WithdrawOnReturn {
+        fn observe_head(&self) -> Result<AuthorityHeadLease, AuthorityStoreError> {
+            let head = self.0.observe_head()?;
+            self.0.active.store(false, Ordering::SeqCst);
+            Ok(head)
+        }
+    }
+
+    let e = enrolled()?;
+    let publication = installation(&e)?;
+    let foreign = enrolled()?.with_local_head(Arc::new(Controller {
+        publication: Arc::clone(&publication),
+        active: Arc::new(AtomicBool::new(true)),
+    }));
+    assert!(foreign.bind_current_head().is_err());
+    let withdrawn = e.with_local_head(Arc::new(WithdrawOnReturn(Controller {
+        publication,
+        active: Arc::new(AtomicBool::new(true)),
+    })));
+    assert!(withdrawn.bind_current_head().is_err());
+    Ok(())
+}
+
+#[test]
+fn rotation_guard_survives_until_last_derived_lease_drops() -> Check {
+    let e = enrolled()?;
+    let active = Arc::new(AtomicBool::new(true));
+    let guard_lifetime = Arc::downgrade(&active);
+    let provider = Arc::new(Controller {
+        publication: installation(&e)?,
+        active,
+    });
+    let provider_lifetime = Arc::downgrade(&provider);
+    let host = e.with_local_head(provider);
+    let bound = host.bind_current_head()?;
+    drop(host);
+    assert!(provider_lifetime.upgrade().is_none());
+    let first = bound.observe_head()?.ok_or("missing held head")?;
+    let last = bound
+        .bind_current_head()?
+        .observe_head()?
+        .ok_or("missing nested head")?;
+    let observer = bound.observer();
+    drop(bound);
+    drop(first);
+    assert!(guard_lifetime.upgrade().is_some());
+    last.require_current(&observer.anchor().snapshot)?;
+    drop(last);
+    assert!(guard_lifetime.upgrade().is_none());
+    Ok(())
+}

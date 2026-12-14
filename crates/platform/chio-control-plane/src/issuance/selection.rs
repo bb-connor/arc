@@ -1,5 +1,6 @@
 //! Select one independently enrolled Capability head and pin the local policy
 //! for the same operation. A signer never supplies its own verification pin.
+use super::SqliteAuthorityHost;
 use chio_core::crypto::PublicKey;
 use chio_kernel::{
     CapabilityAuthority, CapabilityIssuerLease, CapabilityIssuerView, ChioKernel,
@@ -7,6 +8,9 @@ use chio_kernel::{
 };
 use chio_security_types::clock::Clock;
 use std::{num::NonZeroU64, sync::Arc};
+
+mod sqlite;
+pub use sqlite::{PreparedSqliteRotation, SqliteAuthorityRotation};
 
 /// An owned lease from the operator's independently verified head publisher.
 ///
@@ -65,6 +69,7 @@ impl SelectedCapabilityAuthority {
 /// function. Repeated operations never reuse a previous operation's signer.
 pub struct CapabilityIssuanceSource {
     view: CapabilityIssuerView,
+    sqlite: Option<Arc<sqlite::SqliteSource>>,
     clock: Arc<dyn Clock>,
     acquire: Box<dyn Fn() -> Result<IssuanceBatch, KernelError> + Send + Sync>,
 }
@@ -75,6 +80,7 @@ pub(super) struct IssuanceBatch {
     pub(super) authority: Box<dyn CapabilityAuthority>,
     pub(super) issuer: PublicKey,
     pub(super) snapshot: CapabilityIssuerLease,
+    sqlite: Option<Arc<SqliteAuthorityHost>>,
     slots: Arc<KernelAuthorities>,
     generation: NonZeroU64,
     rotation: Box<dyn CapabilityRotationGuard>,
@@ -91,6 +97,7 @@ impl CapabilityIssuanceSource {
         let view = kernel.capability_issuer_view();
         Self {
             view: view.clone(),
+            sqlite: None,
             clock: kernel.authority_clock(),
             acquire: Box::new(move || {
                 let selected = acquire()?;
@@ -99,6 +106,7 @@ impl CapabilityIssuanceSource {
                     .map_err(|_| KernelError::UntrustedIssuer)?;
                 Ok(IssuanceBatch {
                     authority: selected.authority,
+                    sqlite: None,
                     issuer: snapshot.issuer().clone(),
                     snapshot,
                     slots: selected.slots,
@@ -136,6 +144,7 @@ impl CapabilityIssuanceSource {
                 Box<dyn CapabilityAuthority>,
                 &PublicKey,
                 NonZeroU64,
+                Option<&Arc<SqliteAuthorityHost>>,
             ) -> Result<Box<dyn CapabilityAuthority>, KernelError>
             + Send
             + Sync
@@ -144,10 +153,16 @@ impl CapabilityIssuanceSource {
         let parent = Arc::clone(self);
         Arc::new(Self {
             view: self.view.clone(),
+            sqlite: self.sqlite.clone(),
             clock: self.clock(),
             acquire: Box::new(move || {
                 let mut batch = parent.select()?;
-                batch.authority = admit(batch.authority, &batch.issuer, batch.generation)?;
+                batch.authority = admit(
+                    batch.authority,
+                    &batch.issuer,
+                    batch.generation,
+                    batch.sqlite.as_ref(),
+                )?;
                 Ok(batch)
             }),
         })
@@ -160,6 +175,11 @@ impl CapabilityIssuanceSource {
     }
 
     fn require_enrolled(&self, batch: &IssuanceBatch) -> Result<(), KernelError> {
+        match (&self.sqlite, &batch.sqlite) {
+            (None, None) => {}
+            (Some(source), Some(bound)) if bound.is_bound() && source.host.same_host(bound) => {}
+            _ => return Err(KernelError::UntrustedIssuer),
+        }
         self.view
             .require_current(&batch.snapshot)
             .map_err(|_| KernelError::UntrustedIssuer)?;

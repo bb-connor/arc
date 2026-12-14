@@ -22,7 +22,14 @@ struct PinnedAuthority {
 /// evidence of current local custody, never a signer. Remote readers omit it.
 pub struct AuthorityEnrollment {
     pinned: Arc<PinnedAuthority>,
-    local: Option<Arc<dyn AuthorityHeadSource>>,
+    local: Option<LocalHead>,
+}
+
+// A bound operation retains only the acquisition. There is no provider to
+// re-enter while reading SQLite, even if the guard later fails.
+enum LocalHead {
+    Source(Arc<dyn AuthorityHeadSource>),
+    Held(Arc<HeldHead>),
 }
 
 impl AuthorityEnrollment {
@@ -47,8 +54,49 @@ impl AuthorityEnrollment {
     /// Use the same pinned policy to prepare active and successor publications.
     #[must_use]
     pub fn with_local_head(mut self, source: Arc<dyn AuthorityHeadSource>) -> Self {
-        self.local = Some(source);
+        self.local = Some(LocalHead::Source(source));
         self
+    }
+
+    /// Report the configured mode without checking the availability of custody.
+    #[must_use]
+    pub fn has_local_head(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Identify operation-scoped enrollment without consulting the host.
+    /// A long-lived authority host must retain its original unbound source.
+    #[must_use]
+    pub fn is_bound(&self) -> bool {
+        matches!(self.local, Some(LocalHead::Held(_)))
+    }
+
+    /// Acquire before taking database locks. Nested operations share the
+    /// original publication and its rotation guard through the last lease.
+    ///
+    /// # Errors
+    /// Refuse an observer or a stale, unavailable or foreign installation.
+    pub fn bind_current_head(&self) -> Result<Arc<AuthorityEnrollment>, AuthorityStoreError> {
+        let head = self
+            .observe_head()?
+            .ok_or_else(|| refused("authority observer has no local head"))?;
+        Ok(Arc::new(Self {
+            pinned: Arc::clone(&self.pinned),
+            local: Some(LocalHead::Held(head.held)),
+        }))
+    }
+
+    /// # Errors
+    /// Require this operation's exact acquisition, including its guard. Even
+    /// another acquisition of the same publication belongs to a different scope.
+    pub fn require_held_head(&self, head: &AuthorityHeadLease) -> Result<(), AuthorityStoreError> {
+        let Some(LocalHead::Held(held)) = &self.local else {
+            return Err(refused("authority enrollment has no held head"));
+        };
+        if !Arc::ptr_eq(held, &head.held) {
+            return Err(refused("authority lease differs from the held acquisition"));
+        }
+        head.require_enrolled(self)
     }
 
     /// Preserve just the authenticated anchor and verification roots.
@@ -104,16 +152,17 @@ impl AuthorityEnrollment {
     /// A configured provider that has lost its head fails closed. Observer
     /// mode is explicit and cannot be inferred from a provider error.
     pub fn observe_head(&self) -> Result<Option<AuthorityHeadLease>, AuthorityStoreError> {
-        self.local
-            .as_ref()
-            .map(|provider| {
-                let head = provider
-                    .observe_head()
-                    .map_err(|_| refused("local authority head is unavailable"))?;
-                head.require_enrolled(self)?;
-                Ok(head)
-            })
-            .transpose()
+        let head = match &self.local {
+            None => return Ok(None),
+            Some(LocalHead::Source(provider)) => provider
+                .observe_head()
+                .map_err(|_| refused("local authority head is unavailable"))?,
+            Some(LocalHead::Held(held)) => AuthorityHeadLease {
+                held: Arc::clone(held),
+            },
+        };
+        head.require_enrolled(self)?;
+        Ok(Some(head))
     }
 }
 
@@ -219,8 +268,10 @@ impl AuthorityPublication {
         guard: Box<dyn AuthorityRotationGuard>,
     ) -> Result<AuthorityHeadLease, AuthorityStoreError> {
         let head = AuthorityHeadLease {
-            publication: Arc::clone(self),
-            guard,
+            held: Arc::new(HeldHead {
+                publication: Arc::clone(self),
+                guard,
+            }),
         };
         head.check_guard()?;
         Ok(head)
@@ -229,6 +280,10 @@ impl AuthorityPublication {
 
 #[must_use]
 pub struct AuthorityHeadLease {
+    held: Arc<HeldHead>,
+}
+
+struct HeldHead {
     publication: Arc<AuthorityPublication>,
     guard: Box<dyn AuthorityRotationGuard>,
 }
@@ -236,27 +291,28 @@ pub struct AuthorityHeadLease {
 impl AuthorityHeadLease {
     #[must_use]
     pub fn publication_id(&self) -> u64 {
-        self.publication.publication_id()
+        self.held.publication.publication_id()
     }
 
     #[must_use]
     pub fn issuer(&self) -> &PublicKey {
-        self.publication.issuer()
+        self.held.publication.issuer()
     }
 
     #[must_use]
     pub fn generation(&self) -> NonZeroU64 {
-        self.publication.generation()
+        self.held.publication.generation()
     }
 
     #[must_use]
     pub fn election(&self) -> Option<(&str, NonZeroU64)> {
-        self.publication.election()
+        self.held.publication.election()
     }
 
     fn check_guard(&self) -> Result<(), AuthorityStoreError> {
-        self.guard
-            .require_current(&self.publication)
+        self.held
+            .guard
+            .require_current(&self.held.publication)
             .map_err(|_| refused("local authority installation is stale"))
     }
 
@@ -266,7 +322,7 @@ impl AuthorityHeadLease {
         &self,
         enrolled: &AuthorityEnrollment,
     ) -> Result<(), AuthorityStoreError> {
-        if !Arc::ptr_eq(&self.publication.pinned, &enrolled.pinned)
+        if !Arc::ptr_eq(&self.held.publication.pinned, &enrolled.pinned)
             || enrolled.issuer(&self.issuer().id())?.as_bytes() != self.issuer().as_bytes()
         {
             return Err(refused("authority publication belongs to another policy"));

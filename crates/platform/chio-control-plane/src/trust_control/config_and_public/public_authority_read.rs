@@ -15,6 +15,10 @@ const UNINITIALIZED_AUTHORITY_DB: &str =
     "public authority inspection requires a configured authority whose database its owner has initialized";
 const ABSENT_AUTHORITY_SEED: &str =
     "public authority inspection requires a configured authority signing seed that already exists";
+const SQLITE_RAW_KEY_UNAVAILABLE: &str =
+    "SQLite authority custody does not export a raw signing key";
+const DISCOVERY_SIGNER_MISMATCH: &str =
+    "public discovery signer does not own the admitted live authority head";
 
 fn inspection_error(error: AuthorityInspectionError) -> CliError {
     match error {
@@ -25,17 +29,47 @@ fn inspection_error(error: AuthorityInspectionError) -> CliError {
     }
 }
 
+fn enrolled_host<'a>(
+    path: &Path,
+    clock: &Arc<dyn Clock>,
+    config: &'a TrustServiceConfig,
+) -> Result<&'a Arc<crate::issuance::SqliteAuthorityHost>, CliError> {
+    // Preserve the configuration error before any storage or custody lookup.
+    config.authority_replication_clock_policy()?;
+    let host = config.sqlite_authority_for(path)?;
+    if !Arc::ptr_eq(clock, &host.clock()) {
+        return Err(CliError::cli_other_error(
+            "public authority inspection requires the enrolled host clock",
+        ));
+    }
+    Ok(host)
+}
+
 fn inspect_authority_db(
     path: &Path,
     clock: &Arc<dyn Clock>,
     config: &TrustServiceConfig,
-) -> Result<SqliteAuthorityInspection, CliError> {
-    SqliteAuthorityInspection::open_existing_with_clock_and_replication_policy(
+    read: fn(
+        &SqliteAuthorityInspection,
+    ) -> Result<AuthorityVerificationStatus, AuthorityInspectionError>,
+) -> Result<AuthorityVerificationStatus, CliError> {
+    let host = enrolled_host(path, clock, config)?;
+    let inspection = SqliteAuthorityInspection::open_existing_with_clock_and_replication_policy(
         path,
-        Arc::clone(clock),
-        config.authority_replication_clock_policy()?,
+        host.clock(),
+        host.policy(),
+        host.enrollment(),
     )
-    .map_err(inspection_error)
+    .map_err(inspection_error)?;
+    let verified = read(&inspection).map_err(inspection_error)?;
+    if verified.holds_current_signing_custody != host.is_issuer()
+        || !verified.is_live_at(clock.unix_millis()?)
+    {
+        return Err(CliError::cli_other_error(
+            "public authority inspection lost the enrolled publication or live envelope",
+        ));
+    }
+    Ok(verified)
 }
 
 pub(crate) fn public_authority_verification_status(
@@ -43,9 +77,12 @@ pub(crate) fn public_authority_verification_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<AuthorityVerificationStatus, CliError> {
-    inspect_authority_db(path, clock, config)?
-        .verification_status()
-        .map_err(inspection_error)
+    inspect_authority_db(
+        path,
+        clock,
+        config,
+        SqliteAuthorityInspection::verification_status,
+    )
 }
 
 pub(crate) fn public_replicated_authority_verification_status(
@@ -53,12 +90,15 @@ pub(crate) fn public_replicated_authority_verification_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<AuthorityVerificationStatus, CliError> {
-    inspect_authority_db(path, clock, config)?
-        .replicated_verification_status()
-        .map_err(inspection_error)
+    inspect_authority_db(
+        path,
+        clock,
+        config,
+        SqliteAuthorityInspection::replicated_verification_status,
+    )
 }
 
-/// Require a live envelope when the local seed does not own the head.
+/// Require a live envelope when the host observes a remote head.
 /// The verification view filters issuer keys at the supplied clock.
 pub(super) fn sqlite_authority_status(
     path: &Path,
@@ -95,22 +135,47 @@ pub(crate) fn resolve_public_authority_signing_key(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<Keypair, CliError> {
+    existing_signing_key(config, clock, None)
+}
+
+fn existing_signing_key(
+    config: &TrustServiceConfig,
+    clock: &Arc<dyn Clock>,
+    admitted: Option<&TrustAuthorityStatus>,
+) -> Result<Keypair, CliError> {
     if let Some(path) = config.authority_db_path.as_deref() {
-        return inspect_authority_db(path, clock, config)?
-            .local_keypair()
-            .map_err(inspection_error);
+        let host = enrolled_host(path, clock, config)?;
+        // Neither a peer envelope nor an issuing Capability lease supplies a
+        // document signer or authorizes the export of raw signing material.
+        return Err(CliError::cli_other_error(
+            if admitted.is_some() && !host.is_issuer() {
+                DISCOVERY_SIGNER_MISMATCH
+            } else {
+                SQLITE_RAW_KEY_UNAVAILABLE
+            },
+        ));
     }
+    config.validate_sqlite_authority()?;
     let path = config.authority_seed_path.as_deref().ok_or_else(|| {
         CliError::cli_other_error(
             "OID4VP verifier requests require a configured authority signing seed".to_string(),
         )
     })?;
-    match std::fs::symlink_metadata(path) {
+    let key = match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Err(CliError::cli_other_error(ABSENT_AUTHORITY_SEED.to_string()))
         }
         _ => crate::load_existing_authority_keypair(path),
+    }?;
+    if let Some(status) = admitted {
+        let public = key.public_key().to_text();
+        if status.public_key.as_deref() != Some(public.as_str())
+            || !status.trusted_public_keys.contains(&public)
+        {
+            return Err(CliError::cli_other_error(DISCOVERY_SIGNER_MISMATCH));
+        }
     }
+    Ok(key)
 }
 
 /// The signer `load_behavioral_feed_signing_keypair` selects for public registry
@@ -153,16 +218,7 @@ pub(crate) fn resolve_public_authority_signing_key_for_status(
     clock: &Arc<dyn Clock>,
     status: &TrustAuthorityStatus,
 ) -> Result<Keypair, CliError> {
-    let key = resolve_public_authority_signing_key(config, clock)?;
-    let public = key.public_key().to_text();
-    if status.public_key.as_deref() != Some(public.as_str())
-        || !status.trusted_public_keys.contains(&public)
-    {
-        return Err(CliError::cli_other_error(
-            "public discovery signer does not own the admitted live authority head".to_string(),
-        ));
-    }
-    Ok(key)
+    existing_signing_key(config, clock, Some(status))
 }
 
 pub(crate) fn public_passport_credential_issuer_with_status(

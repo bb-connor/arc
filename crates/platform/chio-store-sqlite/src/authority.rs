@@ -159,7 +159,25 @@ impl SqliteCapabilityAuthority {
     /// Inspect authenticated history. The verifier-facing reader also
     /// requires fresh evidence before treating a remote issuer as live.
     pub fn status(&self) -> Result<AuthorityStatus, AuthorityStoreError> {
+        self.status_and_cluster_fence().map(|(status, _)| status)
+    }
+
+    /// Read the authenticated authority head and its persisted election fence
+    /// together. A prior generation's fence remains visible for stale-term
+    /// detection. This inspection never acquires a signer.
+    ///
+    /// # Errors
+    /// Reject unavailable or changed custody, invalid history, a malformed
+    /// fence, clock failures and an owner that no longer holds the head.
+    pub fn status_and_cluster_fence(
+        &self,
+    ) -> Result<(AuthorityStatus, AuthorityClusterFence), AuthorityStoreError> {
         let local = self.enrollment.observe_head()?;
+        if self.signers.is_some() && local.is_none() {
+            return Err(AuthorityStoreError::Fence(
+                "authority signing owner has no live head lease".into(),
+            ));
+        }
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.clock.unix_millis()?;
@@ -176,16 +194,26 @@ impl SqliteCapabilityAuthority {
         )?;
         status.trusted_public_keys =
             lifecycle::live_public_keys(snapshot, now.as_secs(), &self.enrollment)?;
+        let fence = Self::read_cluster_fence_from_connection(&transaction)?;
         lifecycle::persist_observed_time(&transaction, now)?;
+        if Self::read_cluster_fence_from_connection(&transaction)? != fence
+            || replication::read_snapshot(&transaction)? != *snapshot
+            || lifecycle::persisted_time_floor(&transaction)? != (now.get(), snapshot.rotated_at)
+        {
+            return Err(AuthorityStoreError::Fence(
+                "authority or election fence changed during status inspection".into(),
+            ));
+        }
         self.custody.validate(&transaction)?;
         if let Some(head) = &local {
             head.require_current(snapshot)?;
         }
         transaction.commit()?;
+        self.custody.validate(&connection)?;
         if let Some(head) = &local {
             head.require_current(snapshot)?;
         }
-        Ok(status)
+        Ok((status, fence))
     }
 
     pub fn rotate(

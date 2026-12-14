@@ -463,12 +463,13 @@ fn open_authority_for_state(
     state: &TrustServiceState,
     path: &Path,
 ) -> Result<SqliteCapabilityAuthority, CliError> {
-    SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-        path,
-        state.finding_challenge_clock.clone(),
-        state.config.authority_replication_clock_policy()?,
-    )
-    .map_err(CliError::from)
+    let host = state.config.sqlite_authority_for(path)?;
+    if !Arc::ptr_eq(&state.finding_challenge_clock, &host.clock()) {
+        return Err(CliError::cli_other_error(
+            "SQLite authority clock differs from enrollment",
+        ));
+    }
+    host.open_existing().map_err(CliError::from)
 }
 
 pub(crate) fn load_capability_authority(
@@ -494,9 +495,25 @@ fn load_capability_authority_with_lineage_mode(
             "Capability issuance requires an independently enrolled signing authority",
         ));
     };
+    config
+        .validate_sqlite_authority()
+        .map_err(|_| capability_custody_unavailable())?;
     let service = state.clone();
-    let source = source.with_admission(move |inner, key, generation| {
-        authority_admission::admit_capability_authority(&service, inner, key, generation).map_err(
+    let source = source.with_admission(move |inner, key, generation, bound| {
+        // A request-local clone shares the original cluster and clock, but
+        // nested reads must use this operation's already-held publication.
+        let mut admitted = service.clone();
+        match (&service.config.sqlite_authority, bound) {
+            (None, None) => {}
+            (Some(configured), Some(active))
+                if configured.same_host(active)
+                    && Arc::ptr_eq(&service.finding_challenge_clock, &active.clock()) =>
+            {
+                admitted.config.sqlite_authority = Some(Arc::clone(active));
+            }
+            _ => return Err(chio_kernel::KernelError::UntrustedIssuer),
+        }
+        authority_admission::admit_capability_authority(&admitted, inner, key, generation).map_err(
             |_| {
                 chio_kernel::KernelError::CapabilityIssuanceDenied(
                     "Capability authority is not the admitted live head".to_string(),
@@ -674,11 +691,16 @@ pub(crate) fn rotate_authority(
     config: &TrustServiceConfig,
 ) -> Result<TrustAuthorityStatus, Response> {
     if let Some(path) = config.authority_db_path.as_deref() {
-        let status = SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.rotate())
-            .map_err(|error| {
-                plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            })?;
+        config
+            .sqlite_authority_for(path)
+            .map_err(|_| capability_custody_unavailable())?;
+        let source = config
+            .capability_issuance
+            .as_ref()
+            .ok_or_else(capability_custody_unavailable)?;
+        let status = source
+            .rotate_sqlite()
+            .map_err(|_| capability_custody_unavailable())?;
         return Ok(authority_status_response("sqlite".to_string(), status));
     }
 
@@ -698,12 +720,13 @@ pub(crate) fn rotate_authority_for_state(
 ) -> Result<TrustAuthorityStatus, Response> {
     let Some(keyring) = state.authority_keyring.as_ref() else {
         if let Some(path) = state.config.authority_db_path.as_deref() {
-            let status = open_authority_for_state(state, path)
-                .and_then(|authority| authority.rotate().map_err(CliError::from))
-                .map_err(|error| {
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                })?;
-            return Ok(authority_status_response("sqlite".to_string(), status));
+            let host = state
+                .config
+                .sqlite_authority_for(path)
+                .map_err(|_| capability_custody_unavailable())?;
+            if !Arc::ptr_eq(&state.finding_challenge_clock, &host.clock()) {
+                return Err(capability_custody_unavailable());
+            }
         }
         return rotate_authority(&state.config);
     };

@@ -83,8 +83,11 @@ pub struct WorkflowExecution {
     pub started_at: u64,
     /// Steps completed so far.
     pub step_records: Vec<StepRecord>,
-    /// Budget spent so far (in policy currency minor units).
+    /// Budget spent so far in policy currency minor units. On overflow this
+    /// saturates as a lower bound and the workflow stops without an exact total.
     pub budget_spent: u64,
+    /// Distinguish an unrepresentable sum from spending exactly u64::MAX.
+    budget_overflowed: bool,
     /// Budget limit from grant or manifest.
     pub budget_limit: Option<MonetaryAmount>,
     /// Time limit in seconds.
@@ -283,6 +286,7 @@ impl WorkflowAuthority {
             started_at: now,
             step_records: Vec::new(),
             budget_spent: 0,
+            budget_overflowed: false,
             budget_limit,
             time_limit_secs,
             active: true,
@@ -299,7 +303,7 @@ impl WorkflowAuthority {
         step: &SkillStep,
         grant: &SkillGrant,
     ) -> Result<(), WorkflowError> {
-        if !execution.active {
+        if !execution.active || execution.budget_overflowed {
             return Err(WorkflowError::InvalidState(
                 "workflow is no longer active".to_string(),
             ));
@@ -333,7 +337,7 @@ impl WorkflowAuthority {
         step: &SkillStep,
         input: StepExecutionRecordInput,
     ) -> Result<(), WorkflowError> {
-        if !execution.active {
+        if !execution.active || execution.budget_overflowed {
             return Err(WorkflowError::InvalidState(
                 "workflow is no longer active".to_string(),
             ));
@@ -392,7 +396,13 @@ impl WorkflowAuthority {
 
         if budget_currency_mismatch.is_none() {
             if let Some(ref c) = input.cost {
-                execution.budget_spent = execution.budget_spent.saturating_add(c.units);
+                match execution.budget_spent.checked_add(c.units) {
+                    Some(total) => execution.budget_spent = total,
+                    None => {
+                        execution.budget_spent = u64::MAX;
+                        execution.budget_overflowed = true;
+                    }
+                }
             }
         }
 
@@ -442,6 +452,17 @@ impl WorkflowAuthority {
                 spent_units,
                 currency,
             });
+        }
+
+        // The true sum exceeds every representable envelope. Keep the step in
+        // the audit trail, but never use the saturated counter as an exact cost.
+        if execution.budget_overflowed {
+            let reason = "cumulative workflow cost exceeds the supported range";
+            execution.active = false;
+            execution.terminal_outcome = Some(WorkflowOutcome::Denied {
+                reason: reason.into(),
+            });
+            return Err(WorkflowError::InvalidState(reason.into()));
         }
 
         // Check budget envelope after recording so that finalize() includes
@@ -513,7 +534,7 @@ impl WorkflowAuthority {
 
         let outcome = determine_outcome(&execution);
 
-        let total_cost = if execution.budget_spent > 0 {
+        let total_cost = if !execution.budget_overflowed && execution.budget_spent > 0 {
             execution.budget_limit.as_ref().map(|limit| MonetaryAmount {
                 units: execution.budget_spent,
                 currency: limit.currency.clone(),
@@ -814,6 +835,135 @@ mod tests {
         let ledger = authority.limited_execution_counts.lock().unwrap();
         let count = ledger.get(capability_id).unwrap();
         (count.completed, count.in_flight)
+    }
+
+    fn check_cost_boundary(
+        first: u64,
+        second: u64,
+        limit: Option<u64>,
+        second_outcome: StepOutcome,
+        expected_total: Option<u64>,
+    ) {
+        let usd = |units| MonetaryAmount {
+            units,
+            currency: "USD".into(),
+        };
+        let input = |units, outcome| StepExecutionRecordInput {
+            outcome,
+            duration_ms: 1,
+            cost: Some(usd(units)),
+            tool_receipt_id: None,
+            output_hash: None,
+        };
+        let authority = WorkflowAuthority::new();
+        let mut manifest = make_manifest();
+        if expected_total.is_none() {
+            // Give the execution an authorized next step that overflow must prevent.
+            let mut next = manifest.steps[0].clone();
+            next.index = 2;
+            manifest.steps.push(next);
+        }
+        let mut grant = make_grant();
+        grant.max_executions = Some(1);
+        grant.budget_envelope = limit.map(usd);
+        let begin = || authority.begin(&manifest, &grant, "agent".into(), "cap".into(), None);
+        let mut execution = begin().unwrap();
+        assert_eq!(counts(&authority, "cap"), (0, 1));
+        assert_eq!(execution.budget_limit, limit.map(usd));
+        let steps = &manifest.steps;
+        authority
+            .validate_step(&execution, &steps[0], &grant)
+            .unwrap();
+        authority
+            .record_step(
+                &mut execution,
+                &steps[0],
+                input(first, StepOutcome::Success),
+            )
+            .unwrap();
+        assert_eq!(execution.budget_spent, first);
+        authority
+            .validate_step(&execution, &steps[1], &grant)
+            .unwrap();
+        let recorded = authority.record_step(
+            &mut execution,
+            &steps[1],
+            input(second, second_outcome.clone()),
+        );
+        if expected_total.is_some() {
+            recorded.unwrap();
+        } else {
+            assert!(
+                recorded.is_err(),
+                "accepted overflowing cost {first} + {second}"
+            );
+            assert!(!execution.active);
+            assert!(matches!(
+                authority.validate_step(&execution, &steps[2], &grant),
+                Err(WorkflowError::InvalidState(_))
+            ));
+            assert!(matches!(
+                authority.record_step(&mut execution, &steps[2], input(0, StepOutcome::Success)),
+                Err(WorkflowError::InvalidState(_))
+            ));
+        }
+        assert_eq!(counts(&authority, "cap"), (0, 1));
+        let result = authority.finalize(execution).unwrap();
+        assert_eq!(result.steps.len(), 2);
+        assert_eq!(result.steps[0].step_index, 0);
+        assert_eq!(result.steps[0].outcome, StepOutcome::Success);
+        assert_eq!(result.steps[0].cost, Some(usd(first)));
+        assert_eq!(result.steps[1].step_index, 1);
+        assert_eq!(result.steps[1].outcome, second_outcome);
+        assert_eq!(result.steps[1].cost, Some(usd(second)));
+        assert_eq!(result.total_cost, expected_total.map(usd));
+        if expected_total.is_some() {
+            assert!(result.is_complete());
+        } else if second_outcome == StepOutcome::Failed {
+            assert!(matches!(
+                result.outcome,
+                WorkflowOutcome::StepFailed { step_index: 1, .. }
+            ));
+        } else {
+            assert!(matches!(result.outcome, WorkflowOutcome::Denied { .. }));
+        }
+        assert_eq!(counts(&authority, "cap"), (1, 0));
+        assert!(matches!(
+            begin(),
+            Err(WorkflowError::ExecutionLimitReached { limit: 1 })
+        ));
+        assert_eq!(counts(&authority, "cap"), (1, 0));
+    }
+
+    #[test]
+    fn cost_boundary_max_plus_zero_completes() {
+        check_cost_boundary(
+            u64::MAX,
+            0,
+            Some(u64::MAX),
+            StepOutcome::Success,
+            Some(u64::MAX),
+        );
+    }
+
+    #[test]
+    fn cost_boundary_max_plus_one_refuses() {
+        check_cost_boundary(u64::MAX, 1, Some(u64::MAX), StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_max_minus_one_plus_two_refuses() {
+        check_cost_boundary(u64::MAX - 1, 2, Some(u64::MAX), StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_overflow_without_envelope_refuses() {
+        check_cost_boundary(u64::MAX, 1, None, StepOutcome::Success, None);
+    }
+
+    #[test]
+    fn cost_boundary_overflow_preserves_failed_step_precedence() {
+        check_cost_boundary(u64::MAX, 1, Some(u64::MAX), StepOutcome::Failed, None);
     }
 
     #[test]
