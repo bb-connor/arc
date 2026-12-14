@@ -363,7 +363,7 @@ fn bundle_checkpoint_signer_ids(bundle: &EvidenceExportBundle) -> Vec<KeyId> {
     bundle
         .checkpoints
         .iter()
-        .map(|checkpoint| checkpoint.body.kernel_key.id())
+        .map(|checkpoint| checkpoint.body.signer)
         .collect()
 }
 
@@ -1476,7 +1476,7 @@ fn trusted_proof_verification_rejects_untrusted_child_signer() {
 #[test]
 fn trusted_proof_verification_rejects_untrusted_checkpoint_signer() {
     let package = full_trusted_sample_package();
-    let checkpoint_key = package.chio_bundle.checkpoints[0].body.kernel_key.id();
+    let checkpoint_key = package.chio_bundle.checkpoints[0].body.signer;
     let trusted_keys = FixtureTrust::from_ids(
         bundle_receipt_signer_ids(&package.chio_bundle),
         bundle_checkpoint_signer_ids(&package.chio_bundle)

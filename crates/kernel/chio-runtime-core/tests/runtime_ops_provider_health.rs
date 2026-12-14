@@ -1,9 +1,14 @@
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::crypto::sha256_hex;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_runtime_core::*;
 use chio_weights::card::{ModelCard, StringSet};
+use chio_weights::{verify_signed_model_card_at, TrustedModelCardKeys, VerifiedModelCard};
 use chrono::{TimeZone, Utc};
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::Arc;
 
 #[path = "runtime_ops/support.rs"]
 mod runtime_ops_support;
@@ -60,6 +65,30 @@ fn model_card(
         issued,
         expires,
     )?)
+}
+
+/// Verified cards and the publisher pin they were verified under.
+struct PinnedCards {
+    cards: BTreeMap<String, VerifiedModelCard>,
+    trusted: TrustedModelCardKeys,
+}
+
+/// Sign `card` under an OperatorConfig publisher key and verify it while live.
+/// The health report rechecks liveness at its own time.
+fn pinned_cards(card: ModelCard) -> Result<PinnedCards, Box<dyn std::error::Error>> {
+    let publisher = Keypair::from_seed(&[71; 32]);
+    let trusted = TrustedModelCardKeys::new([publisher.public_key()])?;
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(publisher));
+    let envelope = SignedExportEnvelope::sign(card.clone(), &signer)?;
+    let verified_at = card.issued_at + chrono::Duration::seconds(1);
+    let verified =
+        verify_signed_model_card_at(&canonical_json_bytes(&envelope)?, &trusted, verified_at)?;
+    Ok(PinnedCards {
+        cards: [("model-card-vendor-b".to_string(), verified)]
+            .into_iter()
+            .collect(),
+        trusted,
+    })
 }
 
 fn model_card_digest(card: &ModelCard) -> Result<String, Box<dyn std::error::Error>> {
@@ -166,15 +195,14 @@ fn runtime_ops_provider_health_accepts_required_model_card_with_loaded_hash(
     let mut binding = provider_binding(Some(WeightsBindingMode::Required));
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report =
         chio_runtime_core::generate_runtime_provider_health_report_with_model_card_evidence(
             &supervisor_profile(),
             &bindings,
-            &cards,
+            &pinned.cards,
+            &pinned.trusted,
             &[loaded_weights_evidence(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             )],
@@ -199,15 +227,14 @@ fn runtime_ops_provider_health_accepts_prefixed_model_card_tool_binding(
     binding.tool_name = "tool:close_account".to_string();
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report =
         chio_runtime_core::generate_runtime_provider_health_report_with_model_card_evidence(
             &supervisor_profile(),
             &bindings,
-            &cards,
+            &pinned.cards,
+            &pinned.trusted,
             &[loaded_weights_evidence(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             )],
@@ -231,15 +258,14 @@ fn runtime_ops_provider_health_rejects_banned_model_card_tool_binding(
     binding.tool_name = "delete_account".to_string();
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report =
         chio_runtime_core::generate_runtime_provider_health_report_with_model_card_evidence(
             &supervisor_profile(),
             &bindings,
-            &cards,
+            &pinned.cards,
+            &pinned.trusted,
             &[loaded_weights_evidence(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             )],
@@ -264,14 +290,13 @@ fn runtime_ops_provider_health_rejects_model_card_without_observed_loaded_hash(
     let mut binding = provider_binding(Some(WeightsBindingMode::Required));
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report = chio_runtime_core::generate_runtime_provider_health_report_with_model_cards(
         &supervisor_profile(),
         &bindings,
-        &cards,
+        &pinned.cards,
+        &pinned.trusted,
         1_800_000_000_000,
     )?;
 
@@ -293,15 +318,14 @@ fn runtime_ops_provider_health_rejects_loaded_hash_mismatch(
     let mut binding = provider_binding(Some(WeightsBindingMode::Required));
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report =
         chio_runtime_core::generate_runtime_provider_health_report_with_model_card_evidence(
             &supervisor_profile(),
             &bindings,
-            &cards,
+            &pinned.cards,
+            &pinned.trusted,
             &[loaded_weights_evidence(
                 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             )],
@@ -466,14 +490,13 @@ fn runtime_ops_provider_health_rejects_model_card_digest_mismatch(
         1_800_003_600_000,
     )?;
     let bindings = provider_bindings_document(provider_binding(Some(WeightsBindingMode::Required)));
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report = chio_runtime_core::generate_runtime_provider_health_report_with_model_cards(
         &supervisor_profile(),
         &bindings,
-        &cards,
+        &pinned.cards,
+        &pinned.trusted,
         1_800_000_000_000,
     )?;
 
@@ -495,14 +518,13 @@ fn runtime_ops_provider_health_rejects_stale_model_card() -> Result<(), Box<dyn 
     let mut binding = provider_binding(Some(WeightsBindingMode::Required));
     binding.model_card_digest = Some(model_card_digest(&card)?);
     let bindings = provider_bindings_document(binding);
-    let cards = [("model-card-vendor-b".to_string(), card)]
-        .into_iter()
-        .collect();
+    let pinned = pinned_cards(card)?;
 
     let report = chio_runtime_core::generate_runtime_provider_health_report_with_model_cards(
         &supervisor_profile(),
         &bindings,
-        &cards,
+        &pinned.cards,
+        &pinned.trusted,
         1_800_000_000_000,
     )?;
 

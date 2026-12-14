@@ -40,7 +40,7 @@ fn native_swarm_evolution_preserves_treaty_and_original_physical_claim() -> Test
     fixture.inner.authority.work_graph_store().advance(
         &canonical_test_hash(&prior)?,
         next,
-        &trusted_swarm_witness_keys(),
+        &swarm_witness_pins()?,
         &fixture.inner.authority.mutation_fence(),
         NOW,
     )?;
