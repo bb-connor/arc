@@ -2,7 +2,7 @@ use sqlx::{PgPool, Row as _};
 
 use crate::HostedMarketStoreError;
 
-const TENANT_SCOPED_TABLES: [&str; 21] = [
+const TENANT_SCOPED_TABLES: [&str; 16] = [
     "chio_finding_market_tenants",
     "chio_finding_market_jobs",
     "chio_finding_market_principals",
@@ -17,13 +17,8 @@ const TENANT_SCOPED_TABLES: [&str; 21] = [
     "chio_finding_market_spend_reservations",
     "chio_finding_market_spend_periods",
     "chio_finding_market_domain_projections",
-    "chio_finding_market_principal_events",
     "chio_finding_market_principal_key_overlaps",
     "chio_finding_market_authority_state",
-    "chio_finding_market_replication_checks",
-    "chio_finding_market_replication_outbox",
-    "chio_finding_market_principal_replication_outbox",
-    "chio_finding_market_authority_transitions",
 ];
 const TENANT_POLICY_EXPRESSION: &str =
     "(tenant_id = NULLIF(current_setting('chio.tenant_id'::text, true), ''::text))";
@@ -34,18 +29,6 @@ const APPEND_AGGREGATE_EVENT_FUNCTION: &str = concat!(
 const APPEND_DOMAIN_EVENT_FUNCTION: &str = concat!(
     "chio_finding_market_append_domain_event(",
     "text,text,text,bigint,text,text,text,text,text,bytea,text,bigint)"
-);
-const APPLY_PRINCIPAL_EVENT_FUNCTION: &str = concat!(
-    "chio_finding_market_apply_principal_event(",
-    "text,text,text,text,text,text,bigint,text,text,bytea,bigint)"
-);
-const APPEND_REPLICATION_CHECK_FUNCTION: &str = concat!(
-    "chio_finding_market_append_replication_check(",
-    "text,text,text,bigint,bigint,text,text,bigint,bigint,bigint,text,bytea,bigint)"
-);
-const APPLY_AUTHORITY_TRANSITION_FUNCTION: &str = concat!(
-    "chio_finding_market_apply_authority_transition(",
-    "text,text,text,text,text,bigint,bigint,bigint,text,text,text,bigint,text,bytea,bigint)"
 );
 const WORKER_JOB_FUNCTIONS: [&str; 6] = [
     "chio_finding_market_claim_jobs(text,text,bigint,bigint)",
@@ -64,7 +47,7 @@ struct RuntimeTablePrivileges {
     delete: bool,
 }
 
-const RUNTIME_TABLE_PRIVILEGES: [RuntimeTablePrivileges; 23] = [
+const RUNTIME_TABLE_PRIVILEGES: [RuntimeTablePrivileges; 18] = [
     RuntimeTablePrivileges {
         name: "_sqlx_migrations",
         select: true,
@@ -182,13 +165,6 @@ const RUNTIME_TABLE_PRIVILEGES: [RuntimeTablePrivileges; 23] = [
         delete: false,
     },
     RuntimeTablePrivileges {
-        name: "chio_finding_market_principal_events",
-        select: true,
-        insert: false,
-        update: false,
-        delete: false,
-    },
-    RuntimeTablePrivileges {
         name: "chio_finding_market_principal_key_overlaps",
         select: true,
         insert: false,
@@ -202,10 +178,6 @@ const RUNTIME_TABLE_PRIVILEGES: [RuntimeTablePrivileges; 23] = [
         update: false,
         delete: false,
     },
-    no_runtime_privilege("chio_finding_market_replication_checks"),
-    no_runtime_privilege("chio_finding_market_replication_outbox"),
-    no_runtime_privilege("chio_finding_market_principal_replication_outbox"),
-    no_runtime_privilege("chio_finding_market_authority_transitions"),
 ];
 
 const fn no_runtime_privilege(name: &'static str) -> RuntimeTablePrivileges {
@@ -305,9 +277,6 @@ pub(crate) async fn verify_worker_role(pool: &PgPool) -> Result<(), HostedMarket
     for function in [
         APPEND_AGGREGATE_EVENT_FUNCTION,
         APPEND_DOMAIN_EVENT_FUNCTION,
-        APPLY_PRINCIPAL_EVENT_FUNCTION,
-        APPEND_REPLICATION_CHECK_FUNCTION,
-        APPLY_AUTHORITY_TRANSITION_FUNCTION,
     ] {
         let can_execute: bool =
             sqlx::query_scalar("SELECT has_function_privilege(current_user, $1, 'EXECUTE')")
@@ -320,60 +289,6 @@ pub(crate) async fn verify_worker_role(pool: &PgPool) -> Result<(), HostedMarket
         }
     }
     verify_function_privileges(pool, &WORKER_JOB_FUNCTIONS, true).await?;
-    verify_runtime_rls_surface(pool).await
-}
-
-pub(crate) async fn verify_replicator_role(pool: &PgPool) -> Result<(), HostedMarketStoreError> {
-    verify_unprivileged_login_role(pool).await?;
-    verify_runtime_database_privileges(pool).await?;
-    for runtime in RUNTIME_TABLE_PRIVILEGES {
-        let (select, insert) = match runtime.name {
-            "_sqlx_migrations"
-            | "chio_finding_market_tenants"
-            | "chio_finding_market_aggregate_events"
-            | "chio_finding_market_aggregate_heads"
-            | "chio_finding_market_domain_event_contracts"
-            | "chio_finding_market_domain_projections"
-            | "chio_finding_market_principals"
-            | "chio_finding_market_principal_events"
-            | "chio_finding_market_principal_key_overlaps"
-            | "chio_finding_market_authority_state"
-            | "chio_finding_market_replication_outbox"
-            | "chio_finding_market_principal_replication_outbox"
-            | "chio_finding_market_authority_transitions" => (true, false),
-            "chio_finding_market_replication_checks" => (true, false),
-            _ => (false, false),
-        };
-        verify_one_table_privilege(
-            pool,
-            &RuntimeTablePrivileges {
-                name: runtime.name,
-                select,
-                insert,
-                update: false,
-                delete: false,
-            },
-        )
-        .await?;
-    }
-    for (function, expected) in [
-        (APPEND_AGGREGATE_EVENT_FUNCTION, false),
-        (APPEND_DOMAIN_EVENT_FUNCTION, false),
-        (APPLY_PRINCIPAL_EVENT_FUNCTION, false),
-        (APPEND_REPLICATION_CHECK_FUNCTION, true),
-        (APPLY_AUTHORITY_TRANSITION_FUNCTION, true),
-    ] {
-        let can_execute: bool =
-            sqlx::query_scalar("SELECT has_function_privilege(current_user, $1, 'EXECUTE')")
-                .bind(function)
-                .fetch_one(pool)
-                .await
-                .map_err(unavailable)?;
-        if can_execute != expected {
-            return Err(HostedMarketStoreError::Configuration);
-        }
-    }
-    verify_function_privileges(pool, &WORKER_JOB_FUNCTIONS, false).await?;
     verify_runtime_rls_surface(pool).await
 }
 
@@ -456,30 +371,7 @@ async fn verify_runtime_table_privileges(pool: &PgPool) -> Result<(), HostedMark
             .fetch_one(pool)
             .await
             .map_err(unavailable)?;
-    let can_apply_principal: bool =
-        sqlx::query_scalar("SELECT has_function_privilege(current_user, $1, 'EXECUTE')")
-            .bind(APPLY_PRINCIPAL_EVENT_FUNCTION)
-            .fetch_one(pool)
-            .await
-            .map_err(unavailable)?;
-    let can_append_replication_check: bool =
-        sqlx::query_scalar("SELECT has_function_privilege(current_user, $1, 'EXECUTE')")
-            .bind(APPEND_REPLICATION_CHECK_FUNCTION)
-            .fetch_one(pool)
-            .await
-            .map_err(unavailable)?;
-    let can_transition: bool =
-        sqlx::query_scalar("SELECT has_function_privilege(current_user, $1, 'EXECUTE')")
-            .bind(APPLY_AUTHORITY_TRANSITION_FUNCTION)
-            .fetch_one(pool)
-            .await
-            .map_err(unavailable)?;
-    if can_append_raw
-        || !can_append_domain
-        || !can_apply_principal
-        || can_append_replication_check
-        || can_transition
-    {
+    if can_append_raw || !can_append_domain {
         return Err(HostedMarketStoreError::Configuration);
     }
     Ok(())

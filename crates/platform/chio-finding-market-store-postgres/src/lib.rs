@@ -6,6 +6,14 @@
 //! so a missing or mismatched tenant context returns no rows and admits no
 //! writes. Job creation additionally takes a tenant-keyed transaction advisory
 //! lock, making the per-tenant capacity check linearizable.
+//!
+//! PostgreSQL is the only market authority. The tenant insert trigger in
+//! migration 0001 records each tenant as `postgres`, `authoritative`, epoch 1.
+//!
+//! Principals are read-only. This crate has no principal provisioning API;
+//! provisioning a principal or its capability `KeyId` needs a card. With no
+//! principal row, `get_principal` and `get_principal_by_capability_key` return
+//! `None`, and capability DPoP admission refuses (fail closed).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -29,7 +37,6 @@ mod domain;
 mod http;
 mod job_leases;
 mod ports;
-mod replication;
 mod runtime_boundary;
 mod spend;
 mod tenant;
@@ -42,23 +49,13 @@ pub(crate) use validation::{
 };
 
 pub use aggregates::{HostedAggregateEvent, HostedAggregateHead, HostedAggregateHistoryPage};
-pub use auth::{
-    HostedPrincipalLifecycleBody, HostedPrincipalLifecycleOperation, HostedSecurityEventOutcome,
-    SignedHostedPrincipalLifecycleEvent, HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA,
-};
+pub use auth::HostedSecurityEventOutcome;
 pub use catalog::{HostedDomainPage, HostedDomainWrite};
 pub use chio_finding_market_port::{HostedAggregateKind, HostedMarketDomainEventKind};
 pub use domain::{
     HostedCommerceSettlementPacket, HostedCommerceSettlementStatus, HostedDomainAuthority,
     HostedDomainContext, HostedDomainIdentity, HostedDomainPin, HostedDomainScope, HostedDomainUse,
     HostedMarketDomainArtifact, HostedMarketDomainEvent, HostedMarketDomainProjection,
-};
-pub use replication::{
-    HostedAuthorityMode, HostedAuthorityState, HostedAuthorityTransitionBody,
-    HostedAuthorityTransitionOperation, HostedMarketAuthority, HostedPrincipalRollbackOutboxRecord,
-    HostedReplicationCheckBody, HostedRollbackOutboxEntry, HostedRollbackOutboxRecord,
-    PostgresFindingMarketReplicator, SignedHostedAuthorityTransition, SignedHostedReplicationCheck,
-    HOSTED_AUTHORITY_TRANSITION_SCHEMA, HOSTED_REPLICATION_CHECK_SCHEMA,
 };
 pub use spend::{HostedSpendReservation, HostedSpendState};
 pub use tenant::HostedTenantLimits;
