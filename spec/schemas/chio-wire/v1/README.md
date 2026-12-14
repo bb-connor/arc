@@ -383,7 +383,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.underwriting.decision.v1`: `underwriting/decision.schema.json`
 - `chio.underwriting.policy-input.v1`: `underwriting/policy-input.schema.json`
 - `chio.wasm-module.v1`: `runtime/wasm-module.schema.json`
-- `chio.web3-settlement-proof-bundle.v1`: `web3/web3-settlement-proof-bundle-body.schema.json`
 - `chio.work-dispatch-permit.v1`: `work/work-dispatch-permit.schema.json`
 - `chio.work-offer.v1`: `work/work-offer.schema.json`
 - `chio.work-selection.v1`: `work/work-selection.schema.json`
