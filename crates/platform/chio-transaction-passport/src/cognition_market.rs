@@ -814,7 +814,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                 signed_epoch_bytes: &signed_epoch_bytes,
                 proof: &status,
                 proof_bytes: status_bytes,
-                operator_authorization_sha256: &status_trust.status_operator_authorization_sha256,
+                operator_authorization_ref: &status_trust.status_operator_authorization_ref,
                 max_epoch_age_secs: status_trust.status_freshness.max_epoch_age_secs,
                 recorded_at: status_trust.status_freshness.now,
             })
@@ -1478,14 +1478,15 @@ fn validate_finding_claim_subject(
             "ClaimSet subject names a different Finding than the signed verifier report",
         ));
     }
-    if subject.artifact_sha256 != report.body.finding_artifact_sha256 {
+    // The report binds the Finding by signed body reference, checked against
+    // the verified Finding before this call. The subject binds the exact
+    // graph artifact bytes.
+    if subject.artifact_sha256 != finding_artifact_sha256 {
         return Err(claim_failed(
-            "ClaimSet subject artifact digest does not match the signed verifier report",
+            "ClaimSet subject artifact digest does not match the resolved Finding",
         ));
     }
-    if finding.finding_id != report.body.finding_id
-        || finding_artifact_sha256 != report.body.finding_artifact_sha256
-    {
+    if finding.finding_id != report.body.finding_id {
         return Err(claim_failed(
             "resolved Finding does not match the signed verifier report",
         ));
