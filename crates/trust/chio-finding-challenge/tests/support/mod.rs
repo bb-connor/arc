@@ -1716,7 +1716,7 @@ fn build_evidence_case(
                 .map(|resolved| resolved.canonical_receipt_bytes.clone())
                 .collect();
             let mut forged = build_checkpoint(1, 1, 2, &leaves, &keypair(88))?;
-            forged.body.kernel_key = world.production_checkpoint.public_key();
+            forged.body.signer = world.production_checkpoint.public_key().id();
             forged
         }
         // A checkpoint of the same log at a sequence the finding never
