@@ -225,6 +225,24 @@ impl SqliteQuorumStore {
         stored.anchored_checkpoint_json = Some(canonical(checkpoint)?);
         advance_record(&mut stored, fence, trusted_now_unix_ms)?;
         update_rotation(&transaction, &stored)?;
+        transaction
+            .execute(
+                r#"
+                INSERT INTO quorum_active_rosters (
+                    scope_id, key_epoch, roster_digest, epoch_checkpoint_id, rotation_id,
+                    activated_at_unix_ms
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "#,
+                params![
+                    &checkpoint.body.scope_id,
+                    sqlite_u64(checkpoint.body.key_epoch, "activated key epoch")?,
+                    checkpoint.body.active_roster_digest.to_hex(),
+                    stored.anchored_checkpoint_id.as_deref(),
+                    &stored.rotation_id,
+                    sqlite_u64(trusted_now_unix_ms, "activation time")?,
+                ],
+            )
+            .map_err(sqlite_error)?;
         append_rotation_commit(&transaction, self, &stored, "quorum.rotation.anchored", fence)?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)
@@ -609,6 +627,35 @@ pub(super) fn verify_rotation_invariants(connection: &Connection) -> Result<(), 
         {
             return Err(invalid("rotation record binding is invalid"));
         }
+        let activation = connection
+            .query_row(
+                "SELECT scope_id, key_epoch, roster_digest, epoch_checkpoint_id FROM quorum_active_rosters WHERE rotation_id = ?1",
+                [&stored.rotation_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        let activation_ok = match (stored.anchored_checkpoint_json.as_deref(), activation) {
+            (None, None) => true,
+            (Some(json), Some((scope_id, key_epoch, roster_digest, checkpoint_id))) => {
+                let checkpoint: QuorumEpochCheckpointV1 = decode_record(json)?;
+                scope_id == checkpoint.body.scope_id
+                    && read_u64(key_epoch, "activated key epoch")? == checkpoint.body.key_epoch
+                    && roster_digest == checkpoint.body.active_roster_digest.to_hex()
+                    && stored.anchored_checkpoint_id.as_deref() == Some(checkpoint_id.as_str())
+            }
+            _ => false,
+        };
+        if !activation_ok {
+            return Err(invalid("roster activation diverges from its rotation"));
+        }
         let (sequence, digest) = connection
             .query_row(
                 r#"
@@ -626,6 +673,22 @@ pub(super) fn verify_rotation_invariants(connection: &Connection) -> Result<(), 
         {
             return Err(invalid("rotation diverges from its projection head"));
         }
+    }
+    let orphaned: bool = connection
+        .query_row(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM quorum_active_rosters AS a
+                LEFT JOIN quorum_roster_rotations AS r ON r.rotation_id = a.rotation_id
+                WHERE r.state IS NOT 'anchored'
+            )
+            "#,
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_error)?;
+    if orphaned {
+        return Err(invalid("roster activation lacks an anchored rotation"));
     }
     Ok(())
 }

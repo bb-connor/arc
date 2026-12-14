@@ -109,3 +109,72 @@ fn rotation_rows_only_leave_the_staged_state_once() -> TestResult {
         .is_err());
     Ok(())
 }
+
+fn insert_link(
+    connection: &Connection,
+    key_epoch: i64,
+    predecessor: Option<&str>,
+    action: Option<&[u8]>,
+) -> rusqlite::Result<usize> {
+    connection.execute(
+        r#"
+        INSERT INTO quorum_roster_links (
+            roster_digest, scope_id, key_epoch, predecessor_roster_digest, link_blob,
+            rotation_action_json, source_store_uuid, source_lease_id, source_owner_epoch,
+            recorded_at_unix_ms, record_digest
+        ) VALUES (?1, 'scope', ?2, ?3, X'7B7D', ?4, 'store', 'lease', 1, 1, ?1)
+        "#,
+        params![HEX_A, key_epoch, predecessor, action],
+    )
+}
+
+#[test]
+fn roster_links_bind_genesis_shape_and_never_change() -> TestResult {
+    let connection = fresh()?;
+    assert!(insert_link(&connection, 1, Some(HEX_B), None).is_err());
+    assert!(insert_link(&connection, 2, None, Some(b"{}")).is_err());
+    assert!(insert_link(&connection, 2, Some(HEX_B), None).is_err());
+    assert_eq!(insert_link(&connection, 1, None, None)?, 1);
+    assert!(connection
+        .execute("UPDATE quorum_roster_links SET link_blob = X'5B5D'", [])
+        .is_err());
+    assert!(connection
+        .execute("DELETE FROM quorum_roster_links", [])
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn roster_activations_are_append_only_history() -> TestResult {
+    let connection = fresh()?;
+    connection.execute(
+        r#"
+        INSERT INTO quorum_roster_rotations (
+            rotation_id, scope_id, key_epoch, state, state_version, burn_summary_json,
+            burn_root, source_store_uuid, source_lease_id, source_owner_epoch,
+            created_at_unix_ms, updated_at_unix_ms, record_digest
+        ) VALUES (?1, 'scope', 1, 'staged', 1, X'7B7D', ?1, 'store', 'lease', 1, 1, 1, ?1)
+        "#,
+        [HEX_A],
+    )?;
+    let activate = |epoch: i64| {
+        connection.execute(
+            r#"
+            INSERT INTO quorum_active_rosters (
+                scope_id, key_epoch, roster_digest, epoch_checkpoint_id, rotation_id,
+                activated_at_unix_ms
+            ) VALUES ('scope', ?1, ?2, ?2, ?3, 1)
+            "#,
+            params![epoch, HEX_B, HEX_A],
+        )
+    };
+    assert!(activate(1).is_err());
+    assert_eq!(activate(2)?, 1);
+    assert!(connection
+        .execute("UPDATE quorum_active_rosters SET activated_at_unix_ms = 2", [])
+        .is_err());
+    assert!(connection
+        .execute("DELETE FROM quorum_active_rosters", [])
+        .is_err());
+    Ok(())
+}

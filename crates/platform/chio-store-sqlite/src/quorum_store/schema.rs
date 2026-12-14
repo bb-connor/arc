@@ -202,11 +202,66 @@ CREATE UNIQUE INDEX IF NOT EXISTS quorum_roster_rotations_anchored_epoch
 ON quorum_roster_rotations(scope_id, key_epoch)
 WHERE state = 'anchored';
 
+CREATE TABLE IF NOT EXISTS quorum_roster_links (
+    roster_digest TEXT PRIMARY KEY CHECK (
+        typeof(roster_digest) = 'text' AND length(roster_digest) = 64 AND instr(roster_digest, char(0)) = 0
+        AND octet_length(roster_digest) = 64 AND roster_digest NOT GLOB '*[^0-9a-f]*'
+    ),
+    scope_id TEXT NOT NULL CHECK (
+        typeof(scope_id) = 'text' AND length(scope_id) BETWEEN 1 AND 256
+        AND instr(scope_id, char(0)) = 0 AND octet_length(scope_id) <= 1024
+    ),
+    key_epoch INTEGER NOT NULL CHECK (key_epoch > 0),
+    predecessor_roster_digest TEXT CHECK (
+        predecessor_roster_digest IS NULL OR (typeof(predecessor_roster_digest) = 'text' AND length(predecessor_roster_digest) = 64 AND instr(predecessor_roster_digest, char(0)) = 0
+        AND octet_length(predecessor_roster_digest) = 64 AND predecessor_roster_digest NOT GLOB '*[^0-9a-f]*')
+    ),
+    link_blob BLOB NOT NULL CHECK (
+        typeof(link_blob) = 'blob' AND length(link_blob) BETWEEN 2 AND 1048576
+    ),
+    rotation_action_json BLOB CHECK (
+        rotation_action_json IS NULL
+        OR (typeof(rotation_action_json) = 'blob' AND length(rotation_action_json) BETWEEN 2 AND 65536)
+    ),
+    source_store_uuid TEXT NOT NULL CHECK (source_store_uuid <> ''),
+    source_lease_id TEXT NOT NULL CHECK (source_lease_id <> ''),
+    source_owner_epoch INTEGER NOT NULL CHECK (source_owner_epoch > 0),
+    recorded_at_unix_ms INTEGER NOT NULL CHECK (recorded_at_unix_ms > 0),
+    record_digest TEXT NOT NULL CHECK (
+        typeof(record_digest) = 'text' AND length(record_digest) = 64 AND instr(record_digest, char(0)) = 0
+        AND octet_length(record_digest) = 64 AND record_digest NOT GLOB '*[^0-9a-f]*'
+    ),
+    CHECK ((key_epoch = 1) = (predecessor_roster_digest IS NULL)),
+    CHECK ((key_epoch = 1) = (rotation_action_json IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS quorum_roster_links_scope_epoch
+    ON quorum_roster_links(scope_id, key_epoch);
+
+CREATE TABLE IF NOT EXISTS quorum_active_rosters (
+    scope_id TEXT NOT NULL CHECK (
+        typeof(scope_id) = 'text' AND length(scope_id) BETWEEN 1 AND 256
+        AND instr(scope_id, char(0)) = 0 AND octet_length(scope_id) <= 1024
+    ),
+    key_epoch INTEGER NOT NULL CHECK (key_epoch > 1),
+    roster_digest TEXT NOT NULL CHECK (
+        typeof(roster_digest) = 'text' AND length(roster_digest) = 64 AND instr(roster_digest, char(0)) = 0
+        AND octet_length(roster_digest) = 64 AND roster_digest NOT GLOB '*[^0-9a-f]*'
+    ),
+    epoch_checkpoint_id TEXT NOT NULL UNIQUE CHECK (
+        typeof(epoch_checkpoint_id) = 'text' AND length(epoch_checkpoint_id) = 64 AND instr(epoch_checkpoint_id, char(0)) = 0
+        AND octet_length(epoch_checkpoint_id) = 64 AND epoch_checkpoint_id NOT GLOB '*[^0-9a-f]*'
+    ),
+    rotation_id TEXT NOT NULL UNIQUE REFERENCES quorum_roster_rotations(rotation_id),
+    activated_at_unix_ms INTEGER NOT NULL CHECK (activated_at_unix_ms > 0),
+    PRIMARY KEY (scope_id, key_epoch)
+);
+
 CREATE TABLE IF NOT EXISTS quorum_projection_commits (
     projection_key TEXT NOT NULL CHECK (projection_key <> ''),
     projection_sequence INTEGER NOT NULL CHECK (projection_sequence > 0),
     projection_type TEXT NOT NULL CHECK (
-        projection_type IN ('collection', 'sign_once', 'rotation')
+        projection_type IN ('collection', 'sign_once', 'rotation', 'roster_link')
     ),
     mutation_kind TEXT NOT NULL CHECK (mutation_kind <> ''),
     record_digest TEXT NOT NULL CHECK (
@@ -344,6 +399,30 @@ WHEN NEW.rotation_id <> OLD.rotation_id
   OR NOT (OLD.state = 'staged' AND NEW.state IN ('anchored', 'discarded') AND NEW.state_version = 2)
 BEGIN
     SELECT RAISE(ABORT, 'invalid quorum rotation transition');
+END;
+
+CREATE TRIGGER IF NOT EXISTS quorum_roster_links_immutable
+BEFORE UPDATE ON quorum_roster_links
+BEGIN
+    SELECT RAISE(ABORT, 'quorum roster links are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS quorum_roster_links_no_delete
+BEFORE DELETE ON quorum_roster_links
+BEGIN
+    SELECT RAISE(ABORT, 'quorum roster links are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS quorum_active_rosters_immutable
+BEFORE UPDATE ON quorum_active_rosters
+BEGIN
+    SELECT RAISE(ABORT, 'quorum roster activations are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS quorum_active_rosters_no_delete
+BEFORE DELETE ON quorum_active_rosters
+BEGIN
+    SELECT RAISE(ABORT, 'quorum roster activations are append-only');
 END;
 
 CREATE TRIGGER IF NOT EXISTS quorum_projection_commits_immutable

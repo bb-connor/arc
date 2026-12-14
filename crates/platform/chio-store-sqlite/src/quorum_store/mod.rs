@@ -16,11 +16,13 @@ use crate::store_connection::{StoreConnection, StoreGuard};
 
 mod collection;
 mod commit;
+mod roster;
 mod rotation;
 mod schema;
 mod sign_once;
 
 pub use collection::QuorumCollectionRequest;
+pub use roster::StoredQuorumRosterLink;
 pub use sign_once::SqliteQuorumSignOnceLedger;
 
 use schema::QUORUM_STORE_SCHEMA;
@@ -243,6 +245,7 @@ pub(crate) fn verify_quorum_store_invariants(
     commit::verify_projection_commit_chains(connection)?;
     collection::verify_collection_invariants(connection)?;
     sign_once::verify_sign_once_invariants(connection)?;
+    roster::verify_roster_link_invariants(connection)?;
     rotation::verify_rotation_invariants(connection)
 }
 

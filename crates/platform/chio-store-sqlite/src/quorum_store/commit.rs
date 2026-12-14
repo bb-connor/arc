@@ -40,7 +40,7 @@ pub(super) fn append_projection_commit(
 ) -> Result<(), QuorumStoreError> {
     if !matches!(
         mutation.projection_type,
-        "collection" | "sign_once" | "rotation"
+        "collection" | "sign_once" | "rotation" | "roster_link"
     ) {
         return Err(invalid("unknown quorum projection type"));
     }
@@ -154,7 +154,7 @@ pub(super) fn verify_projection_commit_chains(
             .ok_or_else(|| invalid("projection sequence overflowed"))?;
         if !matches!(
             projection_type.as_str(),
-            "collection" | "sign_once" | "rotation"
+            "collection" | "sign_once" | "rotation" | "roster_link"
         ) || sequence != expected_sequence
             || committed_previous != previous
         {
