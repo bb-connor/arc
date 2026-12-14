@@ -509,8 +509,8 @@ fn governed_approval_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("approval-{request_id}"),
-            approver: approver.public_key(),
-            subject: subject.clone(),
+            approver: approver.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: intent.binding_hash().test_unwrap(),
             request_id: request_id.to_string(),
             threshold_proposal_hash: None,
@@ -518,7 +518,10 @@ fn governed_approval_token(
             expires_at: now + 300,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(approver.clone()),
+        ),
     )
     .test_unwrap()
 }
@@ -624,7 +627,13 @@ fn canonical_tempdir(prefix: &str) -> tempfile::TempDir {
 fn open_temp_receipt_store() -> (tempfile::TempDir, std::path::PathBuf, SqliteReceiptStore) {
     let dir = canonical_tempdir("chio-receipt-");
     let db = dir.path().join("receipts.sqlite");
-    let store = SqliteReceiptStore::open(&db.to_string_lossy()).unwrap();
+    let store = SqliteReceiptStore::open(
+        &db.to_string_lossy(),
+        crate::proxy::test_custody::signers()
+            .receipt_trust()
+            .test_unwrap(),
+    )
+    .unwrap();
     (dir, db, store)
 }
 

@@ -290,7 +290,13 @@ mod tests {
             "failed retention must remain observable after worker shutdown"
         );
         drop(store);
-        let reopened = chio_store_sqlite::SqliteReceiptStore::open(&live).test_unwrap();
+        let reopened = chio_store_sqlite::SqliteReceiptStore::open(
+            &live,
+            crate::proxy::test_custody::signers()
+                .receipt_trust()
+                .test_unwrap(),
+        )
+        .test_unwrap();
         assert_eq!(
             reopened
                 .query_receipts(&ReceiptQuery::default().local_operator_admin())

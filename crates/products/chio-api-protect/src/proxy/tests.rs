@@ -297,8 +297,8 @@ fn signed_approval_response_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("tok-{approval_id}"),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: approver.public_key().id(),
+            subject: subject.public_key().id(),
             governed_intent_hash: "hash-1".to_string(),
             request_id: approval_id.to_string(),
             threshold_proposal_hash: None,
@@ -306,7 +306,10 @@ fn signed_approval_response_token(
             expires_at: now + 600,
             decision,
         },
-        approver,
+        &RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Subject,
+            Arc::new(approver.clone()),
+        ),
     )
     .test_unwrap()
 }
@@ -740,7 +743,7 @@ async fn legacy_id_only_approval_submission_is_rejected() -> Result<(), Box<dyn 
         .uri("/approvals/submit").header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&serde_json::json!({
             "capability_id": "cap-submit-1", "tool_server": "shell", "tool_name": "run_command",
-            "parameter_hash": "a".repeat(64), "requested_by": Keypair::generate().public_key().to_hex(),
+            "parameter_hash": "a".repeat(64), "requested_by": Keypair::generate().public_key().to_text(),
         }))?))?);
     let response = build_app(state.clone()).oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -1187,7 +1190,7 @@ async fn sidecar_mint_returns_canonical_capability_tokens() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search", "tool:server-a:fetch:invoke"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1218,7 +1221,7 @@ async fn sidecar_mint_returns_canonical_capability_tokens() {
 async fn sidecar_mint_reuses_capability_id_for_retry_requests() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let request_body = serde_json::to_vec(&serde_json::json!({
-        "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+        "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
         "scopes": ["tools:search", "tool:server-a:fetch:invoke"],
         "job_uid": "job-uid-1",
         "ttl_seconds": 300,
@@ -1273,7 +1276,7 @@ async fn sidecar_mint_changes_capability_id_for_different_scope_requests() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1288,7 +1291,7 @@ async fn sidecar_mint_changes_capability_id_for_different_scope_requests() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tool:server-a:fetch:invoke"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1500,7 +1503,7 @@ async fn sidecar_validate_capability_honors_a_durable_only_revocation() {
         .oneshot(loopback_post(
             "/v1/capabilities",
             serde_json::json!({
-                "subject": Keypair::generate().public_key().to_hex(),
+                "subject": Keypair::generate().public_key().to_text(),
                 "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
                 "ttl_seconds": 600,
             }),
@@ -1840,7 +1843,7 @@ async fn sidecar_control_endpoints_reject_non_loopback_callers() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1922,7 +1925,7 @@ async fn sidecar_control_endpoints_allow_authenticated_non_loopback_callers() {
             .header("authorization", "Bearer cluster-control-token")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -1991,7 +1994,7 @@ async fn sidecar_control_endpoints_accept_lowercase_bearer_scheme() {
             .header("authorization", "bearer cluster-control-token")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2018,7 +2021,7 @@ async fn sidecar_control_endpoints_require_bearer_auth_for_loopback_when_configu
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2055,7 +2058,7 @@ async fn sidecar_control_endpoints_reject_blank_control_token_configuration() {
             .header("authorization", "Bearer ")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+                    "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
                     "scopes": ["tools:search"],
                     "job_uid": "job-uid-1",
                 }))
@@ -2246,7 +2249,7 @@ async fn sidecar_capabilities_alias_accepts_sdk_body_shape() {
     let subject = Keypair::generate();
 
     let body = serde_json::json!({
-        "subject": subject.public_key().to_hex(),
+        "subject": subject.public_key().to_text(),
         "scope": {
             "grants": [],
             "resource_grants": [],
@@ -2274,7 +2277,7 @@ async fn sidecar_capabilities_alias_accepts_canonical_body_shape() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
 
     let body = serde_json::json!({
-        "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+        "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
         "scopes": ["filesystem:read"],
         "ttl_seconds": 600,
         "job_uid": "job-canonical-1",
@@ -2312,7 +2315,7 @@ async fn sidecar_capabilities_alias_rejects_blank_subject() {
 async fn sidecar_validate_capability_returns_valid_for_freshly_minted_token() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2345,7 +2348,7 @@ async fn sidecar_validate_capability_returns_valid_for_freshly_minted_token() {
 async fn sidecar_validate_capability_refuses_a_padded_token() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2385,7 +2388,7 @@ async fn sidecar_validate_capability_refuses_a_padded_token() {
 async fn sidecar_validate_capability_rejects_relaxed_expected_scope_constraints() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": {
             "grants": [{
                 "server_id": "files",
@@ -2439,7 +2442,7 @@ async fn sidecar_validate_capability_rejects_relaxed_expected_scope_constraints(
 async fn sidecar_validate_capability_refuses_token_without_schema() {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2484,7 +2487,7 @@ async fn sidecar_validate_capability_reports_revoked_capability() {
     );
 
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2824,7 +2827,7 @@ async fn sidecar_evaluate_tool_call_denies_revoked_capability() {
     );
 
     let mint_body = serde_json::json!({
-        "subject": Keypair::generate().public_key().to_hex(),
+        "subject": Keypair::generate().public_key().to_text(),
         "scope": { "grants": [], "resource_grants": [], "prompt_grants": [] },
         "ttl_seconds": 600,
     });
@@ -2989,3 +2992,6 @@ mod receipt_evidence;
 
 #[path = "tests/receipt_verification.rs"]
 mod receipt_verification;
+
+#[path = "tests/sidecar_roles.rs"]
+mod sidecar_roles;

@@ -3,7 +3,7 @@
 use super::*;
 use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 
-fn http_receipt(signer: &RoleSigner, id: &str) -> HttpReceipt {
+pub(super) fn http_receipt(signer: &RoleSigner, id: &str) -> HttpReceipt {
     HttpReceipt::sign(
         chio_http_core::HttpReceiptBody {
             id: id.to_string(),
@@ -66,7 +66,7 @@ fn chio_receipt(signer: &RoleSigner) -> ChioReceipt {
 }
 
 /// A self-consistent Receipt-role signer whose key is not enrolled.
-fn unenrolled_receipt_signer() -> RoleSigner {
+pub(super) fn unenrolled_receipt_signer() -> RoleSigner {
     test_custody::role_signer(AuthorityRole::Receipt, 0x5f)
 }
 

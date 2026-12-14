@@ -231,31 +231,36 @@ fn delegated_child_capability(
         grants: vec![grant],
         ..ChioScope::default()
     };
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: ancestor_id.to_string(),
-            delegator: delegator.public_key(),
-            delegatee: subject.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: vec![],
             timestamp: now,
-            scope_hash: None,
+            scope_hash: chio_core_types::capability::attenuation::scope_hash(&scope).test_unwrap(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        delegator,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(delegator.clone())),
     )
     .test_unwrap();
     let body = CapabilityTokenBody {
         id: uuid::Uuid::now_v7().to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: now,
         expires_at: now + 3600,
         delegation_chain: vec![link],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).test_unwrap()
+    CapabilityToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
+    )
+    .test_unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1015,7 +1015,13 @@ mod durability_tests {
         let path = dir.path().join("receipts.db");
         let path_str = path.to_string_lossy().into_owned();
 
-        let store = SqliteReceiptStore::open(&path_str).test_unwrap();
+        let store = SqliteReceiptStore::open(
+            &path_str,
+            crate::proxy::test_custody::signers()
+                .receipt_trust()
+                .test_unwrap(),
+        )
+        .test_unwrap();
 
         // Flush acknowledges actor initialization before checking steady readiness.
         store.core.flush_receipt_writes().test_unwrap();

@@ -54,7 +54,10 @@ async fn product_default_guards_caller_reservation_refuses_internal_target_witho
     assert_eq!(reply["execution_authorized"], false);
     let receipt: chio_core_types::receipt::body::ChioReceipt =
         serde_json::from_value(reply["receipt"].clone()).test_unwrap();
-    assert_eq!(receipt.kernel_key, signer.public_key());
+    assert_eq!(
+        receipt.signer,
+        test_custody::pin(test_custody::RECEIPT).id()
+    );
     assert!(receipt.verifies_under_custody());
     assert!(matches!(
         receipt.decision,
