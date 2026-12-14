@@ -11,15 +11,14 @@ use chio_core_types::registered_wrapper_schema_role;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input, compute_finding_id,
     compute_profile_id, compute_report_id, compute_status_epoch_id, sign_finding,
-    FindingAuthorityKeyPolicy, FindingAuthorityStatus,
-    FindingChallengeVerifierProfile, FindingFacetKind, FindingFacetOutcome, FindingPurchaseRecord,
-    FindingReplayRecipeInput, FindingStatusEpoch, FindingStatusFreshnessPolicy,
-    FindingStatusOperatorAuthorization, FindingStatusOperatorRole, FindingStatusProofInput,
-    FindingVerifierReport, SignedFindingChallengeVerifierProfile,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1,
-    FINDING_STATUS_EPOCH_SCHEMA_V1, FINDING_STATUS_PROOF_INPUT_SCHEMA_V1,
+    FindingAuthorityKeyPolicy, FindingAuthorityStatus, FindingChallengeVerifierProfile,
+    FindingFacetKind, FindingFacetOutcome, FindingPurchaseRecord, FindingReplayRecipeInput,
+    FindingStatusEpoch, FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization,
+    FindingStatusOperatorRole, FindingStatusProofInput, FindingVerifierReport,
+    SignedFindingChallengeVerifierProfile, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
     FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_PURCHASE_RECORD_SCHEMA_V1,
-    FINDING_VERIFIER_REPORT_SCHEMA_V1,
+    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_STATUS_EPOCH_SCHEMA_V1,
+    FINDING_STATUS_PROOF_INPUT_SCHEMA_V1, FINDING_VERIFIER_REPORT_SCHEMA_V1,
 };
 use chio_revocation_oracle::{
     finding_status_empty_leaf_hash, FindingStatusSparseMap, FINDING_STATUS_BRANCH_DOMAIN,
@@ -45,10 +44,19 @@ fn deployment_role_keys() -> TestResult<DisjointRoleKeys> {
     for (schema, keypair) in [
         (FINDING_VERIFIER_REPORT_SCHEMA_V1, verifier_keypair()),
         (chio_finding::FINDING_SCHEMA_V1, verifier_keypair()),
-        (FINDING_AUTHORITY_STATUS_SCHEMA_V1, Keypair::from_seed(&[10_u8; 32])),
+        (
+            FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+            Keypair::from_seed(&[10_u8; 32]),
+        ),
         (FINDING_STATUS_EPOCH_SCHEMA_V1, status_keypair()),
-        (FINDING_PURCHASE_RECORD_SCHEMA_V1, purchase_authority_keypair()),
-        (FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, Keypair::from_seed(&[8_u8; 32])),
+        (
+            FINDING_PURCHASE_RECORD_SCHEMA_V1,
+            purchase_authority_keypair(),
+        ),
+        (
+            FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+            Keypair::from_seed(&[8_u8; 32]),
+        ),
     ] {
         let role = registered_wrapper_schema_role(schema).ok_or("unregistered fixture schema")?;
         let pin = (role, keypair.public_key());
@@ -413,11 +421,9 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
     let purchase_authority_status =
         purchase_authority_status(&trusted_verifier_profile, &verifier_status_authority)?;
     let status_operator_authorization = status_authorization(&status_keypair);
-    let signed_status_operator_authorization = sign_export(
-        status_operator_authorization.clone(),
-        &Keypair::from_seed(&[8_u8; 32]),
-    )?;
-    let status_operator_authorization_ref = signed_status_operator_authorization.body_ref()?;
+    // Deployment-pinned floor reference; the signed authorization envelope
+    // is deleted (role table D2, #2054).
+    let status_operator_authorization_ref = SignedBodyRef::from_hex(&"ab".repeat(32))?;
     let status_operator_authority_status = sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
@@ -464,7 +470,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
             max_age_secs: 60,
         },
         status: Some(CognitionMarketStatusTrust {
-            signed_status_operator_authorization,
+            status_operator_authorization,
             status_operator_authorization_ref,
             operator_authority_status: CognitionMarketVerifierAuthorityStatusTrust {
                 signed_status: status_operator_authority_status,
@@ -1618,8 +1624,7 @@ fn cognition_market_qualified_profile_rejects_self_signed_verifier_status() -> T
         .signed_status
         .body
         .clone();
-    bundle.trust.verifier_authority_status.signed_status =
-        sign_export(status, &verifier)?;
+    bundle.trust.verifier_authority_status.signed_status = sign_export(status, &verifier)?;
     bundle.trust.verifier_authority_status.status_authority.key = verifier.public_key().id();
 
     let error = verify(&bundle)
@@ -1636,8 +1641,7 @@ fn cognition_market_qualified_profile_rejects_self_signed_verifier_status() -> T
 #[test]
 fn cognition_market_qualified_profile_rejects_verifier_as_passport_signer() -> TestResult {
     let mut bundle = build_bundle()?;
-    bundle.trust.trusted_passport_signer_keys =
-        vec![verifier_keypair().public_key()];
+    bundle.trust.trusted_passport_signer_keys = vec![verifier_keypair().public_key()];
 
     let error = verify(&bundle)
         .err()

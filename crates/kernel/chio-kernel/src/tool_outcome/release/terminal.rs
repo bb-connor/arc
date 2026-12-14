@@ -5,7 +5,7 @@ use crate::admission_operation::{
     AdmissionAuthorityUse, AdmissionCompensationStatus, OriginalAdmissionAuthority,
     VerifiedAdmissionReceipt,
 };
-use chio_core::canonical::CanonicalBytes;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 use chio_core::economic_continuity::{EconomicContentV1, EconomicTerminalResultV1};
 use chio_core::receipt::receipt_body_ref;
 use chio_kernel_core::ReceiptSigner;
@@ -249,7 +249,7 @@ pub(crate) fn sign_channel_terminal_outcome_commitment(
             .map(AdmissionDigest::as_str)
             != Some(reservation_digest.as_str())
         || reservation.artifact().body.receipt_authority_digest
-            != derive_channel_receipt_authority_digest(pinned).map_err(|_| mismatch())?
+            != derive_channel_receipt_authority_digest(&pinned.id()).map_err(|_| mismatch())?
     {
         return Err(mismatch());
     }
@@ -276,25 +276,22 @@ pub(crate) fn sign_channel_terminal_outcome_commitment(
         outcome_recorded_at_unix_ms: tool_outcome.outcome_recorded_at_unix_ms,
         terminalized_at_unix_ms: context.trusted_time_unix_ms,
     };
-    body.validate().map_err(|_| mismatch())?;
-    let canonical = CanonicalBytes::from_serializable(&body)
-        .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
     if &signer.public_key().map_err(|_| mismatch())? != pinned {
         return Err(mismatch());
     }
-    let outcome = signer
-        .sign_channel_terminal_outcome_commitment(&canonical)
+    let signed = SignedChannelTerminalOutcomeCommitmentV1::sign(body, signer.role_signer())
         .map_err(|_| mismatch())?;
-    if &outcome.public_key != pinned {
-        return Err(mismatch());
-    }
-    let signed = SignedChannelTerminalOutcomeCommitmentV1 {
-        body,
-        kernel_key: outcome.public_key,
-        kernel_signature: outcome.signature,
-    };
-    verify_channel_terminal_outcome_commitment(&signed, pinned, reservation, receipt.receipt())
+    // Verify only under the operation's original Receipt key.
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pinned.clone())])
         .map_err(|_| mismatch())?;
+    verify_channel_terminal_outcome_commitment(
+        &signed,
+        &pinned.id(),
+        reservation,
+        receipt.receipt(),
+        &keys,
+    )
+    .map_err(|_| mismatch())?;
     Ok(signed)
 }
 

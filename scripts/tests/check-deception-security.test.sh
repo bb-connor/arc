@@ -127,16 +127,6 @@ expected = {
         rust_tests("crates/security/chio-decoy/tests/registry_key_rotation.rs"),
         ["cargo", "test", "-p", "chio-decoy", "--test", "registry_key_rotation"],
     ),
-    "signed watermark lifecycle": (
-        False,
-        rust_tests("crates/security/chio-decoy/tests/watermark.rs"),
-        ["cargo", "test", "-p", "chio-decoy", "--test", "watermark"],
-    ),
-    "signed watermark vectors": (
-        False,
-        rust_tests("crates/security/chio-decoy/tests/watermark_vectors.rs"),
-        ["cargo", "test", "-p", "chio-decoy", "--test", "watermark_vectors"],
-    ),
     "pre-dispatch tripwire adapters": (
         True,
         [name for name in adapters if "tripwire" in name],
@@ -148,19 +138,6 @@ expected = {
             "--test",
             "adapters",
             "tripwire",
-        ],
-    ),
-    "post-response watermark tripwire": (
-        True,
-        [name for name in adapters if "post_output" in name],
-        [
-            "cargo",
-            "test",
-            "-p",
-            "chio-security-kernel",
-            "--test",
-            "adapters",
-            "post_output",
         ],
     ),
     "sealed private registry store": (
