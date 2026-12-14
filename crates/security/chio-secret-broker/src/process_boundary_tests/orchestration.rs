@@ -213,7 +213,7 @@ pub(super) fn run_boundary_test() {
     broker_command
         .stdin(Stdio::null())
         .env(CONFIG_ENV, &fixture.config_path)
-        .env(CERT_ENV, &fixture.certificate_path)
+        .env(CERT_ENV, &fixture.root_certificate_path)
         .env(MASTER_FD_ENV, master_seed.as_raw_fd().to_string())
         .env(SIGNING_FD_ENV, signing_seed.as_raw_fd().to_string());
     inherit_seed_descriptors_in_child(

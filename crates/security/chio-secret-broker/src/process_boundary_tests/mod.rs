@@ -27,11 +27,10 @@ use chio_store_sqlite::{
 };
 use chio_test_support::prelude::*;
 use rand_core::{OsRng, RngCore};
-use rcgen::{generate_simple_self_signed, CertifiedKey};
 use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
 use rustix::io::{fcntl_getfd, FdFlags};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
-use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+use rustls::{ServerConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

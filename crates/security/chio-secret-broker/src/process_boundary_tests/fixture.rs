@@ -286,6 +286,7 @@ pub(super) struct BoundaryFixture {
     pub(super) config: BrokerDaemonConfig,
     pub(super) config_path: PathBuf,
     pub(super) certificate_path: PathBuf,
+    pub(super) root_certificate_path: PathBuf,
     pub(super) private_key_path: PathBuf,
     pub(super) fallback_marker_path: PathBuf,
     pub(super) approver: Keypair,
@@ -300,13 +301,14 @@ pub(super) fn boundary_fixture(
     authority_identity: chio_core_types::PublicKey,
     service_uid: u32,
 ) -> BoundaryFixture {
-    let CertifiedKey { cert, key_pair } =
-        generate_simple_self_signed(vec![UPSTREAM_HOST.to_string()])
-            .test_expect("process-boundary certificate");
+    let upstream = chio_pki::fixtures::external_fixture(&[UPSTREAM_HOST])
+        .test_expect("process-boundary certificate");
     let certificate_path = directory.join("upstream-cert.der");
+    let root_certificate_path = directory.join("upstream-root.der");
     let private_key_path = directory.join("upstream-key.der");
-    write_private(&certificate_path, cert.der().as_ref());
-    write_private(&private_key_path, &key_pair.serialize_der());
+    write_private(&certificate_path, upstream.leaf_der.as_ref());
+    write_private(&root_certificate_path, upstream.root_der.as_ref());
+    write_private(&private_key_path, upstream.leaf_key_der.secret_pkcs8_der());
     let approver = Keypair::from_seed(&[205; 32]);
     let admin_subject = Keypair::from_seed(&[206; 32]).public_key();
     let broker_socket = directory.join("broker.sock");
@@ -370,6 +372,7 @@ pub(super) fn boundary_fixture(
         config,
         config_path,
         certificate_path,
+        root_certificate_path,
         private_key_path,
         fallback_marker_path,
         approver,

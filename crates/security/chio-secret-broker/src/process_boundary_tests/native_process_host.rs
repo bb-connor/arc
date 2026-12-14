@@ -156,7 +156,7 @@ fn process_host(governed: bool) -> TestResult {
         .stdin(Stdio::piped())
         .env(START_GATE_ENV, "1")
         .env(CONFIG_ENV, &fixture.config_path)
-        .env(CERT_ENV, &fixture.certificate_path)
+        .env(CERT_ENV, &fixture.root_certificate_path)
         .env(MASTER_FD_ENV, master.as_raw_fd().to_string())
         .env(SIGNING_FD_ENV, signing.as_raw_fd().to_string());
     inherit_seed_descriptors_in_child(&mut command, [master.as_raw_fd(), signing.as_raw_fd()]);
