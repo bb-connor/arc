@@ -760,24 +760,23 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         &self,
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-        current_artifacts: Option<&AttestedFindingAdmissionArtifacts>,
+        _current_artifacts: Option<&AttestedFindingAdmissionArtifacts>,
     ) -> PortResult<()> {
         if self.execution_mode() != chio_security_types::ResponseExecutionMode::Live {
             return Err(PortError::invalid_data());
         }
         let kernel = self.bound_kernel()?;
-        let current_request = current_artifacts
-            .cloned()
-            .map(|artifacts| artifacts.into_admission_request(response_plan.clone()))
-            .transpose()
-            .map_err(map_active_response_kernel_error)?;
-        kernel
-            .terminate_never_committed_active_response(
-                response_plan,
-                binding,
-                current_request.as_ref(),
-            )
-            .map_err(map_active_response_kernel_error)
+        match binding.approval {
+            chio_security_types::ports::ResponseDispatchApproval::Automatic => kernel
+                .fence_never_committed_automatic_active_response(response_plan, binding)
+                .map_err(map_active_response_kernel_error),
+            // Governed termination needs the original authority of the kernel
+            // that prepared it, which this coordinator does not hold. Refuse
+            // until a durable retained request exists.
+            chio_security_types::ports::ResponseDispatchApproval::Governed { .. } => {
+                Err(PortError::integrity_failure())
+            }
+        }
     }
 
     fn prepare_admission(
