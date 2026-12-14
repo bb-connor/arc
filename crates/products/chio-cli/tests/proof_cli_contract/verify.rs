@@ -6,150 +6,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[test]
-fn proof_verify_requires_commerce_claims_when_requested() {
-    let minimal_bundle = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
-    let minimal_bundle = utf8_path(&minimal_bundle);
-    let commerce_bundle =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let commerce_bundle = utf8_path(&commerce_bundle);
-
-    let minimal_output = chio(&[
-        "proof",
-        "verify",
-        minimal_bundle.as_str(),
-        "--require",
-        "commerce",
-    ]);
-
-    assert_failure(
-        &minimal_output,
-        "required proof claim family missing: commerce",
-    );
-
-    let commerce_output = chio(&[
-        "proof",
-        "verify",
-        commerce_bundle.as_str(),
-        "--require",
-        "commerce",
-    ]);
-
-    assert_success(&commerce_output);
-}
-
-#[test]
-fn proof_verify_accepts_commerce_order_with_its_pinned_escrow_ledger() {
-    let (_tempdir, bundle) = build_commerce_escrow_bundle(true);
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&["proof", "verify", bundle.as_str(), "--require", "commerce"]);
-
-    assert_success(&output);
-}
-
-#[test]
-fn proof_verify_refuses_pinned_escrow_digest_without_its_ledger_node() {
-    let (_tempdir, bundle) = build_commerce_escrow_bundle(false);
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&["proof", "verify", bundle.as_str(), "--require", "commerce"]);
-
-    assert_failure_exit_code(
-        &output,
-        "missing commerce escrow ledger for pinned digest",
-        20,
-    );
-}
-
-#[test]
-fn proof_verify_commerce_requires_dedicated_commerce_trust_roots() {
-    let commerce_bundle =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let commerce_bundle = utf8_path(&commerce_bundle);
-    let mut command = chio_command();
-    command.env_remove("CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS");
-    command.env_remove("CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS");
-
-    let output = command
-        .args([
-            "proof",
-            "verify",
-            commerce_bundle.as_str(),
-            "--require",
-            "commerce",
-        ])
-        .output()
-        .test_expect("chio command runs");
-
-    assert_failure(
-        &output,
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys",
-    );
-}
-
-#[test]
-fn proof_verify_commerce_rejects_untrusted_event_authority_root() {
-    let commerce_bundle =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let commerce_bundle = utf8_path(&commerce_bundle);
-    let mut command = chio_command();
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-    );
-
-    let output = command
-        .args([
-            "proof",
-            "verify",
-            commerce_bundle.as_str(),
-            "--require",
-            "commerce",
-        ])
-        .output()
-        .test_expect("chio command runs");
-
-    assert_failure(&output, "authority receipt kernel key untrusted");
-}
-
-#[test]
-fn proof_verify_commerce_rejects_untrusted_payment_signer_root() {
-    let commerce_bundle =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let commerce_bundle = utf8_path(&commerce_bundle);
-    let mut command = chio_command();
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
-        "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-    );
-
-    let output = command
-        .args([
-            "proof",
-            "verify",
-            commerce_bundle.as_str(),
-            "--require",
-            "commerce",
-        ])
-        .output()
-        .test_expect("chio command runs");
-
-    assert_failure(&output, "payment signer untrusted");
-}
-
-#[test]
-fn proof_verify_rejects_commerce_payment_wrong_transfer_group() {
-    let (_tempdir, bundle) = build_commerce_transfer_group_mismatch_bundle();
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&["proof", "verify", bundle.as_str(), "--require", "commerce"]);
-
-    assert_failure(&output, "payment transfer group mismatch");
-}
-
-#[test]
-fn proof_verify_rejects_commerce_claim_set_required_claim_not_verified() {
-    let (_tempdir, bundle) = build_runtime_commerce_passport_bundle();
+fn proof_verify_rejects_claim_set_required_claim_not_verified() {
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let bundle = tempdir.path().join("public-settlement");
+    copy_dir_all(
+        &workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality"),
+        &bundle,
+    )
+    .test_expect("copy proof bundle");
     let report_dir = tempfile::tempdir().test_expect("tempdir");
     let out = report_dir.path().join("required-claim-missing-report.json");
 
@@ -164,9 +28,9 @@ fn proof_verify_rejects_commerce_claim_set_required_claim_not_verified() {
         .iter_mut()
         .find(|claim| {
             claim.get("claim_id").and_then(serde_json::Value::as_str)
-                == Some("claim.commerce.order_replay_consistent")
+                == Some("claim.public_settlement.finality_verified")
         })
-        .test_expect("commerce claim exists");
+        .test_expect("settlement claim exists");
     claim["status"] = serde_json::Value::String("omitted".to_string());
     write_json(&claim_set_path, &claim_set);
     let claim_set_sha256 = sha256_file(&claim_set_path);
@@ -191,14 +55,14 @@ fn proof_verify_rejects_commerce_claim_set_required_claim_not_verified() {
         "verify",
         passport_input.as_str(),
         "--require",
-        "commerce",
+        "settlement",
         "--out",
         utf8_path(&out).as_str(),
     ]);
 
     assert_failure(
         &output,
-        "claim set required claim was not verified: claim.commerce.order_replay_consistent",
+        "claim set required claim was not verified: claim.public_settlement.finality_verified",
     );
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&out).test_expect("failed report was written"))
@@ -211,24 +75,25 @@ fn proof_verify_rejects_commerce_claim_set_required_claim_not_verified() {
 
 #[test]
 fn proof_verify_wraps_single_family_domain_report_with_machine_result_fields() {
-    let fixture = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
+    let fixture =
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
     let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out = tempdir.path().join("commerce-report.json");
+    let out = tempdir.path().join("settlement-report.json");
 
     let output = chio(&[
         "proof",
         "verify",
         utf8_path(&fixture).as_str(),
         "--require",
-        "commerce",
+        "settlement",
         "--out",
         utf8_path(&out).as_str(),
     ]);
 
     assert_success(&output);
     let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&out).test_expect("commerce report was written"))
-            .test_expect("commerce report parses");
+        serde_json::from_slice(&std::fs::read(&out).test_expect("settlement report was written"))
+            .test_expect("settlement report parses");
     assert_json_schema_accepts(
         "spec/schemas/chio-transaction/v1/verifier-report.schema.json",
         &report,
@@ -240,54 +105,12 @@ fn proof_verify_wraps_single_family_domain_report_with_machine_result_fields() {
     assert_eq!(report["claimResults"][0]["status"], "verified");
     assert_eq!(
         report["claimResults"][0]["verifier_module"],
-        "chio proof verify --require commerce"
+        "chio proof verify --require settlement"
     );
     assert_eq!(
         report["family_reports"][0]["schema"],
-        "chio.commerce.order-passport.v1"
+        "chio.public-settlement-verifier-report.v1"
     );
-}
-
-#[test]
-fn commerce_verify_exposes_dedicated_commerce_report_surface() {
-    let fixture = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let out = tempdir.path().join("commerce-report.json");
-
-    let output = chio(&[
-        "commerce",
-        "verify",
-        utf8_path(&fixture).as_str(),
-        "--out",
-        utf8_path(&out).as_str(),
-    ]);
-
-    assert_success(&output);
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&out).test_expect("commerce report was written"))
-            .test_expect("commerce report parses");
-    assert_json_schema_accepts(
-        "spec/schemas/chio-transaction/v1/verifier-report.schema.json",
-        &report,
-    );
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["accepted"], true);
-    assert!(report["verified_claims"]
-        .as_array()
-        .test_expect("verified claims array")
-        .iter()
-        .any(|claim| claim.as_str() == Some("claim.commerce.order_replay_consistent")));
-    assert!(report["claimResults"]
-        .as_array()
-        .test_expect("claim results array")
-        .iter()
-        .any(|claim| {
-            claim
-                .get("verifier_module")
-                .and_then(serde_json::Value::as_str)
-                == Some("chio commerce verify")
-        }));
 }
 
 #[test]
@@ -419,101 +242,6 @@ fn proof_verify_runtime_requirement_rejects_advisory_only_runtime_claim() {
 }
 
 #[test]
-fn proof_verify_accepts_mixed_runtime_and_commerce_claim_policy() {
-    let (_tempdir, bundle) = build_runtime_commerce_passport_bundle();
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&[
-        "proof",
-        "verify",
-        bundle.as_str(),
-        "--require",
-        "runtime",
-        "--require",
-        "commerce",
-    ]);
-
-    assert_success(&output);
-    let stdout = stdout(output);
-    assert!(stdout.contains("\"claim.runtime.execution_lease_valid\""));
-    assert!(stdout.contains("\"claim.commerce.order_replay_consistent\""));
-}
-
-#[test]
-fn proof_verify_accepts_integrated_runtime_commerce_settlement_and_agent_web_claim_policy() {
-    let (_tempdir, bundle) = build_integrated_runtime_commerce_settlement_agent_web_bundle();
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&[
-        "proof",
-        "verify",
-        bundle.as_str(),
-        "--require",
-        "runtime",
-        "--require",
-        "commerce",
-        "--require",
-        "settlement",
-        "--require",
-        "external-envelope",
-    ]);
-
-    assert_success(&output);
-    let stdout = stdout(output);
-    assert!(stdout.contains("\"claim.runtime.execution_lease_valid\""));
-    assert!(stdout.contains("\"claim.commerce.order_replay_consistent\""));
-    assert!(stdout.contains("\"claim.public_settlement.finality_verified\""));
-    assert!(stdout.contains("\"claim.agent_web.external_subject_digest_bound\""));
-}
-
-#[test]
-fn proof_verify_rejects_integrated_commerce_settlement_order_mismatch() {
-    let (_tempdir, bundle) =
-        build_integrated_runtime_commerce_settlement_agent_web_bundle_with_mismatched_orders();
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&[
-        "proof",
-        "verify",
-        bundle.as_str(),
-        "--require",
-        "runtime",
-        "--require",
-        "commerce",
-        "--require",
-        "settlement",
-    ]);
-
-    assert_failure(
-        &output,
-        "proof verify: public settlement commerce order mismatch",
-    );
-}
-
-#[test]
-fn proof_verify_routes_risk_only_policy_through_domain_verifiers() {
-    for (fixture_path, bundle_name) in [
-        (
-            "fixtures/proof-room/enterprise-export/valid-autonomous-commerce",
-            "enterprise-risk-only",
-        ),
-        (
-            "fixtures/proof-room/trust-market/valid-marketplace-context",
-            "trust-market-risk-only",
-        ),
-    ] {
-        let (_tempdir, bundle) = build_risk_only_policy_bundle(fixture_path, bundle_name);
-        let bundle = utf8_path(&bundle);
-
-        let output = chio(&["proof", "verify", bundle.as_str(), "--require", "risk"]);
-
-        assert_success(&output);
-        let stdout = stdout(output);
-        assert!(stdout.contains("\"claim.risk.comptroller_report_bound\""));
-    }
-}
-
-#[test]
 fn proof_verify_routes_standalone_risk_policy_through_risk_comptroller() {
     let (_tempdir, bundle) = build_standalone_risk_only_policy_bundle();
     let bundle = utf8_path(&bundle);
@@ -527,24 +255,6 @@ fn proof_verify_routes_standalone_risk_policy_through_risk_comptroller() {
     assert!(
         stdout.contains("\"risk_comptroller_report_ref\":\"risk-comptroller-enterprise-valid\"")
     );
-}
-
-#[test]
-fn proof_verify_scopes_enterprise_verifier_to_enterprise_evidence() {
-    let (_tempdir, bundle) = build_enterprise_bundle_with_unrelated_runtime_evidence();
-    let bundle = utf8_path(&bundle);
-
-    let output = chio(&[
-        "proof",
-        "verify",
-        bundle.as_str(),
-        "--require",
-        "enterprise",
-    ]);
-
-    assert_success(&output);
-    let stdout = stdout(output);
-    assert!(stdout.contains("\"claim.enterprise.control_map_bound\""));
 }
 
 #[test]
@@ -742,28 +452,13 @@ fn proof_verify_requires_documented_claim_families_when_requested() {
             "disclosure",
         ),
         (
-            "enterprise",
-            "fixtures/proof-room/enterprise-export/valid-autonomous-commerce",
-            "enterprise",
-        ),
-        (
             "settlement",
             "fixtures/proof-room/public-settlement/valid-offline-finality",
             "settlement",
         ),
         (
-            "trust-market",
-            "fixtures/proof-room/trust-market/valid-marketplace-context",
-            "trust-market",
-        ),
-        (
-            "external-envelope",
-            "fixtures/proof-room/agent-web/valid-webhook-cloudevents",
-            "external-envelope",
-        ),
-        (
             "risk",
-            "fixtures/proof-room/enterprise-export/valid-autonomous-commerce",
+            "fixtures/proof-room/enterprise-export/standalone-risk-comptroller",
             "risk",
         ),
     ] {

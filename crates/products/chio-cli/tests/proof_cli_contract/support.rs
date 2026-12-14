@@ -2596,72 +2596,10 @@ fn remove_graph_nodes_by_path(evidence_graph: &mut serde_json::Value, path: &str
     });
 }
 
-pub(crate) fn build_risk_only_policy_bundle(
-    fixture_path: &str,
-    bundle_name: &str,
-) -> (tempfile::TempDir, PathBuf) {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join(fixture_path);
-    let bundle = tempdir.path().join(bundle_name);
-    copy_dir_all(&source, &bundle).test_expect("copy proof bundle");
-
-    if bundle.join("manifest.json").is_file() {
-        std::fs::create_dir_all(bundle.join("artifacts/authority"))
-            .test_expect("create proof room authority directory");
-        write_json(
-            &bundle.join("artifacts/authority/trust-roots.json"),
-            &proof_room_trust_roots_for_seed(TEST_SIGNATURE_SEED),
-        );
-        refresh_manifest_artifact_ref(&bundle, "artifacts/authority/trust-roots.json");
-        retain_standalone_risk_manifest_claim(&bundle);
-    }
-
-    let policy_path = bundle.join("verifier-policy.json");
-    let mut policy: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&policy_path).test_expect("read verifier policy"))
-            .test_expect("verifier policy parses");
-    policy["required_claims"] = serde_json::json!(["claim.risk.comptroller_report_bound"]);
-    write_json(&policy_path, &policy);
-    let policy_sha256 = sha256_file(&policy_path);
-    let passport_path = bundle.join("transaction-passport.json");
-    let mut passport: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&passport_path).test_expect("read passport"))
-            .test_expect("passport parses");
-    let claim_set_sha256 = refresh_claim_set_for_policy(
-        &bundle,
-        passport["id"].as_str().test_expect("passport has id"),
-        passport["issued_at"]
-            .as_str()
-            .test_expect("passport has issued_at"),
-        &policy,
-    );
-    refresh_standalone_risk_root_artifacts(&bundle);
-
-    let evidence_graph_path = bundle.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&evidence_graph_path).test_expect("read graph"))
-            .test_expect("graph parses");
-    upsert_claim_set_graph_binding(&mut evidence_graph, &claim_set_sha256);
-    refresh_evidence_graph_content_ids(&bundle, &mut evidence_graph);
-    write_json(&evidence_graph_path, &evidence_graph);
-    let evidence_graph_sha256 = sha256_file(&evidence_graph_path);
-    refresh_standalone_risk_root_artifacts(&bundle);
-
-    passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
-    passport["claim_set_sha256"] = serde_json::Value::String(claim_set_sha256);
-    passport["claim_set_path"] = serde_json::Value::String("claim-set.json".to_string());
-    passport["verifier_policy_sha256"] = serde_json::Value::String(policy_sha256);
-    write_json(&passport_path, &passport);
-    refresh_standalone_risk_root_artifacts(&bundle);
-    refresh_risk_only_policy_bundle_report_refs(&bundle);
-
-    (tempdir, bundle)
-}
-
 pub(crate) fn build_standalone_risk_only_policy_bundle() -> (tempfile::TempDir, PathBuf) {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/valid-autonomous-commerce");
+        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
     let bundle = tempdir.path().join("standalone-risk-only");
     copy_dir_all(&source, &bundle).test_expect("copy proof bundle");
 
@@ -2674,106 +2612,8 @@ pub(crate) fn build_standalone_risk_only_policy_bundle() -> (tempfile::TempDir, 
         );
         refresh_manifest_artifact_ref(&bundle, "artifacts/authority/trust-roots.json");
     }
-
-    let policy_path = bundle.join("verifier-policy.json");
-    let mut policy: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&policy_path).test_expect("read verifier policy"))
-            .test_expect("verifier policy parses");
-    policy["required_claims"] = serde_json::json!(["claim.risk.comptroller_report_bound"]);
-    write_json(&policy_path, &policy);
-    let policy_sha256 = sha256_file(&policy_path);
-    refresh_manifest_artifact_ref_if_present(&bundle, "verifier-policy.json");
-    let passport_path = bundle.join("transaction-passport.json");
-    let mut passport: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&passport_path).test_expect("read passport"))
-            .test_expect("passport parses");
-    let claim_set_sha256 = refresh_claim_set_for_policy(
-        &bundle,
-        passport["id"].as_str().test_expect("passport has id"),
-        passport["issued_at"]
-            .as_str()
-            .test_expect("passport has issued_at"),
-        &policy,
-    );
-    refresh_standalone_risk_root_artifacts(&bundle);
-
-    let evidence_graph_path = bundle.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&evidence_graph_path).test_expect("read graph"))
-            .test_expect("graph parses");
-    evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("graph nodes array")
-        .retain(|node| {
-            matches!(
-                node.get("role").and_then(serde_json::Value::as_str),
-                Some(
-                    "risk-comptroller-report"
-                        | "data-governance-report"
-                        | "approval-case"
-                        | "evidence-export-bundle"
-                )
-            )
-        });
-    for node in evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("graph nodes array")
-    {
-        if node.get("role").and_then(serde_json::Value::as_str) != Some("risk-comptroller-report") {
-            node["role"] = serde_json::Value::String("risk-supporting-evidence".to_string());
-        }
-    }
-    evidence_graph["edges"] = serde_json::Value::Array(Vec::new());
-    upsert_graph_node(
-        &mut evidence_graph,
-        &policy_sha256,
-        "verifier-policy.json",
-        "chio.transaction.verifier-policy.v1",
-        "verifier-policy",
-        &policy_sha256,
-    );
-    upsert_claim_set_graph_binding(&mut evidence_graph, &claim_set_sha256);
-    refresh_evidence_graph_content_ids(&bundle, &mut evidence_graph);
-    write_json(&evidence_graph_path, &evidence_graph);
-    let evidence_graph_sha256 = sha256_file(&evidence_graph_path);
-    refresh_standalone_risk_root_artifacts(&bundle);
-
-    passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
-    passport["claim_set_sha256"] = serde_json::Value::String(claim_set_sha256);
-    passport["claim_set_path"] = serde_json::Value::String("claim-set.json".to_string());
-    passport["verifier_policy_sha256"] = serde_json::Value::String(policy_sha256);
-    write_json(&passport_path, &passport);
     refresh_standalone_risk_root_artifacts(&bundle);
     refresh_standalone_risk_verifier_report(&bundle);
-
-    (tempdir, bundle)
-}
-
-pub(crate) fn build_enterprise_bundle_with_unrelated_runtime_evidence(
-) -> (tempfile::TempDir, PathBuf) {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let enterprise_source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/valid-autonomous-commerce");
-    let runtime_source =
-        workspace_root().join("fixtures/proof-room/runtime-security/valid-side-effecting-call");
-    let bundle = tempdir.path().join("enterprise-with-runtime-evidence");
-    copy_dir_all(&enterprise_source, &bundle).test_expect("copy enterprise proof bundle");
-
-    let evidence_graph_path = bundle.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&evidence_graph_path).test_expect("read graph"))
-            .test_expect("graph parses");
-    append_graph_artifacts_from_fixture(&bundle, &runtime_source, &mut evidence_graph, &[]);
-    refresh_evidence_graph_content_ids(&bundle, &mut evidence_graph);
-    write_json(&evidence_graph_path, &evidence_graph);
-    let evidence_graph_sha256 = sha256_file(&evidence_graph_path);
-
-    let passport_path = bundle.join("transaction-passport.json");
-    let mut passport: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&passport_path).test_expect("read passport"))
-            .test_expect("passport parses");
-    passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
-    write_json(&passport_path, &passport);
 
     (tempdir, bundle)
 }
@@ -3164,32 +3004,6 @@ fn refresh_standalone_risk_verifier_report(bundle: &Path) {
         "verified_claims": ["claim.risk.comptroller_report_bound"]
     });
     write_json(&bundle.join("verifier/report.json"), &verifier_report);
-    retain_standalone_risk_manifest_claim(bundle);
-    retain_standalone_risk_ui_claim(bundle);
-    refresh_verifier_report_refs_with_seed(bundle, TEST_SIGNATURE_SEED);
-    retain_standalone_risk_manifest_claim(bundle);
-}
-
-fn refresh_risk_only_policy_bundle_report_refs(bundle: &Path) {
-    let passport_path = bundle.join("transaction-passport.json");
-    let passport: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&passport_path).test_expect("read passport"))
-            .test_expect("passport parses");
-    let report_path = bundle.join("verifier/report.json");
-    let mut report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&report_path).test_expect("read verifier report"))
-            .test_expect("verifier report parses");
-    report["evidence_graph_sha256"] = passport["evidence_graph_sha256"].clone();
-    report["evidence_graph_path"] = passport["evidence_graph_path"].clone();
-    report["verifier_policy_sha256"] = passport["verifier_policy_sha256"].clone();
-    report["verifier_policy_path"] = passport["verifier_policy_path"].clone();
-    if let Some(claim_set_sha256) = passport.get("claim_set_sha256") {
-        report["claim_set_sha256"] = claim_set_sha256.clone();
-    }
-    if let Some(claim_set_path) = passport.get("claim_set_path") {
-        report["claim_set_path"] = claim_set_path.clone();
-    }
-    write_json(&report_path, &report);
     retain_standalone_risk_manifest_claim(bundle);
     retain_standalone_risk_ui_claim(bundle);
     refresh_verifier_report_refs_with_seed(bundle, TEST_SIGNATURE_SEED);

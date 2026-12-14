@@ -8,15 +8,11 @@ use chio_core_types::{
 use chio_test_support::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "support_public_settlement_env.rs"]
 mod support_public_settlement_env;
 use support_public_settlement_env::set_public_settlement_fixture_env;
 
-pub(crate) const STANDARD_WEBHOOKS_VERIFIER_SECRET: &str =
-    "chio-agent-web-standard-webhooks-fixture-secret-v1";
-const STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP: u64 = 1_770_508_800;
 const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
 const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
@@ -25,15 +21,6 @@ const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
     "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
     "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
 );
-const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &str = concat!(
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-    "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-    "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-    "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-    "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-);
-const AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS: &str =
-    "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737";
 const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
     "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
 const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
@@ -48,23 +35,10 @@ const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
     "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
     "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
 );
-const ENTERPRISE_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
 const ENTERPRISE_FIXTURE_TRUSTED_APPROVAL_KEYS: &str =
     "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d";
 const ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS: &str =
     "3f0dda81e6abbcc5f17c359df8517177769d2dfff3d4ce942e7ce9a82dfb0db2";
-const COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS: &str =
-    "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca";
-const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS: &str =
-    "cf1b37e85dc00aee94f10108b37f151e2a37b3ae2a0cae77521f83488db9c4d7";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &str =
     "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BUNDLE_SIGNER_KEYS: &str =
@@ -88,76 +62,6 @@ const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: &str =
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
-
-pub(crate) fn chio_with_agent_web_fixture_secret() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        STANDARD_WEBHOOKS_VERIFIER_SECRET,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS,
-    );
-    command
-}
-
-pub(crate) fn chio_with_agent_web_fixture_trust_without_webhooks_secret() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    command.env_remove("CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET");
-    command
-}
-
-fn standard_webhooks_clock_env() -> (String, String) {
-    let host_now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .test_expect("host clock is after Unix epoch")
-        .as_secs();
-    let verifier_now = host_now.saturating_add(60);
-    let max_age_seconds = verifier_now
-        .saturating_sub(STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP)
-        .saturating_add(300);
-    (verifier_now.to_string(), max_age_seconds.to_string())
-}
-
-pub(crate) fn chio_with_trust_market_fixture_authority() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    command.env(
-        "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS",
-        TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS,
-    );
-    command
-}
 
 pub(crate) fn chio_with_transaction_fixture_roots() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_chio"));
@@ -184,22 +88,6 @@ pub(crate) fn chio_with_transaction_fixture_roots() -> std::process::Command {
     command.env(
         "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS",
         ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
     );
     command.env(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
@@ -236,27 +124,9 @@ pub(crate) fn enterprise_fixture_path(case_name: &str) -> PathBuf {
     ))
 }
 
-pub(crate) fn agent_web_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/agent-web/{case_name}/transaction-passport.json"
-    ))
-}
-
-pub(crate) fn trust_market_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/trust-market/{case_name}/transaction-passport.json"
-    ))
-}
-
 pub(crate) fn public_settlement_fixture_path(case_name: &str) -> PathBuf {
     workspace_root().join(format!(
         "fixtures/proof-room/public-settlement/{case_name}/transaction-passport.json"
-    ))
-}
-
-pub(crate) fn commerce_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/commerce-payments/{case_name}/transaction-passport.json"
     ))
 }
 
@@ -1169,167 +1039,4 @@ pub(crate) fn assert_public_settlement_mutation_rejected_with_codes(
     }
 }
 
-pub(crate) fn set_agent_web_manifest_unsupported_claims(
-    bundle_dir: &std::path::Path,
-    manifest_path: &str,
-    unsupported_claims: serde_json::Value,
-) -> PathBuf {
-    let manifest_path = bundle_dir.join(manifest_path);
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).test_expect("read manifest"))
-            .test_expect("parse manifest");
-    manifest["unsupported_claims"] = unsupported_claims;
-    let projection_id = manifest
-        .get("projection_id")
-        .and_then(serde_json::Value::as_str)
-        .test_expect("Agent Web manifest has projection id")
-        .to_string();
-    let manifest_bytes = serde_json::to_vec(&manifest).test_expect("serialize manifest");
-    std::fs::write(&manifest_path, &manifest_bytes).test_expect("write manifest");
-    let manifest_digest = chio_core::sha256_hex(&manifest_bytes);
-
-    let manifest_file_name = manifest_path
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .test_expect("manifest path has file name");
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    for node in evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-    {
-        if node.get("path").and_then(serde_json::Value::as_str) == Some(manifest_file_name) {
-            node["sha256"] = serde_json::Value::String(manifest_digest.clone());
-        }
-        if node.get("role").and_then(serde_json::Value::as_str) == Some("agent-web-proof-envelope")
-        {
-            let Some(envelope_path) = node.get("path").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            let full_envelope_path = bundle_dir.join(envelope_path);
-            let mut envelope: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(&full_envelope_path).test_expect("read Agent Web envelope"),
-            )
-            .test_expect("parse Agent Web envelope");
-            if envelope
-                .get("projection_manifest_ref")
-                .and_then(serde_json::Value::as_str)
-                != Some(projection_id.as_str())
-            {
-                continue;
-            }
-            envelope["projection_manifest_sha256"] =
-                serde_json::Value::String(manifest_digest.clone());
-            sign_agent_web_fixture_envelope(&mut envelope);
-            let envelope_bytes =
-                serde_json::to_vec(&envelope).test_expect("serialize Agent Web envelope");
-            std::fs::write(&full_envelope_path, &envelope_bytes)
-                .test_expect("write Agent Web envelope");
-            node["sha256"] = serde_json::Value::String(chio_core::sha256_hex(&envelope_bytes));
-        }
-    }
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    set_passport_digest(
-        bundle_dir,
-        "evidence_graph_sha256",
-        chio_core::sha256_hex(&evidence_graph_bytes),
-    );
-
-    bundle_dir.join("transaction-passport.json")
-}
-
-fn sign_agent_web_fixture_envelope(envelope: &mut serde_json::Value) {
-    let keypair = chio_core::Keypair::from_seed(&[17u8; 32]);
-    let public_key = keypair.public_key().to_hex();
-    envelope["envelope_id"] = serde_json::Value::String(agent_web_envelope_id(envelope));
-    let payload = agent_web_envelope_signature_payload(envelope);
-    let canonical = chio_core_types::CanonicalBytes::from_serializable(&payload)
-        .test_expect("canonical envelope payload");
-    let signature = keypair
-        .sign_wrapped("chio.agent-web-proof-envelope.v1", &canonical)
-        .test_expect("agent web envelope signs")
-        .to_hex();
-    envelope["signature"] =
-        serde_json::Value::String(format!("sig-ed25519:{public_key}:{signature}"));
-}
-
-fn agent_web_envelope_signature_payload(envelope: &serde_json::Value) -> serde_json::Value {
-    agent_web_envelope_payload(
-        envelope,
-        &[
-            "schema",
-            "envelope_id",
-            "transaction_passport_ref",
-            "agent_web_passport_scope_sha256",
-            "source_protocol",
-            "source_protocol_version",
-            "external_subject",
-            "external_subject_path",
-            "external_subject_digest",
-            "external_subject_signature_ref",
-            "projection_manifest_ref",
-            "projection_manifest_sha256",
-            "chio_claim_refs",
-            "receipt_refs",
-            "disclosure_capsule_refs",
-            "settlement_refs",
-            "risk_refs",
-            "limitations",
-        ],
-    )
-}
-
-fn agent_web_envelope_id(envelope: &serde_json::Value) -> String {
-    let payload = agent_web_envelope_payload(
-        envelope,
-        &[
-            "schema",
-            "transaction_passport_ref",
-            "agent_web_passport_scope_sha256",
-            "source_protocol",
-            "source_protocol_version",
-            "external_subject",
-            "external_subject_path",
-            "external_subject_digest",
-            "external_subject_signature_ref",
-            "projection_manifest_ref",
-            "projection_manifest_sha256",
-            "chio_claim_refs",
-            "receipt_refs",
-            "disclosure_capsule_refs",
-            "settlement_refs",
-            "risk_refs",
-            "limitations",
-        ],
-    );
-    let canonical =
-        chio_core_types::canonical_json_bytes(&payload).test_expect("canonical envelope id");
-    chio_core::sha256_hex(&canonical)
-}
-
-fn agent_web_envelope_payload(envelope: &serde_json::Value, fields: &[&str]) -> serde_json::Value {
-    let object = envelope
-        .as_object()
-        .test_expect("Agent Web envelope is an object");
-    let mut payload = serde_json::Map::new();
-    for field in fields {
-        payload.insert(
-            (*field).to_string(),
-            object
-                .get(*field)
-                .test_expect("Agent Web envelope has signed field")
-                .clone(),
-        );
-    }
-    serde_json::Value::Object(payload)
-}
-
-#[path = "support/commerce_mutations.rs"]
-mod commerce_mutations;
 #[allow(unused_imports)]
-pub(crate) use commerce_mutations::*;

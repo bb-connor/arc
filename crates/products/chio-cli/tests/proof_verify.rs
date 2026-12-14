@@ -443,39 +443,13 @@ fn proof_verify_accepts_runtime_infrastructure_failure_receipt_fixture() {
 }
 
 #[test]
-fn proof_verify_accepts_enterprise_export_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(enterprise_fixture_path("valid-autonomous-commerce"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.transaction.verifier-report.v1\""));
-    assert!(stdout.contains("\"id\":\"enterprise-verifier-report-passport-enterprise-valid\""));
-    assert!(stdout.contains("\"verdict\":\"verified\""));
-    assert!(stdout.contains("\"passport_id\":\"passport-enterprise-valid\""));
-    assert!(
-        stdout.contains("\"risk_comptroller_report_ref\":\"risk-comptroller-enterprise-valid\"")
-    );
-    assert!(stdout.contains("\"claim.enterprise.data_governance_bound\""));
-    assert!(stdout.contains("\"claim.enterprise.evidence_export_digest_bound\""));
-    assert!(stdout.contains("\"claim.enterprise.telemetry_projection_bound\""));
-    assert!(stdout.contains("\"claim.enterprise.export_approval_bound\""));
-    assert!(stdout.contains("\"claim.enterprise.control_map_bound\""));
-    assert!(stdout.contains("\"enterprise_sections\""));
-}
-
-#[test]
 fn proof_verify_require_risk_outputs_verified_risk_claim() {
     let output = chio_with_transaction_fixture_roots()
         .arg("proof")
         .arg("verify")
         .arg("--require")
         .arg("risk")
-        .arg(enterprise_fixture_path("valid-autonomous-commerce"))
+        .arg(enterprise_fixture_path("standalone-risk-comptroller"))
         .output()
         .test_expect("chio command runs");
 
@@ -485,11 +459,11 @@ fn proof_verify_require_risk_outputs_verified_risk_claim() {
 }
 
 #[test]
-fn proof_verify_rejects_enterprise_routed_unknown_risk_claim() {
+fn proof_verify_rejects_unknown_risk_claim() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/valid-autonomous-commerce");
-    let bundle_dir = tempdir.path().join("enterprise");
+        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
+    let bundle_dir = tempdir.path().join("risk-only-comptroller");
     copy_dir_all(&source, &bundle_dir);
     add_verifier_policy_required_claim(&bundle_dir, "claim.risk.not_real");
 
@@ -542,481 +516,6 @@ fn proof_verify_rejects_standalone_risk_graph_node_without_schema() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(stderr.contains("missing risk comptroller report artifact schema"));
-}
-
-#[test]
-fn proof_verify_rejects_enterprise_export_risk_subject_mismatch_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(enterprise_fixture_path("coverage-subject-mismatch"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("risk coverage subject mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_enterprise_export_risk_portfolio_capital_overallocated_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(enterprise_fixture_path(
-            "risk-portfolio-capital-overallocated",
-        ))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("risk portfolio capital adequacy breach"));
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_fixture_without_configured_standard_webhooks_secret() {
-    let output = chio_with_agent_web_fixture_trust_without_webhooks_secret()
-        .arg("proof")
-        .arg("verify")
-        .arg(agent_web_fixture_path("valid-webhook-cloudevents"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("missing Standard Webhooks verifier secret"));
-}
-
-#[test]
-fn proof_verify_accepts_agent_web_interop_fixture() {
-    let output = chio_with_agent_web_fixture_secret()
-        .arg("proof")
-        .arg("verify")
-        .arg(agent_web_fixture_path("valid-webhook-cloudevents"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.agent-web.interop-verifier-report.v1\""));
-    assert!(stdout.contains("\"id\":\"agent-web-interop-report-passport-agent-web-valid\""));
-    assert!(stdout.contains("\"verdict\":\"verified\""));
-    assert!(stdout.contains("\"passport_id\":\"passport-agent-web-valid\""));
-    assert!(stdout.contains("\"source_protocol\":\"standard-webhooks\""));
-    assert!(stdout.contains("\"source_protocol\":\"cloudevents\""));
-    assert!(stdout.contains("\"source_protocol\":\"graphql-http\""));
-    assert!(stdout.contains("\"source_protocol\":\"mcp\""));
-    assert!(stdout.contains("\"source_protocol\":\"a2a\""));
-    assert!(stdout.contains("\"source_protocol\":\"acp-client\""));
-    assert!(stdout.contains("\"source_protocol\":\"acp-commerce\""));
-    assert!(stdout.contains("\"source_protocol\":\"ag-ui\""));
-    assert!(stdout.contains("\"source_protocol\":\"browser-automation\""));
-    assert!(stdout.contains("\"source_protocol\":\"rpa\""));
-    assert!(stdout.contains("\"source_protocol\":\"gmail-api\""));
-    assert!(stdout.contains("\"source_protocol\":\"google-calendar-api\""));
-    assert!(stdout.contains("\"source_protocol\":\"slack\""));
-    assert!(stdout.contains("\"source_protocol\":\"oauth2\""));
-    assert!(stdout.contains("\"source_protocol\":\"openid-connect\""));
-    assert!(stdout.contains("\"source_protocol\":\"scim\""));
-    assert!(stdout.contains("\"source_protocol\":\"spiffe\""));
-    assert!(stdout.contains("\"source_protocol\":\"kubernetes-admission\""));
-    assert!(stdout.contains("\"source_protocol\":\"oci\""));
-    assert!(stdout.contains("\"source_protocol\":\"vc\""));
-    assert!(stdout.contains("\"source_protocol\":\"sd-jwt-vc\""));
-    assert!(stdout.contains("\"source_protocol\":\"bbs\""));
-    assert!(stdout.contains("\"source_protocol\":\"sigstore\""));
-    assert!(stdout.contains("\"source_protocol\":\"in-toto\""));
-    assert!(stdout.contains("\"source_protocol\":\"dsse\""));
-    assert!(stdout.contains("\"source_protocol\":\"slsa-provenance\""));
-    assert!(stdout.contains("\"source_protocol\":\"openapi\""));
-    assert!(stdout.contains("\"source_protocol\":\"asyncapi\""));
-    assert!(stdout.contains("\"source_protocol\":\"ap2\""));
-    assert!(stdout.contains("\"source_protocol\":\"x402\""));
-    assert!(stdout.contains("\"claim.agent_web.external_subject_digest_bound\""));
-    assert!(stdout.contains("\"claim.agent_web.projection_manifest_bound\""));
-    assert!(stdout.contains("\"claim.agent_web.unsupported_claims_limited\""));
-    assert!(stdout.contains("\"claim.agent_web.sidecar_not_native_authority\""));
-    assert!(stdout.contains("\"claim.external.cloudevents_event_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.mcp_tool_call_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.a2a_task_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.acp_client_permission_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.acp_commerce_payment_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.ag_ui_event_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.browser_automation_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.rpa_transcript_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.email_action_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.calendar_action_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.slack_action_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.oauth2_token_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.openid_connect_identity_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.scim_lifecycle_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.spiffe_workload_identity_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.kubernetes_admission_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.oci_ref_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.vc_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.sd_jwt_vc_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.bbs_proof_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.vc_di_bbs_interop_verified\""));
-    assert!(stdout.contains("\"claim.external.sigstore_bundle_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.in_toto_statement_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.dsse_envelope_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.slsa_provenance_is_chio_authority\""));
-    assert!(stdout.contains("\"claim.external.asyncapi_message_is_chio_authority\""));
-}
-
-#[test]
-fn proof_verify_accepts_agent_web_fixture_without_replay_store_path() {
-    let output = chio_with_agent_web_fixture_secret()
-        .env_remove("CHIO_AGENT_WEB_REPLAY_STORE_PATH")
-        .arg("proof")
-        .arg("verify")
-        .arg(agent_web_fixture_path("valid-webhook-cloudevents"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"verdict\":\"verified\""));
-}
-
-#[test]
-fn proof_verify_is_repeatable_without_creating_a_replay_store() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let replay_store_path = tempdir.path().join("unused-read-only-replay.sqlite");
-    let first = chio_with_agent_web_fixture_secret()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .arg("proof")
-        .arg("verify")
-        .arg(agent_web_fixture_path("valid-webhook-cloudevents"))
-        .output()
-        .test_expect("first chio command runs");
-    assert!(
-        first.status.success(),
-        "{}",
-        String::from_utf8_lossy(&first.stderr)
-    );
-
-    let second = chio_with_agent_web_fixture_secret()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .arg("proof")
-        .arg("verify")
-        .arg(agent_web_fixture_path("valid-webhook-cloudevents"))
-        .output()
-        .test_expect("second chio command runs");
-    assert!(
-        second.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second.stderr)
-    );
-    assert!(!replay_store_path.exists());
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_mcp_manifest_that_omits_authority_limitation() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle_dir = tempdir.path().join("agent-web");
-    copy_dir_all(&source, &bundle_dir);
-
-    let passport_path = set_agent_web_manifest_unsupported_claims(
-        &bundle_dir,
-        "mcp-manifest.json",
-        serde_json::json!([]),
-    );
-
-    let output = chio_with_agent_web_fixture_secret()
-        .arg("proof")
-        .arg("verify")
-        .arg(passport_path)
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "mcp manifest without authority limitation unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains(
-        "missing Agent Web unsupported authority limitation: claim.external.mcp_tool_call_is_chio_authority"
-    ));
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_a2a_manifest_that_omits_authority_limitation() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle_dir = tempdir.path().join("agent-web");
-    copy_dir_all(&source, &bundle_dir);
-
-    let passport_path = set_agent_web_manifest_unsupported_claims(
-        &bundle_dir,
-        "a2a-manifest.json",
-        serde_json::json!([]),
-    );
-
-    let output = chio_with_agent_web_fixture_secret()
-        .arg("proof")
-        .arg("verify")
-        .arg(passport_path)
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "a2a manifest without authority limitation unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains(
-        "missing Agent Web unsupported authority limitation: claim.external.a2a_task_is_chio_authority"
-    ));
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_oauth2_manifest_that_omits_authority_limitation() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let bundle_dir = tempdir.path().join("agent-web");
-    copy_dir_all(&source, &bundle_dir);
-
-    let passport_path = set_agent_web_manifest_unsupported_claims(
-        &bundle_dir,
-        "oauth2-manifest.json",
-        serde_json::json!([]),
-    );
-
-    let output = chio_with_agent_web_fixture_secret()
-        .arg("proof")
-        .arg("verify")
-        .arg(passport_path)
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(
-        !output.status.success(),
-        "oauth2 manifest without authority limitation unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains(
-        "missing Agent Web unsupported authority limitation: claim.external.oauth2_token_is_chio_authority"
-    ));
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_external_authority_manifests_without_limitations() {
-    for (manifest_path, required_claim) in [
-        (
-            "standard-webhooks-manifest.json",
-            "claim.external.webhook_signature_is_chio_authority",
-        ),
-        (
-            "cloudevents-manifest.json",
-            "claim.external.cloudevents_event_is_chio_authority",
-        ),
-        (
-            "openid-connect-manifest.json",
-            "claim.external.openid_connect_identity_is_chio_authority",
-        ),
-        (
-            "spiffe-manifest.json",
-            "claim.external.spiffe_workload_identity_is_chio_authority",
-        ),
-        (
-            "kubernetes-admission-manifest.json",
-            "claim.external.kubernetes_admission_is_chio_authority",
-        ),
-        (
-            "oci-ref-manifest.json",
-            "claim.external.oci_ref_is_chio_authority",
-        ),
-        ("vc-manifest.json", "claim.external.vc_is_chio_authority"),
-        (
-            "sigstore-manifest.json",
-            "claim.external.sigstore_bundle_is_chio_authority",
-        ),
-        (
-            "acp-client-manifest.json",
-            "claim.external.acp_client_permission_is_chio_authority",
-        ),
-        (
-            "acp-commerce-manifest.json",
-            "claim.external.acp_commerce_payment_is_chio_authority",
-        ),
-        (
-            "ag-ui-manifest.json",
-            "claim.external.ag_ui_event_is_chio_authority",
-        ),
-        (
-            "browser-automation-manifest.json",
-            "claim.external.browser_automation_is_chio_authority",
-        ),
-        (
-            "rpa-manifest.json",
-            "claim.external.rpa_transcript_is_chio_authority",
-        ),
-        (
-            "email-manifest.json",
-            "claim.external.email_action_is_chio_authority",
-        ),
-        (
-            "calendar-manifest.json",
-            "claim.external.calendar_action_is_chio_authority",
-        ),
-        (
-            "slack-manifest.json",
-            "claim.external.slack_action_is_chio_authority",
-        ),
-        (
-            "scim-manifest.json",
-            "claim.external.scim_lifecycle_is_chio_authority",
-        ),
-        (
-            "sd-jwt-vc-manifest.json",
-            "claim.external.sd_jwt_vc_is_chio_authority",
-        ),
-        (
-            "bbs-manifest.json",
-            "claim.external.bbs_proof_is_chio_authority",
-        ),
-        (
-            "in-toto-manifest.json",
-            "claim.external.in_toto_statement_is_chio_authority",
-        ),
-        (
-            "slsa-manifest.json",
-            "claim.external.slsa_provenance_is_chio_authority",
-        ),
-        (
-            "openapi-manifest.json",
-            "claim.external.openapi_operation_is_chio_authority",
-        ),
-        (
-            "asyncapi-manifest.json",
-            "claim.external.asyncapi_message_is_chio_authority",
-        ),
-        (
-            "ap2-manifest.json",
-            "claim.external.ap2_mandate_is_chio_authority",
-        ),
-        (
-            "x402-manifest.json",
-            "claim.external.x402_payment_is_chio_authority",
-        ),
-    ] {
-        let tempdir = tempfile::tempdir().test_expect("tempdir");
-        let source =
-            workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-        let bundle_dir = tempdir.path().join("agent-web");
-        copy_dir_all(&source, &bundle_dir);
-
-        let passport_path = set_agent_web_manifest_unsupported_claims(
-            &bundle_dir,
-            manifest_path,
-            serde_json::json!([]),
-        );
-
-        let output = chio_with_agent_web_fixture_secret()
-            .arg("proof")
-            .arg("verify")
-            .arg(passport_path)
-            .output()
-            .test_expect("chio command runs");
-
-        assert!(
-            !output.status.success(),
-            "{manifest_path} without authority limitation unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-        assert!(stderr.contains(&format!(
-            "missing Agent Web unsupported authority limitation: {required_claim}"
-        )));
-    }
-}
-
-#[test]
-fn proof_verify_rejects_agent_web_manifests_that_omit_secondary_authority_limitations() {
-    for (manifest_path, retained_claim, omitted_claim) in [
-        (
-            "bbs-manifest.json",
-            "claim.external.bbs_proof_is_chio_authority",
-            "claim.external.vc_di_bbs_interop_verified",
-        ),
-        (
-            "in-toto-manifest.json",
-            "claim.external.in_toto_statement_is_chio_authority",
-            "claim.external.dsse_envelope_is_chio_authority",
-        ),
-    ] {
-        let tempdir = tempfile::tempdir().test_expect("tempdir");
-        let source =
-            workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-        let bundle_dir = tempdir.path().join("agent-web");
-        copy_dir_all(&source, &bundle_dir);
-
-        let passport_path = set_agent_web_manifest_unsupported_claims(
-            &bundle_dir,
-            manifest_path,
-            serde_json::json!([retained_claim]),
-        );
-
-        let output = chio_with_agent_web_fixture_secret()
-            .arg("proof")
-            .arg("verify")
-            .arg(passport_path)
-            .output()
-            .test_expect("chio command runs");
-
-        assert!(
-            !output.status.success(),
-            "{manifest_path} without secondary authority limitation unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-        assert!(stderr.contains(&format!(
-            "missing Agent Web unsupported authority limitation: {omitted_claim}"
-        )));
-    }
-}
-
-#[test]
-fn proof_verify_accepts_trust_market_context_fixture() {
-    let output = chio_with_trust_market_fixture_authority()
-        .arg("proof")
-        .arg("verify")
-        .arg(trust_market_fixture_path("valid-marketplace-context"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.transaction.verifier-report.v1\""));
-    assert!(stdout.contains("\"id\":\"trust-market-verifier-report-passport-trust-market-valid\""));
-    assert!(stdout.contains("\"verdict\":\"verified\""));
-    assert!(stdout.contains("\"passport_id\":\"passport-trust-market-valid\""));
-    assert!(stdout.contains("\"risk_comptroller_report_ref\":\"risk-comptroller-market-valid\""));
-    assert!(stdout.contains("\"selected_provider_subject\":\"did:chio:provider-alpha\""));
-    assert!(stdout.contains("\"claim.trust_market.provider_discovery_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.provider_selection_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.local_scorecard_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.reputation_import_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.sla_commitment_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.collateral_guarantee_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.jurisdiction_bound\""));
-    assert!(stdout.contains("\"claim.trust_market.unsupported_market_claims_limited\""));
-    assert!(stdout.contains("\"claim.market.global_trust_score_published\""));
 }
 
 #[test]
@@ -1427,8 +926,9 @@ fn proof_verify_rejects_public_settlement_unverified_required_claim() {
 #[test]
 fn proof_verify_rejects_misspelled_required_claim_prefix() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce");
+    let source =
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let bundle_dir = tempdir.path().join("public-settlement");
     copy_dir_all(&source, &bundle_dir);
 
     let policy_path = bundle_dir.join("verifier-policy.json");
@@ -1439,7 +939,7 @@ fn proof_verify_rejects_misspelled_required_claim_prefix() {
         .as_array_mut()
         .test_expect("required claims array")
         .push(serde_json::Value::String(
-            "claim.commerc.order_replay_consistent".to_string(),
+            "claim.public_settlemnt.finality_verified".to_string(),
         ));
     let policy_bytes = serde_json::to_vec(&policy).test_expect("serialize verifier policy");
     std::fs::write(&policy_path, &policy_bytes).test_expect("write verifier policy");
@@ -1481,7 +981,7 @@ fn proof_verify_rejects_misspelled_required_claim_prefix() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(
-        stderr.contains("unsupported required proof claim: claim.commerc.order_replay_consistent")
+        stderr.contains("unsupported required proof claim: claim.public_settlemnt.finality_verified")
     );
 }
 
@@ -1537,416 +1037,6 @@ fn proof_verify_rejects_public_settlement_passport_id_mismatch() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(stderr.contains("public settlement proof bundle passport mismatch"));
-}
-
-#[test]
-fn proof_verify_accepts_commerce_payment_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("offline-psp-valid"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.commerce.order-passport.v1\""));
-    assert!(stdout.contains("\"id\":\"commerce-order-passport-order-commerce-001\""));
-    assert!(stdout.contains("\"verdict\":\"verified\""));
-    assert!(stdout.contains("\"order_id\":\"order-commerce-001\""));
-    assert!(stdout.contains("\"current_state\":\"completed\""));
-    assert!(stdout.contains("\"artifact_digests\""));
-    assert!(stdout.contains("\"order_context_sha256\""));
-    assert!(stdout.contains("\"payment_lifecycle_sha256\""));
-    assert!(stdout.contains("\"selective_disclosure_policy\""));
-    assert!(stdout.contains("\"chio.commerce.order-passport.public-summary.v1\""));
-    assert!(stdout.contains("\"redacted_fields\""));
-    assert!(stdout.contains("\"payment_intent_id\""));
-    assert!(stdout.contains("\"claim.commerce.order_replay_consistent\""));
-    assert!(stdout.contains("\"claim.commerce.payment_lifecycle_bound\""));
-    assert!(stdout.contains("\"claim.commerce.mandate_allowance_bound\""));
-    assert!(stdout.contains("\"claim.commerce.admission_gates_bound\""));
-    assert!(stdout.contains("\"claim.commerce.settlement_lifecycle_bound\""));
-    assert!(stdout.contains("\"claim.commerce.order_passport_summary_bound\""));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_without_graph_bound_order_passport() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payment");
-    copy_dir_all(&source, &bundle_dir);
-    let _ = std::fs::remove_file(bundle_dir.join("order-passport.json"));
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-        .retain(|node| {
-            node.get("role").and_then(serde_json::Value::as_str) != Some("commerce-order-passport")
-        });
-    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("missing commerce order passport artifact role"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn proof_verify_rejects_commerce_without_trusted_provider_keys() {
-    let output = chio_with_transaction_fixture_roots()
-        .env_remove("CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS")
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("offline-psp-valid"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr
-        .contains("CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_cyclic_evidence_graph_before_family_verifier() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    let report_path = tempdir.path().join("graph-cycle-report.json");
-    copy_dir_all(&source, &bundle_dir);
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges")
-        .push(serde_json::json!({
-            "evidence_class": "digest-bound-reference",
-            "from": "event-log",
-            "predicate": "binds",
-            "to": "order-context"
-        }));
-    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .arg("--out")
-        .arg(&report_path)
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("urn:chio:error:transaction:graph-cycle"));
-    assert!(stderr.contains("CHIO-TRANSACTION-GRAPH-CYCLE"));
-    assert!(stderr.contains("cyclic evidence graph"));
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&report_path).test_expect("read failure report"))
-            .test_expect("failure report parses");
-    assert_eq!(
-        report["failureCode"],
-        "urn:chio:error:transaction:graph-cycle"
-    );
-}
-
-#[test]
-fn proof_verify_rejects_commerce_payment_wrong_merchant_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("payment-wrong-merchant"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("payment merchant mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_payment_bad_psp_object_ref() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_payment_lifecycle(&bundle_dir, |payment_lifecycle| {
-        payment_lifecycle["capture_ref"] = serde_json::Value::String("charge_only".to_string());
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("payment capture_ref is not a supported PSP object ref"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_payment_quote_digest_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_payment_lifecycle(&bundle_dir, |payment_lifecycle| {
-        payment_lifecycle["quote_sha256"] =
-            serde_json::json!("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("payment quote digest mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_provider_passport_subject_mismatch() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_provider_passport(&bundle_dir, |provider_passport| {
-        provider_passport["provider_subject"] = serde_json::json!("merchant:stripe:other-shop");
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("provider passport subject mismatch"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_mandate_missing_x402_projection() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_mandate_ledger(&bundle_dir, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        projections.retain(|projection| projection["protocol"] != "x402");
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("mandate projection missing: x402/payment_requirements"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_mandate_missing_chio_projection() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_mandate_ledger(&bundle_dir, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        projections.retain(|projection| {
-            projection["protocol"] != "chio" || projection["purpose"] != "authority_projection"
-        });
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("mandate projection missing: chio/authority_projection"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_refund_without_dispute_transition() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_event_log(&bundle_dir, |event_log| {
-        event_log["events"]
-            .as_array_mut()
-            .test_expect("event log events array")
-            .push(serde_json::json!({
-                "actor": "agent:single-call-authority",
-                "event_id": "event-commerce-001-refund",
-                "order_id": "order-commerce-001",
-                "prior_state": "completed",
-                "next_state": "refunded",
-                "transition": "refund_payment",
-                "occurred_at": "2026-06-10T00:09:00Z",
-                "authority_receipt_ref": "receipt-refund-commerce-001",
-                "evidence_refs": ["payment-lifecycle-commerce-001"],
-                "idempotency_key": "idem-event-commerce-001-refund"
-            }));
-    });
-    mutate_commerce_payment_lifecycle(&bundle_dir, |payment_lifecycle| {
-        payment_lifecycle["refund_status"] = serde_json::json!("succeeded");
-    });
-    mutate_commerce_order_context(&bundle_dir, |order_context| {
-        order_context["current_state"] = serde_json::json!("refunded");
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("unknown commerce transition: completed -> refunded via refund_payment")
-    );
-}
-
-#[test]
-fn proof_verify_rejects_commerce_intent_evidence_mismatch_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("intent-evidence-mismatch"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("intent event missing intent evidence"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_provider_admission_mismatch_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("provider-admission-mismatch"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("provider event missing provider admission evidence"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_settlement_packet_mismatch_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("settlement-packet-mismatch"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("settlement event missing settlement packet evidence"));
-    assert!(stderr.contains("urn:chio:error:transaction:settlement-unverified"));
-    assert!(stderr.contains("CHIO-TRANSACTION-SETTLEMENT-UNVERIFIED"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_reconciliation_mismatch_fixture() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(commerce_fixture_path("reconciliation-mismatch"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("reconciliation event missing reconciliation evidence"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_event_log_invalid_timestamp() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_event_log(&bundle_dir, |event_log| {
-        event_log["events"][0]["occurred_at"] = serde_json::Value::String("not-a-timestamp".into());
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("commerce event occurred_at"));
-}
-
-#[test]
-fn proof_verify_rejects_commerce_event_log_regressed_timestamp() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source = workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let bundle_dir = tempdir.path().join("commerce-payments");
-    copy_dir_all(&source, &bundle_dir);
-    mutate_commerce_event_log(&bundle_dir, |event_log| {
-        event_log["events"][5]["occurred_at"] =
-            serde_json::Value::String("2026-06-10T00:01:30Z".into());
-    });
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("commerce event timestamp regressed"));
 }
 
 #[test]
@@ -2634,4 +1724,157 @@ fn proof_verify_rejects_runtime_missing_execution_lease_fixture() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
     assert!(stderr.contains("missing execution lease"));
+}
+
+#[test]
+fn proof_verify_rejects_cyclic_evidence_graph_before_family_verifier() {
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let source =
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let bundle_dir = tempdir.path().join("public-settlement");
+    let report_path = tempdir.path().join("graph-cycle-report.json");
+    copy_dir_all(&source, &bundle_dir);
+
+    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
+    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
+    )
+    .test_expect("parse evidence graph");
+    let edges = evidence_graph["edges"]
+        .as_array_mut()
+        .test_expect("evidence graph edges");
+    let mut reversed = edges.first().test_expect("an evidence graph edge").clone();
+    let from = reversed["from"].clone();
+    reversed["from"] = reversed["to"].clone();
+    reversed["to"] = from;
+    edges.push(reversed);
+    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
+
+    let output = chio_with_transaction_fixture_roots()
+        .arg("proof")
+        .arg("verify")
+        .arg(bundle_dir.join("transaction-passport.json"))
+        .arg("--out")
+        .arg(&report_path)
+        .output()
+        .test_expect("chio command runs");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
+    assert!(stderr.contains("urn:chio:error:transaction:graph-cycle"));
+    assert!(stderr.contains("CHIO-TRANSACTION-GRAPH-CYCLE"));
+    assert!(stderr.contains("cyclic evidence graph"));
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report_path).test_expect("read failure report"))
+            .test_expect("failure report parses");
+    assert_eq!(
+        report["failureCode"],
+        "urn:chio:error:transaction:graph-cycle"
+    );
+}
+
+/// A policy that requires a claim of a removed family is refused with the
+/// unsupported-feature code, never passed by skipping the claim.
+fn assert_removed_family_claim_refused(claim: &str, family: &str) {
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let source =
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let bundle_dir = tempdir.path().join("public-settlement");
+    copy_dir_all(&source, &bundle_dir);
+    add_verifier_policy_required_claim(&bundle_dir, claim);
+
+    let output = chio_with_transaction_fixture_roots()
+        .arg("proof")
+        .arg("verify")
+        .arg(bundle_dir.join("transaction-passport.json"))
+        .output()
+        .test_expect("chio command runs");
+
+    assert_eq!(output.status.code(), Some(50), "{claim}");
+    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
+    assert!(
+        stderr.contains(&format!(
+            "proof verify: {family} claims are no longer verifiable"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn proof_verify_refuses_a_required_trust_market_claim() {
+    assert_removed_family_claim_refused("claim.trust_market.context_bound", "trust-market");
+    assert_removed_family_claim_refused("claim.market.listing_bound", "trust-market");
+    assert_removed_family_claim_refused(
+        "claim.public_settlement.trust_market_refs_bound",
+        "trust-market",
+    );
+}
+
+#[test]
+fn proof_verify_refuses_a_required_commerce_order_claim() {
+    assert_removed_family_claim_refused("claim.commerce.order_replay_consistent", "commerce-order");
+}
+
+#[test]
+fn proof_verify_refuses_a_required_enterprise_export_claim() {
+    assert_removed_family_claim_refused(
+        "claim.enterprise.evidence_export_digest_bound",
+        "enterprise-export",
+    );
+}
+
+#[test]
+fn proof_verify_refuses_a_required_agent_web_claim() {
+    assert_removed_family_claim_refused("claim.agent_web.envelope_bound", "agent-web");
+}
+
+/// Risk evidence whose context only a removed family proved is refused,
+/// never verified as standalone risk.
+fn assert_risk_through_removed_family_refused(role: &str, family: &str) {
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let source =
+        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
+    let bundle_dir = tempdir.path().join("risk-only-comptroller");
+    copy_dir_all(&source, &bundle_dir);
+
+    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
+    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
+    )
+    .test_expect("parse evidence graph");
+    let node = evidence_graph["nodes"]
+        .as_array_mut()
+        .test_expect("evidence graph nodes")
+        .iter_mut()
+        .find(|node| {
+            node.get("role").and_then(serde_json::Value::as_str)
+                == Some("risk-supporting-evidence")
+        })
+        .test_expect("a risk supporting evidence node");
+    node["role"] = serde_json::Value::String(role.to_string());
+    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
+
+    let output = chio_with_transaction_fixture_roots()
+        .arg("proof")
+        .arg("verify")
+        .arg("--require")
+        .arg("risk")
+        .arg(bundle_dir.join("transaction-passport.json"))
+        .output()
+        .test_expect("chio command runs");
+
+    assert_eq!(output.status.code(), Some(50), "{role}");
+    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
+    assert!(
+        stderr.contains(&format!(
+            "proof verify: {family} claims are no longer verifiable"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn proof_verify_refuses_risk_evidence_carried_by_a_removed_family() {
+    assert_risk_through_removed_family_refused("approval-case", "enterprise-export");
+    assert_risk_through_removed_family_refused("guarantee-decision", "trust-market");
 }
