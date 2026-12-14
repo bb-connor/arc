@@ -504,6 +504,15 @@ pub struct FindingMarketConfig {
     /// pinned set; the envelope's own embedded signer never
     /// self-authorizes.
     pub fee_schedule_operator_keys: Vec<String>,
+    /// Kernel signer keys for evidence receipts (canonical `pk1.` text),
+    /// enrolled under `Receipt`.
+    pub receipt_signer_keys: Vec<String>,
+    /// Execution-nonce dispatch authority (canonical `pk1.` text), enrolled
+    /// under `Dispatch`. It must differ from every receipt signer.
+    pub dispatch_key: String,
+    /// Evidence checkpoint signer keys (canonical `pk1.` text), enrolled
+    /// under `Checkpoint`.
+    pub checkpoint_signer_keys: Vec<String>,
 }
 
 impl FindingMarketConfig {
@@ -600,6 +609,12 @@ impl FindingMarketConfig {
             }
             fee_schedule_operators.push(key);
         }
+        if self.receipt_signer_keys.is_empty() || self.checkpoint_signer_keys.is_empty() {
+            return Err(CliError::cli_other_error(
+                "finding-market receipt and checkpoint signer keys must be non-empty".to_string(),
+            ));
+        }
+        self.role_keys()?;
         Ok(())
     }
 
@@ -651,21 +666,22 @@ impl FindingMarketConfig {
 
     /// The one role-key resolver for the finding market: every pinned
     /// authority under `Subject`, the role the core table gives
-    /// `chio.finding.*` schemas, and the fee-schedule operators under
-    /// `OperatorConfig`. A key the configuration does not pin resolves to
+    /// `chio.finding.*` schemas, the fee-schedule operators under
+    /// `OperatorConfig`, and the kernel receipt, dispatch and checkpoint
+    /// keys under `Receipt`, `Dispatch` and `Checkpoint`. The challenge
+    /// coordinator and the finding verifier both resolve through it. A key the configuration does not pin resolves to
     /// nothing, so verification of its artifacts fails closed.
     pub fn role_keys(&self) -> Result<DisjointRoleKeys, CliError> {
-        self.role_keys_with_parties(core::iter::empty())
+        self.role_keys_with(core::iter::empty())
     }
 
     /// [`Self::role_keys`] plus market parties (sellers, buyers) that a local
-    /// operator profile enrolls under `Subject`. Party keys come only from
-    /// that configuration, never from an envelope.
-    pub fn role_keys_with_parties(
+    /// operator profile enrolls. Party keys come only from that
+    /// configuration, never from an envelope.
+    pub fn role_keys_with(
         &self,
-        parties: impl IntoIterator<Item = PublicKey>,
+        enrollments: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
     ) -> Result<DisjointRoleKeys, CliError> {
-        let parties = parties.into_iter().map(|key| (AuthorityRole::Subject, key));
         let subjects = self
             .roster()?
             .into_iter()
@@ -674,11 +690,32 @@ impl FindingMarketConfig {
             .fee_schedule_operators()?
             .into_iter()
             .map(|key| (AuthorityRole::OperatorConfig, key));
-        DisjointRoleKeys::from_pins(subjects.chain(operators).chain(parties)).map_err(|_| {
-            CliError::cli_other_error(
-                "finding-market authority keys must be distinct across roles".to_string(),
-            )
-        })
+        let mut kernel = Vec::new();
+        for text in &self.receipt_signer_keys {
+            kernel.push((AuthorityRole::Receipt, pinned_key(text, "receipt signer")?));
+        }
+        kernel.push((
+            AuthorityRole::Dispatch,
+            pinned_key(&self.dispatch_key, "dispatch")?,
+        ));
+        for text in &self.checkpoint_signer_keys {
+            kernel.push((
+                AuthorityRole::Checkpoint,
+                pinned_key(text, "checkpoint signer")?,
+            ));
+        }
+        DisjointRoleKeys::from_pins(subjects.chain(operators).chain(kernel).chain(enrollments))
+            .map_err(|_| {
+                CliError::cli_other_error(
+                    "finding-market authority keys must be distinct across roles".to_string(),
+                )
+            })
+    }
+
+    /// The pinned execution-nonce authority, enrolled under `Dispatch` in
+    /// [`Self::role_keys`].
+    pub fn dispatch_authority(&self) -> Result<KeyId, CliError> {
+        pinned_key(&self.dispatch_key, "dispatch").map(|key| key.id())
     }
 
     /// The parsed pinned fee-schedule signer set.
@@ -705,6 +742,15 @@ impl FindingMarketConfig {
             now,
             now,
         )
+    }
+}
+
+fn pinned_key(text: &str, label: &str) -> Result<PublicKey, CliError> {
+    match PublicKey::from_text(text) {
+        Ok(key) if key.to_text() == text => Ok(key),
+        _ => Err(CliError::cli_other_error(format!(
+            "finding-market {label} key must be a canonical ML-DSA-87 key"
+        ))),
     }
 }
 

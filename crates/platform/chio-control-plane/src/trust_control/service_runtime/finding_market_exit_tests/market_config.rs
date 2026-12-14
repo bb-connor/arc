@@ -59,6 +59,9 @@ pub(super) fn market_config() -> FindingMarketConfig {
         },
         status_max_epoch_age_secs: 300,
         fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
+        receipt_signer_keys: vec![keypair(21).public_key().to_text()],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
     }
 }
 

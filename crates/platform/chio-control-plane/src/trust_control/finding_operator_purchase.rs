@@ -416,7 +416,12 @@ impl FindingOperatorPurchaseExecutor {
             &self.market.venue_id,
             Arc::new(
                 self.market
-                    .role_keys_with_parties(self.keys.sellers.iter().map(Keypair::public_key))
+                    .role_keys_with(
+                        self.keys
+                            .sellers
+                            .iter()
+                            .map(|seller| (AuthorityRole::Subject, seller.public_key())),
+                    )
                     .map_err(execution_internal)?,
             ),
         )

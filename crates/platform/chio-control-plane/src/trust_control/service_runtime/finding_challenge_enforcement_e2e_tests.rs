@@ -461,6 +461,17 @@ fn market_config() -> FindingMarketConfig {
         },
         status_max_epoch_age_secs: 300,
         fee_schedule_operator_keys: vec![fee_schedule_keypair().public_key().to_text()],
+        receipt_signer_keys: vec![
+            production_kernel().public_key().to_text(),
+            delivery_kernel().public_key().to_text(),
+            replay_kernel().public_key().to_text(),
+        ],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![
+            production_log_signer().public_key().to_text(),
+            delivery_log_signer().public_key().to_text(),
+            replay_log_signer().public_key().to_text(),
+        ],
     }
 }
 
@@ -1282,7 +1293,7 @@ fn production_log_signer() -> Keypair {
 }
 
 fn delivery_log_signer() -> Keypair {
-    keypair(24)
+    keypair(26)
 }
 
 fn replay_log_signer() -> Keypair {

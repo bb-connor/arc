@@ -118,6 +118,8 @@ pub(super) struct SecretSeedsCustody {
     status_feed_operator: SecretText,
     fee_schedule_operator: SecretText,
     kernel: SecretText,
+    dispatch: SecretText,
+    checkpoint: SecretText,
 }
 impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
     fn from(value: SecretSeedsCustody) -> Self {
@@ -140,6 +142,8 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             status_feed_operator: value.status_feed_operator.into_owned(),
             fee_schedule_operator: value.fee_schedule_operator.into_owned(),
             kernel: value.kernel.into_owned(),
+            dispatch: value.dispatch.into_owned(),
+            checkpoint: value.checkpoint.into_owned(),
         }
     }
 }
@@ -163,6 +167,8 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.status_feed_operator.zeroize();
         self.fee_schedule_operator.zeroize();
         self.kernel.zeroize();
+        self.dispatch.zeroize();
+        self.checkpoint.zeroize();
     }
 }
 impl Drop for FindingOperatorSecretSeeds {

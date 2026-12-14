@@ -1422,6 +1422,8 @@ impl MarketWeb {
             terms: &terms,
             fee_schedule: &schedule,
             collateral: &collateral,
+            fee_schedule_operator: &fee_schedule_operator,
+            checkpoint_signer: &checkpoint_signer,
         };
         // Seed a provisional affirmative report that `seed_market` replaces
         // from the venue's durable collateral acceptance time. The stale
@@ -1524,6 +1526,8 @@ impl MarketWeb {
                 terms: &self.terms,
                 fee_schedule: &self.schedule,
                 collateral: &keypair(4),
+                fee_schedule_operator: &self.fee_schedule_operator,
+                checkpoint_signer: &keypair(23),
             },
             evaluation_time,
         )?;

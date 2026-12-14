@@ -165,6 +165,9 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         },
         status_max_epoch_age_secs: 300,
         fee_schedule_operator_keys: vec![Keypair::from_seed(&[90; 32]).public_key().to_text()],
+        receipt_signer_keys: vec![Keypair::from_seed(&[91; 32]).public_key().to_text()],
+        dispatch_key: Keypair::from_seed(&[92; 32]).public_key().to_text(),
+        checkpoint_signer_keys: vec![Keypair::from_seed(&[93; 32]).public_key().to_text()],
     }
 }
 

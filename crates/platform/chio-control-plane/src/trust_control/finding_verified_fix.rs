@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sign_wrapped_for_identity, KeySet, Keypair, PublicKey, Signer};
+use std::sync::Arc;
+
+use chio_core::crypto::{sign_wrapped, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer};
 use chio_core::merkle::MerkleTree;
 use chio_core::message::{
     ExecutionNonce, NonceBinding, SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA,
@@ -45,7 +47,7 @@ use chio_finding_verifier::{
 };
 use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel_core::evidence_verify::{
-    build_checkpoint_transparency, build_inclusion_proof, checkpoint_log_id,
+    build_checkpoint_transparency, build_inclusion_proof, checkpoint_log_id, CheckpointSigner,
 };
 use chio_open_market::fee_schedule::{
     build_open_market_fee_schedule_artifact, OpenMarketBondClass, OpenMarketBondRequirement,
@@ -225,13 +227,11 @@ impl FindingVerifiedFixDraft {
         .map_err(string_error)?;
         let context_sha256 = sha256_hex(&context_bytes);
 
-        let checkpoint_key = Keypair::generate();
         let dependencies =
             recipe_dependencies(&payload, input.runner_manifest, input.runtime_fingerprint)?;
         let verifier_profile = build_profile(
             profile,
             &keys,
-            &checkpoint_key,
             &dependencies.runner_manifest_sha256,
             input.issued_at,
             expires_at,
@@ -258,7 +258,7 @@ impl FindingVerifiedFixDraft {
             1,
             u64::try_from(receipts.len()).map_err(string_error)?,
             &receipt_bytes,
-            &checkpoint_key,
+            CheckpointSigner::new(&keys.checkpoint).map_err(string_error)?,
         )
         .map_err(string_error)?;
         let finding_issued_at =
@@ -284,7 +284,7 @@ impl FindingVerifiedFixDraft {
             .collect::<Result<Vec<_>, String>>()?;
         let execution_nonces = receipts
             .iter()
-            .map(|receipt| signed_nonce(receipt, keys.production_kernel.as_ref()))
+            .map(|receipt| signed_nonce(receipt, &keys.dispatch))
             .collect::<Result<Vec<_>, _>>()?;
 
         let finding = build_finding(
@@ -467,7 +467,7 @@ impl FindingVerifiedFixDraft {
             trusted_time_source_sha256: self.trusted_time_source_sha256.clone(),
             status_proof_input_b64: None,
         };
-        proof.verify(&profile.market, evaluation_time)?;
+        proof.verify(profile, evaluation_time)?;
         Ok(FindingOperatorFinalization { bundle, proof })
     }
 
@@ -493,7 +493,7 @@ impl FindingVerifiedFixDraft {
             std::slice::from_ref(&self.evidence_checkpoint),
             &chio_kernel_core::evidence_verify::build_checkpoint_transparency(
                 std::slice::from_ref(&self.evidence_checkpoint),
-                &pinned_checkpoint_signers(&self.verifier_profile.body),
+                &keys,
             )
             .map_err(string_error)?,
             &self.verifier_profile.body,
@@ -553,7 +553,7 @@ impl FindingVerifiedFixDraft {
                 finding_id: self.finding.finding_id.clone(),
                 bond_ref: self.finding.bond_ref.clone(),
                 allocation_id: self.bond_backing.body.allocation_id.clone(),
-                backing_envelope_sha256: digest(&self.bond_backing)?,
+                backing_ref: self.bond_backing.body_ref().map_err(string_error)?,
                 live: true,
                 accepted_at,
                 observed_at: evaluation_time,
@@ -563,7 +563,7 @@ impl FindingVerifiedFixDraft {
         .map_err(string_error)?;
         let recipe = decode_bounded(&self.replay_recipe_b64, 1024 * 1024, "replay recipe")?;
         let trust = verifier_trust(
-            &profile.market,
+            profile,
             &self.verifier_profile,
             checkpoint_signer_status.clone(),
             evaluation_time,
@@ -576,7 +576,7 @@ impl FindingVerifiedFixDraft {
             checkpoints: vec![self.evidence_checkpoint.clone()],
             checkpoint_transparency: build_checkpoint_transparency(
                 std::slice::from_ref(&self.evidence_checkpoint),
-                &pinned_checkpoint_signers(&self.verifier_profile.body),
+                &*trust.keys,
             )
             .map_err(string_error)?,
             finding_delivery: None,
@@ -681,7 +681,7 @@ impl FindingVerifiedFixDraft {
                 )?,
             ],
             backing_allocation_id: self.bond_backing.body.allocation_id.clone(),
-            backing_envelope_sha256: digest(&self.bond_backing)?,
+            backing_ref: self.bond_backing.body_ref().map_err(string_error)?,
             audit_pool: pool_binding(&profile.market.audit_pool),
             challenge_administration_pool: pool_binding(
                 &profile.market.challenge_administration_pool,
@@ -699,10 +699,14 @@ impl FindingVerifiedFixDraft {
 }
 
 impl FindingOperatorProofBundle {
-    pub fn verify(&self, market: &super::FindingMarketConfig, now: u64) -> Result<(), String> {
+    /// Re-verify the proof under the operator's one resolver. The kernel,
+    /// dispatch and checkpoint keys the evidence names resolve only through
+    /// configured market pins, never through the profile or bundle.
+    pub fn verify(&self, operator: &FindingOperatorProfile, now: u64) -> Result<(), String> {
         if self.schema != FINDING_OPERATOR_PROOF_BUNDLE_SCHEMA {
             return Err("unsupported finding operator proof-bundle schema".to_owned());
         }
+        let market = &operator.market;
         market.validate().map_err(string_error)?;
         self.bundle.verify_at(market, now).map_err(string_error)?;
         let resolved = self
@@ -729,7 +733,7 @@ impl FindingOperatorProofBundle {
         };
         let evaluation_time = self.bundle.verifier_report.body.evaluation_time;
         let trust = verifier_trust(
-            market,
+            operator,
             &self.bundle.verifier_profile,
             self.checkpoint_signer_status.clone(),
             evaluation_time,
@@ -743,7 +747,7 @@ impl FindingOperatorProofBundle {
             checkpoints: vec![self.evidence_checkpoint.clone()],
             checkpoint_transparency: build_checkpoint_transparency(
                 std::slice::from_ref(&self.evidence_checkpoint),
-                &pinned_checkpoint_signers(&self.bundle.verifier_profile.body),
+                &*trust.keys,
             )
             .map_err(string_error)?,
             finding_delivery: None,
@@ -884,23 +888,23 @@ fn build_recipe(
 fn build_profile(
     profile: &FindingOperatorProfile,
     keys: &FindingOperatorAuthoringKeys,
-    checkpoint_key: &Keypair,
     runner_manifest_sha256: &str,
     issued_at: u64,
     expires_at: u64,
 ) -> Result<SignedFindingChallengeVerifierProfile, String> {
     let production_key = keys.production_kernel.public_key().map_err(string_error)?;
+    let checkpoint_key = keys.checkpoint.public_key().map_err(string_error)?.id();
     let mut body = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_owned(),
         profile_id: String::new(),
-        governance_authority: keys.governance_root.public_key(),
+        governance_authority: keys.governance_root.public_key().id(),
         operator: profile.market.venue_id.clone(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
                 role: FindingReceiptRole::Production,
                 policy: local_policy(
                     "verified-fix-production",
-                    production_key.clone(),
+                    production_key.id(),
                     issued_at,
                     expires_at,
                 ),
@@ -909,7 +913,7 @@ fn build_profile(
                 role: FindingReceiptRole::Delivery,
                 policy: local_policy(
                     "verified-fix-delivery",
-                    keys.delivery_receipt.public_key(),
+                    keys.delivery_receipt.public_key().id(),
                     issued_at,
                     expires_at,
                 ),
@@ -918,18 +922,17 @@ fn build_profile(
                 role: FindingReceiptRole::Replay,
                 policy: local_policy(
                     "verified-fix-replay",
-                    keys.replay_receipt.public_key(),
+                    keys.replay_receipt.public_key().id(),
                     issued_at,
                     expires_at,
                 ),
             },
         ],
         checkpoint_logs: vec![FindingCheckpointLogPolicy {
-            log_id: chio_finding::finding_checkpoint_log_id(&checkpoint_key.public_key())
-                .map_err(string_error)?,
+            log_id: chio_finding::finding_checkpoint_log_id(&checkpoint_key),
             signer: local_policy(
                 "verified-fix-checkpoint",
-                checkpoint_key.public_key(),
+                checkpoint_key,
                 issued_at,
                 expires_at,
             ),
@@ -1374,7 +1377,7 @@ fn mediated_spend_metadata(index: u32) -> serde_json::Value {
 
 fn signed_nonce(
     receipt: &ChioReceipt,
-    kernel: &dyn Signer,
+    dispatch: &RoleSigner,
 ) -> Result<SignedExecutionNonce, String> {
     let budget = BudgetAuthorityReceiptRef::from_receipt(receipt)
         .ok_or_else(|| "receipt budget authority metadata is missing".to_owned())?;
@@ -1396,13 +1399,8 @@ fn signed_nonce(
         reserved_hold_id: Some(budget.hold_id),
         reserving_request_id: None,
     };
-    let (outcome, _) = sign_wrapped_for_identity(
-        kernel,
-        &receipt.kernel_key,
-        CHIO_EXECUTION_NONCE_SCHEMA,
-        &nonce,
-    )
-    .map_err(string_error)?;
+    let (outcome, _) =
+        sign_wrapped(dispatch, CHIO_EXECUTION_NONCE_SCHEMA, &nonce).map_err(string_error)?;
     Ok(SignedExecutionNonce {
         signature: outcome.signature,
         nonce,
@@ -1478,7 +1476,7 @@ fn signer_status_trust(
     reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
 )]
 fn verifier_trust(
-    market: &super::FindingMarketConfig,
+    operator: &FindingOperatorProfile,
     verifier_profile: &SignedFindingChallengeVerifierProfile,
     signer_status: FindingCheckpointSignerStatusTrust,
     trusted_time: u64,
@@ -1486,21 +1484,20 @@ fn verifier_trust(
     resolver_policy_sha256: &str,
     trusted_time_source_sha256: &str,
 ) -> Result<FindingVerifierTrustRoots, String> {
+    let market = &operator.market;
     Ok(FindingVerifierTrustRoots {
-        governance_authority: market.governance_root.key().map_err(string_error)?,
+        keys: Arc::new(operator.role_keys()?),
+        governance_authority: market.governance_root.key().map_err(string_error)?.id(),
         governance_authority_policy: pin_policy(&market.governance_root)?,
         profile: verifier_profile.clone(),
-        admitted_kernel_keys: vec![verifier_profile
-            .body
-            .receipt_signers
-            .iter()
-            .find(|role| role.role == FindingReceiptRole::Production)
-            .ok_or_else(|| "verifier profile has no production signer".to_owned())?
-            .policy
-            .key
-            .clone()],
+        dispatch_authority: market.dispatch_authority().map_err(string_error)?,
         collateral_authority: pin_policy(&market.collateral)?,
-        fee_schedule_authorities: market.fee_schedule_operators().map_err(string_error)?,
+        fee_schedule_authorities: market
+            .fee_schedule_operators()
+            .map_err(string_error)?
+            .iter()
+            .map(PublicKey::id)
+            .collect(),
         runtime_attestation_authority: None,
         appraisal_authority: None,
         attestation_trust_policy: None,
@@ -1566,7 +1563,7 @@ fn pin_policy(pin: &FindingAuthorityPin) -> Result<FindingAuthorityKeyPolicy, St
 
 fn local_policy(
     authority_id: &str,
-    key: PublicKey,
+    key: KeyId,
     valid_from: u64,
     valid_until: u64,
 ) -> FindingAuthorityKeyPolicy {
@@ -1703,16 +1700,6 @@ fn decode_bounded(encoded: &str, max_bytes: usize, label: &'static str) -> Resul
         return Err(format!("{label} is not canonical bounded base64"));
     }
     Ok(bytes)
-}
-
-fn pinned_checkpoint_signers(
-    profile: &chio_finding::FindingChallengeVerifierProfile,
-) -> Vec<chio_core::PublicKey> {
-    profile
-        .checkpoint_logs
-        .iter()
-        .map(|log| log.signer.key.clone())
-        .collect()
 }
 
 fn string_error(error: impl std::fmt::Display) -> String {

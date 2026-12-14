@@ -563,6 +563,9 @@ fn market_config() -> FindingMarketConfig {
         },
         status_max_epoch_age_secs: 300,
         fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
+        receipt_signer_keys: vec![keypair(21).public_key().to_text()],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
     }
 }
 
@@ -1385,6 +1388,8 @@ impl MarketWeb {
                 terms: &terms,
                 fee_schedule: &schedule,
                 collateral: &collateral,
+                fee_schedule_operator: &fee_schedule_operator,
+                checkpoint_signer: &checkpoint_signer,
             },
             unix_timestamp_now()
                 .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
@@ -5460,6 +5465,8 @@ async fn wedge_purchase_superseded_admission_stops_transacting() -> TestResult {
             terms: &web.terms,
             fee_schedule: &web.schedule,
             collateral: &keypair(4),
+            fee_schedule_operator: &web.fee_schedule_operator,
+            checkpoint_signer: &keypair(23),
         },
         unix_timestamp_now()
             .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
