@@ -289,11 +289,16 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
     // verifier's source pins, where the gap is refused.
     let bytes = serde_json::to_vec(&credential)?;
     assert_eq!(decode_financial_credential(&bytes)?, credential);
-    assert!(matches!(
-        inspect_financial_credential_signature(&credential, &keys, &source.public_key(), None, 200),
-        Err(CredentialError::InvalidFinancialCredential(reason))
-            if reason.contains("committed leaves contain a gap")
-    ));
+    let inspected =
+        inspect_financial_credential_signature(&credential, &keys, &source.public_key(), None, 200);
+    assert!(
+        matches!(
+            &inspected,
+            Err(CredentialError::InvalidFinancialCredential(reason))
+                if reason.contains("committed leaves contain a gap")
+        ),
+        "unexpected inspection result: {inspected:?}"
+    );
     // The issuer signature is refused when its key is not pinned as Subject.
     let wrong_role = chio_core::crypto::DisjointRoleKeys::from_pins([
         (AuthorityRole::Capability, issuer.public_key()),
