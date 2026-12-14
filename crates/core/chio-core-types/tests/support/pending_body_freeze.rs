@@ -59,6 +59,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "chio.holder-key-binding.v1",
         "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
     ),
+    (
+        "chio.seal.operator-enrolment.v1",
+        "cold-root seal statement with no role (f1-seal 5.3, w2a B2); its schema file lands with the freeze",
+    ),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].
