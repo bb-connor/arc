@@ -444,7 +444,6 @@ impl ChioKernel {
             capability_issuance_admission_authority: None,
             active_response_requirement_resolver: None,
             active_response_finding_authority: None,
-            active_response_submission_authority: None,
             active_response_executor: None,
             active_response_executor_generation_floor: 0,
             governed_active_response_plans_enabled: false,

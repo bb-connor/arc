@@ -339,7 +339,6 @@ impl ChioKernel {
         }
         let executor_identity = self.active_response_executor_identity()?;
         self.ensure_active_response_finding_authority_ready()?;
-        self.ensure_active_response_submission_authority_configured()?;
         let operation_store = self.admission_operation_store.as_ref().ok_or_else(|| {
             KernelError::Internal("durable admission operation store is unavailable".to_string())
         })?;
