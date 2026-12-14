@@ -1,3 +1,5 @@
+use chio_core::crypto::{KeyId, RoleKeyResolver};
+use chio_core::web3::anchors::Web3OperatorPins;
 use chio_core::web3::identity::{
     verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3KeyBindingPurpose,
 };
@@ -18,9 +20,8 @@ pub const CHIO_ANCHOR_SERVICE_TYPE: &str = "ChioAnchorService";
 pub struct AnchorDiscoveryChain {
     pub chain_id: String,
     pub contract_address: String,
-    pub operator_address: String,
+    pub operator_key_id: KeyId,
     pub publisher_address: String,
-    pub requires_delegate_authorization: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,9 +55,8 @@ pub struct AnchorDiscoveryService {
 #[serde(deny_unknown_fields)]
 pub struct RootPublicationOwnership {
     pub chain_id: String,
-    pub root_owner_address: String,
+    pub operator_key_id: KeyId,
     pub publisher_address: String,
-    pub delegate_publication_allowed: bool,
     pub ownership_rule: String,
 }
 
@@ -78,7 +78,6 @@ pub struct AnchorDiscoveryPublicationPolicy {
     pub secondary_lanes: Vec<AnchorLaneKind>,
     pub requires_trust_anchor_binding: bool,
     pub requires_witness_or_immutable_anchor_reference: bool,
-    pub delegate_publication_allowed: bool,
     pub emergency_mode: AnchorEmergencyMode,
 }
 
@@ -130,12 +129,16 @@ pub struct AnchorDiscoveryArtifact {
     pub root_publication_ownership: Vec<RootPublicationOwnership>,
 }
 
+/// Build a discovery artifact for the operator `expected_operator`, the
+/// Subject key id from the caller's configuration. Every configured target
+/// and the binding must name that key before the binding signature is
+/// verified under it.
 pub fn build_anchor_discovery_artifact(
     config: &AnchorServiceConfig,
     binding: &SignedWeb3IdentityBinding,
+    expected_operator: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<AnchorDiscoveryArtifact, AnchorError> {
-    verify_web3_identity_binding(binding)
-        .map_err(|error| AnchorError::InvalidBinding(error.to_string()))?;
     if !binding
         .certificate
         .purpose
@@ -145,43 +148,34 @@ pub fn build_anchor_discovery_artifact(
             "binding certificate does not include anchor purpose".to_string(),
         ));
     }
-    let validated_targets = config
-        .evm_targets
-        .iter()
-        .map(parse_validated_evm_anchor_target)
-        .collect::<Result<Vec<_>, _>>()?;
-    validate_binding_covers_targets(config, binding)?;
+    for target in &config.evm_targets {
+        parse_validated_evm_anchor_target(target)?;
+    }
+    validate_binding_covers_targets(config, binding, expected_operator)?;
+    verify_web3_identity_binding(binding, expected_operator, keys)
+        .map_err(|error| AnchorError::InvalidBinding(error.to_string()))?;
 
     let chains: Vec<AnchorDiscoveryChain> = config
         .evm_targets
         .iter()
-        .zip(validated_targets.iter())
-        .map(|(target, validated)| AnchorDiscoveryChain {
+        .map(|target| AnchorDiscoveryChain {
             chain_id: target.chain_id.clone(),
             contract_address: target.contract_address.clone(),
-            operator_address: target.operator_address.clone(),
+            operator_key_id: target.operator_key_id,
             publisher_address: target.publisher_address.clone(),
-            requires_delegate_authorization: validated.publisher != validated.operator,
         })
         .collect();
+    // The anchor registry is permissionless: any sender may record a root,
+    // and only the signed checkpoint under the operator's key makes it
+    // authoritative.
     let root_publication_ownership = config
         .evm_targets
         .iter()
-        .zip(validated_targets.iter())
-        .map(|(target, validated)| {
-            let delegate_publication_allowed = validated.publisher != validated.operator;
-            RootPublicationOwnership {
-                chain_id: target.chain_id.clone(),
-                root_owner_address: target.operator_address.clone(),
-                publisher_address: target.publisher_address.clone(),
-                delegate_publication_allowed,
-                ownership_rule: if delegate_publication_allowed {
-                    "operator-owned-root delegate-published-via-root-registry-authorization"
-                        .to_string()
-                } else {
-                    "operator-published".to_string()
-                },
-            }
+        .map(|target| RootPublicationOwnership {
+            chain_id: target.chain_id.clone(),
+            operator_key_id: target.operator_key_id,
+            publisher_address: target.publisher_address.clone(),
+            ownership_rule: "operator-signed-checkpoint permissionless-anchor".to_string(),
         })
         .collect();
 
@@ -207,15 +201,35 @@ pub fn build_anchor_discovery_artifact(
     })
 }
 
+/// Verify an anchor proof bundle under the caller's pinned operator roles,
+/// then check it against a discovery artifact's binding, freshness and lane
+/// policy.
+///
+/// The discovery binding must be signed by the pinned Subject key. The rest
+/// of the discovery artifact is not authenticated by this function: the
+/// caller must have obtained it from a source it trusts, and freshness and
+/// lane policy are only as trustworthy as that source.
 pub fn verify_proof_bundle_with_discovery(
     bundle: &AnchorProofBundle,
     discovery: &AnchorDiscoveryArtifact,
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<AnchorVerificationReport, AnchorError> {
-    let report = verify_proof_bundle(bundle)?;
-    let bundle_binding = &bundle.primary_proof.key_binding_certificate.certificate;
     let discovery_binding = &discovery.operator_binding.certificate;
+    if discovery_binding.chio_key != expected_operator.subject {
+        return Err(AnchorError::SignerUntrusted(
+            discovery_binding.chio_key.to_hex(),
+        ));
+    }
+    let report = verify_proof_bundle(bundle, expected_operator, keys)?;
+    verify_web3_identity_binding(
+        &discovery.operator_binding,
+        &expected_operator.subject,
+        keys,
+    )?;
+    let bundle_binding = &bundle.primary_proof.key_binding_certificate.certificate;
     if bundle_binding.chio_identity != discovery_binding.chio_identity
-        || bundle_binding.chio_public_key != discovery_binding.chio_public_key
+        || bundle_binding.chio_key != discovery_binding.chio_key
         || bundle_binding.settlement_address != discovery_binding.settlement_address
     {
         return Err(AnchorError::Verification(
@@ -275,7 +289,13 @@ pub fn verify_proof_bundle_with_discovery(
 fn validate_binding_covers_targets(
     config: &AnchorServiceConfig,
     binding: &SignedWeb3IdentityBinding,
+    expected_operator: &KeyId,
 ) -> Result<(), AnchorError> {
+    if binding.certificate.chio_key != *expected_operator {
+        return Err(AnchorError::SignerUntrusted(
+            binding.certificate.chio_key.to_hex(),
+        ));
+    }
     for target in &config.evm_targets {
         if !binding
             .certificate
@@ -288,10 +308,10 @@ fn validate_binding_covers_targets(
                 target.chain_id
             )));
         }
-        if binding.certificate.settlement_address != target.operator_address {
+        if target.operator_key_id != *expected_operator {
             return Err(AnchorError::InvalidBinding(format!(
-                "binding settlement address {} does not match operator address {} for {}",
-                binding.certificate.settlement_address, target.operator_address, target.chain_id
+                "target operator key id {} for {} is not the configured operator {}",
+                target.operator_key_id, target.chain_id, expected_operator
             )));
         }
     }
@@ -301,6 +321,8 @@ fn validate_binding_covers_targets(
 pub fn build_anchor_discovery_artifact_with_runtime(
     config: &AnchorServiceConfig,
     binding: &SignedWeb3IdentityBinding,
+    expected_operator: &KeyId,
+    keys: &dyn RoleKeyResolver,
     runtime_report: &AnchorRuntimeReport,
     freshness_window_secs: u64,
 ) -> Result<AnchorDiscoveryArtifact, AnchorError> {
@@ -310,17 +332,10 @@ pub fn build_anchor_discovery_artifact_with_runtime(
         ));
     }
 
-    let mut artifact = build_anchor_discovery_artifact(config, binding)?;
+    let mut artifact = build_anchor_discovery_artifact(config, binding, expected_operator, keys)?;
     let chain_runtime = build_chain_runtime_states(config, runtime_report, freshness_window_secs);
-    let delegate_publication_allowed = artifact
-        .root_publication_ownership
-        .iter()
-        .any(|ownership| ownership.delegate_publication_allowed);
-    artifact.service.service_endpoint.publication_policy = Some(build_publication_policy(
-        config,
-        runtime_report,
-        delegate_publication_allowed,
-    ));
+    artifact.service.service_endpoint.publication_policy =
+        Some(build_publication_policy(config, runtime_report));
     artifact.service.service_endpoint.chain_runtime = chain_runtime.clone();
     artifact.service.service_endpoint.current_freshness = Some(aggregate_current_freshness(
         runtime_report,
@@ -333,7 +348,6 @@ pub fn build_anchor_discovery_artifact_with_runtime(
 fn build_publication_policy(
     config: &AnchorServiceConfig,
     runtime_report: &AnchorRuntimeReport,
-    delegate_publication_allowed: bool,
 ) -> AnchorDiscoveryPublicationPolicy {
     let mut secondary_lanes = Vec::new();
     if !config.ots_calendars.is_empty() {
@@ -347,7 +361,6 @@ fn build_publication_policy(
         secondary_lanes,
         requires_trust_anchor_binding: true,
         requires_witness_or_immutable_anchor_reference: true,
-        delegate_publication_allowed,
         emergency_mode: runtime_report.controls.mode,
     }
 }
@@ -582,10 +595,12 @@ mod tests {
     use chio_core::crypto::Keypair;
     use chio_core::web3::identity::{
         verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3IdentityBindingCertificate,
-        Web3KeyBindingPurpose, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
     };
 
     use super::{build_anchor_discovery_artifact, build_anchor_discovery_artifact_with_runtime};
+    use crate::test_fixture::{
+        binding_certificate, fixture_keys, operator_pins, sign_binding, subject_keypair,
+    };
     use crate::{
         AnchorAlertSeverity, AnchorDiscoveryFreshnessStatus, AnchorEmergencyControls,
         AnchorEmergencyMode, AnchorIncidentAlert, AnchorLaneHealthStatus, AnchorLaneKind,
@@ -595,35 +610,28 @@ mod tests {
 
     use chio_test_support::prelude::*;
 
-    fn sample_binding_with_keypair() -> (Keypair, SignedWeb3IdentityBinding) {
-        let keypair = Keypair::generate();
-        let certificate = Web3IdentityBindingCertificate {
-            schema: CHIO_KEY_BINDING_CERTIFICATE_SCHEMA.to_string(),
-            chio_identity: "did:chio:anchor-test".to_string(),
-            chio_public_key: keypair.public_key(),
-            chain_scope: vec!["eip155:8453".to_string()],
-            purpose: vec![Web3KeyBindingPurpose::Anchor],
-            settlement_address: "0x1111111111111111111111111111111111111111".to_string(),
-            issued_at: 1_775_100_000,
-            expires_at: 1_775_200_000,
-            nonce: "anchor-discovery-1".to_string(),
-        };
-        let binding = SignedWeb3IdentityBinding {
-            signature: chio_core::canonical::CanonicalBytes::from_serializable(&certificate)
-                .and_then(|canonical| {
-                    keypair.sign_wrapped(
-                        chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                        &canonical,
-                    )
-                })
-                .test_unwrap(),
-            certificate,
-        };
-        (keypair, binding)
+    fn sample_certificate() -> Web3IdentityBindingCertificate {
+        let mut certificate = binding_certificate(&subject_keypair());
+        certificate.chain_scope = vec!["eip155:8453".to_string()];
+        certificate.issued_at = 1_775_100_000;
+        certificate.expires_at = 1_775_200_000;
+        certificate.nonce = "anchor-discovery-1".to_string();
+        certificate
+    }
+
+    fn signed(certificate: Web3IdentityBindingCertificate) -> SignedWeb3IdentityBinding {
+        sign_binding(certificate, subject_keypair())
     }
 
     fn sample_binding() -> SignedWeb3IdentityBinding {
-        sample_binding_with_keypair().1
+        signed(sample_certificate())
+    }
+
+    fn build(
+        config: &AnchorServiceConfig,
+        binding: &SignedWeb3IdentityBinding,
+    ) -> Result<crate::AnchorDiscoveryArtifact, crate::AnchorError> {
+        build_anchor_discovery_artifact(config, binding, &operator_pins().subject, &fixture_keys())
     }
 
     fn sample_config() -> AnchorServiceConfig {
@@ -632,7 +640,7 @@ mod tests {
                 chain_id: "eip155:8453".to_string(),
                 rpc_url: "https://rpc.example".to_string(),
                 contract_address: "0x1000000000000000000000000000000000000001".to_string(),
-                operator_address: "0x1111111111111111111111111111111111111111".to_string(),
+                operator_key_id: operator_pins().subject,
                 publisher_address: "0x2000000000000000000000000000000000000002".to_string(),
             }],
             ots_calendars: Vec::new(),
@@ -672,13 +680,15 @@ mod tests {
     #[test]
     fn discovery_artifact_rejects_invalid_binding_signature() {
         let mut binding = sample_binding();
-        binding.certificate.chio_identity = "did:chio:tampered".to_string();
-        let verification_error = verify_web3_identity_binding(&binding).test_unwrap_err();
+        binding.certificate.nonce = "tampered".to_string();
+        let verification_error =
+            verify_web3_identity_binding(&binding, &operator_pins().subject, &fixture_keys())
+                .test_unwrap_err();
         assert!(verification_error
             .to_string()
             .contains("identity binding signature verification failed"));
 
-        let error = build_anchor_discovery_artifact(&sample_config(), &binding).test_unwrap_err();
+        let error = build(&sample_config(), &binding).test_unwrap_err();
 
         assert!(error
             .to_string()
@@ -687,43 +697,39 @@ mod tests {
 
     #[test]
     fn discovery_artifact_rejects_binding_without_target_chain_scope() {
-        let (keypair, mut binding) = sample_binding_with_keypair();
-        binding.certificate.chain_scope = vec!["eip155:42161".to_string()];
-        binding.signature =
-            chio_core::canonical::CanonicalBytes::from_serializable(&binding.certificate)
-                .and_then(|canonical| {
-                    keypair.sign_wrapped(
-                        chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                        &canonical,
-                    )
-                })
-                .test_unwrap();
+        let mut certificate = sample_certificate();
+        certificate.chain_scope = vec!["eip155:42161".to_string()];
+        let binding = signed(certificate);
 
-        let error = build_anchor_discovery_artifact(&sample_config(), &binding).test_unwrap_err();
+        let error = build(&sample_config(), &binding).test_unwrap_err();
 
         assert!(error.to_string().contains("does not cover eip155:8453"));
     }
 
     #[test]
-    fn discovery_artifact_rejects_binding_with_operator_address_mismatch() {
-        let (keypair, mut binding) = sample_binding_with_keypair();
-        binding.certificate.settlement_address =
-            "0x2222222222222222222222222222222222222222".to_string();
-        binding.signature =
-            chio_core::canonical::CanonicalBytes::from_serializable(&binding.certificate)
-                .and_then(|canonical| {
-                    keypair.sign_wrapped(
-                        chio_core::web3::identity::CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
-                        &canonical,
-                    )
-                })
-                .test_unwrap();
+    fn discovery_target_for_another_operator_key_is_refused() {
+        let mut config = sample_config();
+        config.evm_targets[0].operator_key_id = operator_pins().receipt;
 
-        let error = build_anchor_discovery_artifact(&sample_config(), &binding).test_unwrap_err();
+        let error = build(&config, &sample_binding()).test_unwrap_err();
 
-        assert!(error
-            .to_string()
-            .contains("does not match operator address"));
+        assert!(
+            matches!(error, crate::AnchorError::InvalidBinding(_)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn discovery_binding_for_an_unpinned_key_is_refused() {
+        let foreign = Keypair::from_seed(&[61; 32]);
+        let binding = sign_binding(binding_certificate(&foreign), foreign);
+
+        let error = build(&sample_config(), &binding).test_unwrap_err();
+
+        assert!(
+            matches!(error, crate::AnchorError::SignerUntrusted(_)),
+            "{error}"
+        );
     }
 
     #[test]
@@ -732,7 +738,7 @@ mod tests {
         let mut config = sample_config();
         config.evm_targets[0].contract_address = "0xabc".to_string();
 
-        let error = build_anchor_discovery_artifact(&config, &binding)
+        let error = build(&config, &binding)
             .test_expect_err("malformed discovery target should fail closed");
 
         assert!(matches!(error, crate::AnchorError::InvalidInput(_)));
@@ -748,6 +754,8 @@ mod tests {
                 ..sample_config()
             },
             &binding,
+            &operator_pins().subject,
+            &fixture_keys(),
             &sample_runtime_report(
                 AnchorEmergencyMode::Normal,
                 AnchorLaneHealthStatus::Paused,
@@ -782,6 +790,8 @@ mod tests {
                 ..sample_config()
             },
             &binding,
+            &operator_pins().subject,
+            &fixture_keys(),
             &sample_runtime_report(
                 AnchorEmergencyMode::Normal,
                 AnchorLaneHealthStatus::Healthy,
@@ -824,6 +834,8 @@ mod tests {
                 ..sample_config()
             },
             &binding,
+            &operator_pins().subject,
+            &fixture_keys(),
             &report,
             120,
         )
