@@ -20,8 +20,8 @@ policies. `contracts.rs` defines tenant selectors, request contracts, mutation
 responses, and domain event envelopes. `input.rs` preserves original canonical
 JSON bytes under bounds; `error.rs` maps native causes to public error bodies.
 
-`lifecycle.rs` creates secret-free signed API-key issue/revoke evidence and calls
-the lifecycle port. `proxy.rs` reconstructs one trusted Forwarded context.
+The signed API-key lifecycle producer was removed under D1; the edge signs no
+lifecycle evidence. `proxy.rs` reconstructs one trusted Forwarded context.
 `server.rs` owns route/action/role selection, artifact pins, admission limits,
 readiness, and the loopback server. Its submodules test durable-error
 classification and expose operator diagnostics.
