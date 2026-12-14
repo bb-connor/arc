@@ -288,13 +288,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "commerce_receipt_verify"
-path = "fuzz_targets/commerce_receipt_verify.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "peers_lock_decode"
 path = "fuzz_targets/peers_lock_decode.rs"
 test = false
