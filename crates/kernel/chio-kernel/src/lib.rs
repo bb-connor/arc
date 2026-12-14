@@ -407,8 +407,7 @@ pub use chio_core::market::{
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::evaluation::{
-    evaluate_open_market_penalty, evaluate_open_market_penalty_with_trusted_signers,
-    OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
+    evaluate_open_market_penalty, OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::evidence::{
@@ -423,10 +422,9 @@ pub use chio_core::open_market::fee_schedule::{
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::penalty::{
-    build_open_market_penalty_artifact, build_open_market_penalty_artifact_with_trusted_signers,
-    OpenMarketAbuseClass, OpenMarketPenaltyAction, OpenMarketPenaltyArtifact,
-    OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState,
-    SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
+    build_open_market_penalty_artifact, OpenMarketAbuseClass, OpenMarketPenaltyAction,
+    OpenMarketPenaltyArtifact, OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest,
+    OpenMarketPenaltyState, SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
 };
 #[cfg(not(loom))]
 pub use chio_core::underwriting::{
