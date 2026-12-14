@@ -58,7 +58,9 @@ zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 chio-anchor = { workspace = true }
+chio-core-types = { workspace = true }
 chio-link = { workspace = true }
+chio-lms = { workspace = true }
 chio-test-support = { workspace = true }
 chio-kernel = { workspace = true }
 chio-kernel-core = { workspace = true }

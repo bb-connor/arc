@@ -669,7 +669,7 @@ fn release_dispatch_slot(
             state: EconomicAdmissionHandoffStateV1::MutationSubmitted,
             operation_version: 3,
             lifecycle_fence: 2,
-            store_fence: chio_kernel::admission_operation::StoreMutationFence {
+            store_fence: chio_core_types::StoreMutationFence {
                 store_uuid: "channel-release-store".to_owned(),
                 lease_id: "channel-release-lease".to_owned(),
                 owner_epoch: 2,
