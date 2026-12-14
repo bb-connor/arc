@@ -2,23 +2,25 @@
 
 ## Responsibility and boundary
 
-The crate owns signed observation capture, authenticated decoding, revocation
+The crate owns unsigned observation capture, strict decoding, revocation
 projection, checker invocation, and trace-validation reports.
-`ObservationBody`, `ObservationEvent`, and `SignedObservation` describe
-revocation commits and evaluated requests with signed receipts.
-`ValidatedTrace` retains authenticated observations and the input digest.
+`ObservationBody`, `ObservationEvent`, and `Observation` describe revocation
+commits and evaluated requests with signed receipts. An `Observation` is a
+closed record holding only its body; it carries no observer key or signature.
+`ValidatedTrace` retains structurally checked observations and the input digest.
 `RevocationProjection` exposes model events, coverage, bounds, and ITF bytes.
 
 The implemented model scope is `RevocationPropagation`.
-Caller-supplied trusted observer keys authenticate the observation stream.
-Capture provenance and observer custody remain caller responsibilities;
-signed observations do not establish that every deployment was instrumented.
+A trace is tool output and never asserts its own origin. Nested receipts verify
+only under the caller's independently enrolled Receipt keys
+(`TrustedKernelKeys`); the trace names its authority by KeyId only.
+Capture provenance remains a caller responsibility.
 
 ## Structure
 
 | Module | Responsibility |
 |--------|----------------|
-| `observation` | Body validation and observer signing/verification. |
+| `observation` | Closed unsigned record and body validation. |
 | `capture` | `RuntimeTraceRecorder` implementation of kernel callbacks. |
 | `decode` | Canonical NDJSON decoding and `ValidatedTrace`. |
 | `intern` | Deterministic bounded authority and capability indexes. |
@@ -37,18 +39,19 @@ unpublished workspace tooling.
 `RuntimeTraceRecorder` pairs admission callbacks with receipt appends by the
 signed request ID and requires matching capability IDs. `finish` consumes its
 single finalization opportunity, rejects incomplete callback accounting,
-sorts events by kernel source sequence, and signs the resulting observations.
+sorts events by kernel source sequence, and emits the unsigned observations.
 It rejects revocation of a checked capability or ancestor between admitted
 evaluation and receipt append. Hidden mutation modes calibrate negative traces
 for duplicate receipt times, excessive depth, and future revocation epochs.
 
 `decode_observations` checks each record and the complete log.
-`project_revocation_trace` verifies embedded receipts and converts authority
+`project_revocation_trace` verifies embedded receipts under the caller's
+pinned Receipt keys and converts authority
 and capability identifiers into model indexes. A seen ancestor revocation
 projects onto that exact source capability. ITF construction adds attenuation
 and propagation states where required by the projected model.
 Receipt time in the projection is a calibrated model value carried by the
-observer. The embedded signed receipt also retains its wall-clock timestamp.
+trace. The embedded signed receipt also retains its wall-clock timestamp.
 
 `validate_file` reads a stable input, decodes, projects, checks requested action
 floors, and requires all four invariant witness classes. It optionally writes
@@ -74,7 +77,8 @@ The decoder accepts at most 64 MiB and 500 visible events.
 Visible source sequences must increase, admission sequences must precede their
 appends, and their combined unique count must match the runtime event count.
 `Interner` limits each identifier class to 64 values.
-Projection verifies the receipt kernel key, signature, action hash, and decision;
+Projection requires each receipt signer to equal the trace authority KeyId and
+verifies the receipt under a pinned Receipt key, then its action hash and decision;
 seen epochs must refer to previously observed revocations.
 
 `ApalacheOracle::new` requires version 0.50.1 and a positive timeout.
@@ -88,7 +92,7 @@ Input reads reject symlink components and use `O_NOFOLLOW` on Unix.
 Reads are limited to 64 MiB plus one byte and compare file metadata afterward.
 Artifact writes reject symlinks, sync a temporary file, and persist it.
 These checks do not lock the filesystem against concurrent writers.
-Reports bind log, observer set, models, ITF, checker executables, and witness
+Reports bind log, pinned receipt signer set, models, ITF, checker executables, and witness
 digests for the full file path. Reports themselves are unsigned JSON.
 
 ## Dependencies
