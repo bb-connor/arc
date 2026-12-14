@@ -55,7 +55,7 @@ pub use position::LogPosition;
 pub use provisioning::open_or_provision_once;
 pub use router::*;
 pub use runtime::*;
-pub use seal::{SealedKeyLog, SealedKeyLogHead};
+pub use seal::{SealEvidence, SealedKeyLog, SealedKeyLogHead};
 pub use service::*;
 pub use sqlite::{KeyLogSyncSnapshot, SqliteKeyLogStore};
 pub use state::*;
