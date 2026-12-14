@@ -9,7 +9,7 @@ use p384::ecdsa::signature::Signer as _;
 use p384::ecdsa::SigningKey as P384SigningKey;
 use p384::pkcs8::DecodePrivateKey;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair as RcgenKeyPair,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair as RcgenKeyPair,
     PKCS_ECDSA_P384_SHA384,
 };
 use rsa::pkcs1v15::SigningKey as RsaPkcs1v15SigningKey;
@@ -69,7 +69,7 @@ fn generate_aws_nitro_test_materials() -> AwsNitroTestMaterials {
     leaf_params.is_ca = IsCa::NoCa;
     let leaf_key = RcgenKeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).test_unwrap();
     let leaf_cert = leaf_params
-        .signed_by(&leaf_key, &root_cert, &root_key)
+        .signed_by(&leaf_key, &Issuer::from_params(&root_params, &root_key))
         .test_unwrap();
 
     AwsNitroTestMaterials {

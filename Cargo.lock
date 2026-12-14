@@ -3097,7 +3097,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "rand_core 0.6.4",
- "rcgen 0.13.2",
+ "rcgen 0.14.12",
  "reqwest 0.13.2",
  "rsa",
  "rusqlite",
