@@ -40,7 +40,7 @@
       "type": "string",
       "minLength": 3460,
       "maxLength": 3460,
-      "pattern": "^pk1[.][A-Za-z0-9_-]{3456}$"
+      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
     },
     "canonical_plan_body": {
       "description": "Plan body hashed into plan_body_hash. Its RFC 8785 canonical form is at most 65536 bytes, nests at most 32 levels below the root and holds at most 4096 JSON values.",

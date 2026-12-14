@@ -1942,6 +1942,10 @@ criteria = "safe-to-deploy"
 version = "0.13.2"
 criteria = "safe-to-run"
 
+[[exemptions.rcgen]]
+version = "0.14.12"
+criteria = "safe-to-deploy"
+
 [[exemptions.recursive]]
 version = "0.1.1"
 criteria = "safe-to-deploy"
@@ -2045,6 +2049,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.rustix]]
 version = "1.1.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.rustls]]
+version = "0.23.49"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls-native-certs]]
@@ -2497,12 +2505,8 @@ version = "0.7.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ureq]]
-version = "2.12.1"
+version = "3.6.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.ureq]]
-version = "3.3.0"
-criteria = "safe-to-run"
 
 [[exemptions.ureq-proto]]
 version = "0.6.0"

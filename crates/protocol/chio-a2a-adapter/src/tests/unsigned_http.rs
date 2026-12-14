@@ -5,7 +5,6 @@ async fn invoke_raw_peer(
     payload: &str,
     registry_path: Option<&std::path::Path>,
 ) -> Result<Value, AdapterError> {
-    ensure_rustls_crypto_provider();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());

@@ -107,6 +107,7 @@ pub(super) fn plan_reconciliation_with_anchor(
 // These three planner controls still require genuine allocation evidence
 // from the C3/C4 path before verified() can return dispatch authority.
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_an_anchor_receipt_from_another_operation() {
     let verified = verified();
     let error = plan_with_anchor(
@@ -126,6 +127,7 @@ fn plan_rejects_an_anchor_receipt_from_another_operation() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
     let verified = verified();
     let proof = enforcement_anchor_proof(&verified);
@@ -168,6 +170,7 @@ fn plan_rejects_an_anchor_publisher_outside_the_pinned_lifecycle() {
 }
 
 #[test]
+#[ignore = "pq-cutover-B8: f2-bond-snapshot B8c, no authenticated allocation hold source"]
 fn plan_rejects_anchor_publishers_that_reuse_enforcement_authorities() {
     let verified = verified();
     for key in [

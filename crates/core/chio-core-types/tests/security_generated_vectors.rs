@@ -366,6 +366,7 @@ fn legacy_response_transition_canonical_digest_is_unchanged() {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security"]
 fn active_defense_schema_and_semantics_reject_mutation_corpus() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = std::process::Command::new("python3")

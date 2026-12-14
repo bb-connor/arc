@@ -37,7 +37,7 @@ calls `MercuryProofPackage::build`. The export command invokes
 `verify_with_trusted_kernel_keys` against the trust file's kernel keys before
 writing the resulting `chio.mercury.proof_package.v1` JSON. The trust file may
 pin only roles Mercury enforces: `trusted_kernel_key_set` refuses
-`checkpoint_keys`, `checkpoint_trust_anchor` and `required_columns`.
+`kernels[].checkpoint`, `checkpoint_trust_anchor` and `required_columns`.
 
 `cmd_mercury_verify` decodes a package and dispatches on the
 `chio.mercury.proof_package.v1` or `chio.mercury.inquiry_package.v1` schema.

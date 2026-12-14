@@ -79,7 +79,7 @@
     "signature": {"$ref": "#/$defs/callerSignature"}
   },
   "$defs": {
-    "callerSignature": {"type": "string", "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+):[0-9a-f]{6618}:(ed25519|p256|p384)\\+mldsa65)$"},
+    "callerSignature": {"type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"},
     "callerIdentifier": {"type": "string", "minLength": 1, "maxLength": 512, "description": "The kernel additionally bounds UTF-8 bytes and rejects control characters and surrounding whitespace."},
     "callerDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "callerPositiveInteger": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
@@ -92,7 +92,7 @@
         "worker_profile": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["kind", "launch_attempt", "launch_ref"], "properties": {"kind": {"const": "container"}, "launch_attempt": {"type": "integer", "minimum": 1, "maximum": 4294967295}, "launch_ref": {"type": "object", "additionalProperties": false, "required": ["record_id", "record_sha256"], "properties": {"record_id": {"$ref": "#/$defs/callerDigest"}, "record_sha256": {"$ref": "#/$defs/callerDigest"}}}}}]}
       }
     },
-    "callerPublicKey": {"type": "string", "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$"},
+    "callerPublicKey": {"type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$"},
     "callerExecutor": {
       "type": "object",
       "additionalProperties": false,

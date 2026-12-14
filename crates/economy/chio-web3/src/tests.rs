@@ -39,7 +39,6 @@ use crate::settlement::{
     settlement_anchor_receipt_content_hash_parts, settlement_state_id,
     validate_web3_settlement_dispatch, validate_web3_settlement_execution_receipt,
     Web3SettlementDispatchArtifact, Web3SettlementExecutionReceiptArtifact,
-    Web3SettlementIdentityRegistryEvidence, Web3SettlementIdentityRegistryEvidenceBinding,
     Web3SettlementLifecycleState, Web3SettlementSupportBoundary,
     CHIO_WEB3_SETTLEMENT_DISPATCH_SCHEMA, CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
 };
@@ -47,7 +46,7 @@ use crate::settlement_proof::{
     public_settlement_witness_body_hash, verify_public_settlement_proof,
     PublicSettlementBlockSnapshot, PublicSettlementDeploymentProvenance,
     PublicSettlementDisputePosture, PublicSettlementDisputeSnapshot,
-    PublicSettlementIdentityRegistryOperatorSnapshot, PublicSettlementIndependentChainHead,
+    PublicSettlementIndependentChainHead,
     PublicSettlementOrderBinding, PublicSettlementProofBundle,
     PublicSettlementRuntimeCodehashTrust, PublicSettlementTrustMarketContext,
     PublicSettlementVerifierTrust, PublicSettlementWitnessMode, PublicSettlementWitnessReport,
@@ -246,16 +245,10 @@ fn sample_trust_profile() -> Web3TrustProfile {
         proof_bundle_required: true,
         dispute_windows: vec![
             Web3DisputeWindow {
-                settlement_path: Web3SettlementPath::DualSignature,
+                settlement_path: Web3SettlementPath::ReleaseAuthorization,
                 challenge_window_secs: 600,
                 recovery_window_secs: 3_600,
                 dispute_policy: Web3DisputePolicy::OffChainArbitration,
-            },
-            Web3DisputeWindow {
-                settlement_path: Web3SettlementPath::MerkleProof,
-                challenge_window_secs: 900,
-                recovery_window_secs: 86_400,
-                dispute_policy: Web3DisputePolicy::TimeoutRefund,
             },
         ],
         finality_rules: vec![
@@ -625,7 +618,7 @@ pub(super) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
         chain_id: "eip155:8453".to_string(),
         capital_instruction: sample_capital_instruction(),
         bond: None,
-        settlement_path: Web3SettlementPath::MerkleProof,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         settlement_amount: MonetaryAmount {
             units: 150,
             currency: "USD".to_string(),
@@ -650,32 +643,6 @@ pub(super) fn sample_dispatch() -> Web3SettlementDispatchArtifact {
     }
 }
 
-pub(super) fn sample_identity_registry_evidence() -> Web3SettlementIdentityRegistryEvidence {
-    Web3SettlementIdentityRegistryEvidence {
-        chain_id: "eip155:8453".to_string(),
-        identity_registry_contract: "0x1000000000000000000000000000000000000004".to_string(),
-        operator_address: "0x1111111111111111111111111111111111111111".to_string(),
-        block_number: 12345678,
-        block_hash: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-            .to_string(),
-        observed_at: 1_743_292_850,
-        operator_key_hash: sample_operator_key_hash(),
-        settlement_key: "0x1111111111111111111111111111111111111111".to_string(),
-        registered_at: 1_743_292_700,
-        operator_epoch: 1,
-        active: true,
-    }
-}
-
-pub(super) fn sample_identity_registry_evidence_binding(
-) -> Web3SettlementIdentityRegistryEvidenceBinding {
-    Web3SettlementIdentityRegistryEvidenceBinding {
-        identity_registry_contract: "0x1000000000000000000000000000000000000004".to_string(),
-        operator_address: "0x1111111111111111111111111111111111111111".to_string(),
-        settlement_key: "0x1111111111111111111111111111111111111111".to_string(),
-    }
-}
-
 pub(super) fn sample_execution_receipt() -> Web3SettlementExecutionReceiptArtifact {
     Web3SettlementExecutionReceiptArtifact {
         schema: CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA.to_string(),
@@ -695,8 +662,6 @@ pub(super) fn sample_execution_receipt() -> Web3SettlementExecutionReceiptArtifa
         lifecycle_state: Web3SettlementLifecycleState::Settled,
         settlement_reference: "settlement-web3-1".to_string(),
         reconciled_anchor_proof: Some(sample_anchor_inclusion_proof()),
-        identity_registry_evidence: None,
-        identity_registry_evidence_binding: None,
         oracle_evidence: Some(sample_oracle_evidence()),
         settled_amount: MonetaryAmount {
             units: 150,
@@ -769,17 +734,6 @@ fn sample_public_settlement_witness_report(
     anchor: &Web3ChainAnchorRecord,
 ) -> PublicSettlementWitnessReport {
     let provenance = sample_public_settlement_deployment_provenance();
-    let operator_snapshot = PublicSettlementIdentityRegistryOperatorSnapshot {
-        identity_registry_contract: provenance.identity_registry_address.clone(),
-        operator_address: "0x1111111111111111111111111111111111111111".to_string(),
-        operator_key_hash: sample_operator_key_hash(),
-        settlement_key: "0x1111111111111111111111111111111111111111".to_string(),
-        operator_epoch: 1,
-        active: true,
-        block_number: 12_345_678,
-        block_hash: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-            .to_string(),
-    };
     let mut witness = PublicSettlementWitnessReport {
         witness_id: "public-witness-base-cache-1".to_string(),
         mode: PublicSettlementWitnessMode::VerifiedCache,
@@ -790,7 +744,6 @@ fn sample_public_settlement_witness_report(
         root_registry_runtime_codehash: provenance.root_registry_runtime_codehash,
         identity_registry_address: provenance.identity_registry_address,
         identity_registry_runtime_codehash: provenance.identity_registry_runtime_codehash,
-        identity_registry_operator: Some(operator_snapshot),
         escrow_contract: provenance.escrow_contract,
         escrow_runtime_codehash: provenance.escrow_runtime_codehash,
         settlement_token_address: provenance.settlement_token_address,
@@ -932,16 +885,6 @@ fn sample_public_settlement_chain_snapshot_json(root: &Hash) -> serde_json::Valu
         "root_registry_runtime_codehash": SAMPLE_ROOT_REGISTRY_RUNTIME_CODEHASH,
         "identity_registry_address": "0x1000000000000000000000000000000000000004",
         "identity_registry_runtime_codehash": SAMPLE_IDENTITY_REGISTRY_RUNTIME_CODEHASH,
-        "identity_registry_operator": {
-            "identity_registry_contract": "0x1000000000000000000000000000000000000004",
-            "operator_address": "0x1111111111111111111111111111111111111111",
-            "operator_key_hash": sample_operator_key_hash(),
-            "settlement_key": "0x1111111111111111111111111111111111111111",
-            "operator_epoch": 1,
-            "active": true,
-            "block_number": 12_345_678,
-            "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-        },
         "registry_root": registry_root,
         "block": {
             "block_number": 12_345_678,

@@ -72,8 +72,8 @@
   ],
   "$defs": {
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "signature": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+    "key": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" },
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" },
     "identifier": { "type": "string", "pattern": "^[!-~]+$" },
     "domain": {
       "type": "string",

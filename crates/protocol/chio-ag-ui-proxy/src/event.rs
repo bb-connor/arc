@@ -1,7 +1,7 @@
 //! Agent-to-UI event types and classification.
 //!
 //! Events flowing from an agent to a UI client are classified by type,
-//! target component, and action for policy enforcement and receipting.
+//! target component, and action for policy enforcement.
 
 use serde::{Deserialize, Serialize};
 

@@ -2,7 +2,9 @@
 # The trust image entrypoint refuses public demo, empty or shared tokens unless
 # CHIO_DEMO=1, refuses a plaintext listener without an explicit opt-in, and
 # writes an access configuration through `chio trust config credential --role`
-# holding one credential per role and only the tokens' SHA-256 digests.
+# holding one credential per role and only the tokens' SHA-256 digests. It
+# passes CHIO_TLS_PROFILE through as --tls-profile only for chio or public, and
+# only with TLS configured.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -81,13 +83,22 @@ refuse "${private[@]}"
 refuse "${private[@]}" CHIO_ALLOW_PLAINTEXT=yes
 refuse "${private[@]}" CHIO_TLS_CERT=/tls/cert.pem
 refuse "${private[@]}" CHIO_TLS_KEY=/tls/key.pem
+refuse "${private[@]}" CHIO_TLS_CERT=/tls/cert.pem CHIO_TLS_KEY=/tls/key.pem CHIO_TLS_PROFILE=classical
+refuse "${private[@]}" CHIO_TLS_CERT=/tls/cert.pem CHIO_TLS_KEY=/tls/key.pem CHIO_TLS_PROFILE=
+refuse "${private[@]}" CHIO_ALLOW_PLAINTEXT=1 CHIO_TLS_PROFILE=public
 
 run "${private[@]}" CHIO_TLS_CERT=/tls/cert.pem CHIO_TLS_KEY=/tls/key.pem
 has --access-config && has "${work}/access.toml" && has /tls/cert.pem && has /tls/key.pem
 has kernel-host && has operator && has authority-workload
 holds kernel-host private-a && holds operator private-b && holds authority-workload private-c
-! has --allow-plaintext
+! has --allow-plaintext && ! has --tls-profile
 ! has private-a && ! has private-b && ! has private-c
+
+for profile in chio public; do
+  run "${private[@]}" CHIO_TLS_CERT=/tls/cert.pem CHIO_TLS_KEY=/tls/key.pem CHIO_TLS_PROFILE="${profile}"
+  grep -A1 -x -- --tls-profile "${work}/args" | grep -qx "${profile}"
+  has /tls/cert.pem && ! has --allow-plaintext
+done
 
 run "${private[@]}" CHIO_ALLOW_PLAINTEXT=1
 has --allow-plaintext && holds kernel-host private-a

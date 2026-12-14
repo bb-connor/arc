@@ -103,19 +103,19 @@ pub(crate) use types_cli::{
     EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
     LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
     PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
-    PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProofCollectKind, ProofCommands,
-    ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
-    ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
-    ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands, TrafficArgs,
-    TrustAuthorizationContextCommands, TrustBehavioralFeedCommands, TrustCapitalAllocationCommands,
-    TrustCapitalBookCommands, TrustCapitalInstructionCommands, TrustCommands, TrustConfigCommands,
-    TrustCreditBacktestCommands, TrustCreditBondCommands, TrustCreditFacilityCommands,
-    TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands, TrustEmergencyCommands,
-    TrustEvidenceShareCommands, TrustExposureLedgerCommands, TrustFederationPolicyCommands,
-    TrustLiabilityMarketCommands, TrustLiabilityProviderCommands, TrustProviderCommands,
-    TrustProviderRiskPackageCommands, TrustRuntimeAttestationAppraisalCommands,
-    TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
-    TrustUnderwritingInputCommands, WorkflowCommands,
+    PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProfileWhenAbsent,
+    ProofCollectKind, ProofCommands, ProofDoctorScenario, ProofExportRedactProfile,
+    ProofFixtureCommands, ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands,
+    ReceiptRetentionCommands, ReplayArgs, ReplaySubcommand, ReputationCommands, SecurityCommands,
+    SettleCommands, TrafficArgs, TrustAuthorizationContextCommands, TrustBehavioralFeedCommands,
+    TrustCapitalAllocationCommands, TrustCapitalBookCommands, TrustCapitalInstructionCommands,
+    TrustCommands, TrustConfigCommands, TrustCreditBacktestCommands, TrustCreditBondCommands,
+    TrustCreditFacilityCommands, TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands,
+    TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
+    TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
+    TrustProviderCommands, TrustProviderRiskPackageCommands,
+    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
+    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
@@ -145,6 +145,11 @@ mod chio_dispatch;
 use chio_dispatch::*;
 
 fn main() {
+    if let Err(error) = init_process_tls() {
+        eprintln!("chio: {error}");
+        std::process::exit(2);
+    }
+
     #[cfg(not(windows))]
     dispatch_cli::run();
 
@@ -171,6 +176,39 @@ fn main() {
         }
     }
 }
+/// Install the `External` TLS provider as the process default before any
+/// client is built, so a library that builds its own rustls config from the
+/// default cannot offer a classical-only group, and announce every operator
+/// extra trust anchor on standard error. A failure in either step stops the
+/// process.
+fn init_process_tls() -> Result<(), chio_tls::TlsError> {
+    chio_tls::install_process_default()?;
+    let fingerprints = chio_tls::operator_extra_root_fingerprints()?;
+    if let Some(notice) = chio_tls::extra_roots_notice(&fingerprints) {
+        eprintln!("chio: {notice}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod process_tls_tests {
+    use chio_tls::rustls::crypto::CryptoProvider;
+    use chio_tls::rustls::NamedGroup;
+
+    #[test]
+    fn main_installs_the_external_tls_default() -> Result<(), Box<dyn std::error::Error>> {
+        super::init_process_tls()?;
+        let installed = CryptoProvider::get_default().ok_or("no process default provider")?;
+        let groups: Vec<NamedGroup> = installed
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups, chio_tls::Profile::External.key_exchange_groups());
+        Ok(())
+    }
+}
+
 #[path = "cli/process_host.rs"]
 mod process_host;
 #[path = "cli/runtime.rs"]

@@ -97,6 +97,7 @@ impl ChioKernel {
                     runtime_admission_metadata: extra_metadata.clone(),
                     validated_governed_admission,
                     original_signing: (authority.snapshot.as_ref(), initial),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 })
             });
@@ -114,6 +115,7 @@ impl ChioKernel {
                     budget_lease_acquired,
                     validated_governed_admission,
                     (authority.snapshot.as_ref(), initial),
+                    authority.tenant,
                 )
             });
         }
@@ -164,6 +166,7 @@ impl ChioKernel {
                         runtime_admission_metadata: extra_metadata.clone(),
                         validated_governed_admission,
                         original_signing: (authority.snapshot.as_ref(), initial),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     })
                 });
@@ -253,6 +256,7 @@ impl ChioKernel {
                     runtime_admission_metadata: error.denied_metadata(&extra_metadata),
                     validated_governed_admission,
                     original_signing: (authority.snapshot.as_ref(), initial),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 };
                 if credential_disposition == PaymentCredentialDisposition::RetentionOutcomeUnknown {
@@ -289,6 +293,7 @@ impl ChioKernel {
                     runtime_admission_metadata: extra_metadata.clone(),
                     validated_governed_admission,
                     original_signing: (authority.snapshot.as_ref(), initial),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 })
             });
@@ -356,7 +361,11 @@ impl ChioKernel {
                 let denial = Denial::new(ClientDenialCode::PaymentUnavailable, reason);
                 return self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
                     self.build_deny_response_with_metadata_and_payee_binding(
-                        ResponseAuthority::authenticated(authority.snapshot.as_ref(), initial),
+                        ResponseAuthority::authenticated(
+                            authority.snapshot.as_ref(),
+                            authority.tenant,
+                            initial,
+                        ),
                         request,
                         &denial,
                         revalidation_now_unix_ms / 1000,
@@ -415,6 +424,7 @@ impl ChioKernel {
                             runtime_admission_metadata: denial_metadata.clone(),
                             validated_governed_admission,
                             original_signing: (authority.snapshot.as_ref(), initial),
+                            tenant: authority.tenant,
                             budget_lease_acquired,
                         },
                         credential_disposition,
@@ -453,6 +463,7 @@ impl ChioKernel {
                             runtime_admission_metadata: extra_metadata.clone(),
                             validated_governed_admission,
                             original_signing: (authority.snapshot.as_ref(), initial),
+                            tenant: authority.tenant,
                             budget_lease_acquired,
                         },
                         PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -468,6 +479,7 @@ impl ChioKernel {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
                     original_signing: (authority.snapshot.as_ref(), initial),
+                    tenant: authority.tenant,
                     validated_governed_admission,
                     durable_admission: None,
                     request,

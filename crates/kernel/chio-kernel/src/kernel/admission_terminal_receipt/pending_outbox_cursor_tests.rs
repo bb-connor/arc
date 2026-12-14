@@ -10,28 +10,13 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const FAILING_HEADS: usize = MAX_TERMINAL_RECEIPT_RECOVERY_OPERATIONS_PER_ACTIVATION + 1;
 
-fn recovering_kernel() -> ChioKernel {
-    ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: chio_core::Keypair::generate(),
-            ca_public_keys: vec![],
-            max_delegation_depth: 5,
-            policy_hash: sha256_hex(b"pending-terminal-receipt-cursor"),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: crate::MemoryBudgetConfig::defaults(),
-            deadlines: crate::HotPathDeadlineConfig::default(),
-        },
+fn recovering_kernel() -> TestResult<ChioKernel> {
+    let mut config = crate::kernel::tests::support::make_config();
+    config.policy_hash = sha256_hex(b"pending-terminal-receipt-cursor");
+    Ok(ChioKernel::new_with_clock(
+        config,
         chio_test_support::clock::clock(),
-    )
+    )?)
 }
 
 fn governed_response(
@@ -140,7 +125,7 @@ fn refusal_detail(recovery: &Result<usize, KernelError>) -> TestResult<String> {
 
 #[test]
 fn recovery_drains_a_healthy_outbox_behind_more_than_one_page_of_failing_heads() -> TestResult {
-    let kernel = recovering_kernel();
+    let kernel = recovering_kernel()?;
     let store = InMemoryAdmissionOperationStore::new();
     let retained_authority = sha256_hex(b"retained-coordinator-authority");
     let recovering_authority = sha256_hex(b"recovering-coordinator-authority");
@@ -195,7 +180,7 @@ fn recovery_drains_a_healthy_outbox_behind_more_than_one_page_of_failing_heads()
 
 #[test]
 fn recovery_refusal_keeps_one_failure_and_a_count_as_failing_heads_grow() -> TestResult {
-    let kernel = recovering_kernel();
+    let kernel = recovering_kernel()?;
     let store = InMemoryAdmissionOperationStore::new();
     let retained_authority = sha256_hex(b"retained-coordinator-authority");
     let recovering_authority = sha256_hex(b"recovering-coordinator-authority");

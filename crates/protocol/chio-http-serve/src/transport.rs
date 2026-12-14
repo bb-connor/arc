@@ -18,12 +18,34 @@ use tokio::{
 };
 use tokio_rustls::{server::TlsStream, TlsAcceptor};
 
+/// Which peers a TLS listener serves. There is no mixed mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListenerProfile {
+    /// Other Chio processes: TLS 1.3, `MLKEM1024`, ML-DSA-87 certificate.
+    #[default]
+    Chio,
+    /// Browsers and third parties: TLS 1.3, `X25519MLKEM768` or
+    /// `SECP384R1MLKEM1024`, WebPKI certificate.
+    Public,
+}
+
+impl ListenerProfile {
+    /// The `chio-tls` profile every handshake on this listener must match.
+    fn tls_profile(self) -> chio_tls::Profile {
+        match self {
+            Self::Chio => chio_tls::Profile::Chio,
+            Self::Public => chio_tls::Profile::External,
+        }
+    }
+}
+
 /// Explicit transport posture. A public plaintext listener requires operator opt-in.
 #[derive(Clone, Debug, Default)]
 pub struct ServerTransportConfig {
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     pub allow_plaintext: bool,
+    pub tls_profile: ListenerProfile,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -40,8 +62,8 @@ pub enum TransportError {
     IdentityShape,
     #[error("invalid TLS PEM encoding")]
     Pem(#[from] PemError),
-    #[error("invalid TLS identity or protocol configuration")]
-    Tls(#[from] rustls::Error),
+    #[error("TLS configuration was refused by the transport profile")]
+    Profile(#[from] chio_tls::TlsError),
 }
 
 impl ServerTransportConfig {
@@ -60,11 +82,18 @@ impl ServerTransportConfig {
 /// Loaded once before startup side effects; connection failures never downgrade.
 #[derive(Clone, Default)]
 pub struct PreparedServerTransport {
-    acceptor: Option<TlsAcceptor>,
+    acceptor: Option<(TlsAcceptor, chio_tls::Profile)>,
 }
 
 impl PreparedServerTransport {
-    pub fn from_pem(certificate: &[u8], private_key: &[u8]) -> Result<Self, TransportError> {
+    /// Build the listener's TLS identity under `profile`. The certificate
+    /// chain and key are refused unless they fit the profile (an ML-DSA-87
+    /// key for `Chio`); no listener offers TLS 1.2 or a classical-only group.
+    pub fn from_pem(
+        profile: ListenerProfile,
+        certificate: &[u8],
+        private_key: &[u8],
+    ) -> Result<Self, TransportError> {
         if certificate.len() > 2 * 1024 * 1024 || private_key.len() > 64 * 1024 {
             return Err(TransportError::IdentityShape);
         }
@@ -76,22 +105,24 @@ impl PreparedServerTransport {
             return Err(TransportError::IdentityShape);
         }
         let mut key = private_pem::private_key(private_key)?;
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        // Transfer wiping custody directly to the explicit AWS-LC key provider.
-        // rustls CertifiedKey::from_der calls load_private_key first; AWS-LC
-        // immediately wraps the owned DER in Zeroizing, including on error.
-        .with_single_cert(
+        let identity = chio_tls::Identity::new(
             certificates,
+            // Transfer wiping custody directly to the profile's AWS-LC key provider.
+            // rustls CertifiedKey::from_der calls load_private_key first; AWS-LC
+            // immediately wraps the owned DER in Zeroizing, including on error.
             std::mem::replace(&mut *key, PrivateKeyDer::Pkcs8(Vec::new().into())),
         )?;
         // The serving profile supports HTTP/1.1. Never advertise an unavailable protocol.
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let config = match profile {
+            ListenerProfile::Chio => {
+                chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])?
+            }
+            ListenerProfile::Public => {
+                chio_tls::public_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])?
+            }
+        };
         Ok(Self {
-            acceptor: Some(TlsAcceptor::from(Arc::new(config))),
+            acceptor: Some((TlsAcceptor::from(Arc::new(config)), profile.tls_profile())),
         })
     }
 
@@ -112,7 +143,7 @@ impl PreparedServerTransport {
 /// the permit throughout handshake, request handling and shutdown.
 pub struct TransportListener {
     inner: TcpListener,
-    acceptor: Option<TlsAcceptor>,
+    acceptor: Option<(TlsAcceptor, chio_tls::Profile)>,
     pub(crate) handshake_timeout: Duration,
 }
 
@@ -128,10 +159,13 @@ impl Listener for TransportListener {
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         let (stream, peer) = Listener::accept(&mut self.inner).await;
         let state = match &self.acceptor {
-            Some(acceptor) => Connection::Handshake(Box::pin(tokio::time::timeout(
-                self.handshake_timeout,
-                acceptor.accept(stream),
-            ))),
+            Some((acceptor, profile)) => Connection::Handshake(
+                Box::pin(tokio::time::timeout(
+                    self.handshake_timeout,
+                    acceptor.accept(stream),
+                )),
+                *profile,
+            ),
             None => Connection::Plain(stream),
         };
         (TransportIo { state }, peer)
@@ -143,7 +177,10 @@ impl Listener for TransportListener {
 
 enum Connection {
     Plain(TcpStream),
-    Handshake(Pin<Box<tokio::time::Timeout<tokio_rustls::Accept<TcpStream>>>>),
+    Handshake(
+        Pin<Box<tokio::time::Timeout<tokio_rustls::Accept<TcpStream>>>>,
+        chio_tls::Profile,
+    ),
     Tls(Box<TlsStream<TcpStream>>),
     Closed,
 }
@@ -156,11 +193,19 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 impl TransportIo {
     fn poll_stream(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&mut dyn Stream>> {
-        if let Connection::Handshake(handshake) = &mut self.state {
+        if let Connection::Handshake(handshake, profile) = &mut self.state {
+            let profile = *profile;
             let result = std::task::ready!(handshake.as_mut().poll(cx));
             self.state = Connection::Closed;
             match result {
-                Ok(Ok(stream)) => self.state = Connection::Tls(Box::new(stream)),
+                Ok(Ok(stream)) => {
+                    // Defence in depth: the config already restricts the
+                    // handshake, and a finished one is checked again here.
+                    if let Err(error) = chio_tls::ensure_negotiated(stream.get_ref().1, profile) {
+                        return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, error)));
+                    }
+                    self.state = Connection::Tls(Box::new(stream));
+                }
                 Ok(Err(error)) => return Poll::Ready(Err(error)),
                 Err(error) => {
                     return Poll::Ready(Err(io::Error::new(io::ErrorKind::TimedOut, error)))
@@ -170,7 +215,7 @@ impl TransportIo {
         Poll::Ready(match &mut self.state {
             Connection::Plain(stream) => Ok(stream),
             Connection::Tls(stream) => Ok(stream.as_mut()),
-            Connection::Closed | Connection::Handshake(_) => Err(io::Error::new(
+            Connection::Closed | Connection::Handshake(..) => Err(io::Error::new(
                 io::ErrorKind::NotConnected,
                 "TLS connection closed",
             )),

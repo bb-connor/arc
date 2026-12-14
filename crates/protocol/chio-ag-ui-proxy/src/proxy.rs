@@ -21,16 +21,16 @@ mod tests {
     use crate::event::{AgUiEvent, EventClassification, EventType, TargetComponent};
     use crate::transport::{Transport, TransportKind};
     use chio_core::capability::{
-        aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
-        attenuation::{delegate, DelegationLink, DelegationLinkBody},
+        attenuation::{delegate, scope_hash, DelegationLink, DelegationLinkBody, DelegationParent},
         features::{
             CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET,
         },
         scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, KeyId, KeySet, Keypair, RoleSigner};
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -69,56 +69,154 @@ mod tests {
         }
     }
 
+    fn role(key: &Keypair, role: AuthorityRole) -> RoleSigner {
+        RoleSigner::new(role, Arc::new(key.clone()))
+    }
+
+    fn token_body(
+        id: &str,
+        issuer: &Keypair,
+        subject: KeyId,
+        scope: ChioScope,
+        issued_at: u64,
+    ) -> CapabilityTokenBody {
+        CapabilityTokenBody {
+            id: id.to_string(),
+            issuer: issuer.public_key().id(),
+            subject,
+            scope,
+            issued_at,
+            expires_at: u64::MAX,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        }
+    }
+
+    /// A delegable grant for `tool_name` bound to the test session and chat
+    /// component, plus `extra` constraints. Plain delegation keeps the pinned
+    /// scope at every hop, so the root itself must allow delegation.
+    fn event_scope(tool_name: &str, extra: Vec<Constraint>) -> ChioScope {
+        let mut constraints = vec![
+            Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
+            Constraint::Custom("target_component_type".to_string(), "chat".to_string()),
+        ];
+        constraints.extend(extra);
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: AG_UI_SERVER_ID.to_string(),
+                tool_name: tool_name.to_string(),
+                operations: vec![Operation::Invoke, Operation::Delegate],
+                constraints,
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        }
+    }
+
+    fn submit_scope() -> ChioScope {
+        event_scope("submit", vec![])
+    }
+
+    fn component_scope(component_id: &str) -> ChioScope {
+        event_scope(
+            "submit",
+            vec![Constraint::Custom(
+                "target_component_id".to_string(),
+                component_id.to_string(),
+            )],
+        )
+    }
+
+    fn event_id_scope(event_id: &str) -> ChioScope {
+        event_scope(
+            "submit",
+            vec![Constraint::Custom(
+                "event_id".to_string(),
+                event_id.to_string(),
+            )],
+        )
+    }
+
+    /// Trust `issuer` for the Capability role with `scope` as its pinned root.
+    fn trusted_config(issuer: &Keypair, scope: &ChioScope) -> AgUiProxyConfig {
+        AgUiProxyConfig {
+            trusted_issuers: vec![issuer.public_key()],
+            capability_trust_roots: BTreeMap::from([(
+                issuer.public_key().id(),
+                scope_hash(scope).unwrap(),
+            )]),
+            ..Default::default()
+        }
+    }
+
+    fn block_reason(decision: &ProxyDecision) -> &str {
+        match decision {
+            ProxyDecision::Block { reason } => reason,
+            ProxyDecision::Forward => "",
+        }
+    }
+
+    /// An empty-scope capability from an issuer no proxy trusts.
     fn make_capability() -> CapabilityToken {
-        let kp = Keypair::generate();
+        let issuer = Keypair::generate();
         CapabilityToken::sign(
-            chio_core::capability::token::CapabilityTokenBody {
-                id: "cap-test".to_string(),
-                issuer: kp.public_key(),
-                subject: Keypair::generate().public_key(),
-                scope: chio_core::capability::scope::ChioScope::default(),
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: vec![],
-                aggregate_invocation_budget: None,
-            },
-            &kp,
+            token_body(
+                "cap-test",
+                &issuer,
+                Keypair::generate().public_key().id(),
+                ChioScope::default(),
+                0,
+            ),
+            &role(&issuer, AuthorityRole::Capability),
+        )
+        .unwrap()
+    }
+
+    fn sign_scoped(issuer: &Keypair, id: &str, scope: ChioScope) -> CapabilityToken {
+        CapabilityToken::sign(
+            token_body(id, issuer, Keypair::generate().public_key().id(), scope, 0),
+            &role(issuer, AuthorityRole::Capability),
         )
         .unwrap()
     }
 
     fn make_scoped_capability(issuer: &Keypair, tool_name: &str) -> CapabilityToken {
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: "cap-scoped".to_string(),
-                issuer: issuer.public_key(),
-                subject: Keypair::generate().public_key(),
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: AG_UI_SERVER_ID.to_string(),
-                        tool_name: tool_name.to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![
-                            Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
-                            Constraint::Custom(
-                                "target_component_type".to_string(),
-                                "chat".to_string(),
-                            ),
-                        ],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: vec![],
-                aggregate_invocation_budget: None,
+        sign_scoped(issuer, "cap-scoped", event_scope(tool_name, vec![]))
+    }
+
+    /// A capability `child_id` delegated once from `parent_id` without narrowing `scope`.
+    fn sign_delegated(
+        issuer: &Keypair,
+        child_id: &str,
+        parent_id: &str,
+        scope: ChioScope,
+    ) -> CapabilityToken {
+        let delegator = Keypair::generate();
+        let delegatee = Keypair::generate().public_key().id();
+        let parent_link = DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: parent_id.to_string(),
+                delegator: delegator.public_key().id(),
+                delegatee,
+                attenuations: vec![],
+                timestamp: 0,
+                scope_hash: scope_hash(&scope).unwrap(),
+                aggregate_budget: None,
+                cumulative_approval: None,
             },
-            issuer,
+            &role(&delegator, AuthorityRole::Subject),
+        )
+        .unwrap();
+        let mut body = token_body(child_id, issuer, delegatee, scope, 0);
+        body.delegation_chain = vec![parent_link];
+        CapabilityToken::sign_with_keys(
+            body,
+            KeySet::from_untrusted_keys([delegator.public_key()]).unwrap(),
+            &role(issuer, AuthorityRole::Capability),
         )
         .unwrap()
     }
@@ -129,173 +227,7 @@ mod tests {
         child_id: &str,
         parent_id: &str,
     ) -> CapabilityToken {
-        let delegatee = Keypair::generate().public_key();
-        let parent_link = DelegationLink::sign(
-            DelegationLinkBody {
-                capability_id: parent_id.to_string(),
-                delegator: issuer.public_key(),
-                delegatee: delegatee.clone(),
-                attenuations: vec![],
-                timestamp: 0,
-                scope_hash: None,
-                aggregate_budget: None,
-                cumulative_approval: None,
-            },
-            issuer,
-        )
-        .unwrap();
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: child_id.to_string(),
-                issuer: issuer.public_key(),
-                subject: delegatee,
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: AG_UI_SERVER_ID.to_string(),
-                        tool_name: tool_name.to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![
-                            Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
-                            Constraint::Custom(
-                                "target_component_type".to_string(),
-                                "chat".to_string(),
-                            ),
-                        ],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: vec![parent_link],
-                aggregate_invocation_budget: None,
-            },
-            issuer,
-        )
-        .unwrap()
-    }
-
-    fn make_delegated_component_scoped_capability(
-        issuer: &Keypair,
-        tool_name: &str,
-        child_id: &str,
-        parent_id: &str,
-        component_id: &str,
-    ) -> CapabilityToken {
-        let delegatee = Keypair::generate().public_key();
-        let parent_link = DelegationLink::sign(
-            DelegationLinkBody {
-                capability_id: parent_id.to_string(),
-                delegator: issuer.public_key(),
-                delegatee: delegatee.clone(),
-                attenuations: vec![],
-                timestamp: 0,
-                scope_hash: None,
-                aggregate_budget: None,
-                cumulative_approval: None,
-            },
-            issuer,
-        )
-        .unwrap();
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: child_id.to_string(),
-                issuer: issuer.public_key(),
-                subject: delegatee,
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: AG_UI_SERVER_ID.to_string(),
-                        tool_name: tool_name.to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![
-                            Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
-                            Constraint::Custom(
-                                "target_component_type".to_string(),
-                                "chat".to_string(),
-                            ),
-                            Constraint::Custom(
-                                "target_component_id".to_string(),
-                                component_id.to_string(),
-                            ),
-                        ],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: vec![parent_link],
-                aggregate_invocation_budget: None,
-            },
-            issuer,
-        )
-        .unwrap()
-    }
-
-    fn make_delegated_event_scoped_capability(
-        issuer: &Keypair,
-        tool_name: &str,
-        child_id: &str,
-        parent_id: &str,
-        event_id: &str,
-    ) -> CapabilityToken {
-        let delegatee = Keypair::generate().public_key();
-        let parent_link = DelegationLink::sign(
-            DelegationLinkBody {
-                capability_id: parent_id.to_string(),
-                delegator: issuer.public_key(),
-                delegatee: delegatee.clone(),
-                attenuations: vec![],
-                timestamp: 0,
-                scope_hash: None,
-                aggregate_budget: None,
-                cumulative_approval: None,
-            },
-            issuer,
-        )
-        .unwrap();
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: child_id.to_string(),
-                issuer: issuer.public_key(),
-                subject: delegatee,
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: AG_UI_SERVER_ID.to_string(),
-                        tool_name: tool_name.to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![
-                            Constraint::Custom("event_id".to_string(), event_id.to_string()),
-                            Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
-                            Constraint::Custom(
-                                "target_component_type".to_string(),
-                                "chat".to_string(),
-                            ),
-                        ],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                issued_at: 0,
-                expires_at: u64::MAX,
-                delegation_chain: vec![parent_link],
-                aggregate_invocation_budget: None,
-            },
-            issuer,
-        )
-        .unwrap()
+        sign_delegated(issuer, child_id, parent_id, event_scope(tool_name, vec![]))
     }
 
     fn parent_budget_snapshot(parent_id: &str) -> ParentBudgetSnapshot {
@@ -334,18 +266,14 @@ mod tests {
     #[test]
     fn permissive_constructor_with_invalid_budget_snapshot_still_fails_closed_on_delegation() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![ParentBudgetSnapshot {
-                    parent_token_id: "cap-parent-invalid".to_string(),
-                    parent_share_bps: 10_001,
-                    admitted_children: vec![],
-                }],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        );
+        let proxy = AgUiProxy::new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![ParentBudgetSnapshot {
+                parent_token_id: "cap-parent-invalid".to_string(),
+                parent_share_bps: 10_001,
+                admitted_children: vec![],
+            }],
+            ..trusted_config(&issuer, &submit_scope())
+        });
         let event = make_event(EventClassification::Submit);
         let cap = make_delegated_scoped_capability(
             &issuer,
@@ -359,26 +287,15 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("sibling-sum budget"));
+        assert!(block_reason(&decision).contains("sibling-sum budget"));
         assert_eq!(transport.events_blocked, 1);
     }
 
-    fn proxy_with_trusted_issuer(issuer: &Keypair) -> AgUiProxy {
-        AgUiProxy::new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+    fn proxy_with_trusted_issuer(issuer: &Keypair, scope: &ChioScope) -> AgUiProxy {
+        AgUiProxy::new(trusted_config(issuer, scope))
     }
 
     fn cumulative_constraint(
@@ -432,20 +349,18 @@ mod tests {
     fn cumulative_family_fixture(
     ) -> TestResult<(Keypair, CapabilityToken, CapabilityToken, CapabilityToken)> {
         let issuer = Keypair::generate();
+        let signer = role(&issuer, AuthorityRole::Capability);
         let root_subject = Keypair::generate();
         let delegatee = Keypair::generate();
-        let root_body = CapabilityTokenBody {
-            id: "cap-ag-ui-cumulative-root".to_string(),
-            issuer: issuer.public_key(),
-            subject: root_subject.public_key(),
-            scope: cumulative_ag_ui_scope(true, 100, None),
-            issued_at: 1_700_000_000,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
+        let root_body = token_body(
+            "cap-ag-ui-cumulative-root",
+            &issuer,
+            root_subject.public_key().id(),
+            cumulative_ag_ui_scope(true, 100, None),
+            1_700_000_000,
+        );
         let root =
-            CapabilityToken::sign_cumulative_approval_family_root(root_body.clone(), &issuer)?;
+            CapabilityToken::sign_cumulative_approval_family_root(root_body.clone(), &signer)?;
         let binding = root
             .scope
             .grants
@@ -454,61 +369,69 @@ mod tests {
             .and_then(Constraint::cumulative_approval_root_binding)
             .cloned()
             .ok_or_else(|| std::io::Error::other("cumulative root binding missing"))?;
-        let child_scope = cumulative_ag_ui_scope(false, 80, Some(binding));
+        let issuer_key = issuer.public_key();
+        let trusted_scope_hash = scope_hash(&root.scope)?;
+        let parent = DelegationParent {
+            token: &root,
+            issuer_key: &issuer_key,
+            trusted_scope_hash: &trusted_scope_hash,
+        };
+        let mut child_body = token_body(
+            "cap-ag-ui-cumulative-child",
+            &issuer,
+            delegatee.public_key().id(),
+            cumulative_ag_ui_scope(false, 80, Some(binding)),
+            1_700_000_001,
+        );
         let receipt = delegate(
-            &root,
-            &child_scope,
-            &root_subject,
+            parent,
+            &child_body.scope,
+            &role(&root_subject, AuthorityRole::Subject),
             &delegatee.public_key(),
             Default::default(),
             1_700_000_001,
             [14_u8; 16],
         )?;
-        let child = CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: "cap-ag-ui-cumulative-child".to_string(),
-                issuer: issuer.public_key(),
-                subject: delegatee.public_key(),
-                scope: child_scope,
-                issued_at: 1_700_000_001,
-                expires_at: u64::MAX,
-                delegation_chain: receipt.complete_chain(),
-                aggregate_invocation_budget: None,
-            },
-            &issuer,
+        child_body.delegation_chain = receipt.complete_chain();
+        let child = CapabilityToken::sign_cumulative_descendant(
+            child_body,
+            KeySet::from_untrusted_keys([root_subject.public_key()])?,
+            parent,
+            &signer,
         )?;
 
         let mut wrong_root_body = root_body;
         wrong_root_body.id = "cap-ag-ui-cumulative-wrong-root".to_string();
-        wrong_root_body.subject = Keypair::generate().public_key();
+        wrong_root_body.subject = Keypair::generate().public_key().id();
         let wrong_root =
-            CapabilityToken::sign_cumulative_approval_family_root(wrong_root_body, &issuer)?;
+            CapabilityToken::sign_cumulative_approval_family_root(wrong_root_body, &signer)?;
         Ok((issuer, root, child, wrong_root))
     }
 
     #[test]
     fn aggregate_capability_is_blocked_until_enforcement_is_available() {
         let issuer = Keypair::generate();
-        let base = make_scoped_capability(&issuer, "submit");
-        let mut body = base.body();
-        body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
-            scope: AggregateInvocationScope::Capability,
-            max_invocations: 1,
-            root_binding: None,
-        });
-        let capability = CapabilityToken::sign(body, &issuer).unwrap();
+        let capability = CapabilityToken::sign_aggregate_family_root(
+            token_body(
+                "cap-scoped",
+                &issuer,
+                Keypair::generate().public_key().id(),
+                submit_scope(),
+                0,
+            ),
+            1,
+            &role(&issuer, AuthorityRole::Capability),
+        )
+        .unwrap();
+        assert!(capability.aggregate_invocation_budget.is_some());
         let mut peer_capabilities = CapabilityNegotiation::v1_default();
         peer_capabilities
             .features
             .insert(AGGREGATE_INVOCATION_BUDGET.to_string(), true);
-        let proxy = AgUiProxy::new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                peer_capabilities,
-                ..Default::default()
-            },
-            Keypair::generate(),
-        );
+        let proxy = AgUiProxy::new(AgUiProxyConfig {
+            peer_capabilities,
+            ..trusted_config(&issuer, &capability.scope)
+        });
         let event = make_event(EventClassification::Submit);
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -516,15 +439,12 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&event, Some(&capability), &mut transport)
             .unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
-        assert!(receipt.denial_reason.as_deref().is_some_and(
-            |reason| reason.contains("aggregate invocation enforcement is unavailable")
-        ));
+        assert!(block_reason(&decision).contains("aggregate invocation enforcement is unavailable"));
         assert_eq!(transport.events_blocked, 1);
     }
 
@@ -554,30 +474,25 @@ mod tests {
             if let Some(supplied_root) = supplied_root {
                 capability_family_roots.insert(root.id.clone(), supplied_root);
             }
-            let proxy = AgUiProxy::try_new(
-                AgUiProxyConfig {
-                    trusted_issuers: vec![issuer.public_key()],
-                    peer_capabilities: peer_capabilities.clone(),
-                    capability_family_roots,
-                    parent_budget_snapshots: vec![parent_budget_snapshot(&root.id)],
-                    ..Default::default()
-                },
-                Keypair::generate(),
-            )?;
+            let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+                peer_capabilities: peer_capabilities.clone(),
+                capability_family_roots,
+                parent_budget_snapshots: vec![parent_budget_snapshot(&root.id)],
+                ..trusted_config(&issuer, &root.scope)
+            })?;
             let mut transport = Transport::new(
                 TransportKind::WebSocket,
                 format!("ws-cumulative-{name}"),
                 "agent-1".to_string(),
             );
-            let (decision, receipt) = proxy.evaluate(
+            let decision = proxy.evaluate(
                 &make_event(EventClassification::Submit),
                 Some(&child),
                 &mut transport,
             )?;
 
             assert!(matches!(decision, ProxyDecision::Block { .. }));
-            assert!(!receipt.allowed);
-            let reason = receipt.denial_reason.as_deref().unwrap_or_default();
+            let reason = block_reason(&decision);
             assert!(reason.contains(expected), "{name}: {reason}");
         }
         Ok(())
@@ -585,7 +500,7 @@ mod tests {
 
     #[test]
     fn display_event_blocked_without_capability_by_default() {
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), Keypair::generate());
+        let proxy = AgUiProxy::new(AgUiProxyConfig::default());
         let event = make_event(EventClassification::Display);
         let mut transport = Transport::new(
             TransportKind::Sse,
@@ -593,9 +508,8 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, None, &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, None, &mut transport).unwrap();
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
     }
 
@@ -605,7 +519,7 @@ mod tests {
             allow_display_without_capability: true,
             ..Default::default()
         };
-        let proxy = AgUiProxy::new(config, Keypair::generate());
+        let proxy = AgUiProxy::new(config);
         let event = make_event(EventClassification::Display);
         let mut transport = Transport::new(
             TransportKind::Sse,
@@ -613,15 +527,14 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, None, &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, None, &mut transport).unwrap();
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
         assert_eq!(transport.events_forwarded, 1);
     }
 
     #[test]
     fn display_event_rejects_untrusted_capability_by_default() {
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), Keypair::generate());
+        let proxy = AgUiProxy::new(AgUiProxyConfig::default());
         let event = make_event(EventClassification::Display);
         let cap = make_capability();
         let mut transport = Transport::new(
@@ -630,23 +543,17 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-test");
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("issuer is not trusted"));
+        assert!(block_reason(&decision).contains("issuer is not trusted"));
     }
 
     #[test]
     fn display_event_requires_display_scope_when_capability_supplied() {
         let issuer = Keypair::generate();
-        let proxy = proxy_with_trusted_issuer(&issuer);
+        let proxy = proxy_with_trusted_issuer(&issuer, &submit_scope());
         let event = make_event(EventClassification::Display);
         let submit_cap = make_scoped_capability(&issuer, "submit");
         let mut transport = Transport::new(
@@ -655,18 +562,13 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&event, Some(&submit_cap), &mut transport)
             .unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("scope does not authorize"));
+        assert!(block_reason(&decision).contains("scope does not authorize"));
     }
 
     #[test]
@@ -675,7 +577,7 @@ mod tests {
             allow_display_without_capability: true,
             ..Default::default()
         };
-        let proxy = AgUiProxy::new(config, Keypair::generate());
+        let proxy = AgUiProxy::new(config);
         let event = AgUiEvent {
             event_id: "  ".to_string(),
             ..make_event(EventClassification::Display)
@@ -688,7 +590,7 @@ mod tests {
 
         let err = proxy
             .evaluate(&event, None, &mut transport)
-            .expect_err("empty event_id must fail before AG-UI receipt construction");
+            .expect_err("empty event_id must fail before evaluation");
         assert_eq!(
             err.to_string(),
             "invalid event: event_id must be a non-empty string"
@@ -702,7 +604,7 @@ mod tests {
             allow_display_without_capability: true,
             ..Default::default()
         };
-        let proxy = AgUiProxy::new(config, Keypair::generate());
+        let proxy = AgUiProxy::new(config);
         let event = AgUiEvent {
             target: Some(TargetComponent {
                 component_type: " ".to_string(),
@@ -718,7 +620,7 @@ mod tests {
 
         let err = proxy
             .evaluate(&event, None, &mut transport)
-            .expect_err("empty target component type must fail before receipt construction");
+            .expect_err("empty target component type must fail before evaluation");
         assert_eq!(
             err.to_string(),
             "invalid event: target.component_type must be a non-empty string"
@@ -767,7 +669,7 @@ mod tests {
                 allow_display_without_capability: true,
                 ..Default::default()
             };
-            let proxy = AgUiProxy::new(config, Keypair::generate());
+            let proxy = AgUiProxy::new(config);
             let mut transport = Transport::new(
                 TransportKind::Sse,
                 format!("conn-malformed-{field}"),
@@ -776,7 +678,7 @@ mod tests {
 
             let err = proxy
                 .evaluate(&event, None, &mut transport)
-                .expect_err("malformed event identity must fail before receipt construction");
+                .expect_err("malformed event identity must fail before evaluation");
             assert_eq!(
                 err.to_string(),
                 format!(
@@ -789,7 +691,7 @@ mod tests {
 
     #[test]
     fn mutating_event_requires_capability() {
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), Keypair::generate());
+        let proxy = AgUiProxy::new(AgUiProxyConfig::default());
         let event = make_event(EventClassification::Mutate);
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -798,20 +700,18 @@ mod tests {
         );
 
         // Without capability
-        let (decision, _) = proxy.evaluate(&event, None, &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, None, &mut transport).unwrap();
         assert!(matches!(decision, ProxyDecision::Block { .. }));
 
         // With an untrusted empty-scope capability
         let cap = make_capability();
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-test");
     }
 
     #[test]
     fn restricted_event_rejects_self_signed_empty_scope_capability() {
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), Keypair::generate());
+        let proxy = AgUiProxy::new(AgUiProxyConfig::default());
         let event = make_event(EventClassification::Submit);
         let cap = make_capability();
         let mut transport = Transport::new(
@@ -820,17 +720,16 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
     }
 
     #[test]
     fn restricted_event_accepts_properly_scoped_trusted_capability() {
         let issuer = Keypair::generate();
-        let proxy = proxy_with_trusted_issuer(&issuer);
+        let proxy = proxy_with_trusted_issuer(&issuer, &submit_scope());
         let event = make_event(EventClassification::Submit);
         let cap = make_scoped_capability(&issuer, "submit");
         let mut transport = Transport::new(
@@ -839,25 +738,19 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
         assert_eq!(transport.events_forwarded, 1);
-        assert_eq!(receipt.capability_id, "cap-scoped");
     }
 
     #[test]
     fn restricted_event_accepts_delegated_capability_with_parent_budget_snapshot() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &submit_scope())
+        })
         .unwrap();
         let event = make_event(EventClassification::Submit);
         let cap = make_delegated_scoped_capability(&issuer, "submit", "cap-child", "cap-parent");
@@ -867,26 +760,20 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
         assert_eq!(transport.events_forwarded, 1);
-        assert_eq!(receipt.capability_id, "cap-child");
     }
 
     #[test]
     fn restricted_event_rejects_delegated_capability_with_revoked_parent() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                revoked_capability_ids: vec!["cap-parent".to_string()],
-                parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            revoked_capability_ids: vec!["cap-parent".to_string()],
+            parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &submit_scope())
+        })
         .unwrap();
         let event = make_event(EventClassification::Submit);
         let cap = make_delegated_scoped_capability(&issuer, "submit", "cap-child", "cap-parent");
@@ -896,21 +783,17 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("delegation ancestor has been revoked")));
+        assert!(block_reason(&decision).contains("delegation ancestor has been revoked"));
         assert_eq!(transport.events_blocked, 1);
     }
 
     #[test]
     fn restricted_event_accepts_delegated_capability_after_runtime_parent_registration() {
         let issuer = Keypair::generate();
-        let proxy = proxy_with_trusted_issuer(&issuer);
+        let proxy = proxy_with_trusted_issuer(&issuer, &submit_scope());
         proxy
             .register_parent_budget("cap-parent", 10_000)
             .expect("register parent budget");
@@ -922,24 +805,18 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-child");
     }
 
     #[test]
     fn denied_delegated_event_does_not_consume_sibling_budget() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &submit_scope())
+        })
         .unwrap();
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -955,7 +832,7 @@ mod tests {
         let wrong_session_cap =
             make_delegated_scoped_capability(&issuer, "submit", "cap-wrong", "cap-parent");
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(
                 &wrong_session_event,
                 Some(&wrong_session_cap),
@@ -964,13 +841,8 @@ mod tests {
             .unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("scope does not authorize"));
+        assert!(block_reason(&decision).contains("scope does not authorize"));
 
         let valid_event = AgUiEvent {
             event_id: "evt-valid-session".to_string(),
@@ -979,27 +851,21 @@ mod tests {
         let valid_cap =
             make_delegated_scoped_capability(&issuer, "submit", "cap-valid", "cap-parent");
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&valid_event, Some(&valid_cap), &mut transport)
             .unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-valid");
         assert_eq!(transport.events_forwarded, 1);
     }
 
     #[test]
     fn payload_event_id_spoofing_is_denied_without_consuming_sibling_budget() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &event_id_scope("evt-authorized"))
+        })
         .unwrap();
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -1015,61 +881,48 @@ mod tests {
             }),
             ..make_event(EventClassification::Submit)
         };
-        let spoofed_cap = make_delegated_event_scoped_capability(
+        let spoofed_cap = sign_delegated(
             &issuer,
-            "submit",
             "cap-spoofed",
             "cap-parent",
-            "evt-authorized",
+            event_id_scope("evt-authorized"),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&spoofed_event, Some(&spoofed_cap), &mut transport)
             .unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("scope does not authorize"));
+        assert!(block_reason(&decision).contains("scope does not authorize"));
 
         let valid_event = AgUiEvent {
-            event_id: "evt-valid-sibling".to_string(),
+            event_id: "evt-authorized".to_string(),
             payload: serde_json::json!({"text": "valid"}),
             ..make_event(EventClassification::Submit)
         };
-        let valid_cap = make_delegated_event_scoped_capability(
+        let valid_cap = sign_delegated(
             &issuer,
-            "submit",
             "cap-valid-sibling",
             "cap-parent",
-            "evt-valid-sibling",
+            event_id_scope("evt-authorized"),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&valid_event, Some(&valid_cap), &mut transport)
             .unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-valid-sibling");
         assert_eq!(transport.events_forwarded, 1);
     }
 
     #[test]
     fn payload_session_and_target_spoofing_is_denied_without_consuming_sibling_budget() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![parent_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &component_scope("composer"))
+        })
         .unwrap();
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -1091,26 +944,20 @@ mod tests {
             }),
             ..make_event(EventClassification::Submit)
         };
-        let spoofed_cap = make_delegated_component_scoped_capability(
+        let spoofed_cap = sign_delegated(
             &issuer,
-            "submit",
             "cap-metadata-spoof",
             "cap-parent",
-            "composer",
+            component_scope("composer"),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&spoofed_event, Some(&spoofed_cap), &mut transport)
             .unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("scope does not authorize"));
+        assert!(block_reason(&decision).contains("scope does not authorize"));
 
         let valid_event = AgUiEvent {
             event_id: "evt-valid-metadata-sibling".to_string(),
@@ -1121,35 +968,28 @@ mod tests {
             payload: serde_json::json!({"text": "valid"}),
             ..make_event(EventClassification::Submit)
         };
-        let valid_cap = make_delegated_component_scoped_capability(
+        let valid_cap = sign_delegated(
             &issuer,
-            "submit",
             "cap-valid-metadata-sibling",
             "cap-parent",
-            "composer",
+            component_scope("composer"),
         );
 
-        let (decision, receipt) = proxy
+        let decision = proxy
             .evaluate(&valid_event, Some(&valid_cap), &mut transport)
             .unwrap();
 
         assert_eq!(decision, ProxyDecision::Forward);
-        assert!(receipt.allowed);
-        assert_eq!(receipt.capability_id, "cap-valid-metadata-sibling");
         assert_eq!(transport.events_forwarded, 1);
     }
 
     #[test]
     fn restricted_event_rejects_oversubscribed_delegated_sibling() {
         let issuer = Keypair::generate();
-        let proxy = AgUiProxy::try_new(
-            AgUiProxyConfig {
-                trusted_issuers: vec![issuer.public_key()],
-                parent_budget_snapshots: vec![oversubscribed_budget_snapshot("cap-parent")],
-                ..Default::default()
-            },
-            Keypair::generate(),
-        )
+        let proxy = AgUiProxy::try_new(AgUiProxyConfig {
+            parent_budget_snapshots: vec![oversubscribed_budget_snapshot("cap-parent")],
+            ..trusted_config(&issuer, &submit_scope())
+        })
         .unwrap();
         let event = make_event(EventClassification::Submit);
         let cap = make_delegated_scoped_capability(&issuer, "submit", "cap-child", "cap-parent");
@@ -1159,16 +999,11 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
-        assert!(receipt
-            .denial_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("sibling-sum budget"));
+        assert!(block_reason(&decision).contains("sibling-sum budget"));
     }
 
     #[test]
@@ -1177,7 +1012,7 @@ mod tests {
             allow_display_without_capability: true,
             ..Default::default()
         };
-        let proxy = AgUiProxy::new(config, Keypair::generate());
+        let proxy = AgUiProxy::new(config);
         let event = make_event_with_type(EventType::StateUpdate, EventClassification::Display);
         let mut transport = Transport::new(
             TransportKind::WebSocket,
@@ -1185,16 +1020,15 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, None, &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, None, &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
     }
 
     #[test]
     fn server_classified_restricted_event_requires_verified_capability() {
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), Keypair::generate());
+        let proxy = AgUiProxy::new(AgUiProxyConfig::default());
         let event = make_event_with_type(EventType::StateUpdate, EventClassification::Mutate);
         let cap = make_capability();
         let mut transport = Transport::new(
@@ -1203,10 +1037,9 @@ mod tests {
             "agent-1".to_string(),
         );
 
-        let (decision, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
+        let decision = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
 
         assert!(matches!(decision, ProxyDecision::Block { .. }));
-        assert!(!receipt.allowed);
         assert_eq!(transport.events_blocked, 1);
     }
 
@@ -1266,24 +1099,5 @@ mod tests {
             ..carrier_grant(Constraint::OutputDigestSha256("aa".repeat(32)))
         };
         assert!(super::helpers::grant_binds_event(&unconstrained, &event));
-    }
-
-    #[test]
-    fn receipt_includes_transport_and_event_metadata() {
-        let kp = Keypair::generate();
-        let proxy = AgUiProxy::new(AgUiProxyConfig::default(), kp);
-        let event = make_event(EventClassification::Display);
-        let cap = make_capability();
-        let mut transport = Transport::new(
-            TransportKind::WebSocket,
-            "ws-2".to_string(),
-            "agent-1".to_string(),
-        );
-
-        let (_, receipt) = proxy.evaluate(&event, Some(&cap), &mut transport).unwrap();
-        assert_eq!(receipt.transport, TransportKind::WebSocket);
-        assert_eq!(receipt.event_type, EventType::TextStream);
-        assert!(receipt.target.is_some());
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
     }
 }
