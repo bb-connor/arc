@@ -863,7 +863,7 @@ impl BrokerAuditTrustConfiguration<'_> {
     pub fn digest(&self) -> Result<String> {
         self.validate()?;
         let mut trusted_approvers = self.governed_admin_policy.trusted_approvers.clone();
-        trusted_approvers.sort_unstable_by_key(PublicKey::to_hex);
+        trusted_approvers.sort_unstable_by_key(PublicKey::id);
 
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]

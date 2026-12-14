@@ -142,7 +142,7 @@ impl BrokerQuotaVerifier {
                 > crate::daemon::MAX_DAEMON_COMBINED_RESPONSE_BYTES
             || execute.invocation_id != context.request_id
             || body.parent_capability_id != context.capability_id
-            || body.subject != context.subject.id()
+            || body.subject != context.subject
             || body.provider_adapter_id != self.config.provider_adapter_id
             || body.provider_adapter_version != self.config.provider_adapter_version
             || execute.request.destination != body.destination
@@ -191,7 +191,7 @@ impl BrokerQuotaVerifier {
         Ok(SupplementalQuotaVerificationRecord {
             profile: BROKER_CAPABILITY_EXECUTION_PROFILE.into(),
             broker_capability_id: body.capability_id.clone(),
-            issuer: body.issuer.clone(),
+            issuer: body.issuer.id(),
             // Invocation IDs and proof nonces must not create fresh quota owners.
             request_constraint_digest: hex::encode(Sha256::digest(canonical(body)?)),
             max_invocations: body.maximum_executions,
