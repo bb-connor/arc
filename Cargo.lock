@@ -2757,7 +2757,6 @@ dependencies = [
 name = "chio-chaos"
 version = "0.1.0"
 dependencies = [
- "chio-attest-verify",
  "chio-core-types",
  "chio-guards",
  "chio-kernel",
@@ -2770,7 +2769,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
 ]
