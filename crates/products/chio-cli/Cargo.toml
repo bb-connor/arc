@@ -89,6 +89,7 @@ chio-secure-ipc = { workspace = true }
 chio-store-sqlite = { workspace = true }
 chio-tee-frame = { workspace = true }
 chio-tool-call-fabric = { workspace = true }
+chio-tls = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-workflow = { workspace = true }
