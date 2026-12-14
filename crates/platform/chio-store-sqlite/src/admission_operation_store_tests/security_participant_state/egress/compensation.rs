@@ -82,6 +82,7 @@ pub(super) fn compensate(
                 context,
                 serde_json::json!({"policy": "native-egress-compensation"}),
                 receipt,
+                &original,
             )?,
         )
     };

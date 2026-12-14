@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use super::super::{ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots};
 use super::{database_location, reclaim_abandoned_snapshots, Location};
 use crate::receipt_query_snapshot_backing::snapshot_parent_of;
-use crate::receipt_store::SqliteReceiptStore;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -355,7 +354,7 @@ fn reclamation_runs_only_where_the_path_resolves_and_never_opens_the_database() 
 
 /// A snapshot service serving the receipt store opened at `configured`.
 fn ready_service(configured: &Path) -> Result<ReceiptQuerySnapshots, Box<dyn std::error::Error>> {
-    let store = std::sync::Arc::new(SqliteReceiptStore::open(configured)?);
+    let store = std::sync::Arc::new(crate::evidence_export::tests::open_evidence_store(configured));
     let service = ReceiptQuerySnapshots::start(
         store,
         ReceiptQuerySnapshotConfig {

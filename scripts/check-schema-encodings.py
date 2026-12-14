@@ -135,6 +135,7 @@ _TOKEN = "spec/schemas/chio-wire/v1/capability/token.schema.json"
 _SETTLEMENT_BUNDLE = "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json"
 KEY_LOCATIONS: tuple[tuple[str, ...], ...] = (
     *((f"spec/schemas/chio-finding/v1/{stem}.schema.json", "/$defs/ed25519PublicKey") for stem in _FINDING_KEY_DEFS),
+    ("spec/schemas/chio-finding/v1/bond-observation-request.schema.json", "/$defs/keyId"),
     ("spec/schemas/chio-finding/v1/finding.schema.json", "/properties/issuer"),
     ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/body/properties/seller"),
     ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/signerKey"),

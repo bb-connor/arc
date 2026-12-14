@@ -2,7 +2,7 @@
 // or 'cargo xtask codegen --lang go'.
 //
 // Source: spec/schemas/chio-wire/v1/**/*.schema.json
-// Schema content SHA-256: 526c8b99b85b710dcc67cb874cf47c0b6d25e6bdeb28669b142316103c7896c9
+// Schema content SHA-256: 0b1f1d925f6dd912ddb2189d15019a9383c40c25d539866ac4044dee98cbdb78
 // Tool:   oapi-codegen v2.4.1 (see xtask/codegen-tools.lock.toml)
 //
 // The Schema content SHA-256 is computed from the lex-sorted schema bytes
@@ -11088,7 +11088,7 @@ type ErrorToolServerErrorCode string
 
 // ExportBundleVerifyReport `chio.bundle-verify-report.v1`: the unsigned per-receipt column report an offline bundle verifier prints. Every class is computed from the bundle and the verifier-owned trust file.
 type ExportBundleVerifyReport struct {
-	// EnvelopeSigner The kernel key that signed the export envelope, in `PublicKey::to_hex` form.
+	// EnvelopeSigner The kernel key that signed the export envelope, in pk1. text.
 	EnvelopeSigner  string                                  `json:"envelope_signer"`
 	ExitClass       ExportBundleVerifyReportExitClass       `json:"exit_class"`
 	ManifestSha256  string                                  `json:"manifest_sha256"`
@@ -14631,7 +14631,6 @@ type KernelSessionAnchorSchema string
 // KernelSessionComplianceCertificate defines model for KernelSessionComplianceCertificate.
 type KernelSessionComplianceCertificate struct {
 	AllSignaturesValid bool   `json:"all_signatures_valid"`
-	CryptoFloor        string `json:"crypto_floor"`
 	IssuedAt           int64  `json:"issued_at"`
 	PolicyHash         string `json:"policy_hash"`
 	ReceiptCount       int64  `json:"receipt_count"`
@@ -25993,7 +25992,7 @@ type ReceiptRecord struct {
 	// Id Authoritative content-addressed receipt id.
 	Id string `json:"id"`
 
-	// KernelKey Kernel public key (for verification without out-of-band lookup). Supports Ed25519, uncompressed SEC1 P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes accepted by `PublicKey::from_hex`.
+	// KernelKey Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).
 	KernelKey string `json:"kernel_key"`
 
 	// Metadata Optional receipt metadata for stream/accounting/financial details. Schema-less by design (mirrors `Option<serde_json::Value>`).
@@ -26011,7 +26010,7 @@ type ReceiptRecord struct {
 	// RedactionMode Signed redaction mode applied to receipt details.
 	RedactionMode ReceiptRecordRedactionMode `json:"redaction_mode"`
 
-	// Signature Hex-encoded signature over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }. Supports Ed25519, byte-aligned DER P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes; cryptographic DER validity is checked by the verifier.
+	// Signature ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.
 	Signature string `json:"signature"`
 
 	// TenantId Tenant identifier for multi-tenant deployments. Absent in single-tenant mode; derived from the authenticated session's enterprise identity context, never from caller-provided request fields.
@@ -26174,14 +26173,14 @@ type ReceiptSettlementClosure struct {
 	// HoldId A bounded identifier. NUL characters are rejected because identifiers feed NUL-delimited hash inputs.
 	HoldId RootAuthorityRootAnchorIdentifier `json:"hold_id"`
 
-	// KernelKey Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+	// KernelKey ML-DSA-87 public key in pk1. text.
 	KernelKey  RootAuthorityRootAnchorPublicKeyHex `json:"kernel_key"`
 	ObservedAt int64                               `json:"observed_at"`
 	Rail       ReceiptSettlementClosureRail        `json:"rail"`
 	RailRefs   []ReceiptSettlementClosureRailRef   `json:"rail_refs"`
 	Schema     ReceiptSettlementClosureSchema      `json:"schema"`
 
-	// Signature Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+	// Signature ML-DSA-87 signature in sig1. text.
 	Signature         RootAuthorityRootAnchorSignatureHex     `json:"signature"`
 	State             ReceiptSettlementClosureSettlementState `json:"state"`
 	TerminalReceiptId string                                  `json:"terminal_receipt_id"`
@@ -32779,7 +32778,7 @@ type RootAuthorityDelegationContextDelegationAnchor struct {
 
 // RootAuthorityDelegationContextDelegationExchange defines model for RootAuthorityDelegationContextDelegationExchange.
 type RootAuthorityDelegationContextDelegationExchange struct {
-	// ExchangeKey Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+	// ExchangeKey ML-DSA-87 public key in pk1. text.
 	ExchangeKey RootAuthorityRootAnchorPublicKeyHex `json:"exchange_key"`
 	ExchangedAt int64                               `json:"exchanged_at"`
 
@@ -32855,7 +32854,7 @@ type RootAuthorityEnterpriseProviderIdentitySubjectMapping struct {
 
 // RootAuthorityIdpKeySnapshot `chio.idp-key-snapshot.v1`, signed by the exchange key. It records the key set the exchange fetched for an enterprise provider record, or took from the record's inline `jwks`, and is in force from `observed_at` until the next snapshot for the same issuer. It is the provider's statement of what the identity provider published, not identity-provider evidence.
 type RootAuthorityIdpKeySnapshot struct {
-	// ExchangeKey Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+	// ExchangeKey ML-DSA-87 public key in pk1. text.
 	ExchangeKey RootAuthorityRootAnchorPublicKeyHex `json:"exchange_key"`
 
 	// Issuer A bounded URI or URN, such as an issuer.
@@ -32864,7 +32863,7 @@ type RootAuthorityIdpKeySnapshot struct {
 	ObservedAt int64                             `json:"observed_at"`
 	Schema     RootAuthorityIdpKeySnapshotSchema `json:"schema"`
 
-	// Signature Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+	// Signature ML-DSA-87 signature in sig1. text.
 	Signature RootAuthorityRootAnchorSignatureHex `json:"signature"`
 
 	// Source The record's `jwks_url`, or `registry:<provider_id>` for a record with an inline `jwks`.
@@ -32915,11 +32914,11 @@ type RootAuthorityRevocationRequest struct {
 	PresentationDigest RootAuthorityRootAnchorDigest `json:"presentation_digest"`
 	Reason             string                        `json:"reason"`
 
-	// RevokerKey Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+	// RevokerKey ML-DSA-87 public key in pk1. text.
 	RevokerKey RootAuthorityRootAnchorPublicKeyHex  `json:"revoker_key"`
 	Schema     RootAuthorityRevocationRequestSchema `json:"schema"`
 
-	// Signature Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+	// Signature ML-DSA-87 signature in sig1. text.
 	Signature RootAuthorityRootAnchorSignatureHex `json:"signature"`
 
 	// TargetCapabilityId A bounded identifier. NUL characters are rejected because identifiers feed NUL-delimited hash inputs.
@@ -33020,7 +33019,7 @@ type RootAuthorityRootAnchorJwkUse string
 // RootAuthorityRootAnchorJwsAlgorithm Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
 type RootAuthorityRootAnchorJwsAlgorithm string
 
-// RootAuthorityRootAnchorPublicKeyHex Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+// RootAuthorityRootAnchorPublicKeyHex ML-DSA-87 public key in pk1. text.
 type RootAuthorityRootAnchorPublicKeyHex = string
 
 // RootAuthorityRootAnchorRecordedClaims The closed set of identity-provider claims a root policy rule may record. A committed claim is `SHA-256("chio.delegation-context.claim.v1\0" || utf8(name) || 0x00 || salt || canonical_json(value))`.
@@ -33059,7 +33058,7 @@ type RootAuthorityRootAnchorSalt = string
 // RootAuthorityRootAnchorSaltRef defines model for RootAuthorityRootAnchorSaltRef.
 type RootAuthorityRootAnchorSaltRef = string
 
-// RootAuthorityRootAnchorSignatureHex Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+// RootAuthorityRootAnchorSignatureHex ML-DSA-87 signature in sig1. text.
 type RootAuthorityRootAnchorSignatureHex = string
 
 // RootAuthorityRootAnchorText A bounded NUL-free string.
@@ -33076,12 +33075,12 @@ type RootAuthorityRootPolicy struct {
 	// PolicyId A bounded identifier. NUL characters are rejected because identifiers feed NUL-delimited hash inputs.
 	PolicyId RootAuthorityRootAnchorIdentifier `json:"policy_id"`
 
-	// PolicyKey Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+	// PolicyKey ML-DSA-87 public key in pk1. text.
 	PolicyKey RootAuthorityRootAnchorPublicKeyHex     `json:"policy_key"`
 	Rules     []RootAuthorityRootPolicyRootPolicyRule `json:"rules"`
 	Schema    RootAuthorityRootPolicySchema           `json:"schema"`
 
-	// Signature Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+	// Signature ML-DSA-87 signature in sig1. text.
 	Signature  RootAuthorityRootAnchorSignatureHex `json:"signature"`
 	ValidFrom  int64                               `json:"valid_from"`
 	ValidUntil int64                               `json:"valid_until"`
@@ -33268,15 +33267,16 @@ type RootAuthorityRootPolicyToolDisclosure struct {
 
 // RootAuthorityVerifierTrust `chio.verifier-trust.v1`: a local, unsigned file the verifying party writes and controls. It pins the keys a verifier accepts and the report columns that must be `verified`.
 type RootAuthorityVerifierTrust struct {
-	CheckpointKeys        *[]RootAuthorityRootAnchorPublicKeyHex                  `json:"checkpoint_keys,omitempty"`
 	CheckpointTrustAnchor *RootAuthorityVerifierTrustCheckpointTrustAnchorBinding `json:"checkpoint_trust_anchor,omitempty"`
 
 	// ExchangeKeys Keys that may sign anchored roots.
 	ExchangeKeys []RootAuthorityRootAnchorPublicKeyHex `json:"exchange_keys"`
 
 	// IdpKeys Issuer to the identity-provider keys the verifier pins itself.
-	IdpKeys    *map[string][]RootAuthorityRootAnchorJwk `json:"idp_keys,omitempty"`
-	KernelKeys []RootAuthorityRootAnchorPublicKeyHex    `json:"kernel_keys"`
+	IdpKeys *map[string][]RootAuthorityRootAnchorJwk `json:"idp_keys,omitempty"`
+
+	// Kernels Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.
+	Kernels []RootAuthorityVerifierTrustPinnedKernel `json:"kernels"`
 
 	// PepKeys Policy enforcement point id to its pinned key.
 	PepKeys         *map[string]RootAuthorityRootAnchorPublicKeyHex `json:"pep_keys,omitempty"`
@@ -33313,6 +33313,15 @@ type RootAuthorityVerifierTrustCheckpointTrustAnchorBindingPublicationIdentityKi
 
 // RootAuthorityVerifierTrustCheckpointTrustAnchorBindingTrustAnchorIdentityKind defines model for RootAuthorityVerifierTrustCheckpointTrustAnchorBinding.TrustAnchorIdentity.Kind.
 type RootAuthorityVerifierTrustCheckpointTrustAnchorBindingTrustAnchorIdentityKind string
+
+// RootAuthorityVerifierTrustPinnedKernel defines model for RootAuthorityVerifierTrustPinnedKernel.
+type RootAuthorityVerifierTrustPinnedKernel struct {
+	// Checkpoint ML-DSA-87 public key in pk1. text.
+	Checkpoint *RootAuthorityRootAnchorPublicKeyHex `json:"checkpoint,omitempty"`
+
+	// Receipt ML-DSA-87 public key in pk1. text.
+	Receipt RootAuthorityRootAnchorPublicKeyHex `json:"receipt"`
+}
 
 // RuntimeAttackSimulationReportSignature defines model for RuntimeAttackSimulationReportSignature.
 type RuntimeAttackSimulationReportSignature struct {

@@ -3,13 +3,16 @@ use std::fs;
 
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use std::sync::Arc;
+
+use chio_core::crypto::{registered_wrapper_schema_role, DisjointRoleKeys, Keypair, RoleSigner};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core::sha256_hex;
 use chio_finding::{
     compute_allocation_id, FindingBondBacking, FindingBondClass, FindingCollateralVault,
     FINDING_BOND_BACKING_SCHEMA_V1,
 };
+use chio_test_support::ctx::TestUnwrap;
 use tempfile::TempDir;
 
 use super::*;
@@ -105,6 +108,12 @@ fn chain_hash(tag: &str) -> String {
     format!("0x{}", digest(tag))
 }
 
+/// A body ref spelled by 64 hex characters, for statements the store binds
+/// without resolving.
+fn body_ref(hex: &str) -> SignedBodyRef {
+    SignedBodyRef::from_hex(hex).test_unwrap("body ref hex")
+}
+
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
 }
@@ -120,7 +129,9 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
     body: &T,
     signer: &Keypair,
 ) -> String {
-    let signed = SignedExportEnvelope::sign(body.clone(), signer).expect("sign envelope");
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
+    let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
+    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }
@@ -133,6 +144,7 @@ fn publish_finding(market: &SqliteFindingMarketStore) {
             &FindingRecordInput {
                 finding_id: &finding_id,
                 artifact_json: &artifact,
+                artifact_ref: body_ref(&chio_core::sha256_hex(artifact.as_bytes())),
                 topic: "challenge-store-test",
                 context_sha256: &hex64('0'),
                 issued_at: 1_700_000_000,
@@ -150,15 +162,15 @@ fn backing_body(ledger_account: &str, listing_id: &str) -> FindingBondBacking {
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: keypair(21).public_key(),
-        seller: keypair(22).public_key(),
-        authorization_envelope_sha256: hex64('1'),
+        collateral_authority: keypair(21).public_key().id(),
+        seller: keypair(22).public_key().id(),
+        authorization_ref: body_ref(&hex64('1')),
         finding_id: hex64('a'),
         listing_id: listing_id.to_string(),
-        terms_envelope_sha256: hex64('2'),
-        profile_envelope_sha256: hex64('3'),
+        terms_ref: body_ref(&hex64('2')),
+        profile_ref: body_ref(&hex64('3')),
         fee_requirement_sha256: hex64('4'),
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref: body_ref(&hex64('5')),
         bond_class: FindingBondClass::Listing,
         locked_amount: usd(500),
         maximum_sale_exposure: usd(REGISTERED_EXPOSURE_CAP),
@@ -229,6 +241,54 @@ impl Challenge {
             challenger_hex: None,
             ..Self::buyer(tag)
         }
+    }
+
+    /// Replace the placeholder filing with a signed challenge envelope, so
+    /// an outcome can bind it. The store binds only the filing's body ref,
+    /// so the body carries placeholder refs.
+    fn with_signed_filing(mut self) -> (Self, SignedBodyRef) {
+        let filing = chio_finding::FindingChallenge {
+            schema: chio_finding::FINDING_CHALLENGE_SCHEMA_V1.to_owned(),
+            challenge_id: hex64('f'),
+            finding_id: self.finding_id.clone(),
+            finding_artifact_ref: body_ref(&hex64('1')),
+            listing_id: self.listing_id.clone(),
+            terms_ref: body_ref(&hex64('2')),
+            profile_ref: body_ref(&hex64('3')),
+            venue_admission_ref: body_ref(&hex64('4')),
+            backing_ref: body_ref(&hex64('5')),
+            filed_at: self.submitted_at,
+            affected_deliveries: Vec::new(),
+            authorization: chio_finding::FindingChallengeAuthorization::VenueAudit(
+                chio_finding::FindingVenueAuditAuthorization {
+                    audit_epoch_ref: body_ref(&hex64('6')),
+                    selection_digest: hex64('7'),
+                    authorization_ref: body_ref(&hex64('8')),
+                },
+            ),
+            evidence: chio_finding::FindingChallengeEvidence::EvidenceInvalid {
+                challenged_evidence_receipt_refs: vec![chio_finding::FindingReceiptRef {
+                    receipt_id: format!("receipt-{}", self.challenge_id),
+                    receipt_sha256: hex64('9'),
+                }],
+                challenged_checkpoint_ref: chio_finding::FindingCheckpointRef {
+                    checkpoint_ref: "checkpoint-1".to_owned(),
+                    checkpoint_sha256: hex64('0'),
+                },
+                purchase_record_ref: body_ref(&hex64('a')),
+            },
+        };
+        let role = registered_wrapper_schema_role(chio_finding::FINDING_CHALLENGE_SCHEMA_V1)
+            .test_unwrap("challenge schema role");
+        let signed = SignedExportEnvelope::sign(
+            filing,
+            &RoleSigner::new(role, Arc::new(keypair(92))),
+        )
+        .test_unwrap("sign challenge filing");
+        let challenge_ref = signed.body_ref().test_unwrap("challenge ref");
+        self.envelope_json = canonical_json_bytes(&signed).test_unwrap("canonical challenge filing");
+        self.envelope_sha256 = sha256_hex(&self.envelope_json);
+        (self, challenge_ref)
     }
 
     fn on_listing(mut self, listing_id: &str) -> Self {
@@ -840,7 +900,7 @@ fn challenge_lifecycle_admits_only_its_legal_edges() {
 #[test]
 fn terminal_verdict_requires_the_pinned_evaluator_signature() {
     let fixture = fixture();
-    let challenge = Challenge::buyer("authenticated-outcome");
+    let (challenge, challenge_ref) = Challenge::buyer("authenticated-outcome").with_signed_filing();
     submit(&fixture, &challenge);
     fixture
         .store
@@ -849,17 +909,23 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
 
     let pinned_evaluator = keypair(90);
     let forged_evaluator = keypair(91);
+    let outcome_role =
+        registered_wrapper_schema_role(chio_finding::FINDING_CHALLENGE_OUTCOME_SCHEMA_V1)
+            .test_unwrap("outcome schema role");
+    let evaluator_keys =
+        DisjointRoleKeys::from_pins([(outcome_role, pinned_evaluator.public_key())])
+            .test_unwrap("evaluator pins");
     let mut outcome = chio_finding::FindingChallengeOutcome {
         schema: chio_finding::FINDING_CHALLENGE_OUTCOME_SCHEMA_V1.to_owned(),
         outcome_id: String::new(),
-        challenge_envelope_sha256: challenge.envelope_sha256.clone(),
+        challenge_ref,
         finding_id: challenge.finding_id.clone(),
         listing_id: challenge.listing_id.clone(),
         backing_allocation_id: fixture.allocation_id.clone(),
         authorization: chio_finding::FindingChallengeAuthorizationKind::BuyerSubmission,
-        audit_epoch_envelope_sha256: None,
+        audit_epoch_ref: None,
         evidence_kind: chio_finding::FindingChallengeEvidenceKind::EvidenceInvalid,
-        verifier_profile_envelope_sha256: hex64('c'),
+        verifier_profile_ref: body_ref(&hex64('c')),
         evidence_bundle_digest: hex64('d'),
         verdict: chio_finding::FindingChallengeVerdict::Rejected,
         facet: chio_finding::FindingChallengeFacet::EvidenceInvalid(
@@ -873,7 +939,7 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
         retry_deadline: None,
         penalty_calculation: None,
         evaluator_authority_id: "challenge-evaluator".to_owned(),
-        evaluator_key: forged_evaluator.public_key(),
+        evaluator_key: forged_evaluator.public_key().id(),
         evaluator_key_epoch: 1,
         evaluator_valid_from: 1,
         evaluator_valid_until: 9_007_199_254_740_991,
@@ -882,13 +948,17 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
     };
     outcome.outcome_id = chio_finding::derive_outcome_id(&outcome).expect("derive outcome id");
     let forged =
-        chio_finding::SignedFindingChallengeOutcome::sign(outcome.clone(), &forged_evaluator)
-            .expect("sign forged outcome");
+        chio_finding::SignedFindingChallengeOutcome::sign(
+            outcome.clone(),
+            &RoleSigner::new(outcome_role, Arc::new(forged_evaluator)),
+        )
+        .test_unwrap("sign forged outcome");
     assert!(matches!(
         fixture.store.record_authenticated_verdict(
             &challenge.challenge_id,
             &forged,
-            &pinned_evaluator.public_key(),
+            &pinned_evaluator.public_key().id(),
+            &evaluator_keys,
             NOW + 1,
         ),
         Err(FindingChallengeStoreError::Conflict(_))
@@ -899,18 +969,22 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
         "a forged outcome cannot close the challenge"
     );
 
-    outcome.evaluator_key = pinned_evaluator.public_key();
+    outcome.evaluator_key = pinned_evaluator.public_key().id();
     outcome.outcome_id = chio_finding::derive_outcome_id(&outcome).expect("rederive outcome id");
     let authenticated =
-        chio_finding::SignedFindingChallengeOutcome::sign(outcome, &pinned_evaluator)
-            .expect("sign authenticated outcome");
+        chio_finding::SignedFindingChallengeOutcome::sign(
+            outcome,
+            &RoleSigner::new(outcome_role, Arc::new(pinned_evaluator.clone())),
+        )
+        .test_unwrap("sign authenticated outcome");
     assert_eq!(
         fixture
             .store
             .record_authenticated_verdict(
                 &challenge.challenge_id,
                 &authenticated,
-                &pinned_evaluator.public_key(),
+                &pinned_evaluator.public_key().id(),
+                &evaluator_keys,
                 NOW + 1,
             )
             .expect("record authenticated verdict"),

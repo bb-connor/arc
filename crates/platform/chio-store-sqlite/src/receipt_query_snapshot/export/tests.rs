@@ -1,6 +1,7 @@
 use super::*;
 use crate::evidence_export::tests::{
-    child_receipt_with_ts_and_key, evidence_receipt_keypair, receipt_with_ts_and_tenant,
+    child_receipt_with_ts_and_key, evidence_background_signer, evidence_checkpoint_keypair,
+    evidence_receipt_keypair, open_evidence_store, receipt_with_ts_and_tenant,
 };
 use crate::receipt_query_snapshot::{ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState};
 use crate::receipt_store::SqliteReceiptStore;
@@ -40,13 +41,10 @@ fn fixture(
     Arc<ReceiptQuerySnapshots>,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_evidence_store(directory.path().join("live.db")));
     if batch > 0 {
         store
-            .enable_background_checkpoints(crate::BackgroundCheckpointSigner {
-                keypair: Arc::new(evidence_receipt_keypair()),
-                max_batch: batch,
-            })
+            .enable_background_checkpoints(evidence_background_signer(batch))
             .unwrap();
     }
     for index in 0..count {
@@ -332,7 +330,7 @@ fn signed_checkpoint_time_rewrite_cannot_replace_the_authenticated_checkpoint() 
         .remove(0);
     replacement.body.issued_at += 1;
     let issued_at = i64::try_from(replacement.body.issued_at).unwrap();
-    replacement.signature = evidence_receipt_keypair()
+    replacement.signature = evidence_checkpoint_keypair()
         .sign_wrapped(
             chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&replacement.body).unwrap(),
@@ -345,7 +343,7 @@ fn signed_checkpoint_time_rewrite_cannot_replace_the_authenticated_checkpoint() 
             false,
         )
         .unwrap();
-    assert_eq!(connection.execute("UPDATE kernel_checkpoints SET issued_at = ?1, statement_json = ?2, signature = ?3 WHERE checkpoint_seq = 1", rusqlite::params![issued_at, serde_json::to_string(&replacement.body).unwrap(), replacement.signature.to_hex()]).unwrap(), 1);
+    assert_eq!(connection.execute("UPDATE kernel_checkpoints SET issued_at = ?1, statement_json = ?2, signature = ?3 WHERE checkpoint_seq = 1", rusqlite::params![issued_at, serde_json::to_string(&replacement.body).unwrap(), replacement.signature.to_text()]).unwrap(), 1);
     assert_eq!(connection.execute("UPDATE checkpoint_publication_metadata SET published_at = ?1 WHERE checkpoint_seq = 1", [issued_at]).unwrap(), 1);
     let error = snapshots
         .build_evidence_export_bundle_with_transparency(&query)
@@ -664,7 +662,7 @@ fn publication_malformed_columns_remain_request_refusals() {
 fn lineage_with_subject(subject_sql: &str) -> (tempfile::TempDir, rusqlite::Connection) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    drop(SqliteReceiptStore::open(&path).unwrap());
+    drop(open_evidence_store(&path));
     let connection = rusqlite::Connection::open(&path).unwrap();
     assert_eq!(connection.execute(&format!("INSERT INTO capability_lineage (capability_id, subject_key, issuer_key, issued_at, expires_at, grants_json, delegation_depth, provenance) VALUES ('cap', {subject_sql}, 'issuer', 1, 100, '{{}}', 0, 'signed_token')"), []).unwrap(), 1);
     (directory, connection)
@@ -750,7 +748,7 @@ fn lineage_fixture(
     Arc<ReceiptQuerySnapshots>,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_evidence_store(directory.path().join("live.db")));
     for (index, (tenant, signed)) in (0_u64..).zip(receipts) {
         let mut body =
             receipt_with_ts_and_tenant(&format!("r-{index}"), "cap", 100 + index, Some(tenant))
@@ -762,8 +760,14 @@ fn lineage_fixture(
         }
         store
             .append_chio_receipt_returning_seq(
-                &chio_core::receipt::body::ChioReceipt::sign(body, &evidence_receipt_keypair())
-                    .unwrap(),
+                &chio_core::receipt::body::ChioReceipt::sign(
+                    body,
+                    &chio_core::crypto::RoleSigner::new(
+                        chio_core::crypto::AuthorityRole::Receipt,
+                        Arc::new(evidence_receipt_keypair()),
+                    ),
+                )
+                .unwrap(),
             )
             .unwrap();
     }
