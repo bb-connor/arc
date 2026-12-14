@@ -1,24 +1,44 @@
-use std::str::FromStr;
-
-use alloy_primitives::Address;
 use alloy_sol_types::SolCall;
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
-use chio_core::web3::identity::{SignedWeb3IdentityBinding, Web3KeyBindingPurpose};
-use chio_web3_bindings::IChioRootRegistry;
+use chio_core::web3::anchors::Web3OperatorPins;
+use chio_core::web3::identity::{
+    verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3KeyBindingPurpose,
+};
+use chio_kernel_core::evidence_verify::{validate_checkpoint, SignatureVerifiedCheckpoint};
+use chio_web3_bindings::IChioAnchorRegistry;
 
 use crate::AnchorError;
 
-use super::hashing::hash_to_b256;
-use super::types::{EvmAnchorTarget, PreparedDelegateRegistration, PreparedEvmRootPublication};
-use super::validation::{parse_nonzero_evm_address, parse_validated_evm_anchor_target};
-use super::{operator_key_hash, operator_key_hash_hex};
+use super::hashing::{anchor_id, format_b256, hash_to_b256, key_id_to_b256};
+use super::types::{EvmAnchorTarget, PreparedEvmRootPublication};
+use super::validation::parse_validated_evm_anchor_target;
 
-pub fn prepare_root_publication(
+/// Check every configured key id before any signature, then verify the
+/// checkpoint under the pinned Checkpoint key and the binding under the
+/// pinned Subject key. The target's operator must be the pinned Subject.
+pub(super) fn verify_operator_inputs<'a>(
     target: &EvmAnchorTarget,
-    checkpoint: &KernelCheckpoint,
+    checkpoint: &'a KernelCheckpoint,
     binding: &SignedWeb3IdentityBinding,
-) -> Result<PreparedEvmRootPublication, AnchorError> {
-    let validated_target = parse_validated_evm_anchor_target(target)?;
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedCheckpoint<'a>, AnchorError> {
+    parse_validated_evm_anchor_target(target)?;
+    if target.operator_key_id != expected_operator.subject {
+        return Err(AnchorError::SignerUntrusted(
+            target.operator_key_id.to_hex(),
+        ));
+    }
+    if binding.certificate.chio_key != expected_operator.subject {
+        return Err(AnchorError::SignerUntrusted(
+            binding.certificate.chio_key.to_hex(),
+        ));
+    }
+    let checkpoint_signer = checkpoint.body.signer;
+    if checkpoint_signer != expected_operator.checkpoint {
+        return Err(AnchorError::SignerUntrusted(checkpoint_signer.to_hex()));
+    }
     if !binding
         .certificate
         .purpose
@@ -39,73 +59,52 @@ pub fn prepare_root_publication(
             target.chain_id
         )));
     }
-    let binding_operator = parse_nonzero_evm_address(
-        "binding settlement address",
-        &binding.certificate.settlement_address,
-    )?;
-    if binding_operator != validated_target.operator {
-        return Err(AnchorError::InvalidBinding(format!(
-            "binding settlement address {} does not match operator address {}",
-            binding.certificate.settlement_address, target.operator_address
-        )));
-    }
-    let call = IChioRootRegistry::publishRootCall {
-        operator: validated_target.operator,
-        merkleRoot: hash_to_b256(&checkpoint.body.merkle_root),
-        checkpointSeq: checkpoint.body.checkpoint_seq,
-        batchStartSeq: checkpoint.body.batch_start_seq,
-        batchEndSeq: checkpoint.body.batch_end_seq,
-        treeSize: checkpoint.body.tree_size as u64,
-        operatorKeyHash: operator_key_hash(binding)?,
+    let verified = validate_checkpoint(checkpoint, keys)
+        .map_err(|error| AnchorError::Verification(error.to_string()))?;
+    verify_web3_identity_binding(binding, &expected_operator.subject, keys)
+        .map_err(|error| AnchorError::InvalidBinding(error.to_string()))?;
+    Ok(verified)
+}
+
+/// Prepare the permissionless `anchor` call for a checkpoint signed by the
+/// pinned Checkpoint key. The sender only pays; the anchor id binds the
+/// operator key id, sequence, root and tree size.
+pub fn prepare_root_publication(
+    target: &EvmAnchorTarget,
+    checkpoint: &KernelCheckpoint,
+    binding: &SignedWeb3IdentityBinding,
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PreparedEvmRootPublication, AnchorError> {
+    let verified = verify_operator_inputs(target, checkpoint, binding, expected_operator, keys)?;
+    let body = &verified.checkpoint().body;
+    let tree_size = u64::try_from(body.tree_size).map_err(|_| {
+        AnchorError::InvalidInput("checkpoint tree_size does not fit u64".to_string())
+    })?;
+    let call = IChioAnchorRegistry::anchorCall {
+        operatorKeyId: key_id_to_b256(&expected_operator.subject),
+        checkpointSeq: body.checkpoint_seq,
+        merkleRoot: hash_to_b256(&body.merkle_root),
+        treeSize: tree_size,
     };
 
     Ok(PreparedEvmRootPublication {
         chain_id: target.chain_id.clone(),
         rpc_url: target.rpc_url.clone(),
         contract_address: target.contract_address.clone(),
-        operator_address: target.operator_address.clone(),
         publisher_address: target.publisher_address.clone(),
-        checkpoint_seq: checkpoint.body.checkpoint_seq,
-        batch_start_seq: checkpoint.body.batch_start_seq,
-        batch_end_seq: checkpoint.body.batch_end_seq,
-        tree_size: checkpoint.body.tree_size as u64,
-        merkle_root: checkpoint.body.merkle_root,
-        operator_key_hash: operator_key_hash_hex(binding)?,
-        call_data: format!("0x{}", hex::encode(call.abi_encode())),
-        requires_delegate_authorization: validated_target.publisher != validated_target.operator,
-    })
-}
-
-pub fn prepare_delegate_registration(
-    target: &EvmAnchorTarget,
-    delegate_address: &str,
-    expires_at: u64,
-) -> Result<PreparedDelegateRegistration, AnchorError> {
-    parse_validated_evm_anchor_target(target)?;
-    if delegate_address.trim().is_empty() {
-        return Err(AnchorError::InvalidInput(
-            "delegate address is required".to_string(),
-        ));
-    }
-    if expires_at == 0 {
-        return Err(AnchorError::InvalidInput(
-            "delegate expiry must be non-zero".to_string(),
-        ));
-    }
-
-    let delegate = Address::from_str(delegate_address)
-        .map_err(|error| AnchorError::InvalidInput(error.to_string()))?;
-    let call = IChioRootRegistry::registerDelegateCall {
-        delegate,
-        expiresAt: expires_at,
-    };
-    Ok(PreparedDelegateRegistration {
-        chain_id: target.chain_id.clone(),
-        rpc_url: target.rpc_url.clone(),
-        contract_address: target.contract_address.clone(),
-        operator_address: target.operator_address.clone(),
-        delegate_address: delegate_address.to_string(),
-        expires_at,
+        checkpoint_seq: body.checkpoint_seq,
+        batch_start_seq: body.batch_start_seq,
+        batch_end_seq: body.batch_end_seq,
+        tree_size,
+        merkle_root: body.merkle_root,
+        operator_key_id: expected_operator.subject,
+        anchor_id: format_b256(anchor_id(
+            &expected_operator.subject,
+            body.checkpoint_seq,
+            &body.merkle_root,
+            tree_size,
+        )),
         call_data: format!("0x{}", hex::encode(call.abi_encode())),
     })
 }

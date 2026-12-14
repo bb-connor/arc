@@ -5,6 +5,7 @@ use chio_kernel::governed_approval_replay::GovernedApprovalReplayStore;
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
 };
+use chio_kernel::test_support::RetainedTestOrigins;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "kernel_routes/authenticated_caller.rs"]
 mod authenticated_caller;
@@ -85,6 +86,7 @@ struct Route {
     kernel: ChioKernel,
     calls: Arc<AtomicUsize>,
     legacy: Arc<AtomicUsize>,
+    origins: Arc<RetainedTestOrigins>,
 }
 impl Route {
     fn new() -> AnchoredTestResult<Self> {
@@ -92,7 +94,8 @@ impl Route {
         let binding = install(&fixture)?;
         let signer = Keypair::generate();
         let approver = ApprovalSubject::new()?;
-        let mut kernel = kernel_recovery::kernel_with_signer(&fixture, signer.clone())?;
+        let origins = RetainedTestOrigins::new();
+        let mut kernel = kernel_recovery::kernel_with_signer(&fixture, signer.clone(), &origins)?;
         kernel
             .set_governed_approval_policy(APPROVAL_TENANT.into(), vec![approver.pinned.clone()])?;
         kernel.set_operation_owned_governed_approval_authority(binding.clone())?;
@@ -108,6 +111,7 @@ impl Route {
             kernel,
             calls,
             legacy,
+            origins,
         })
     }
 
@@ -194,7 +198,7 @@ impl Route {
             lock_root,
             _clock: None,
         };
-        let mut kernel = kernel_recovery::kernel_with_signer(&fixture, self.signer.clone())?;
+        let mut kernel = kernel_recovery::kernel_with_signer(&fixture, self.signer.clone(), &self.origins)?;
         kernel.set_governed_approval_policy(
             APPROVAL_TENANT.into(),
             vec![self.approver.pinned.clone()],
@@ -210,6 +214,7 @@ impl Route {
             kernel,
             calls: self.calls,
             legacy: self.legacy,
+            origins: self.origins,
         })
     }
 
@@ -390,7 +395,11 @@ fn rejected_authority_reconfiguration_preserves_the_installed_authority() -> Anc
 #[test]
 fn uninstalled_approval_authority_cannot_configure_kernel_acquisition() -> AnchoredTestResult {
     let fixture = fixture();
-    let mut kernel = kernel_recovery::kernel_with_signer(&fixture, Keypair::generate())?;
+    let mut kernel = kernel_recovery::kernel_with_signer(
+        &fixture,
+        Keypair::generate(),
+        &RetainedTestOrigins::new(),
+    )?;
     let before = global_count(&fixture);
     assert!(kernel
         .set_operation_owned_governed_approval_authority(binding())

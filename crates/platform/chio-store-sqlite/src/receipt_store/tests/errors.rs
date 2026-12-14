@@ -11,7 +11,7 @@ fn checkpoint_validation_rejects_a_signer_substitution_between_reads(
     let foreign_key = Keypair::from_seed(&[0x45; 32]);
     let original = sample_receipt_with_keypair("signer-read-race", 1, &original_key);
     let replacement = sample_receipt_with_keypair("signer-read-race", 1, &foreign_key);
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     let sequence = store.append_chio_receipt_returning_seq(&original)?;
     store.flush_receipt_writes()?;
     drop(store);
@@ -23,7 +23,7 @@ fn checkpoint_validation_rejects_a_signer_substitution_between_reads(
         sequence,
         sequence,
         &[canonical_json_bytes(&replacement)?],
-        &original_key,
+        checkpoint_signer(&checkpoint_role_signer()),
     )?;
     let reader = Connection::open(&path)?;
     let writer = Connection::open(&path)?;
@@ -56,7 +56,7 @@ fn checkpoint_validation_rejects_a_signer_substitution_between_reads(
         Authorization::Allow
     }))?;
 
-    let result = validate_checkpoint_against_claim_log(&reader, &checkpoint);
+    let result = validate_checkpoint_against_claim_log(&reader, &checkpoint, test_trusted());
     reader.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
     assert!(!injection_failed.load(Ordering::SeqCst));
     assert!(
@@ -69,7 +69,7 @@ fn checkpoint_validation_rejects_a_signer_substitution_between_reads(
 #[test]
 fn append_chio_receipt_rejects_invalid_signature() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-invalid-signature");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let mut receipt = sample_receipt_with_id("rcpt-invalid-signature");
     receipt.tool_name = "sh".to_string();
 
@@ -103,7 +103,7 @@ fn receipt_operation_reports_keep_stable_null_json_fields() {
 #[test]
 fn append_chio_receipt_canonical_rejects_unsigned_extra_fields() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-canonical-extra-fields");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-canonical-extra-fields");
     let mut value = serde_json::to_value(&receipt).test_unwrap();
     value
@@ -131,8 +131,8 @@ fn append_chio_receipt_canonical_rejects_unsigned_extra_fields() {
 #[test]
 fn append_chio_receipt_rejects_mismatched_parameter_hash() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-invalid-parameter-hash");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let keypair = Keypair::generate();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let keypair = receipt_test_keypair();
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: "rcpt-invalid-parameter-hash".to_string(),
@@ -157,8 +157,8 @@ fn append_chio_receipt_rejects_mismatched_parameter_hash() {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -177,7 +177,7 @@ fn append_chio_receipt_rejects_mismatched_parameter_hash() {
 #[test]
 fn append_child_receipt_rejects_invalid_signature() {
     let (_path_dir, path) = temp_sqlite_path("chio-child-receipts-invalid-signature");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let mut receipt = sample_child_receipt_with_id_and_timestamp("child-invalid-signature", 2);
     receipt.outcome_hash = "outcome-mutated".to_string();
 
@@ -195,7 +195,7 @@ fn append_child_receipt_rejects_invalid_signature() {
 #[test]
 fn evidence_export_rejects_tampered_persisted_tool_receipt() {
     let (_path_dir, path) = temp_sqlite_path("chio-evidence-export-tamper");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("tampered-export-receipt");
     store.append_chio_receipt(&receipt).test_unwrap();
     tamper_persisted_tool_receipt(&store, &receipt.id, |receipt| {
@@ -216,7 +216,7 @@ fn evidence_export_rejects_tampered_persisted_tool_receipt() {
 #[test]
 fn behavioral_feed_report_rejects_tampered_persisted_tool_receipt() {
     let (_path_dir, path) = temp_sqlite_path("chio-behavioral-feed-tamper");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("tampered-report-receipt");
     store.append_chio_receipt(&receipt).test_unwrap();
     tamper_persisted_tool_receipt(&store, &receipt.id, |receipt| {
@@ -241,7 +241,7 @@ fn behavioral_feed_report_rejects_tampered_persisted_tool_receipt() {
 #[test]
 fn claim_log_replay_rejects_tampered_persisted_tool_receipt() {
     let (_path_dir, path) = temp_sqlite_path("chio-claim-log-tamper");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("tampered-claim-log-receipt");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
@@ -264,7 +264,7 @@ fn claim_log_replay_rejects_tampered_persisted_tool_receipt() {
 #[test]
 fn append_child_receipt_fails_closed_on_existing_claim_log_projection_drift() {
     let (_path_dir, path) = temp_sqlite_path("chio-claim-log-child-append-drift");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("tampered-claim-log-before-child-append");
     store.append_chio_receipt(&receipt).test_unwrap();
     tamper_claim_log_tool_receipt(&store, &receipt.id, |receipt| {
@@ -299,7 +299,7 @@ fn append_child_receipt_fails_closed_on_existing_claim_log_projection_drift() {
 #[test]
 fn receipt_base_tables_reject_update_and_delete() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-base-immutable");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
 
     let tool = sample_receipt_with_id("base-immutable-tool");
     let child = sample_child_receipt_with_id_and_timestamp("base-immutable-child", 2);
@@ -357,18 +357,18 @@ fn receipt_base_tables_reject_update_and_delete() {
 #[test]
 fn claim_log_projection_uses_capability_lineage_when_receipt_lacks_attribution() {
     let (_path_dir, path) = temp_sqlite_path("chio-claim-log-lineage-projection");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    let receipt_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let issuer_kp = capability_issuer_keypair();
+    let receipt_kp = receipt_test_keypair();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-claim-log-lineage".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -387,7 +387,7 @@ fn claim_log_projection_uses_capability_lineage_when_receipt_lacks_attribution()
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
     store
@@ -430,8 +430,8 @@ fn claim_log_projection_uses_capability_lineage_when_receipt_lacks_attribution()
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: receipt_kp.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_kp.public_key().id(),
+            subject: None,
         },
         &receipt_kp,
     )
@@ -440,7 +440,7 @@ fn claim_log_projection_uses_capability_lineage_when_receipt_lacks_attribution()
     store.append_chio_receipt(&receipt).test_unwrap();
     drop(store);
 
-    let reopened = SqliteReceiptStore::open(&path).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let (projected_subject_key, projected_issuer_key) =
         load_claim_log_identity(&reopened, &receipt.id);
     assert_eq!(projected_subject_key.as_deref(), Some(subject_hex.as_str()));
@@ -452,13 +452,12 @@ fn claim_log_projection_uses_capability_lineage_when_receipt_lacks_attribution()
 #[test]
 fn store_checkpoint_rejects_merkle_root_mismatch_with_claim_log() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-merkle-mismatch");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-merkle-mismatch");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let kp = receipt_test_keypair();
-    let checkpoint = build_checkpoint(1, seq, seq, &[b"wrong-bytes".to_vec()], &kp).test_unwrap();
+    let checkpoint = build_checkpoint(1, seq, seq, &[b"wrong-bytes".to_vec()], checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
 
     let error = ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap_err();
     assert!(
@@ -474,18 +473,17 @@ fn store_checkpoint_rejects_merkle_root_mismatch_with_claim_log() {
 #[test]
 fn append_receipt_fails_closed_when_earlier_checkpoint_row_is_corrupted() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-fail-closed");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let kp = receipt_test_keypair();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
 
-    let first = build_checkpoint(1, 1, 2, &[b"one".to_vec(), b"two".to_vec()], &kp).test_unwrap();
+    let first = build_checkpoint(1, 1, 2, &[b"one".to_vec(), b"two".to_vec()], checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
     let second = build_checkpoint_with_previous(
         2,
         3,
         4,
         &[b"three".to_vec(), b"four".to_vec()],
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(&first).test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys()).test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&first.body)
@@ -498,9 +496,9 @@ fn append_receipt_fails_closed_when_earlier_checkpoint_row_is_corrupted() {
         5,
         6,
         &[b"five".to_vec(), b"six".to_vec()],
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(&second)
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&second, &**static_role_keys())
                 .test_unwrap(),
         ),
         &[
@@ -540,7 +538,7 @@ fn append_receipt_fails_closed_when_earlier_checkpoint_row_is_corrupted() {
 #[test]
 fn trait_store_checkpoint_rejects_conflicting_rewritten_checkpoint_rows() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-rewrite-detect");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
 
     let mut seqs = Vec::new();
     for i in 0..4usize {
@@ -552,13 +550,12 @@ fn trait_store_checkpoint_rejects_conflicting_rewritten_checkpoint_rows() {
         );
     }
 
-    let checkpoint_kp = receipt_test_keypair();
     let first = build_checkpoint(
         1,
         seqs[0],
         seqs[1],
         &canonical_receipt_bytes(&store, seqs[0], seqs[1]),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     insert_checkpoint_row(&store, &first, seqs[1] + 1);
@@ -568,7 +565,7 @@ fn trait_store_checkpoint_rejects_conflicting_rewritten_checkpoint_rows() {
         seqs[2],
         seqs[3],
         &canonical_receipt_bytes(&store, seqs[2], seqs[3]),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     let error = ReceiptStore::store_checkpoint(&store, &second).test_unwrap_err();
@@ -583,7 +580,7 @@ fn trait_store_checkpoint_rejects_conflicting_rewritten_checkpoint_rows() {
 #[test]
 fn store_checkpoint_rejects_wrong_predecessor_digest() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-continuity");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let kp = receipt_test_keypair();
 
     let mut seqs = Vec::new();
@@ -601,7 +598,7 @@ fn store_checkpoint_rejects_wrong_predecessor_digest() {
         seqs[0],
         seqs[1],
         &canonical_receipt_bytes(&store, seqs[0], seqs[1]),
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &first).test_unwrap();
@@ -611,9 +608,9 @@ fn store_checkpoint_rejects_wrong_predecessor_digest() {
         seqs[2],
         seqs[3],
         &canonical_receipt_bytes(&store, seqs[2], seqs[3]),
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(&first).test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys()).test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&first.body)
@@ -639,8 +636,7 @@ fn store_checkpoint_rejects_wrong_predecessor_digest() {
 #[test]
 fn store_checkpoint_rejects_conflicting_rewrite() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-rewrite");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-    let kp = receipt_test_keypair();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
 
     let first = sample_receipt_with_id("rcpt-rewrite-first");
     let second = sample_receipt_with_id("rcpt-rewrite-second");
@@ -655,7 +651,7 @@ fn store_checkpoint_rejects_conflicting_rewrite() {
         first_seq,
         second_seq,
         &canonical_receipt_bytes(&store, first_seq, second_seq),
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -665,7 +661,7 @@ fn store_checkpoint_rejects_conflicting_rewrite() {
         first_seq,
         second_seq,
         &[b"one".to_vec(), b"changed".to_vec()],
-        &kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     let error = ReceiptStore::store_checkpoint(&store, &conflicting).test_unwrap_err();
@@ -679,18 +675,17 @@ fn store_checkpoint_rejects_conflicting_rewrite() {
 #[test]
 fn store_checkpoint_rejects_missing_projection_atomically() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-projection-missing");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-projection-missing");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
 
@@ -722,18 +717,17 @@ fn store_checkpoint_rejects_missing_projection_atomically() {
 #[test]
 fn store_checkpoint_idempotent_rechecks_projection_rows() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-idempotent-projection-drift");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-idempotent-projection-drift");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -760,18 +754,17 @@ fn store_checkpoint_idempotent_rechecks_projection_rows() {
 #[test]
 fn receipt_checkpoint_status_reports_projection_drift() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-status-projection-drift");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-status-projection-drift");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -803,18 +796,17 @@ fn receipt_checkpoint_status_reports_projection_drift() {
 #[test]
 fn open_existing_checkpoint_status_does_not_repair_missing_projection() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-open-existing-projection-drift");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-open-existing-projection-drift");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -832,7 +824,7 @@ fn open_existing_checkpoint_status_does_not_repair_missing_projection() {
     drop(connection);
     drop(store);
 
-    let reopened = SqliteReceiptStore::open_existing(&path).test_unwrap();
+    let reopened = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let report = reopened.receipt_checkpoint_status(Some(10)).test_unwrap();
     assert!(!report.healthy);
     assert!(
@@ -858,7 +850,7 @@ fn open_existing_checkpoint_status_does_not_repair_missing_projection() {
     );
 
     drop(reopened);
-    assert!(matches!(SqliteReceiptStore::open(&path),
+    assert!(matches!(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Conflict(message))
             if message == "checkpoint publication metadata projection for checkpoint 1 is missing"));
     let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -885,18 +877,17 @@ fn open_existing_checkpoint_status_does_not_repair_missing_projection() {
 #[test]
 fn health_read_only_reports_checkpoint_error_under_chain_corruption() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-health-ro-chain-corruption");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-health-ro-chain-corruption");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -915,7 +906,7 @@ fn health_read_only_reports_checkpoint_error_under_chain_corruption() {
     drop(connection);
     drop(store);
 
-    let report = SqliteReceiptStore::receipt_store_health_read_only(&path).test_unwrap();
+    let report = SqliteReceiptStore::receipt_store_health_read_only(&path, &receipt_trust(), &**static_role_keys()).test_unwrap();
     assert!(
         !report.healthy,
         "a corrupt chain is not healthy: {report:?}"
@@ -941,18 +932,17 @@ fn health_read_only_reports_checkpoint_error_under_chain_corruption() {
 #[test]
 fn receipt_checkpoint_status_reports_extra_projection_drift() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-status-extra-projection");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-status-extra-projection");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
         .test_unwrap();
-    let checkpoint_kp = receipt_test_keypair();
     let checkpoint = build_checkpoint(
         1,
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &checkpoint_kp,
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
@@ -1009,7 +999,7 @@ fn receipt_checkpoint_status_reports_extra_projection_drift() {
 #[test]
 fn store_checkpoint_rejects_mixed_receipt_signer_range() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-mixed-signer-range");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let first_keypair = receipt_test_keypair();
     let second_keypair = Keypair::from_seed(&[0x43; 32]);
     let first_receipt = sample_receipt_with_keypair("rcpt-mixed-signer-1", 1, &first_keypair);
@@ -1025,7 +1015,7 @@ fn store_checkpoint_rejects_mixed_receipt_signer_range() {
         first_seq,
         second_seq,
         &canonical_receipt_bytes(&store, first_seq, second_seq),
-        &receipt_test_keypair(),
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
 
@@ -1041,7 +1031,7 @@ fn store_checkpoint_rejects_mixed_receipt_signer_range() {
 #[test]
 fn store_checkpoint_rejects_checkpoint_key_that_does_not_match_receipt_signer() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-wrong-kernel-key");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-wrong-checkpoint-key");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
@@ -1051,7 +1041,7 @@ fn store_checkpoint_rejects_checkpoint_key_that_does_not_match_receipt_signer() 
         seq,
         seq,
         &canonical_receipt_bytes(&store, seq, seq),
-        &Keypair::from_seed(&[0x44; 32]),
+        checkpoint_signer(&checkpoint_role_signer_for(&Keypair::from_seed(&[0x44; 32]))),
     )
     .test_unwrap();
 
@@ -1077,7 +1067,7 @@ fn health_detects_invalid_uncheckpointed_receipt_bytes() {
     // `create_next_receipt_checkpoint`, leaving the appended receipts
     // in the uncheckpointed range.
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-health-uncheckpointed");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
 
     let receipt = sample_receipt_with_id_and_timestamp("rcpt-health-tamper", 1);
     let seq = store
