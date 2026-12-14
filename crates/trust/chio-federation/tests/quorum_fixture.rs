@@ -8,7 +8,8 @@ use chio_test_support::stack::on_big_stack;
 
 use chio_federation::quorum_cert::*;
 use chio_federation::test_support::{
-    QuorumFixture, QuorumFixtureError, QUORUM_FIXTURE_COMPLETED_AT, QUORUM_FIXTURE_NOW,
+    QuorumFixture, QuorumFixtureError, QuorumSlotFixture, QUORUM_FIXTURE_COMPLETED_AT,
+    QUORUM_FIXTURE_NOW,
 };
 
 const SCOPE: &str = "treaty-governance";
@@ -258,5 +259,145 @@ fn fixture_refuses_history_before_issue_and_other_actions() {
             fixture.completed_evidence(&QuorumActionPreimageV1::ClearingRoundFinalize(other), SCOPE),
             Err(QuorumFixtureError::Request(_))
         ));
+    });
+}
+
+#[test]
+fn fresh_slot_binds_collects_completes_and_executes() {
+    on_big_stack(|| {
+        let action = clearing();
+        let fixture =
+            QuorumSlotFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize, SCOPE)
+                .test_unwrap();
+        let body = fixture.authorization_body(&action).test_unwrap();
+        let ctx = fixture.execution(QUORUM_FIXTURE_NOW);
+        // Nothing is bound yet.
+        assert!(verify_bound_quorum_authorization_slot(&body, &ctx, QUORUM_FIXTURE_NOW).is_err());
+
+        let bind = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
+            .test_unwrap();
+        let anchored = fixture.slot_anchor().compare_and_swap_bind(bind).test_unwrap();
+        let bound = verify_bound_quorum_authorization_slot(&body, &ctx, QUORUM_FIXTURE_NOW)
+            .test_unwrap();
+        assert_eq!(
+            bound.checkpoint().checkpoint_id().test_unwrap(),
+            anchored.checkpoint.checkpoint_id().test_unwrap()
+        );
+        // The same session binds again idempotently.
+        let again = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
+            .test_unwrap();
+        assert_eq!(
+            fixture.slot_anchor().compare_and_swap_bind(again).test_unwrap().checkpoint,
+            anchored.checkpoint
+        );
+
+        let roster = fixture
+            .resolve_epoch_checkpoint(SCOPE)
+            .test_unwrap()
+            .verify(&fixture.history())
+            .test_unwrap();
+        let signatures = fixture.member_signatures(&body).test_unwrap();
+        for signature in &signatures {
+            verify_quorum_member_signature(&body, &roster, signature).test_unwrap();
+        }
+        let proof = assemble_certificate(body.clone(), signatures, &roster).test_unwrap();
+        let completion = verify_quorum_authorization_slot_completion(
+            &anchored.checkpoint,
+            &proof,
+            &ctx,
+            "archive",
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+        fixture
+            .slot_anchor()
+            .compare_and_swap_complete(completion)
+            .test_unwrap();
+        verify_completed_quorum_authorization_slot(
+            &proof,
+            &anchored.checkpoint,
+            &ctx,
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+        let verified = verify_for_execution(
+            &proof,
+            &fixture.expected(&action).test_unwrap(),
+            &ctx,
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+        assert!(verified.verify_action_preimage(&action).is_ok());
+        // A completed slot cannot be burned.
+        let burn = verify_quorum_authorization_slot_burn(
+            &body,
+            &anchored.checkpoint,
+            fixture.trust_store().as_ref(),
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+        assert!(fixture.slot_anchor().compare_and_swap_burn(burn).is_err());
+    });
+}
+
+#[test]
+fn fresh_slot_burn_is_terminal_and_a_rival_bind_is_refused() {
+    on_big_stack(|| {
+        let action = clearing();
+        let fixture =
+            QuorumSlotFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize, SCOPE)
+                .test_unwrap();
+        let body = fixture.authorization_body(&action).test_unwrap();
+        let ctx = fixture.execution(QUORUM_FIXTURE_NOW);
+        let bind = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
+            .test_unwrap();
+        let anchored = fixture.slot_anchor().compare_and_swap_bind(bind).test_unwrap();
+
+        // Another authorization for the same resource slot loses the race.
+        let mut rival = body.clone();
+        rival.expires_at -= 1;
+        rival.authorization_id = rival.recompute_authorization_id().test_unwrap();
+        let rival_bind = verify_quorum_authorization_slot_bind(&rival, &ctx, QUORUM_FIXTURE_NOW)
+            .test_unwrap();
+        assert!(fixture.slot_anchor().compare_and_swap_bind(rival_bind).is_err());
+
+        let burn = verify_quorum_authorization_slot_burn(
+            &body,
+            &anchored.checkpoint,
+            fixture.trust_store().as_ref(),
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+        let burned = fixture.slot_anchor().compare_and_swap_burn(burn).test_unwrap();
+        verify_burned_quorum_authorization_slot(
+            &body,
+            &anchored.checkpoint,
+            &burned,
+            fixture.trust_store().as_ref(),
+            QUORUM_FIXTURE_NOW,
+        )
+        .test_unwrap();
+
+        // A burned slot cannot complete.
+        let roster = fixture
+            .resolve_epoch_checkpoint(SCOPE)
+            .test_unwrap()
+            .verify(&fixture.history())
+            .test_unwrap();
+        let proof = assemble_certificate(
+            body.clone(),
+            fixture.member_signatures(&body).test_unwrap(),
+            &roster,
+        )
+        .test_unwrap();
+        assert!(verify_quorum_authorization_slot_completion(
+            &anchored.checkpoint,
+            &proof,
+            &ctx,
+            "archive",
+            QUORUM_FIXTURE_NOW,
+        )
+        .and_then(|completion| fixture.slot_anchor().compare_and_swap_complete(completion))
+        .is_err());
     });
 }
