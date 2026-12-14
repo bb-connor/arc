@@ -5,25 +5,86 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody};
 use chio_core::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::ReceiptStore;
+use chio_test_support::ctx::TestUnwrap;
 use rusqlite::config::DbConfig;
 use rusqlite::Connection;
 
 use super::super::pass::Target;
 use super::super::walk::{observe, WalkContext, WalkLimits};
+use crate::evidence_export::tests::{
+    evidence_capability_signer, evidence_checkpoint_keypair, evidence_issuer_keys,
+    evidence_issuer_keypair, evidence_receipt_keypair,
+};
 use crate::receipt_store::{BackgroundCheckpointSigner, SqliteReceiptStore};
 
+/// The first trusted `Receipt` key.
 pub(super) fn keypair() -> Keypair {
-    Keypair::from_seed(&[0x42; 32])
+    evidence_receipt_keypair()
 }
 
+/// A second trusted `Receipt` key, for signer rollovers.
 pub(super) fn other_keypair() -> Keypair {
     Keypair::from_seed(&[0x24; 32])
+}
+
+/// The `Checkpoint` key paired with [`keypair`]. It is never a `Receipt` key.
+pub(super) fn checkpoint_keypair() -> Keypair {
+    evidence_checkpoint_keypair()
+}
+
+/// The `Checkpoint` key paired with [`other_keypair`].
+pub(super) fn other_checkpoint_keypair() -> Keypair {
+    Keypair::from_seed(&[0x25; 32])
+}
+
+/// The pinned `Capability` issuer for lineage snapshots.
+pub(super) fn issuer_keypair() -> Keypair {
+    evidence_issuer_keypair()
+}
+
+pub(super) fn capability_signer() -> RoleSigner {
+    evidence_capability_signer()
+}
+
+/// A background writer signer for the `Checkpoint` key `key`.
+pub(super) fn checkpoint_signer(key: Keypair, max_batch: u64) -> BackgroundCheckpointSigner {
+    BackgroundCheckpointSigner {
+        signer: Arc::new(RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(key))),
+        max_batch,
+    }
+}
+
+/// Both receipt keys, enrolled under the `Receipt` role.
+pub(super) fn receipt_trust() -> ReceiptTrustSource {
+    let keys = [keypair().public_key(), other_keypair().public_key()];
+    let pins = DisjointRoleKeys::from_pins(keys.clone().map(|key| (AuthorityRole::Receipt, key)))
+        .test_unwrap("receipt pins");
+    ReceiptTrustSource::fixed(TrustedKernelKeys::new(keys, &pins).test_unwrap("receipt trust"))
+}
+
+/// Pin both checkpoint keys and the issuer on an opened store.
+pub(super) fn with_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    let checkpoints = DisjointRoleKeys::from_pins(
+        [checkpoint_keypair(), other_checkpoint_keypair()]
+            .map(|key| (AuthorityRole::Checkpoint, key.public_key())),
+    )
+    .test_unwrap("checkpoint pins");
+    store
+        .with_export_signer_keys(evidence_issuer_keys())
+        .with_checkpoint_signer_keys(Arc::new(checkpoints))
+}
+
+/// A receipt store under both receipt keys, both checkpoint keys and the
+/// issuer.
+pub(super) fn open_store(path: impl AsRef<Path>) -> SqliteReceiptStore {
+    with_keys(SqliteReceiptStore::open(path, receipt_trust()).test_unwrap("open receipt store"))
 }
 
 /// Shape of one synthetic tool receipt.
@@ -145,10 +206,10 @@ impl Spec {
                 metadata: (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata)),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: self.tenant.clone(),
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            keypair,
+            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone())),
         )
         .unwrap()
     }
@@ -188,13 +249,10 @@ impl Fixture {
         let directory = tempfile::tempdir().unwrap();
         let live = directory.path().join("live.db");
         let archive = directory.path().join("archive.db");
-        let store = SqliteReceiptStore::open(&live).unwrap();
+        let store = open_store(&live);
         if batch > 0 {
             store
-                .enable_background_checkpoints(BackgroundCheckpointSigner {
-                    keypair: Arc::new(keypair()),
-                    max_batch: batch,
-                })
+                .enable_background_checkpoints(checkpoint_signer(checkpoint_keypair(), batch))
                 .unwrap();
         }
         Self {
@@ -275,6 +333,7 @@ pub(super) fn context<'a>(
 ) -> WalkContext<'a> {
     WalkContext {
         store,
+        trusted: store.trusted_kernel_keys().test_unwrap("trusted kernel keys"),
         limits,
         cancel,
         fresh_reads: true,

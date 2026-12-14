@@ -459,7 +459,7 @@ mod tests {
     fn open_store() -> (tempfile::TempDir, SqliteIouEnvelopeStore) {
         let dir = tempdir().unwrap();
         let path = dir.path().join("iou.sqlite");
-        drop(crate::SqliteReceiptStore::open(&path).unwrap());
+        drop(crate::evidence_export::tests::open_evidence_store(&path));
         let manager = SqliteConnectionManager::file(path);
         let pool = crate::pool::sqlite_pool_builder()
             .max_size(2)
@@ -491,7 +491,7 @@ mod tests {
         let envelope = account.evaluate(&receipt).unwrap().unwrap();
         let directory = tempdir().unwrap();
         let path = directory.path().join("signed-iou.sqlite");
-        drop(crate::SqliteReceiptStore::open(&path).unwrap());
+        drop(crate::evidence_export::tests::open_evidence_store(&path));
         let open = || {
             let pool = crate::pool::sqlite_pool_builder()
                 .max_size(2)
@@ -591,7 +591,7 @@ mod tests {
     fn open_alongside_routes_writes_through_the_receipt_writer() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("iou-alongside.sqlite3");
-        let receipt_store = crate::SqliteReceiptStore::open(&path).unwrap();
+        let receipt_store = crate::evidence_export::tests::open_evidence_store(&path);
         let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         assert!(
             store.writer.is_some(),
@@ -626,7 +626,14 @@ mod tests {
         let path = dir.path().join("qualified-iou.sqlite3");
         let snapshot = dir.path().join("before-iou.sqlite3");
         let receipt_store =
-            crate::SqliteReceiptStore::open_for_finding_pool(&path, anchor_dir.path()).unwrap();
+            crate::evidence_export::tests::with_evidence_keys(
+                crate::SqliteReceiptStore::open_for_finding_pool(
+                    &path,
+                    anchor_dir.path(),
+                    crate::evidence_export::tests::evidence_receipt_trust(),
+                )
+                .unwrap(),
+            );
         let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
@@ -665,7 +672,7 @@ mod tests {
         // receives the original Conflict variant.
         let dir = tempdir().unwrap();
         let path = dir.path().join("iou-writer-failure.sqlite3");
-        let receipt_store = crate::SqliteReceiptStore::open(&path).unwrap();
+        let receipt_store = crate::evidence_export::tests::open_evidence_store(&path);
         let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         assert!(store.writer.is_some());
 

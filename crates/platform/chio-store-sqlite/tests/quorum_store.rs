@@ -1,17 +1,19 @@
 //! Durable quorum state: the member sign-once ledger, the rotation drain,
-//! and roster links taken from a genuine sealed quorum history.
+//! roster links taken from a genuine sealed quorum history, and coordinator
+//! collection sessions driven against an anchored epoch.
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use chio_federation::quorum_cert::{
-    verify_roster_chain, Digest32, MemberId, QuorumActionPreimageV1, QuorumAuthorizationDomain,
+    verify_for_execution, verify_roster_chain, Digest32, MemberId, QuorumActionPreimageV1, QuorumAuthorizationDomain,
     QuorumClearingRoundFinalizeActionV1, SignOnceLedger, VerifiedRosterCache,
     CHIO_QUORUM_CLEARING_ROUND_FINALIZE_ACTION_SCHEMA,
 };
-use chio_federation::test_support::QuorumFixture;
+use chio_federation::test_support::{QuorumFixture, QuorumSlotFixture, QUORUM_FIXTURE_NOW};
 use chio_test_support::stack::on_big_stack;
 use chio_store_sqlite::{
-    QuorumRotationState, QuorumStoreError, SqliteAuthorityStore, SqliteQuorumStore,
+    QuorumCollectionRequest, QuorumCollectionState, QuorumRotationState, QuorumStoreError,
+    SqliteAuthorityStore, SqliteQuorumStore,
 };
 use tempfile::TempDir;
 
@@ -187,5 +189,82 @@ fn sealed_genesis_link_survives_reopen() -> TestResult {
 #[test]
 fn roster_link_from_a_sealed_history_is_retained_once_across_reopen() -> TestResult {
     on_big_stack(|| sealed_genesis_link_survives_reopen().map_err(|error| error.to_string()))?;
+    Ok(())
+}
+
+/// Store time for the fixture's quorum clock, which counts whole seconds.
+const NOW_MS: u64 = QUORUM_FIXTURE_NOW * 1_000;
+const LEASE_TTL_MS: u64 = 60_000;
+
+/// One fresh slot through the store: claim binds it, a repeated claim
+/// rebinds idempotently, every member signs, and completion seals the slot
+/// and returns a certificate that verifies for execution. A second
+/// completion and a reopen return the same terminal session.
+fn collection_binds_collects_and_completes() -> TestResult {
+    let action = clearing();
+    let slots = QuorumSlotFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize, SCOPE)?;
+    let body = slots.authorization_body(&action)?;
+    let context = slots.execution(QUORUM_FIXTURE_NOW);
+    let request = QuorumCollectionRequest {
+        body: &body,
+        context: &context,
+        slot_anchor: slots.slot_anchor(),
+        coordinator_id: "coordinator-1",
+    };
+    let fixture = StoreFixture::new()?;
+    let (authority, quorum) = fixture.open()?;
+    let fence = authority.mutation_fence();
+
+    let lease =
+        quorum.claim_collection_session(&request, "worker-1", "lease-1", LEASE_TTL_MS, &fence, NOW_MS)?;
+    let rebound = quorum.claim_collection_session(
+        &request,
+        "worker-1",
+        "lease-1",
+        LEASE_TTL_MS,
+        &fence,
+        NOW_MS + 1,
+    )?;
+    assert_eq!(rebound, lease);
+    assert!(matches!(
+        quorum.claim_collection_session(&request, "worker-2", "lease-2", LEASE_TTL_MS, &fence, NOW_MS + 2),
+        Err(QuorumStoreError::Conflict(_))
+    ));
+
+    let signatures = slots.member_signatures(&body)?;
+    let mut accepted = None;
+    for signature in &signatures {
+        accepted = Some(quorum.submit_member_signature(&request, &lease, signature, &fence, NOW_MS + 3)?);
+    }
+    let accepted = accepted.ok_or("the roster has no members")?;
+    assert_eq!(accepted.signature_count, signatures.len());
+    let first = signatures.first().ok_or("the roster has no members")?;
+    let resubmitted = quorum.submit_member_signature(&request, &lease, first, &fence, NOW_MS + 4)?;
+    assert_eq!(resubmitted, accepted);
+
+    let completed = quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 5)?;
+    assert_eq!(completed.body.authorization_id, body.authorization_id);
+    let verified = verify_for_execution(&completed, &slots.expected(&action)?, &context, QUORUM_FIXTURE_NOW)?;
+    assert!(verified.verify_action_preimage(&action).is_ok());
+    let again = quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 6)?;
+    assert_eq!(again.canonical_bytes()?, completed.canonical_bytes()?);
+    let session = quorum
+        .load_collection_session(&lease.session_id)?
+        .ok_or("completed collection session is missing")?;
+    assert_eq!(session.state, QuorumCollectionState::Completed);
+    drop(quorum);
+    drop(authority);
+
+    let (_authority, quorum) = fixture.open()?;
+    let reopened = quorum
+        .load_collection_session(&lease.session_id)?
+        .ok_or("completed collection session is missing after reopen")?;
+    assert_eq!(reopened, session);
+    Ok(())
+}
+
+#[test]
+fn collection_session_binds_once_and_completes_a_verified_certificate() -> TestResult {
+    on_big_stack(|| collection_binds_collects_and_completes().map_err(|error| error.to_string()))?;
     Ok(())
 }

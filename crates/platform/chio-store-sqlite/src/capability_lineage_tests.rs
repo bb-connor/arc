@@ -6,25 +6,75 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use std::path::Path;
+use std::sync::Arc;
+
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner,
+};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+use chio_test_support::ctx::TestUnwrap;
 use rusqlite::{params, Connection};
 
 use crate::receipt_store::SqliteReceiptStore;
 
 use chio_test_support::temp_sqlite_path;
 
-/// Build a test CapabilityToken with the given ID and subject/issuer keypairs.
-fn make_token(
+type TestError = Box<dyn std::error::Error>;
+
+const ISSUER_SEED: [u8; 32] = [0x71; 32];
+const KERNEL_SEED: [u8; 32] = [0x72; 32];
+
+/// The one pinned `Capability` issuer every test token is signed by.
+fn issuer() -> Keypair {
+    Keypair::from_seed(&ISSUER_SEED)
+}
+
+fn issuer_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer()))
+}
+
+fn receipt_trust() -> Result<ReceiptTrustSource, TestError> {
+    let kernel = Keypair::from_seed(&KERNEL_SEED).public_key();
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, kernel.clone())])?;
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [kernel],
+        &pins,
+    )?))
+}
+
+fn issuer_keys() -> Result<Arc<DisjointRoleKeys>, TestError> {
+    Ok(Arc::new(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Capability,
+        issuer().public_key(),
+    )])?))
+}
+
+/// A receipt store that trusts the test kernel and pins the test issuer.
+fn open_store(path: impl AsRef<Path>) -> Result<SqliteReceiptStore, TestError> {
+    Ok(SqliteReceiptStore::open(path, receipt_trust()?)?.with_export_signer_keys(issuer_keys()?))
+}
+
+/// Build a test CapabilityToken for `subject_kp`, signed by the pinned issuer.
+fn make_token(id: &str, subject_kp: &Keypair, issued_at: u64, expires_at: u64) -> CapabilityToken {
+    CapabilityToken::sign(
+        token_body(id, subject_kp, issued_at, expires_at),
+        &issuer_signer(),
+    )
+    .expect("sign failed")
+}
+
+fn token_body(
     id: &str,
     subject_kp: &Keypair,
-    issuer_kp: &Keypair,
     issued_at: u64,
     expires_at: u64,
-) -> CapabilityToken {
-    let body = CapabilityTokenBody {
+) -> CapabilityTokenBody {
+    CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer_kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer: issuer().public_key().id(),
+        subject: subject_kp.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
@@ -43,8 +93,7 @@ fn make_token(
         expires_at,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
-    };
-    CapabilityToken::sign(body, issuer_kp).expect("sign failed")
+    }
 }
 
 fn make_delegated_token(
@@ -55,42 +104,56 @@ fn make_delegated_token(
     issued_at: u64,
     expires_at: u64,
 ) -> CapabilityToken {
-    let mut body = make_token(id, subject_kp, delegator_kp, issued_at, expires_at).body();
+    let mut body = token_body(id, subject_kp, issued_at, expires_at);
     body.delegation_chain = parent.delegation_chain.clone();
     body.delegation_chain.push(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent.id.clone(),
-                delegator: delegator_kp.public_key(),
-                delegatee: subject_kp.public_key(),
+                delegator: delegator_kp.public_key().id(),
+                delegatee: subject_kp.public_key().id(),
                 attenuations: Vec::new(),
                 timestamp: issued_at,
-                scope_hash: None,
+                scope_hash: scope_hash(&body.scope).test_unwrap("scope hash"),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            delegator_kp,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(delegator_kp.clone())),
         )
         .expect("sign delegation link"),
     );
-    CapabilityToken::sign(body, delegator_kp).expect("sign delegated capability")
+    // The carried table holds exactly the chain's distinct delegators.
+    let delegators: Vec<PublicKey> = parent
+        .keys
+        .iter()
+        .flat_map(|keys| keys.iter().map(|(_, key)| key.clone()))
+        .chain(std::iter::once(delegator_kp.public_key()))
+        .map(|key| (key.id(), key))
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into_values()
+        .collect();
+    CapabilityToken::sign_with_keys(
+        body,
+        KeySet::from_untrusted_keys(delegators).expect("delegator keys"),
+        &issuer_signer(),
+    )
+    .expect("sign delegated capability")
 }
 
 #[test]
 fn record_and_get_lineage_returns_matching_fields() {
     let (_path_dir, path) = temp_sqlite_path("cl-persist");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    let token = make_token("cap-001", &subject_kp, &issuer_kp, 1000, 2000);
+    let token = make_token("cap-001", &subject_kp, 1000, 2000);
 
     store.record_capability_snapshot(&token, None).unwrap();
 
     let snap = store.get_lineage("cap-001").unwrap().unwrap();
     assert_eq!(snap.capability_id, "cap-001");
-    assert_eq!(snap.subject_key, subject_kp.public_key().to_hex());
-    assert_eq!(snap.issuer_key, issuer_kp.public_key().to_hex());
+    assert_eq!(snap.subject_key, subject_kp.public_key().id().to_hex());
+    assert_eq!(snap.issuer_key, issuer().public_key().id().to_hex());
     assert_eq!(snap.issued_at, 1000);
     assert_eq!(snap.expires_at, 2000);
     assert_eq!(snap.delegation_depth, 0);
@@ -108,11 +171,11 @@ fn delegated_bounded_snapshot_reads_parent_depth_inside_the_writer_job() {
     // and persist quickly, proving the read no longer sits unbounded on the
     // pre-dispatch hot path where an exhausted pool would stall it.
     let (_path_dir, path) = temp_sqlite_path("cl-bounded-parent-read");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let kp_root = Keypair::generate();
     let kp_child = Keypair::generate();
-    let root = make_token("cap-root-bounded", &kp_root, &kp_root, 1000, 9000);
+    let root = make_token("cap-root-bounded", &kp_root, 1000, 9000);
     let child = make_delegated_token("cap-child-bounded", &kp_child, &kp_root, &root, 1100, 8000);
 
     store.record_capability_snapshot(&root, None).unwrap();
@@ -163,7 +226,12 @@ fn qualified_capability_snapshots_advance_the_external_rollback_generation(
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     }
     let path = database_directory.path().join("qualified.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&path, anchor_directory.path())?;
+    let store = SqliteReceiptStore::open_for_finding_pool(
+        &path,
+        anchor_directory.path(),
+        receipt_trust()?,
+    )?
+    .with_export_signer_keys(issuer_keys()?);
     let generation = || -> Result<u64, Box<dyn std::error::Error>> {
         let value: String = store.connection()?.query_row(
             "SELECT store_generation FROM chio_receipt_sink_generation WHERE singleton = 1",
@@ -173,18 +241,15 @@ fn qualified_capability_snapshots_advance_the_external_rollback_generation(
         Ok(value.parse()?)
     };
     let before = generation()?;
-    let issuer = Keypair::generate();
     let first = make_token(
         "cap-anchored-unbounded",
         &Keypair::generate(),
-        &issuer,
         1_000,
         2_000,
     );
     let second = make_token(
         "cap-anchored-bounded",
         &Keypair::generate(),
-        &issuer,
         1_000,
         2_000,
     );
@@ -203,11 +268,10 @@ fn qualified_capability_snapshots_advance_the_external_rollback_generation(
 #[test]
 fn record_capability_snapshot_is_idempotent() {
     let (_path_dir, path) = temp_sqlite_path("cl-idempotent");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    let token = make_token("cap-idem-001", &subject_kp, &issuer_kp, 1000, 2000);
+    let token = make_token("cap-idem-001", &subject_kp, 1000, 2000);
 
     // Insert twice -- must not panic or error.
     store.record_capability_snapshot(&token, None).unwrap();
@@ -230,11 +294,10 @@ fn record_capability_snapshot_is_idempotent() {
 #[test]
 fn grants_json_round_trips_without_field_loss() {
     let (_path_dir, path) = temp_sqlite_path("cl-json-rt");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let subject_kp = Keypair::generate();
-    let issuer_kp = Keypair::generate();
-    let token = make_token("cap-json-001", &subject_kp, &issuer_kp, 1000, 2000);
+    let token = make_token("cap-json-001", &subject_kp, 1000, 2000);
 
     store.record_capability_snapshot(&token, None).unwrap();
 
@@ -252,11 +315,10 @@ fn grants_json_round_trips_without_field_loss() {
 fn signed_capability_round_trips_through_replication() -> Result<(), Box<dyn std::error::Error>> {
     let (_source_path_dir, source_path) = temp_sqlite_path("cl-signed-source");
     let (_destination_path_dir, destination_path) = temp_sqlite_path("cl-signed-destination");
-    let source = SqliteReceiptStore::open(&source_path)?;
-    let destination = SqliteReceiptStore::open(&destination_path)?;
+    let source = open_store(&source_path)?;
+    let destination = open_store(&destination_path)?;
     let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let token = make_token("cap-signed", &subject, &issuer, 1000, 2000);
+    let token = make_token("cap-signed", &subject, 1000, 2000);
 
     source.record_capability_snapshot(&token, None)?;
     let stored = source
@@ -270,7 +332,7 @@ fn signed_capability_round_trips_through_replication() -> Result<(), Box<dyn std
         .as_ref()
         .ok_or_else(|| std::io::Error::other("signed token missing"))?;
     assert_eq!(persisted.id, token.id);
-    assert_eq!(persisted.signature.to_hex(), token.signature.to_hex());
+    assert_eq!(persisted.signature.to_text(), token.signature.to_text());
 
     destination.upsert_capability_snapshot(&stored.snapshot)?;
     let replicated = destination
@@ -280,8 +342,8 @@ fn signed_capability_round_trips_through_replication() -> Result<(), Box<dyn std
         replicated
             .signed_capability
             .as_ref()
-            .map(|capability| capability.signature.to_hex()),
-        Some(token.signature.to_hex())
+            .map(|capability| capability.signature.to_text()),
+        Some(token.signature.to_text())
     );
 
     let _ = fs::remove_file(source_path);
@@ -292,7 +354,7 @@ fn signed_capability_round_trips_through_replication() -> Result<(), Box<dyn std
 #[test]
 fn lineage_delta_rejects_cursor_and_limit_overflow() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("cl-delta-overflow");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
 
     assert!(store
         .list_capability_snapshots_after_seq(u64::MAX, 1)
@@ -312,10 +374,9 @@ fn lineage_delta_rejects_cursor_and_limit_overflow() -> Result<(), Box<dyn std::
 fn reopen_does_not_normalize_synthetic_anchor_with_signed_token(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("cl-corrupt-synthetic-signed");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let token = make_token(
         "cap-corrupt-synthetic",
-        &Keypair::generate(),
         &Keypair::generate(),
         1_000,
         2_000,
@@ -330,7 +391,7 @@ fn reopen_does_not_normalize_synthetic_anchor_with_signed_token(
     )?;
     drop(connection);
 
-    let reopened = SqliteReceiptStore::open(&path)?;
+    let reopened = open_store(&path)?;
     assert!(reopened.get_lineage(&token.id).is_err());
     let provenance: String = reopened.connection()?.query_row(
         "SELECT provenance FROM capability_lineage WHERE capability_id = ?1",
@@ -348,13 +409,12 @@ fn reopen_does_not_normalize_synthetic_anchor_with_signed_token(
 fn record_rechecks_conflicts_after_waiting_for_an_external_writer(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("cl-cross-process-conflict");
-    let waiting_store = SqliteReceiptStore::open(&path)?;
-    let observer = SqliteReceiptStore::open(&path)?;
-    let issuer = Keypair::generate();
+    let waiting_store = open_store(&path)?;
+    let observer = open_store(&path)?;
     let incoming_subject = Keypair::generate();
     let persisted_subject = Keypair::generate();
-    let incoming = make_token("cap-race", &incoming_subject, &issuer, 1000, 2000);
-    let persisted = make_token("cap-race", &persisted_subject, &issuer, 1000, 2000);
+    let incoming = make_token("cap-race", &incoming_subject, 1000, 2000);
+    let persisted = make_token("cap-race", &persisted_subject, 1000, 2000);
 
     let mut external = Connection::open(&path)?;
     let transaction =
@@ -404,7 +464,7 @@ fn record_rechecks_conflicts_after_waiting_for_an_external_writer(
         .ok_or_else(|| std::io::Error::other("persisted winner missing"))?;
     assert_eq!(
         snapshot.subject_key,
-        persisted_subject.public_key().to_hex()
+        persisted_subject.public_key().id().to_hex()
     );
 
     let _ = fs::remove_file(path);
@@ -415,10 +475,9 @@ fn record_rechecks_conflicts_after_waiting_for_an_external_writer(
 fn replication_rejects_signed_capability_downgrade_conflict_and_mismatch(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("cl-signed-conflicts");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let token = make_token("cap-conflict", &subject, &issuer, 1000, 2000);
+    let token = make_token("cap-conflict", &subject, 1000, 2000);
     store.record_capability_snapshot(&token, None)?;
     let persisted = store
         .get_lineage(&token.id)?
@@ -434,7 +493,7 @@ fn replication_rejects_signed_capability_downgrade_conflict_and_mismatch(
         max_invocations: 2,
         root_binding: None,
     });
-    let conflicting_token = CapabilityToken::sign(conflicting_body, &issuer)?;
+    let conflicting_token = CapabilityToken::sign(conflicting_body, &issuer_signer())?;
     let mut conflicting = persisted.clone();
     conflicting.signed_capability = Some(conflicting_token);
     assert!(store.upsert_capability_snapshot(&conflicting).is_err());
@@ -456,10 +515,9 @@ fn replication_rejects_signed_capability_downgrade_conflict_and_mismatch(
 fn record_rejects_parent_that_disagrees_with_signed_token() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("cl-signed-parent-mismatch");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let token = make_token("cap-direct", &subject, &issuer, 1000, 2000);
+    let token = make_token("cap-direct", &subject, 1000, 2000);
 
     assert!(store
         .record_capability_snapshot(&token, Some("unexpected-parent"))
@@ -473,7 +531,7 @@ fn record_rejects_parent_that_disagrees_with_signed_token() -> Result<(), Box<dy
 #[test]
 fn get_lineage_returns_none_for_missing_capability() {
     let (_path_dir, path) = temp_sqlite_path("cl-missing");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let result = store.get_lineage("nonexistent-cap").unwrap();
     assert!(result.is_none());
@@ -484,7 +542,7 @@ fn get_lineage_returns_none_for_missing_capability() {
 #[test]
 fn get_lineage_rejects_negative_persisted_unsigned_fields() {
     let (_path_dir, path) = temp_sqlite_path("cl-corrupt-read");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
     let connection = store.connection().unwrap();
     connection
         .execute(
@@ -523,7 +581,7 @@ fn get_lineage_rejects_negative_persisted_unsigned_fields() {
 #[test]
 fn record_child_snapshot_rejects_negative_parent_depth() {
     let (_path_dir, path) = temp_sqlite_path("cl-corrupt-parent");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
     let connection = store.connection().unwrap();
     connection
         .execute(
@@ -555,7 +613,7 @@ fn record_child_snapshot_rejects_negative_parent_depth() {
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let corrupt_parent = make_token("cap-corrupt-parent", &issuer_kp, &issuer_kp, 1_000, 2_000);
+    let corrupt_parent = make_token("cap-corrupt-parent", &issuer_kp, 1_000, 2_000);
     let child = make_delegated_token(
         "cap-child-from-corrupt",
         &subject_kp,
@@ -575,7 +633,7 @@ fn record_child_snapshot_rejects_negative_parent_depth() {
 #[test]
 fn lineage_replication_rejects_negative_snapshot_fields() {
     let (_path_dir, path) = temp_sqlite_path("cl-corrupt-repl");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
     let connection = store.connection().unwrap();
     connection
         .execute(
@@ -616,14 +674,14 @@ fn lineage_replication_rejects_negative_snapshot_fields() {
 #[test]
 fn get_delegation_chain_returns_root_first_for_three_level_chain() {
     let (_path_dir, path) = temp_sqlite_path("cl-chain-3");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let kp_root = Keypair::generate();
     let kp_mid = Keypair::generate();
     let kp_leaf = Keypair::generate();
 
     // root -> parent -> child
-    let root = make_token("cap-root", &kp_root, &kp_root, 1000, 9000);
+    let root = make_token("cap-root", &kp_root, 1000, 9000);
     let parent = make_delegated_token("cap-parent", &kp_mid, &kp_root, &root, 1100, 8000);
     let child = make_delegated_token("cap-child", &kp_leaf, &kp_mid, &parent, 1200, 7000);
 
@@ -651,10 +709,10 @@ fn get_delegation_chain_returns_root_first_for_three_level_chain() {
 #[test]
 fn get_delegation_chain_returns_single_entry_for_root_capability() {
     let (_path_dir, path) = temp_sqlite_path("cl-chain-root");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     let kp = Keypair::generate();
-    let root = make_token("cap-solo", &kp, &kp, 1000, 9000);
+    let root = make_token("cap-solo", &kp, 1000, 9000);
 
     store.record_capability_snapshot(&root, None).unwrap();
 
@@ -668,10 +726,10 @@ fn get_delegation_chain_returns_single_entry_for_root_capability() {
 #[test]
 fn receipt_store_authority_chain_rejects_missing_signed_ancestor() {
     let (_path_dir, path) = temp_sqlite_path("cl-missing-signed-ancestor");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
     let delegator = Keypair::generate();
     let subject = Keypair::generate();
-    let missing_parent = make_token("cap-missing-parent", &delegator, &delegator, 1_000, 9_000);
+    let missing_parent = make_token("cap-missing-parent", &delegator, 1_000, 9_000);
     let child = make_delegated_token(
         "cap-orphan-child",
         &subject,
@@ -708,7 +766,7 @@ fn receipt_store_authority_chain_rejects_missing_signed_ancestor() {
 #[test]
 fn get_delegation_chain_enforces_max_depth_guard() {
     let (_path_dir, path) = temp_sqlite_path("cl-depth-guard");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // Build a chain of 25 entries (exceeds the level < 20 guard).
     let kp = Keypair::generate();
@@ -718,7 +776,7 @@ fn get_delegation_chain_enforces_max_depth_guard() {
         let id = format!("cap-depth-{i:03}");
         let token = match prev_token.as_ref() {
             Some(parent) => make_delegated_token(&id, &kp, &kp, parent, 1000 + i as u64, 9000),
-            None => make_token(&id, &kp, &kp, 1000 + i as u64, 9000),
+            None => make_token(&id, &kp, 1000 + i as u64, 9000),
         };
         store
             .record_capability_snapshot(&token, prev_id.as_deref())
@@ -742,7 +800,7 @@ fn get_delegation_chain_enforces_max_depth_guard() {
 #[test]
 fn capability_lineage_table_created_by_open() {
     let (_path_dir, path) = temp_sqlite_path("cl-table-exists");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // Query the table to verify it exists; COUNT(*) fails if the table is absent.
     let connection = store.connection().unwrap();
@@ -759,7 +817,7 @@ fn capability_lineage_table_created_by_open() {
 #[test]
 fn subject_key_index_exists() {
     let (_path_dir, path) = temp_sqlite_path("cl-index-check");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // PRAGMA index_list returns rows for each index on the table.
     let connection = store.connection().unwrap();

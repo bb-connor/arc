@@ -28,6 +28,7 @@ fn published(hold_sql_steps: u64) -> TestResult<(Published, Observations)> {
     });
     let published = Published {
         lineage: "generation-observer-control".into(),
+        trusted: crate::evidence_export::tests::evidence_receipt_trust().snapshot()?,
         owned: Mutex::new(Owned {
             db: SnapshotDb::open_memory(1024 * 1024)?,
             meta: Meta {
