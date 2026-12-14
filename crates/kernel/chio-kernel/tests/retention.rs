@@ -23,7 +23,11 @@ mod retention {
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver};
+    use std::sync::Arc;
+
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    };
     use chio_core::merkle::MerkleTree;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -33,9 +37,12 @@ mod retention {
 
     use chio_kernel::build_checkpoint;
     use chio_kernel::build_checkpoint_with_previous;
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
     use chio_kernel::{ReceiptStore, RetentionConfig};
     use chio_kernel_core::evidence_verify::build_inclusion_proof;
-    use chio_kernel_core::evidence_verify::{verify_checkpoint_signature, CheckpointError};
+    use chio_kernel_core::evidence_verify::{
+        verify_checkpoint_signature, CheckpointError, CheckpointSigner,
+    };
     use chio_store_sqlite::SqliteReceiptStore;
 
     // The test supplies the trust anchor independently of the archived statement.
@@ -45,6 +52,48 @@ mod retention {
         fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
             (role == AuthorityRole::Checkpoint && *id == self.0.id()).then(|| self.0.clone())
         }
+    }
+
+    /// The one Receipt-role key the live store trusts.
+    fn receipt_keypair() -> Keypair {
+        Keypair::from_seed(&[0x42; 32])
+    }
+
+    /// The Checkpoint-role key, distinct from the Receipt key.
+    fn checkpoint_keypair() -> Keypair {
+        Keypair::from_seed(&[0x43; 32])
+    }
+
+    fn checkpoint_role_signer() -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(checkpoint_keypair()))
+    }
+
+    fn receipt_trust() -> ReceiptTrustSource {
+        let key = receipt_keypair().public_key();
+        let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).unwrap();
+        ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins).unwrap())
+    }
+
+    /// Pin the Checkpoint key so stored checkpoints verify on write and read.
+    fn pin_checkpoints(store: SqliteReceiptStore) -> SqliteReceiptStore {
+        let checkpoints = DisjointRoleKeys::from_pins([(
+            AuthorityRole::Checkpoint,
+            checkpoint_keypair().public_key(),
+        )])
+        .unwrap();
+        store.with_checkpoint_signer_keys(Arc::new(checkpoints))
+    }
+
+    /// Open `path` under the pinned Receipt and Checkpoint keys.
+    fn open_store(path: &std::path::Path) -> SqliteReceiptStore {
+        pin_checkpoints(SqliteReceiptStore::open(path, receipt_trust()).unwrap())
+    }
+
+    fn open_store_with_clock(
+        path: &std::path::Path,
+        clock: Arc<dyn chio_security_types::clock::Clock>,
+    ) -> SqliteReceiptStore {
+        pin_checkpoints(SqliteReceiptStore::open_with_clock(path, clock, receipt_trust()).unwrap())
     }
 
     fn unique_db_path(prefix: &str) -> std::path::PathBuf {
@@ -60,15 +109,13 @@ mod retention {
         capability_id: &str,
         timestamp: u64,
     ) -> ChioReceipt {
-        let keypair = Keypair::generate();
+        let keypair = receipt_keypair();
         receipt_with_capability_ts_and_keypair(id, capability_id, timestamp, &keypair)
     }
 
-    /// Sign a receipt with a caller-supplied keypair so a batch of receipts
-    /// shares one signer. The checkpoint protocol requires every receipt in a
-    /// checkpoint range to have the same `kernel_key` as the checkpoint itself,
-    /// so tests that build a checkpoint over a receipt batch route through this
-    /// helper.
+    /// Sign a receipt with a caller-supplied keypair. The live store accepts
+    /// only receipts signed by its trusted Receipt key, so callers pass
+    /// `receipt_keypair()`.
     fn receipt_with_capability_ts_and_keypair(
         id: &str,
         capability_id: &str,
@@ -139,11 +186,12 @@ mod retention {
     }
 
     fn capability_with_id(id: &str, subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone()));
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: "shell".to_string(),
@@ -162,29 +210,30 @@ mod retention {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            issuer,
+            &signer,
         )
         .expect("sign capability")
     }
 
     /// Checkpoint a receipt batch over the given entry_seq range on `store`,
-    /// signed with `keypair` (all receipts in the range must share it).
+    /// signed with the pinned Checkpoint key.
     fn checkpoint_range(
         store: &SqliteReceiptStore,
         checkpoint_seq: u64,
         start_seq: u64,
         end_seq: u64,
-        keypair: &Keypair,
         previous: Option<&chio_core::receipt::checkpoint::KernelCheckpoint>,
     ) -> chio_core::receipt::checkpoint::KernelCheckpoint {
         let canonical = store
             .receipts_canonical_bytes_range(start_seq, end_seq)
             .unwrap();
         let bytes: Vec<Vec<u8>> = canonical.iter().map(|(_, b)| b.clone()).collect();
+        let role_signer = checkpoint_role_signer();
+        let signer = CheckpointSigner::new(&role_signer).unwrap();
         let checkpoint = match previous {
-            None => build_checkpoint(checkpoint_seq, start_seq, end_seq, &bytes, keypair).unwrap(),
+            None => build_checkpoint(checkpoint_seq, start_seq, end_seq, &bytes, signer).unwrap(),
             Some(previous) => {
-                let keys = CheckpointPin(keypair.public_key());
+                let keys = CheckpointPin(checkpoint_keypair().public_key());
                 let verified = verify_checkpoint_signature(previous, &keys).unwrap();
                 let leaf = chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(
                     &verified.checkpoint().body,
@@ -195,7 +244,7 @@ mod retention {
                     start_seq,
                     end_seq,
                     &bytes,
-                    keypair,
+                    signer,
                     Some(&verified),
                     &[leaf],
                 )
@@ -213,11 +262,11 @@ mod retention {
         let live_path = unique_db_path("retention-time-live");
         let archive_path = unique_db_path("retention-time-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
 
-        // 10 aged receipts (timestamps 100-109), all signed by `kp` so a
-        // checkpoint over the batch passes the signer-binding check.
+        // 10 aged receipts (timestamps 100-109), all signed by the trusted
+        // Receipt key `kp`.
         let mut seqs = Vec::new();
         for i in 0..10usize {
             let receipt =
@@ -225,7 +274,7 @@ mod retention {
             seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
         // Checkpoint the aged prefix [1, 10] so it can age out.
-        checkpoint_range(&store, 1, seqs[0], seqs[9], &kp, None);
+        checkpoint_range(&store, 1, seqs[0], seqs[9], None);
 
         // 5 fresh receipts (timestamps 200-204) stay uncheckpointed.
         for i in 0..5usize {
@@ -271,14 +320,14 @@ mod retention {
         let live_path = unique_db_path("retention-reuse-live");
         let archive_path = unique_db_path("retention-reuse-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
         let mut seqs = Vec::new();
         for i in 0..3usize {
             let receipt = receipt_with_ts_and_keypair(&format!("reuse-{i}"), 100 + i as u64, &kp);
             seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
-        checkpoint_range(&store, 1, seqs[0], seqs[2], &kp, None);
+        checkpoint_range(&store, 1, seqs[0], seqs[2], None);
 
         let archived = store
             .archive_receipts_before(150, archive_path.to_str().unwrap())
@@ -311,15 +360,15 @@ mod retention {
         let live_path = unique_db_path("retention-retry-live");
         let archive_path = unique_db_path("retention-retry-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
         let mut seqs = Vec::new();
         for i in 0..3usize {
             let receipt =
                 receipt_with_ts_and_keypair(&format!("rcpt-retry-{i}"), 100 + i as u64, &kp);
             seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
-        checkpoint_range(&store, 1, seqs[0], seqs[2], &kp, None);
+        checkpoint_range(&store, 1, seqs[0], seqs[2], None);
 
         let first = store
             .archive_receipts_before(150, archive_path.to_str().unwrap())
@@ -358,8 +407,8 @@ mod retention {
         let live_path = unique_db_path("retention-tenant-rejected-live");
         let archive_path = unique_db_path("retention-tenant-rejected-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
 
         // Aged, checkpointed receipts that WOULD be eligible for a global
         // rotation, to prove the tenant-scoped rejection leaves them alone.
@@ -369,7 +418,7 @@ mod retention {
                 receipt_with_ts_and_keypair(&format!("rcpt-tenant-{i}"), 100 + i as u64, &kp);
             seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
-        checkpoint_range(&store, 1, seqs[0], seqs[2], &kp, None);
+        checkpoint_range(&store, 1, seqs[0], seqs[2], None);
 
         let config = RetentionConfig {
             tenant_id: Some("tenant-a".to_string()),
@@ -411,12 +460,11 @@ mod retention {
         let live_path = unique_db_path("retention-size-live");
         let archive_path = unique_db_path("retention-size-archive");
 
-        let store = SqliteReceiptStore::open_with_clock(
+        let store = open_store_with_clock(
             &live_path,
-            std::sync::Arc::new(chio_security_types::clock::FixedClock::new(2_000)),
-        )
-        .unwrap();
-        let kp = Keypair::generate();
+            Arc::new(chio_security_types::clock::FixedClock::new(2_000)),
+        );
+        let kp = receipt_keypair();
 
         // Insert 100 receipts (timestamps 1000-1099), all signed by `kp`.
         let mut seqs = Vec::new();
@@ -427,8 +475,8 @@ mod retention {
         }
         // Two checkpoints of 50 each: [1, 50] and [51, 100]. The median cutoff
         // (timestamp 1050) fully ages the first batch only.
-        let cp1 = checkpoint_range(&store, 1, seqs[0], seqs[49], &kp, None);
-        checkpoint_range(&store, 2, seqs[50], seqs[99], &kp, Some(&cp1));
+        let cp1 = checkpoint_range(&store, 1, seqs[0], seqs[49], None);
+        checkpoint_range(&store, 2, seqs[50], seqs[99], Some(&cp1));
 
         // The owned clock is less than one day after epoch, so this valid
         // retention interval gives a zero time cutoff. Size alone must trigger.
@@ -475,11 +523,11 @@ mod retention {
         let live_path = unique_db_path("retention-verify-live");
         let archive_path = unique_db_path("retention-verify-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
 
-        // Insert 10 receipts with timestamp < 500. Every receipt is signed with
-        // `kp` so the checkpoint's signer-binding check passes.
+        // Insert 10 receipts with timestamp < 500, each signed with the trusted
+        // Receipt key `kp`.
         let mut seqs = Vec::new();
         for i in 0..10usize {
             let receipt =
@@ -489,7 +537,7 @@ mod retention {
         }
 
         // Build a Merkle checkpoint over those 10 receipts using canonical bytes.
-        let cp = checkpoint_range(&store, 1, seqs[0], seqs[9], &kp, None);
+        let cp = checkpoint_range(&store, 1, seqs[0], seqs[9], None);
 
         // Archive all 10 receipts (cutoff = 500, all timestamps < 500).
         let archived = store
@@ -502,7 +550,7 @@ mod retention {
         let loaded_cp = archive::checkpoint(&archive_store, 1);
         assert_eq!(loaded_cp.body.merkle_root, cp.body.merkle_root);
 
-        let keys = CheckpointPin(kp.public_key());
+        let keys = CheckpointPin(checkpoint_keypair().public_key());
         let foreign = CheckpointPin(Keypair::from_seed(&[91; 32]).public_key());
         assert!(matches!(
             verify_checkpoint_signature(&loaded_cp, &foreign),
@@ -545,8 +593,8 @@ mod retention {
         let live_path = unique_db_path("retention-cp-rows-live");
         let archive_path = unique_db_path("retention-cp-rows-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
 
         // Insert 10 receipts for batch 1 (timestamps 100-109).
         let mut batch1_seqs = Vec::new();
@@ -555,7 +603,7 @@ mod retention {
                 receipt_with_ts_and_keypair(&format!("rcpt-batch1-{i}"), 100 + i as u64, &kp);
             batch1_seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
-        let cp1 = checkpoint_range(&store, 1, batch1_seqs[0], batch1_seqs[9], &kp, None);
+        let cp1 = checkpoint_range(&store, 1, batch1_seqs[0], batch1_seqs[9], None);
 
         // Insert 10 receipts for batch 2 (timestamps 200-209).
         let mut batch2_seqs = Vec::new();
@@ -564,7 +612,7 @@ mod retention {
                 receipt_with_ts_and_keypair(&format!("rcpt-batch2-{i}"), 200 + i as u64, &kp);
             batch2_seqs.push(store.append_chio_receipt_returning_seq(&receipt).unwrap());
         }
-        checkpoint_range(&store, 2, batch2_seqs[0], batch2_seqs[9], &kp, Some(&cp1));
+        checkpoint_range(&store, 2, batch2_seqs[0], batch2_seqs[9], Some(&cp1));
 
         // Archive only batch 1 receipts (cutoff = 150, timestamps 100-109 < 150).
         let archived = store
@@ -603,7 +651,7 @@ mod retention {
         let live_path = unique_db_path("retention-no-cp-live");
         let archive_path = unique_db_path("retention-no-cp-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
+        let store = open_store(&live_path);
 
         // Insert 5 receipts, but store NO checkpoints.
         for i in 0..5usize {
@@ -641,10 +689,10 @@ mod retention {
         let live_path = unique_db_path("retention-child-live");
         let archive_path = unique_db_path("retention-child-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
-        let kp = Keypair::generate();
+        let store = open_store(&live_path);
+        let kp = receipt_keypair();
         // Parent tool receipt (entry_seq 1) and child receipt (entry_seq 2),
-        // both signed by `kp` so the checkpoint over [1, 2] binds one signer.
+        // both signed by the trusted Receipt key `kp`.
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_keypair(
                 "rcpt-parent",
@@ -655,7 +703,7 @@ mod retention {
         store
             .append_child_receipt(&child_receipt_with_ts_and_keypair("child-parent", 100, &kp))
             .unwrap();
-        checkpoint_range(&store, 1, 1, 2, &kp, None);
+        checkpoint_range(&store, 1, 1, 2, None);
 
         let archived = store
             .archive_receipts_before(500, archive_path.to_str().unwrap())
@@ -680,10 +728,12 @@ mod retention {
         let live_path = unique_db_path("retention-lineage-live");
         let archive_path = unique_db_path("retention-lineage-archive");
 
-        let store = SqliteReceiptStore::open(&live_path).unwrap();
         let issuer = Keypair::generate();
+        let issuers =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())]).unwrap();
+        let store = open_store(&live_path).with_export_signer_keys(Arc::new(issuers));
         let subject = Keypair::generate();
-        let kp = Keypair::generate();
+        let kp = receipt_keypair();
         let capability = capability_with_id("cap-retention-lineage", &subject, &issuer);
         store.record_capability_snapshot(&capability, None).unwrap();
         store
@@ -694,7 +744,7 @@ mod retention {
                 &kp,
             ))
             .unwrap();
-        checkpoint_range(&store, 1, 1, 1, &kp, None);
+        checkpoint_range(&store, 1, 1, 1, None);
 
         let archived = store
             .archive_receipts_before(500, archive_path.to_str().unwrap())
@@ -723,24 +773,22 @@ mod retention {
 
     #[test]
     fn kernel_maintenance_task_rotates_when_configured() {
-        use std::sync::Arc;
         let live = unique_db_path("kernel-maint-live");
         let archive = unique_db_path("kernel-maint-archive");
-        let keypair = Keypair::generate();
-        let store = SqliteReceiptStore::open(&live).unwrap();
+        let keypair = receipt_keypair();
+        let store = open_store(&live);
         // `SqliteReceiptStore` also has an inherent `enable_background_checkpoints`
         // that takes a `BackgroundCheckpointSigner` (not exported from this
         // integration-test crate); UFCS pins the call to the public
-        // `ReceiptStore` trait method (`keypair`, `max_batch`) instead.
+        // `ReceiptStore` trait method (`signer`, `max_batch`) instead.
         <SqliteReceiptStore as ReceiptStore>::enable_background_checkpoints(
             &store,
-            keypair.clone(),
+            checkpoint_role_signer(),
             2,
         )
         .unwrap();
-        // Every receipt in a checkpointed range must share the checkpoint's
-        // kernel key, so all four receipts are signed with the same keypair
-        // installed as the background checkpoint signer above.
+        // All four receipts are signed with the trusted Receipt key; the
+        // background writer checkpoints them under the pinned Checkpoint key.
         for i in 0..4u64 {
             let r =
                 receipt_with_capability_ts_and_keypair(&format!("km-{i}"), "cap", 100, &keypair);

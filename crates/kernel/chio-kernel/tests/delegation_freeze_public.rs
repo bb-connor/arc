@@ -1,3 +1,5 @@
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
 #[path = "support/role_authorities.rs"]
 mod role_authorities;
 #[path = "delegation_freeze_public/support.rs"]
@@ -6,12 +8,9 @@ mod support;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use chio_core::capability::{scope::ChioScope, token::CapabilityToken};
-use chio_core::PublicKey;
 use chio_kernel::{
-    CapabilityAuthority, CapabilityAuthorityWorkloadBinding, KernelError, NestedFlowBridge,
-    ReceiptStore, SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest,
-    ToolServerConnection,
+    KernelError, NestedFlowBridge, ReceiptStore, SecurityInvocationContext,
+    SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection,
 };
 use chio_security_types::ports::{
     CapabilityIssuanceOperation, IsolationEpochId, LineageId, SessionId, TenantId,
@@ -28,7 +27,7 @@ fn frozen_bound_delegation_cannot_subscribe_a_live_session() -> TestResult {
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     );
     assert!(
@@ -60,7 +59,7 @@ fn sibling_lineage_can_subscribe_the_registered_resource() -> TestResult {
     fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     )?;
     assert!(fixture
@@ -77,7 +76,7 @@ fn bound_delegation_without_a_freeze_authority_cannot_subscribe() -> TestResult 
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     );
     assert!(
@@ -100,7 +99,7 @@ fn configured_freeze_authority_refuses_delegation_without_signed_binding() -> Te
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     );
     assert!(
@@ -128,7 +127,7 @@ fn delegation_refuses_missing_signed_ancestor_evidence() -> TestResult {
         let result = fixture.kernel.subscribe_session_resource(
             &session,
             &token,
-            &token.subject.id().to_hex(),
+            &token.subject.to_hex(),
             URI,
         );
         let expected = format!(
@@ -154,7 +153,7 @@ fn standalone_unbound_delegation_can_subscribe_without_an_authority() -> TestRes
     fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     )?;
     assert!(fixture
@@ -177,7 +176,7 @@ fn already_issued_roots_are_unchanged_by_a_delegation_freeze() -> TestResult {
         fixture.kernel.subscribe_session_resource(
             &session,
             &token,
-            &token.subject.id().to_hex(),
+            &token.subject.to_hex(),
             URI,
         )?;
         assert!(fixture
@@ -220,32 +219,6 @@ fn frozen_bound_delegation_cannot_be_registered_as_a_parent() -> TestResult {
     Ok(())
 }
 
-struct PinnedWorkloadAuthority {
-    key: PublicKey,
-    workload: CapabilityAuthorityWorkloadBinding,
-}
-
-impl CapabilityAuthority for PinnedWorkloadAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, KernelError> {
-        Ok(self.key.clone())
-    }
-
-    fn workload_binding(&self) -> Option<CapabilityAuthorityWorkloadBinding> {
-        Some(self.workload.clone())
-    }
-
-    fn issue_capability(
-        &self,
-        _subject: &PublicKey,
-        _scope: ChioScope,
-        _ttl_seconds: u64,
-    ) -> Result<CapabilityToken, KernelError> {
-        Err(KernelError::CapabilityIssuanceDenied(
-            "this test authority only pins already issued capabilities".into(),
-        ))
-    }
-}
-
 struct CountingEchoServer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
@@ -279,17 +252,8 @@ fn public_tool_invocation_preserves_the_bound_delegation_ban_after_exact_binding
     fixture
         .kernel
         .register_tool_server(Box::new(CountingEchoServer(invocations.clone())));
-    fixture
-        .kernel
-        .set_capability_authority(Box::new(PinnedWorkloadAuthority {
-            key: fixture.issuer.public_key(),
-            workload: CapabilityAuthorityWorkloadBinding {
-                tenant_id: binding.tenant_id.clone(),
-                workload_id: binding.workload_id.clone(),
-                server_id: binding.server_id.clone(),
-                signer_public_key: fixture.issuer.public_key(),
-            },
-        }));
+    // The kernel no longer accepts an external capability authority, so no
+    // workload identity can be pinned for this binding.
     let authority = fixture.install()?;
     let context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
         TenantId::new(binding.tenant_id)?,
@@ -301,7 +265,7 @@ fn public_tool_invocation_preserves_the_bound_delegation_ban_after_exact_binding
     ));
     let request = ToolCallRequest {
         request_id: "public-bound-delegation-tool".into(),
-        agent_id: token.subject.id().to_hex(),
+        agent_id: token.subject.to_hex(),
         capability: token,
         tool_name: "echo".into(),
         server_id: SERVER.into(),
@@ -346,7 +310,7 @@ fn child_rebound_to_a_sibling_lineage_of_a_frozen_parent_is_denied() -> TestResu
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     );
     let expected = format!(
@@ -372,7 +336,7 @@ fn unbound_child_of_a_bound_parent_is_denied_without_an_authority() -> TestResul
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     );
     let expected = format!(
@@ -399,7 +363,7 @@ fn child_bound_to_its_parent_lineage_subscribes_under_an_authority() -> TestResu
     fixture.kernel.subscribe_session_resource(
         &session,
         &token,
-        &token.subject.id().to_hex(),
+        &token.subject.to_hex(),
         URI,
     )?;
     assert!(fixture
@@ -432,7 +396,7 @@ fn matching_intermediate_cannot_hide_a_frozen_root_binding() -> TestResult {
     let result = fixture.kernel.subscribe_session_resource(
         &session,
         &leaf,
-        &leaf.subject.id().to_hex(),
+        &leaf.subject.to_hex(),
         URI,
     );
     let expected = format!(
@@ -469,7 +433,7 @@ fn matching_root_and_intermediate_bindings_allow_delegation() -> TestResult {
     let authority = fixture.install()?;
     fixture
         .kernel
-        .subscribe_session_resource(&session, &leaf, &leaf.subject.id().to_hex(), URI)?;
+        .subscribe_session_resource(&session, &leaf, &leaf.subject.to_hex(), URI)?;
     assert_eq!(authority.queries()?.len(), 1);
     assert!(fixture
         .kernel
