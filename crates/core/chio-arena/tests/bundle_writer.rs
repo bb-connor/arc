@@ -1,4 +1,7 @@
-use chio_arena::{parse_scenario_str, write_arena_bundle, ArenaReceipt, ArenaRun, ScenarioVerdict};
+use chio_arena::{
+    parse_scenario_str, write_arena_bundle, ArenaCaptureAuthority, ArenaReceipt, ArenaRun,
+    ScenarioVerdict,
+};
 use chio_core::crypto::sha256_hex;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -48,7 +51,17 @@ fn writes_bundle_and_arena_manifest() -> Result<(), Box<dyn std::error::Error>> 
     let tmp = tempfile::tempdir()?;
     let bundle_dir = tmp.path().join("arena").join("walking_skeleton");
 
-    let summary = write_arena_bundle(&bundle_dir, &scenario, &run)?;
+    let capture_signer = support::capture_signer();
+    let capture_pins = support::capture_pins()?;
+    let summary = write_arena_bundle(
+        &bundle_dir,
+        &scenario,
+        &run,
+        ArenaCaptureAuthority {
+            signer: &capture_signer,
+            pins: &capture_pins,
+        },
+    )?;
 
     assert_eq!(summary.scenario_id, "walking_skeleton");
     assert_eq!(summary.receipt_count, 1);
@@ -58,6 +71,41 @@ fn writes_bundle_and_arena_manifest() -> Result<(), Box<dyn std::error::Error>> 
     assert!(bundle_dir.join("arena.json").is_file());
     assert_eq!(summary.manifest_path, bundle_dir.join("arena.json"));
 
+    Ok(())
+}
+
+#[test]
+fn bundle_refuses_a_capture_signer_outside_the_pins() -> Result<(), Box<dyn std::error::Error>> {
+    let scenario = parse_scenario_str(scenario_toml())?;
+    let run = ArenaRun {
+        scenario_id: scenario.id.clone(),
+        receipts: vec![arena_receipt()?],
+    };
+    let tmp = tempfile::tempdir()?;
+    let bundle_dir = tmp.path().join("arena").join("walking_skeleton");
+
+    // A CaptureFrame key the pins do not enroll, and a Receipt signer in the
+    // CaptureFrame position, are both refused before anything is written.
+    let unpinned = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::CaptureFrame,
+        std::sync::Arc::new(chio_core::crypto::Keypair::from_seed(&[0xee; 32])),
+    );
+    let wrong_role = support::receipt_signer();
+    let capture_pins = support::capture_pins()?;
+    for signer in [&unpinned, &wrong_role] {
+        let refused = write_arena_bundle(
+            &bundle_dir,
+            &scenario,
+            &run,
+            ArenaCaptureAuthority {
+                signer,
+                pins: &capture_pins,
+            },
+        );
+        assert!(refused.is_err());
+        assert!(!bundle_dir.join("receipts.ndjson").exists());
+        assert!(!bundle_dir.join("arena.json").exists());
+    }
     Ok(())
 }
 

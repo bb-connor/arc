@@ -20,6 +20,7 @@ const RECEIPT: u8 = 0xa1;
 const DISPATCH: u8 = 0xa2;
 const CAPABILITY: u8 = 0xa3;
 const CHECKPOINT: u8 = 0xa4;
+const CAPTURE: u8 = 0xa6;
 
 fn signer(role: AuthorityRole, seed: u8) -> RoleSigner {
     RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
@@ -39,6 +40,19 @@ pub fn receipt_pin() -> PublicKey {
 pub fn receipt_trust() -> TestResult<TrustedKernelKeys> {
     let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_pin())])?;
     Ok(TrustedKernelKeys::new([receipt_pin()], &enrolled)?)
+}
+
+/// The CaptureFrame signer for promoted replay frames.
+pub fn capture_signer() -> RoleSigner {
+    signer(AuthorityRole::CaptureFrame, CAPTURE)
+}
+
+/// CaptureFrame pins that enroll only the capture test key.
+pub fn capture_pins() -> TestResult<DisjointRoleKeys> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::CaptureFrame,
+        Keypair::from_seed(&[CAPTURE; 32]).public_key(),
+    )])?)
 }
 
 /// Distinct Receipt, Dispatch, Capability and Checkpoint authorities.
