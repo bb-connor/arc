@@ -1289,7 +1289,6 @@ fn merge_commerce_trust_market_fixture(
         &mut evidence_graph,
         &trust_market_replacements,
     )?;
-    resign_trust_market_graph_artifacts(bundle, &evidence_graph)?;
 
     order_context["trust_market_requirement"] = serde_json::json!({
         "required": true,
@@ -1356,7 +1355,7 @@ fn add_public_stage_settlement_trust_market_refs(
         "slash_authority_ref",
         &collateral_path,
     )?);
-    sign_public_settlement_proof_bundle(&mut settlement_proof, &settlement_proof_path)?;
+    drop_retired_settlement_signatures(&mut settlement_proof, &settlement_proof_path)?;
     write_json_line_file(&settlement_proof_path, &settlement_proof)
 }
 
@@ -1787,42 +1786,6 @@ fn is_commerce_settlement_lifecycle_state(state: &str) -> bool {
             | "settlement_dispatched"
             | "settlement_observed"
             | "settlement_reconciled"
-    )
-}
-
-fn resign_trust_market_graph_artifacts(
-    bundle: &Path,
-    evidence_graph: &serde_json::Value,
-) -> Result<(), CliError> {
-    for node in json_array(evidence_graph, "nodes", &bundle.join("evidence-graph.json"))? {
-        let Some(schema) = node.get("schema").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        if !is_trust_market_signed_artifact_schema(schema) {
-            continue;
-        }
-        let path = required_json_string(node, "path", &bundle.join("evidence-graph.json"))?;
-        let artifact_path = bundle.join(path);
-        let mut artifact = read_json_value(&artifact_path)?;
-        sign_trust_market_artifact(&mut artifact)?;
-        write_json_line_file(&artifact_path, &artifact)?;
-    }
-    Ok(())
-}
-
-fn is_trust_market_signed_artifact_schema(schema: &str) -> bool {
-    matches!(
-        schema,
-        "chio.commerce.provider-discovery-snapshot.v1"
-            | "chio.commerce.provider-selection-report.v1"
-            | "chio.trust.scorecard-snapshot.v1"
-            | "chio.trust.reputation-import-report.v1"
-            | "chio.commerce.sla-commitment.v1"
-            | "chio.commerce.sla-performance-report.v1"
-            | "chio.risk.comptroller-report.v1"
-            | "chio.risk.collateral-position-report.v1"
-            | "chio.risk.guarantee-decision.v1"
-            | "chio.risk.adjudication-jurisdiction-receipt.v1"
     )
 }
 
@@ -2536,8 +2499,7 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
     let body_hash = public_settlement_witness_body_hash(&witness_body)?;
     settlement_proof["public_witness"] = witness_body;
     settlement_proof["public_witness"]["body_hash"] = serde_json::Value::String(body_hash);
-    sign_public_settlement_oracle_evidence(&mut settlement_proof, &settlement_proof_path)?;
-    sign_public_settlement_proof_bundle(&mut settlement_proof, &settlement_proof_path)?;
+    drop_retired_settlement_signatures(&mut settlement_proof, &settlement_proof_path)?;
     write_json_line_file(&settlement_proof_path, &settlement_proof)?;
     write_public_settlement_anchor_proof_bundle(bundle, &settlement_proof, &settlement_proof_path)
 }
@@ -2590,37 +2552,19 @@ fn public_settlement_reviewed_manifest_hash(
     Ok(format!("0x{}", chio_core::sha256_hex(&canonical)))
 }
 
-fn sign_public_settlement_proof_bundle(
+/// The settlement proof bundle and its oracle evidence are unsigned: drop
+/// the retired bundle signature and oracle signature members.
+fn drop_retired_settlement_signatures(
     settlement_proof: &mut serde_json::Value,
-    settlement_proof_path: &Path,
+    _settlement_proof_path: &Path,
 ) -> Result<(), CliError> {
-    settlement_proof
-        .as_object_mut()
-        .ok_or_else(|| {
-            CliError::cli_other_error(format!(
-                "public settlement proof bundle must be an object: {}",
-                settlement_proof_path.display()
-            ))
-        })?
-        .remove("bundle_signature");
-    let keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED);
-    let typed_bundle: chio_web3::settlement_proof::PublicSettlementProofBundle =
-        crate::input::project(settlement_proof.clone())?;
-    let signature = fixture_wrapped_signature(
-        &keypair,
-        "chio.web3-settlement-proof-bundle.v1",
-        &typed_bundle,
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!(
-            "public settlement proof bundle signing failed: {}: {error}",
-            settlement_proof_path.display()
-        ))
-    })?;
-    settlement_proof["bundle_signature"] = serde_json::json!({
-        "signer_key": keypair.public_key().to_hex(),
-        "signature": signature.to_hex()
-    });
+    drop_retired_members(settlement_proof, &["bundle_signature"])?;
+    if let Some(oracle_evidence) = settlement_proof
+        .pointer_mut("/settlement_receipt/oracle_evidence")
+        .filter(|value| !value.is_null())
+    {
+        drop_retired_members(oracle_evidence, &["oracle_public_key", "signature"])?;
+    }
     Ok(())
 }
 
@@ -2851,31 +2795,6 @@ fn reseal_public_settlement_anchor_receipt(
     Ok(())
 }
 
-fn sign_public_settlement_oracle_evidence(
-    settlement_proof: &mut serde_json::Value,
-    _settlement_proof_path: &Path,
-) -> Result<(), CliError> {
-    let Some(oracle_evidence) = settlement_proof
-        .pointer_mut("/settlement_receipt/oracle_evidence")
-        .filter(|value| !value.is_null())
-    else {
-        return Ok(());
-    };
-    let mut evidence: chio_web3::anchors::OracleConversionEvidence =
-        crate::input::project(oracle_evidence.clone())?;
-    chio_web3::anchors::sign_oracle_conversion_evidence(
-        &mut evidence,
-        &Keypair::from_seed(&PUBLIC_SETTLEMENT_ORACLE_SIGNATURE_SEED),
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!(
-            "public settlement oracle evidence signing failed: {error}"
-        ))
-    })?;
-    *oracle_evidence = serde_json::to_value(evidence).map_err(CliError::from)?;
-    Ok(())
-}
-
 fn set_public_settlement_deployment_contract_package_mismatch(
     bundle: &Path,
 ) -> Result<(), CliError> {
@@ -2883,7 +2802,7 @@ fn set_public_settlement_deployment_contract_package_mismatch(
     let mut settlement_proof = read_json_value(&settlement_proof_path)?;
     settlement_proof["deployment_provenance"]["contract_package_id"] =
         serde_json::Value::String("chio.unreviewed-web3-contracts".to_string());
-    sign_public_settlement_proof_bundle(&mut settlement_proof, &settlement_proof_path)?;
+    drop_retired_settlement_signatures(&mut settlement_proof, &settlement_proof_path)?;
     write_json_line_file(&settlement_proof_path, &settlement_proof)
 }
 
@@ -2900,7 +2819,7 @@ fn set_public_settlement_witness_mode_advisory(bundle: &Path) -> Result<(), CliE
         })?,
     )?;
     settlement_proof["public_witness"]["body_hash"] = serde_json::Value::String(body_hash);
-    sign_public_settlement_proof_bundle(&mut settlement_proof, &settlement_proof_path)?;
+    drop_retired_settlement_signatures(&mut settlement_proof, &settlement_proof_path)?;
     write_json_line_file(&settlement_proof_path, &settlement_proof)
 }
 
@@ -4008,11 +3927,7 @@ fn normalize_enterprise_risk_lifecycle_replay(
                 ensure_enterprise_risk_policy_binding(&mut risk_report, &policy_id);
             }
         }
-        if is_trust_market_fixture {
-            sign_trust_market_artifact(&mut risk_report)?;
-        } else {
-            sign_enterprise_risk_comptroller_report(&mut risk_report)?;
-        }
+        drop_retired_members(&mut risk_report, &["signature"])?;
         write_json_line_file(&risk_report_path, &risk_report)?;
         if risk_report_path.file_name().and_then(|name| name.to_str())
             == Some("risk-comptroller-report.json")
@@ -4296,7 +4211,7 @@ fn normalize_enterprise_claim_payout_capital_instructions(
     }
 
     risk_report["capital_instructions"] = serde_json::Value::Array(capital_instructions);
-    sign_enterprise_risk_comptroller_report(&mut risk_report)?;
+    drop_retired_members(&mut risk_report, &["signature"])?;
     write_json_line_file(&risk_report_path, &risk_report)?;
     let risk_report_sha256 = sha256_file(&risk_report_path)?;
     rebind_enterprise_risk_report_digest_refs(out, &risk_report_sha256)?;
@@ -4379,7 +4294,7 @@ fn normalize_enterprise_preobserved_capital_instruction(
             "observed_execution_ref": "claim-payout-wire-preobserved"
         }
     ]);
-    sign_enterprise_risk_comptroller_report(&mut risk_report)?;
+    drop_retired_members(&mut risk_report, &["signature"])?;
     write_json_line_file(&risk_report_path, &risk_report)?;
     let risk_report_sha256 = sha256_file(&risk_report_path)?;
     rebind_enterprise_risk_report_digest_refs(out, &risk_report_sha256)?;
@@ -4599,86 +4514,22 @@ fn refresh_enterprise_export_bundle_digest(out: &Path) -> Result<(), CliError> {
         if approval_case.get("evidence_export_bundle_digest").is_some() {
             approval_case["evidence_export_bundle_digest"] =
                 serde_json::Value::String(bundle_digest);
-            sign_enterprise_approval_case(&mut approval_case)?;
+            drop_retired_members(&mut approval_case, &["signature"])?;
             write_json_line_file(&approval_case_path, &approval_case)?;
         }
     }
     Ok(())
 }
 
-fn sign_enterprise_approval_case(approval_case: &mut serde_json::Value) -> Result<(), CliError> {
-    if !approval_case.is_object() {
-        return Err(CliError::cli_other_error(
-            "proof fixture approval case must be a JSON object",
-        ));
+/// Remove members the trust crates retired. Committed fixture inputs still
+/// carry them until the next regeneration rewrites the artifact.
+fn drop_retired_members(value: &mut serde_json::Value, members: &[&str]) -> Result<(), CliError> {
+    let fields = value
+        .as_object_mut()
+        .ok_or_else(|| CliError::cli_other_error("proof fixture artifact must be a JSON object"))?;
+    for member in members {
+        fields.remove(*member);
     }
-    if let Some(fields) = approval_case.as_object_mut() {
-        fields.remove("signature");
-    }
-    let keypair = Keypair::from_seed(&[62u8; 32]);
-    let signature =
-        fixture_wrapped_signature(&keypair, "chio.enterprise.approval-case.v1", approval_case)
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "proof fixture approval case signing failed: {error}"
-                ))
-            })?;
-    approval_case["signature"] = serde_json::Value::String(format!(
-        "sig-ed25519:{}:{}",
-        keypair.public_key().to_hex(),
-        signature.to_hex()
-    ));
-    Ok(())
-}
-
-fn sign_enterprise_risk_comptroller_report(
-    risk_report: &mut serde_json::Value,
-) -> Result<(), CliError> {
-    if !risk_report.is_object() {
-        return Err(CliError::cli_other_error(
-            "proof fixture risk comptroller report must be a JSON object",
-        ));
-    }
-    if let Some(fields) = risk_report.as_object_mut() {
-        fields.remove("signature");
-    }
-    let keypair = Keypair::from_seed(&ENTERPRISE_RISK_COMPTROLLER_SIGNATURE_SEED);
-    let signature =
-        fixture_wrapped_signature(&keypair, "chio.risk.comptroller-report.v1", risk_report)
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "proof fixture risk comptroller report signing failed: {error}"
-                ))
-            })?;
-    risk_report["signature"] = serde_json::Value::String(format!(
-        "sig-ed25519:{}:{}",
-        keypair.public_key().to_hex(),
-        signature.to_hex()
-    ));
-    Ok(())
-}
-
-fn sign_trust_market_artifact(artifact: &mut serde_json::Value) -> Result<(), CliError> {
-    if !artifact.is_object() {
-        return Err(CliError::cli_other_error(
-            "proof fixture trust-market artifact must be a JSON object",
-        ));
-    }
-    if let Some(fields) = artifact.as_object_mut() {
-        fields.remove("signature");
-    }
-    let keypair = Keypair::from_seed(&TRUST_MARKET_AUTHORITY_SIGNATURE_SEED);
-    let schema_id = fixture_schema_id(artifact)?;
-    let signature = fixture_wrapped_signature(&keypair, &schema_id, artifact).map_err(|error| {
-        CliError::cli_other_error(format!(
-            "proof fixture trust-market artifact signing failed: {error}"
-        ))
-    })?;
-    artifact["signature"] = serde_json::Value::String(format!(
-        "sig-ed25519:{}:{}",
-        keypair.public_key().to_hex(),
-        signature.to_hex()
-    ));
     Ok(())
 }
 

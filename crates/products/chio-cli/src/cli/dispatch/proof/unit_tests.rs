@@ -401,12 +401,12 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
         _purchase_status_path,
         verifier_status_authority_policy_path,
     ) = verifier_authority_status_fixture(tempdir.path(), &profile);
-    let governance_key = profile.body.governance_authority.to_hex();
+    let governance_key = profile.body.governance_authority.to_text();
     let verifier_key = profile.body.verifier_report_signer.key.clone();
-    let verifier_key = verifier_key.to_hex();
+    let verifier_key = verifier_key.to_text();
     let purchase_key = chio_core_types::Keypair::from_seed(&[11_u8; 32])
         .public_key()
-        .to_hex();
+        .to_text();
     let _env = TestEnvGuard::set(&[
         (
             "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY",
@@ -487,7 +487,7 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
     {
         let mismatched_purchase_key = chio_core_types::Keypair::from_seed(&[14_u8; 32])
             .public_key()
-            .to_hex();
+            .to_text();
         let _mismatched_purchase = TestEnvGuard::set(&[(
             "CHIO_FINDING_PURCHASE_AUTHORITY_KEY",
             std::ffi::OsStr::new(&mismatched_purchase_key),
@@ -506,7 +506,7 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
 
     let unauthorized_governance = chio_core_types::Keypair::from_seed(&[99_u8; 32])
         .public_key()
-        .to_hex();
+        .to_text();
     let _unauthorized_env = TestEnvGuard::set(&[(
         "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY",
         std::ffi::OsStr::new(&unauthorized_governance),
@@ -550,11 +550,11 @@ fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
         std::fs::write(&profile_path, &profile_bytes),
         "write status-profile fixture",
     );
-    let governance_key = governance.public_key().to_hex();
-    let verifier_key = signed.body.verifier_report_signer.key.to_hex();
+    let governance_key = governance.public_key().to_text();
+    let verifier_key = signed.body.verifier_report_signer.key.to_text();
     let purchase_key = chio_core_types::Keypair::from_seed(&[11_u8; 32])
         .public_key()
-        .to_hex();
+        .to_text();
     let profile_digest = chio_core_types::crypto::sha256_hex(&profile_bytes);
     let (
         governance_policy_path,
@@ -683,12 +683,6 @@ fn agent_web_replay_test_env(replay_store_path: &std::path::Path) -> TestEnvGuar
             )),
         ),
         (
-            "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-            std::ffi::OsStr::new(
-                "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
-            ),
-        ),
-        (
             "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
             std::ffi::OsStr::new(concat!(
                 "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
@@ -749,23 +743,43 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         purchase_status_path,
         verifier_status_authority_policy_path,
     ) = verifier_authority_status_fixture(tempdir.path(), &profile);
-    let governance_key = profile.body.governance_authority.to_hex();
+    let governance_key = profile.body.governance_authority.to_text();
     let verifier_authority = profile.body.verifier_report_signer.key.clone();
-    let verifier_authority_hex = verifier_authority.to_hex();
+    let verifier_authority_hex = verifier_authority.to_text();
     let purchase_authority_hex = chio_core_types::Keypair::from_seed(&[11_u8; 32])
         .public_key()
-        .to_hex();
+        .to_text();
+    let status_proof_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join(
+            "fixtures/proof-room/finding/cognition-market-qualified-profile/attachments/status-proof-input.json",
+        );
+    let status_proof_bytes = proof_test_ok(
+        std::fs::read(&status_proof_path),
+        "read status proof fixture",
+    );
+    let status_proof = proof_test_ok(
+        chio_finding::parse_status_proof_input(&status_proof_bytes),
+        "parse status proof fixture",
+    );
+    let signed_epoch_b64 = match &status_proof {
+        chio_finding::FindingStatusProofInput::NonInclusion(proof) => {
+            &proof.signed_status_epoch_b64
+        }
+        chio_finding::FindingStatusProofInput::Inclusion(_) => {
+            panic!("qualified status proof fixture must be non-inclusion")
+        }
+    };
+    let signed_epoch = proof_test_ok(
+        chio_finding::decode_signed_status_epoch_b64(signed_epoch_b64),
+        "decode signed status epoch fixture",
+    );
     let authorization = chio_finding::FindingStatusOperatorAuthorization {
         role: chio_finding::FindingStatusOperatorRole::FindingStatusOperator,
         feed_id: "finding-status/test".to_owned(),
         operator: chio_finding::FindingAuthorityKeyPolicy {
             authority_id: "qualified-status-operator".to_owned(),
-            key: proof_test_ok(
-                chio_core_types::PublicKey::from_hex(
-                    "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
-                ),
-                "parse status operator key",
-            ),
+            key: signed_epoch.body.operator_key.clone(),
             key_epoch: 1,
             valid_from: 1_784_879_940,
             valid_until: 1_784_880_600,
@@ -819,36 +833,11 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         ),
         "provision status authority store",
     );
-    let status_proof_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(
-            "fixtures/proof-room/finding/cognition-market-qualified-profile/attachments/status-proof-input.json",
-        );
-    let status_proof_bytes = proof_test_ok(
-        std::fs::read(&status_proof_path),
-        "read status proof fixture",
-    );
-    let status_proof = proof_test_ok(
-        chio_finding::parse_status_proof_input(&status_proof_bytes),
-        "parse status proof fixture",
-    );
-    let signed_epoch_b64 = match &status_proof {
-        chio_finding::FindingStatusProofInput::NonInclusion(proof) => {
-            &proof.signed_status_epoch_b64
-        }
-        chio_finding::FindingStatusProofInput::Inclusion(_) => {
-            panic!("qualified status proof fixture must be non-inclusion")
-        }
-    };
-    let signed_epoch = proof_test_ok(
-        chio_finding::decode_signed_status_epoch_b64(signed_epoch_b64),
-        "decode signed status epoch fixture",
-    );
     let signed_epoch_bytes = proof_test_ok(
         chio_core_types::canonical_json_bytes(&signed_epoch),
         "serialize signed status epoch fixture",
     );
-    let operator_key = signed_epoch.body.operator_key.to_hex();
+    let operator_key = signed_epoch.body.operator_key.to_text();
     let authorization_sha256 = chio_core_types::crypto::sha256_hex(&authorization_bytes);
     {
         let authority = proof_test_ok(
