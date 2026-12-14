@@ -1136,8 +1136,8 @@ mod tests {
             ("/anchor/signerKeyEpoch", serde_json::json!(2)),
             ("/openTrust/payerKeyEpoch", serde_json::json!(7)),
             (
-                "/trustedKernelKey",
-                serde_json::json!(Keypair::from_seed(&[63; 32]).public_key()),
+                "/trustedKernelKeyId",
+                serde_json::json!(Keypair::from_seed(&[63; 32]).public_key().id()),
             ),
         ] {
             let mut altered = value.clone();
