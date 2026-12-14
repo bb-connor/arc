@@ -613,25 +613,29 @@ fn reserved_caller_invocation(
     })
 }
 
-fn kernel_config(keypair: Keypair) -> KernelConfig {
-    KernelConfig {
-        keypair,
-        ca_public_keys: Vec::new(),
-        max_delegation_depth: 5,
-        policy_hash: sha256_hex(b"sqlite-durable-admission-test-policy"),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+/// The Receipt slot is `receipt`. The other slots derive from its key, so a
+/// restarted kernel built from the same Receipt key reinstalls the same roles.
+fn kernel_config(receipt: Keypair) -> Result<KernelConfig, Box<dyn Error>> {
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
+    let anchor = receipt.public_key();
+    let derived = |role: AuthorityRole| -> Result<RoleSigner, Box<dyn Error>> {
+        use sha2::{Digest, Sha256};
+        let label = format!("{}:{}", role.as_str(), anchor.id().to_hex());
+        let seed: [u8; 32] = Sha256::digest(label.as_bytes()).into();
+        Ok(RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed))))
+    };
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: derived(AuthorityRole::Dispatch)?,
+            capability: derived(AuthorityRole::Capability)?,
+            checkpoint: Some(derived(AuthorityRole::Checkpoint)?),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Checkpointing,
+    )?;
+    Ok(caller_kernel_config(Arc::new(authorities)))
 }
 
 fn scope() -> ChioScope {
@@ -837,7 +841,7 @@ fn sqlite_restart_completes_a_committed_capture_without_request_replay(
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair.clone()),
+            kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -887,7 +891,7 @@ fn sqlite_restart_completes_a_committed_capture_without_request_replay(
     let outcomes = Arc::new(authority.tool_outcome_store());
     let budget = Arc::new(authority.budget_store());
     let mut recovered_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair),
+        kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
     );
     recovered_kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -945,7 +949,7 @@ fn sqlite_restart_completes_a_committed_release_without_request_replay(
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair.clone()),
+            kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -1003,7 +1007,7 @@ fn sqlite_restart_completes_a_committed_release_without_request_replay(
     let outcomes = Arc::new(authority.tool_outcome_store());
     let budget = Arc::new(authority.budget_store());
     let mut recovered_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair),
+        kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
     );
     recovered_kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -1056,7 +1060,7 @@ fn sqlite_durable_admission_atomically_publishes_receipt_and_terminal_outcome(
         let operations = Arc::new(authority.admission_operation_store());
         let outcomes = Arc::new(authority.tool_outcome_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair.clone()),
+            kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations.clone(), outcomes.clone(), fence)?;
@@ -1108,7 +1112,7 @@ fn sqlite_durable_admission_atomically_publishes_receipt_and_terminal_outcome(
     let operations = Arc::new(authority.admission_operation_store());
     let outcomes = Arc::new(authority.tool_outcome_store());
     let mut recovered_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair),
+        kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
     );
     recovered_kernel.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1146,7 +1150,7 @@ fn sqlite_durable_zero_charge_persists_release_evidence_and_reopens_cleanly(
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair),
+            kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -1248,7 +1252,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
             let outcomes = Arc::new(authority.tool_outcome_store());
             let budget = Arc::new(authority.budget_store());
             let mut kernel = ChioKernel::new_with_clock(
-                kernel_config(kernel_keypair.clone()),
+                kernel_config(kernel_keypair.clone())?,
                 chio_test_support::clock::clock(),
             );
             kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -1350,7 +1354,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut recovered = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair),
+            kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
         );
         recovered.set_durable_admission_store(operations.clone(), outcomes, fence)?;
@@ -1414,7 +1418,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
             let outcomes = Arc::new(authority.tool_outcome_store());
             let budget = Arc::new(authority.budget_store());
             let mut kernel = ChioKernel::new_with_clock(
-                kernel_config(kernel_keypair.clone()),
+                kernel_config(kernel_keypair.clone())?,
                 chio_test_support::clock::clock(),
             );
             kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
@@ -1470,7 +1474,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut recovered = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair),
+            kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
         );
         recovered.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1513,7 +1517,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(Keypair::generate()),
+            kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1584,7 +1588,7 @@ fn malformed_delivery_digests_are_rejected_before_dispatch() -> Result<(), Box<d
         let outcomes = Arc::new(authority.tool_outcome_store());
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(Keypair::generate()),
+            kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1654,7 +1658,7 @@ fn delivery_marked_grant_cannot_fall_through_to_an_unmarked_sibling() -> Result<
     let outcomes = Arc::new(authority.tool_outcome_store());
     let budget = Arc::new(authority.budget_store());
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(Keypair::generate()),
+        kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1715,7 +1719,7 @@ fn output_digest_admission_rejects_malformed_commitments() -> Result<(), Box<dyn
     let outcomes = Arc::new(authority.tool_outcome_store());
     let budget = Arc::new(authority.budget_store());
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(Keypair::generate()),
+        kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(operations, outcomes, fence)?;
@@ -1824,7 +1828,7 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
         )?;
         let invocations = Arc::new(AtomicU64::new(0));
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(Keypair::generate()),
+            kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(
@@ -1863,7 +1867,7 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
     let payment_calls = Arc::new(PaymentCalls::default());
     let operations = Arc::new(authority.admission_operation_store());
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(Keypair::generate()),
+        kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(

@@ -12,7 +12,8 @@ pub(super) fn make_keypair() -> Keypair {
 
 #[path = "support_kernel_config.rs"]
 mod kernel_config;
-pub(super) use kernel_config::{make_config, make_kernel};
+pub(in crate::kernel) use kernel_config::make_config;
+pub(super) use kernel_config::make_kernel;
 
 /// Subjectless storage fixture. A caller testing authenticated admission
 /// must use the original host permit and evaluated output instead.
