@@ -652,12 +652,8 @@ fn signed_manifest_with_manual_signature(
     manifest: SignedToolManifest,
     signer: &RoleSigner,
 ) -> SignedManifest {
-    let (outcome, _) = sign_wrapped(
-        signer,
-        chio_manifest::TOOL_MANIFEST_SCHEMA,
-        &manifest,
-    )
-    .test_unwrap("manual manifest signature");
+    let (outcome, _) = sign_wrapped(signer, chio_manifest::TOOL_MANIFEST_SCHEMA, &manifest)
+        .test_unwrap("manual manifest signature");
     SignedManifest {
         manifest,
         signature: outcome.signature,
@@ -689,11 +685,9 @@ fn manifest_cases() -> Vec<Value> {
     let alternate = public(&kat(AuthorityRole::Manifest, seed(ALTERNATE_SEED))).id();
     let trust = Trust::of(&[(AuthorityRole::Manifest, &public(&server))]);
 
-    let valid_signed_manifest = sign_manifest(
-        &sample_signed_manifest(server_id, &["file_read"]),
-        &server,
-    )
-    .test_unwrap("valid signed manifest");
+    let valid_signed_manifest =
+        sign_manifest(&sample_signed_manifest(server_id, &["file_read"]), &server)
+            .test_unwrap("valid signed manifest");
 
     let mut tampered_signed_manifest = valid_signed_manifest.clone();
     tampered_signed_manifest.manifest.version = "1.0.1".to_string();
@@ -1088,7 +1082,8 @@ fn canonical_fixture_cases_round_trip_through_public_api() {
 fn hashing_fixture_cases_round_trip_through_public_api() {
     // Read the on-disk corpus so the test exercises every case regardless of
     // whether the in-Rust generator has been updated.
-    let raw = fs::read_to_string(repo_root().join(HASHING_CORPUS)).test_unwrap("read hashing fixture");
+    let raw =
+        fs::read_to_string(repo_root().join(HASHING_CORPUS)).test_unwrap("read hashing fixture");
     let fixture: Value = serde_json::from_str(&raw).test_unwrap("parse hashing fixture");
     for case in fixture["cases"].as_array().test_unwrap("cases array") {
         let input = case["input_utf8"].as_str().test_unwrap("input_utf8");
@@ -1319,8 +1314,7 @@ fn signing_fixture_cases_round_trip_through_public_api() {
         let public_key = PublicKey::from_text(text("public_key")).test_unwrap("public_key");
         let key_id = KeyId::from_hex(text("key_id")).test_unwrap("key_id");
         let signature = text("signature");
-        let role: AuthorityRole =
-            serde_json::from_value(case["role"].clone()).test_unwrap("role");
+        let role: AuthorityRole = serde_json::from_value(case["role"].clone()).test_unwrap("role");
         let expected_verify = case["expected_verify"]
             .as_bool()
             .test_unwrap("expected_verify");
@@ -1340,7 +1334,8 @@ fn signing_fixture_cases_round_trip_through_public_api() {
             let seed = Keypair::from_seed_hex(seed_hex)
                 .test_unwrap("seed hex")
                 .seed_bytes();
-            let signed = sign_json(schema_id, input, &kat(role, seed)).test_unwrap("sign json case");
+            let signed =
+                sign_json(schema_id, input, &kat(role, seed)).test_unwrap("sign json case");
             assert_eq!(
                 signed.canonical_json, canonical_json,
                 "json sign {}",
@@ -1418,10 +1413,7 @@ fn capability_fixture_cases_round_trip_through_public_api() {
             case["id"]
         );
 
-        if let Some(max_depth) = case
-            .get("max_delegation_depth")
-            .and_then(Value::as_u64)
-        {
+        if let Some(max_depth) = case.get("max_delegation_depth").and_then(Value::as_u64) {
             let max_depth = u32::try_from(max_depth).test_unwrap("max_delegation_depth");
             let depth_expected = case
                 .get("expected_with_max_delegation_depth")
@@ -1451,12 +1443,8 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
         serde_json::to_value(&sample_signed_manifest(signer, &["file_read"]).tools[0])
             .test_unwrap("current tool definition");
     let signed = |manifest: Value| {
-        let (outcome, _) = sign_wrapped(
-            &server,
-            chio_manifest::TOOL_MANIFEST_SCHEMA,
-            &manifest,
-        )
-        .test_unwrap("sign old-shape manifest");
+        let (outcome, _) = sign_wrapped(&server, chio_manifest::TOOL_MANIFEST_SCHEMA, &manifest)
+            .test_unwrap("sign old-shape manifest");
         chio_core::canonical_json_string(&json!({
             "manifest": manifest,
             "signature": outcome.signature,
