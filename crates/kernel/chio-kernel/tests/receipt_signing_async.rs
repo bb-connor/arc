@@ -23,6 +23,10 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+use role_authorities::role_authorities;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,10 +53,14 @@ fn make_keypair() -> Keypair {
     Keypair::from_seed(&KERNEL_SEED)
 }
 
-fn make_config(keypair: Keypair) -> KernelConfig {
-    KernelConfig {
-        keypair,
-        ca_public_keys: Vec::new(),
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn make_kernel(keypair: Keypair) -> Result<Arc<ChioKernel>, Box<dyn std::error::Error>> {
+    let config = KernelConfig {
+        authorities: role_authorities(keypair)?,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: sha256_hex(b"policy:test-async-receipt").to_string(),
         allow_sampling: false,
@@ -67,7 +75,11 @@ fn make_config(keypair: Keypair) -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    };
+    Ok(Arc::new(ChioKernel::new_with_clock(
+        config,
+        chio_test_support::clock::clock(),
+    )?))
 }
 
 /// Build a deterministic-but-distinct receipt body keyed off `n`. Each
@@ -174,12 +186,9 @@ fn expected_signed_id(body: &ChioReceiptBody) -> String {
 // in `mpsc_signing_path_applies_backpressure_at_capacity` below.
 // ---------------------------------------------------------------------------
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() {
+async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() -> TestResult {
     let keypair = make_keypair();
-    let kernel = Arc::new(ChioKernel::new_with_clock(
-        make_config(keypair.clone()),
-        chio_test_support::clock::clock(),
-    ));
+    let kernel = make_kernel(keypair.clone())?;
     let public_key = keypair.public_key();
 
     const N: usize = 32;
@@ -241,6 +250,7 @@ async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() {
     );
 
     kernel.shutdown().await;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -283,12 +293,9 @@ async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() {
 // drain via `shutdown()`, every saturating producer reports success.
 // ---------------------------------------------------------------------------
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mpsc_signing_path_applies_backpressure_at_capacity() {
+async fn mpsc_signing_path_applies_backpressure_at_capacity() -> TestResult {
     let keypair = make_keypair();
-    let kernel = Arc::new(ChioKernel::new_with_clock(
-        make_config(keypair.clone()),
-        chio_test_support::clock::clock(),
-    ));
+    let kernel = make_kernel(keypair.clone())?;
 
     // Sanity: the documented default capacity is at least 16 so the
     // saturation check below is meaningful (smaller defaults would let
@@ -350,6 +357,7 @@ async fn mpsc_signing_path_applies_backpressure_at_capacity() {
     );
 
     kernel.shutdown().await;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -399,12 +407,9 @@ async fn mpsc_signing_path_applies_backpressure_at_capacity() {
 //       closed within the bounded deadline, never hang.
 // ---------------------------------------------------------------------------
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn shutdown_drains_in_flight_signing_requests() {
+async fn shutdown_drains_in_flight_signing_requests() -> TestResult {
     let keypair = make_keypair();
-    let kernel = Arc::new(ChioKernel::new_with_clock(
-        make_config(keypair.clone()),
-        chio_test_support::clock::clock(),
-    ));
+    let kernel = make_kernel(keypair.clone())?;
 
     // Phase A: N producers complete BEFORE shutdown starts. This
     // proves shutdown returns promptly when the queue is empty and
@@ -511,4 +516,5 @@ async fn shutdown_drains_in_flight_signing_requests() {
         post.is_err(),
         "signing after shutdown should fail closed, got Ok(_)"
     );
+    Ok(())
 }

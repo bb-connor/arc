@@ -1,3 +1,7 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+use role_authorities::role_authorities;
+
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -613,29 +617,8 @@ fn reserved_caller_invocation(
     })
 }
 
-/// The Receipt slot is `receipt`. The other slots derive from its key, so a
-/// restarted kernel built from the same Receipt key reinstalls the same roles.
 fn kernel_config(receipt: Keypair) -> Result<KernelConfig, Box<dyn Error>> {
-    use chio_core::crypto::{AuthorityRole, RoleSigner};
-    let anchor = receipt.public_key();
-    let derived = |role: AuthorityRole| -> Result<RoleSigner, Box<dyn Error>> {
-        use sha2::{Digest, Sha256};
-        let label = format!("{}:{}", role.as_str(), anchor.id().to_hex());
-        let seed: [u8; 32] = Sha256::digest(label.as_bytes()).into();
-        Ok(RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed))))
-    };
-    let authorities = chio_kernel::KernelAuthorities::new(
-        chio_kernel::KernelAuthoritiesSpec {
-            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
-            dispatch: derived(AuthorityRole::Dispatch)?,
-            capability: derived(AuthorityRole::Capability)?,
-            checkpoint: Some(derived(AuthorityRole::Checkpoint)?),
-            finding_pool: None,
-            exempt_dsse: None,
-        },
-        chio_kernel::AuthorityProfile::Checkpointing,
-    )?;
-    Ok(caller_kernel_config(Arc::new(authorities)))
+    Ok(caller_kernel_config(role_authorities(receipt)?))
 }
 
 fn scope() -> ChioScope {
