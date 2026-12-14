@@ -10,9 +10,7 @@ use chio_attest_buyer_core::claims::{
     LEASE_SCOPE_BINDING_SCHEMA,
 };
 use chio_attest_buyer_core::context::ChioVerificationContext;
-use chio_attest_buyer_core::disclosure::ChioDisclosurePolicy;
 use chio_attest_buyer_core::error::ChioPackageError;
-use chio_attest_buyer_core::issuer::TrustedBbsIssuer;
 use chio_attest_buyer_core::revocation::{
     ChioRevocationCheckpoint, SignedChioRevocationCheckpoint, REVOCATION_CHECKPOINT_SCHEMA,
 };
@@ -92,7 +90,6 @@ pub struct ChioRevocationAuthority {
 #[serde(rename_all = "camelCase")]
 pub struct AuthorityProfileDocument {
     pub schema: String,
-    pub trusted_bbs_issuers: Vec<TrustedBbsIssuer>,
     pub lease_authorities: Vec<ChioTrustedLeaseAuthority>,
     pub governance_authorities: Vec<ChioTrustedGovernanceAuthority>,
     pub runtime_policy_issuer_public_keys: Vec<PublicKey>,
@@ -679,7 +676,6 @@ pub fn assemble_verifier_trust_bundle(
     profile: &AuthorityProfileDocument,
     peer_pins: &PeerPinsDocument,
     workflow_intersection: &WorkflowIntersectionArtifact,
-    disclosure_policy: ChioDisclosurePolicy,
     checkpoint: SignedChioRevocationCheckpoint,
 ) -> Result<ChioVerifierTrustBundleDocument, ChioAuthorityError> {
     profile.validate()?;
@@ -691,7 +687,6 @@ pub fn assemble_verifier_trust_bundle(
     };
     let document = ChioVerifierTrustBundleDocument {
         schema: VERIFIER_TRUST_BUNDLE_SCHEMA.to_string(),
-        trusted_bbs_issuers: profile.trusted_bbs_issuers.clone(),
         peers: peer_pins.peers.clone(),
         vendors: peer_pins.vendors.clone(),
         action_classes: peer_pins.action_classes.clone(),
@@ -699,7 +694,7 @@ pub fn assemble_verifier_trust_bundle(
         runtime_policy_issuer_public_keys: profile.runtime_policy_issuer_public_keys.clone(),
         lease_authorities: profile.lease_authorities.clone(),
         governance_authorities: profile.governance_authorities.clone(),
-        disclosure_policy,
+        revocation_authorities: vec![profile.revocation_authority.public_key.clone()],
         revocation: checkpoint,
     };
     ChioVerifierTrustBundle::from_document(document.clone())
@@ -914,15 +909,6 @@ fn validate_sha256(value: &str, field: &str) -> Result<(), String> {
 
 fn is_sha256_hex_shape(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn validate_hex(value: &str, field: &str) -> Result<(), String> {
-    if value.is_empty() || !value.len().is_multiple_of(2) {
-        return Err(format!(
-            "{field} must be non-empty even-length lowercase hex"
-        ));
-    }
-    validate_lowercase_hex(value, field)
 }
 
 fn validate_lowercase_hex(value: &str, field: &str) -> Result<(), String> {

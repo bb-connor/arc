@@ -3,8 +3,7 @@ use std::path::PathBuf;
 
 use chio_attest_loopback::{
     authority_issuance_request_for_package, authority_profile_document, authority_profile_json,
-    authority_signing_keys_document, disclosure_policy, fresh_proof_package,
-    fresh_proof_package_keeping_disclosure, issuance_request_json, package_json,
+    authority_signing_keys_document, fresh_proof_package, issuance_request_json, package_json,
     peer_pins_document_for_package, peer_pins_json, proof_package_from_json, report_json,
     revocation_publication_request, revocation_publication_request_json, signing_keys_json,
     verification_context, verification_context_json, verifier_trust_bundle_document_for_package,
@@ -71,7 +70,6 @@ enum Command {
     },
     WriteOutDir {
         dir: PathBuf,
-        keep_disclosure: Option<PathBuf>,
     },
     WriteSignedNegativeDir {
         dir: PathBuf,
@@ -112,14 +110,7 @@ impl Command {
             }
             [_, flag, dir] if flag == "--out-dir" => Ok(Self::WriteOutDir {
                 dir: PathBuf::from(dir),
-                keep_disclosure: None,
             }),
-            [_, flag, dir, keep, proof] if flag == "--out-dir" && keep == "--keep-disclosure" => {
-                Ok(Self::WriteOutDir {
-                    dir: PathBuf::from(dir),
-                    keep_disclosure: Some(PathBuf::from(proof)),
-                })
-            }
             [_, flag, dir] if flag == "--signed-negative-dir" => Ok(Self::WriteSignedNegativeDir {
                 dir: PathBuf::from(dir),
             }),
@@ -179,20 +170,8 @@ fn execute_command(command: Command) -> Result<(), ChioPackageError> {
             .map_err(|error| ChioPackageError::Json(error.to_string()))?;
             write_json(out, &signed)?;
         }
-        Command::WriteOutDir {
-            dir,
-            keep_disclosure,
-        } => {
-            let package = match keep_disclosure {
-                Some(path) => {
-                    let json = fs::read_to_string(path)
-                        .map_err(|error| ChioPackageError::Json(error.to_string()))?;
-                    let committed = serde_json::from_str(&json)
-                        .map_err(|error| ChioPackageError::Json(error.to_string()))?;
-                    fresh_proof_package_keeping_disclosure(&committed)?
-                }
-                None => fresh_proof_package()?,
-            };
+        Command::WriteOutDir { dir } => {
+            let package = fresh_proof_package()?;
             let VerifiedFixture {
                 package,
                 context,
@@ -233,7 +212,7 @@ fn execute_command(command: Command) -> Result<(), ChioPackageError> {
 
 fn usage(argv0: &str) -> String {
     format!(
-        "usage: {argv0} [--report|--out-dir DIR [--keep-disclosure PROOF]|--signed-negative-dir DIR|--authority-input-dir DIR|--authority-input-package PACKAGE DIR|--pheromone-out-dir DIR|--pheromone-package PACKAGE DIR|--relay-directory-out-dir DIR|--sign-transit-policy BODY OUT]"
+        "usage: {argv0} [--report|--out-dir DIR|--signed-negative-dir DIR|--authority-input-dir DIR|--authority-input-package PACKAGE DIR|--pheromone-out-dir DIR|--pheromone-package PACKAGE DIR|--relay-directory-out-dir DIR|--sign-transit-policy BODY OUT]"
     )
 }
 
@@ -270,12 +249,6 @@ fn write_out_dir(
     fs::write(
         dir.join("buyer-auditor-proof-package.json"),
         package_json(package)?,
-    )
-    .map_err(|error| ChioPackageError::Json(error.to_string()))?;
-    fs::write(
-        dir.join("selective-disclosure-proof.json"),
-        serde_json::to_string_pretty(&package.selective_disclosure_proof)
-            .map_err(|error| ChioPackageError::Json(error.to_string()))?,
     )
     .map_err(|error| ChioPackageError::Json(error.to_string()))?;
     fs::write(
@@ -322,12 +295,6 @@ fn write_authority_input_dir(
     fs::write(
         dir.join("workflow-intersection.json"),
         serde_json::to_string_pretty(&package.workflow_intersection)
-            .map_err(|error| ChioPackageError::Json(error.to_string()))?,
-    )
-    .map_err(|error| ChioPackageError::Json(error.to_string()))?;
-    fs::write(
-        dir.join("disclosure-policy.json"),
-        serde_json::to_string_pretty(&disclosure_policy())
             .map_err(|error| ChioPackageError::Json(error.to_string()))?,
     )
     .map_err(|error| ChioPackageError::Json(error.to_string()))?;
