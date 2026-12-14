@@ -15,7 +15,10 @@ semantic changes intentionally. It must preserve symlink refusal for generated
 output paths, fail closed on malformed transit-policy bodies, and keep signed
 negative-case, authority-input, pheromone, verifier-report, and proof-package
 outputs using the same backing Chio fixture APIs. Binaries should keep their
-existing command names and flags.
+existing command names and flags. Every command also requires a leading
+`--role-seeds PATH` naming a `chio.attest-loopback.role-seeds.v1` document;
+there is no default, and a missing, unreadable or invalid document fails
+closed.
 
 ## Affected Dependents
 

@@ -29,6 +29,14 @@ fn test_seeds() -> LoopbackRoleSeeds {
 }
 
 #[test]
+fn committed_test_role_seeds_match_test_seeds() {
+    let committed: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/test-role-seeds.json"))
+            .expect("committed test role seeds parse");
+    assert_eq!(committed, test_seeds_json());
+}
+
+#[test]
 fn role_seeds_reject_shared_seed_across_roles() {
     let mut json = test_seeds_json();
     json["buyerReceiptSeedHex"] = json["vendors"][0]["receiptSeedHex"].clone();

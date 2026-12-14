@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chio_attest_loopback::{
     authority_issuance_request_for_package, authority_profile_document, authority_profile_json,
@@ -12,17 +12,32 @@ use chio_attest_loopback::{
     ChioVerifierTrustBundleDocument, LoopbackRoleSeeds, VerifierReport, LOOPBACK_ROLE_SEEDS_SCHEMA,
 };
 
-/// Names the file that holds the loopback role seeds. There is no default.
-const ROLE_SEEDS_ENV: &str = "CHIO_LOOPBACK_ROLE_SEEDS";
-
 pub fn run_from_env() -> Result<(), ChioPackageError> {
     let args = std::env::args().collect::<Vec<_>>();
     run_with_args(&args)
 }
 
 pub fn run_with_args(args: &[String]) -> Result<(), ChioPackageError> {
-    let command = Command::parse(args)?;
-    execute_command(command)
+    let (role_seeds, command) = parse_invocation(args)?;
+    execute_command(&role_seeds, command)
+}
+
+/// Splits off the required leading `--role-seeds PATH`. There is no default.
+fn parse_invocation(args: &[String]) -> Result<(PathBuf, Command), ChioPackageError> {
+    match args {
+        [argv0, flag, path, rest @ ..] if flag == "--role-seeds" => {
+            let mode_args = std::iter::once(argv0.clone())
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>();
+            Ok((PathBuf::from(path), Command::parse(&mode_args)?))
+        }
+        _ => {
+            let argv0 = args
+                .first()
+                .map_or("generate-chio-three-vendor-fixtures", String::as_str);
+            Err(ChioPackageError::Json(usage(argv0)))
+        }
+    }
 }
 
 enum Command {
@@ -63,19 +78,18 @@ impl Command {
     }
 }
 
-fn load_role_seeds() -> Result<LoopbackRoleSeeds, ChioPackageError> {
-    let path = std::env::var_os(ROLE_SEEDS_ENV).ok_or_else(|| {
+fn load_role_seeds(path: &Path) -> Result<LoopbackRoleSeeds, ChioPackageError> {
+    let json = fs::read_to_string(path).map_err(|error| {
         ChioPackageError::Json(format!(
-            "{ROLE_SEEDS_ENV} must name a {LOOPBACK_ROLE_SEEDS_SCHEMA} document"
+            "--role-seeds {} must name a {LOOPBACK_ROLE_SEEDS_SCHEMA} document: {error}",
+            path.display()
         ))
     })?;
-    let json =
-        fs::read_to_string(path).map_err(|error| ChioPackageError::Json(error.to_string()))?;
     LoopbackRoleSeeds::from_json(&json)
 }
 
-fn execute_command(command: Command) -> Result<(), ChioPackageError> {
-    let seeds = load_role_seeds()?;
+fn execute_command(role_seeds: &Path, command: Command) -> Result<(), ChioPackageError> {
+    let seeds = load_role_seeds(role_seeds)?;
     match command {
         Command::PrintPackage => {
             let package = fresh_proof_package(&seeds)?;
@@ -119,7 +133,7 @@ fn execute_command(command: Command) -> Result<(), ChioPackageError> {
 
 fn usage(argv0: &str) -> String {
     format!(
-        "usage: {argv0} [--report|--out-dir DIR|--signed-negative-dir DIR|--authority-input-dir DIR|--authority-input-package PACKAGE DIR]"
+        "usage: {argv0} --role-seeds PATH [--report|--out-dir DIR|--signed-negative-dir DIR|--authority-input-dir DIR|--authority-input-package PACKAGE DIR]"
     )
 }
 
@@ -243,30 +257,23 @@ fn write_private_file(path: &std::path::Path, contents: &[u8]) -> Result<(), Chi
 mod tests {
     use super::{
         fresh_proof_package, run_with_args, write_authority_input_dir, ChioPackageError, Command,
-        LoopbackRoleSeeds, LOOPBACK_ROLE_SEEDS_SCHEMA,
+        LoopbackRoleSeeds,
     };
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    /// Deterministic role seeds for tests only.
+    /// Deterministic role seeds for tests only, shared with the loopback
+    /// crate tests and the fixture regeneration callers.
+    const TEST_ROLE_SEEDS: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json"
+    );
+
     fn test_seeds() -> Result<LoopbackRoleSeeds, ChioPackageError> {
-        let hex = |byte: u8| format!("{byte:02x}").repeat(32);
-        let document = serde_json::json!({
-            "schema": LOOPBACK_ROLE_SEEDS_SCHEMA,
-            "leaseAuthoritySeedHex": hex(11),
-            "governanceAuthoritySeedHex": hex(12),
-            "revocationAuthoritySeedHex": hex(13),
-            "runtimePolicyIssuerSeedHex": hex(42),
-            "buyerDsseSeedHex": hex(14),
-            "buyerReceiptSeedHex": hex(15),
-            "vendors": [
-                {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
-                {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
-                {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
-            ],
-        });
-        LoopbackRoleSeeds::from_json(&document.to_string())
+        LoopbackRoleSeeds::from_json(include_str!(
+            "../../../crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json"
+        ))
     }
 
     fn unique_dir(prefix: &str) -> Result<PathBuf, ChioPackageError> {
@@ -281,6 +288,8 @@ mod tests {
     fn run_with_args_rejects_unknown_command_before_fixture_generation() {
         let args = vec![
             "generate-chio-three-vendor-fixtures".to_string(),
+            "--role-seeds".to_string(),
+            TEST_ROLE_SEEDS.to_string(),
             "--bogus".to_string(),
         ];
 
@@ -291,7 +300,43 @@ mod tests {
 
         assert!(error
             .to_string()
-            .contains("usage: generate-chio-three-vendor-fixtures"));
+            .contains("usage: generate-chio-three-vendor-fixtures --role-seeds PATH"));
+    }
+
+    #[test]
+    fn missing_or_unreadable_role_seeds_fail_closed() -> Result<(), ChioPackageError> {
+        let argv0 = "generate-chio-three-vendor-fixtures".to_string();
+        let missing = run_with_args(&[argv0.clone(), "--report".to_string()]);
+        match missing {
+            Err(ChioPackageError::Json(message)) => {
+                assert!(message.contains("--role-seeds PATH"));
+            }
+            Err(error) => panic!("expected usage error, got {error}"),
+            Ok(()) => panic!("a run without --role-seeds must fail"),
+        }
+
+        let dir = unique_dir("chio-three-vendor-role-seeds")?;
+        let absent = dir.join("absent.json");
+        let unreadable = run_with_args(&[
+            argv0.clone(),
+            "--role-seeds".to_string(),
+            absent.display().to_string(),
+            "--report".to_string(),
+        ]);
+        assert!(unreadable.is_err(), "an absent seeds file must fail");
+
+        fs::create_dir_all(&dir).map_err(|error| ChioPackageError::Json(error.to_string()))?;
+        let invalid = dir.join("invalid.json");
+        fs::write(&invalid, "{}\n").map_err(|error| ChioPackageError::Json(error.to_string()))?;
+        let result = run_with_args(&[
+            argv0,
+            "--role-seeds".to_string(),
+            invalid.display().to_string(),
+            "--report".to_string(),
+        ]);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(result.is_err(), "an invalid seeds document must fail");
+        Ok(())
     }
 
     #[test]
