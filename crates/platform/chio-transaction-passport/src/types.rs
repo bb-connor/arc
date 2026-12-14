@@ -1,3 +1,4 @@
+use chio_core_types::crypto::Signature;
 use serde::{Deserialize, Serialize};
 
 use super::ids::TRANSACTION_VERIFIER_REPORT_SCHEMA_ID;
@@ -21,7 +22,9 @@ pub struct TransactionPassport {
     pub verifier_policy_path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omission_policy: Vec<TransactionOmissionPolicyEntry>,
-    pub signature: String,
+    /// ML-DSA-87 signature (`sig1.` text) over the signing wrapper of the
+    /// canonical passport body without this member.
+    pub signature: Signature,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
