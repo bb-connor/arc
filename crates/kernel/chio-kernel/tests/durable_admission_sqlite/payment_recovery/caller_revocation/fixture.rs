@@ -4,7 +4,7 @@ use chio_core::capability::attenuation::{
 };
 use chio_core::capability::token::CapabilityTokenAttenuationBody;
 use chio_core::capability::token::CapabilityTokenBody;
-use chio_core_types::crypto::{AuthorityRole, KeySet, PublicKey, RoleSigner};
+use chio_core_types::crypto::{AuthorityRole, KeySet, PublicKey, RoleSigner, Signer};
 use chio_kernel::caller_delivery::CallerInvocationBindingV1;
 use chio_kernel::revocation_store::RevocationStoreError;
 use chio_kernel::RevocationStore;
@@ -140,6 +140,7 @@ pub(super) struct PendingCallers {
     pub(super) remote_invocations: Arc<AtomicU64>,
     ledger: SqliteCallerExecutionLedger,
     pub(super) roles: CallerRoles,
+    pub(super) origins: Arc<RetainedTestOrigins>,
     _directory: tempfile::TempDir,
 }
 
@@ -260,16 +261,21 @@ fn configure(
     receipt_path: &std::path::Path,
     executor: &CallerExecutorIdentityV1,
     remote_invocations: &Arc<AtomicU64>,
+    receipt: &PublicKey,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> TestResult<ChioKernel> {
     let mut kernel = ChioKernel::new_with_clock(config, clock.port(true))?;
     kernel.set_receipt_store_handle(Arc::new(SqliteReceiptStore::open_with_clock(
         receipt_path,
         clock.port(false),
+        receipt_trust(receipt.clone())?,
     )?))?;
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_revocation_store_handle(Arc::new(authority.revocation_store()));
@@ -498,6 +504,7 @@ impl PendingCallers {
             clock.port(false),
         )?;
         let remote_invocations = Arc::new(AtomicU64::new(0));
+        let origins = RetainedTestOrigins::new();
         let (callers, old_fence) = {
             let authority = SqliteAuthorityStore::open_serving_with_clock(
                 &database,
@@ -511,6 +518,8 @@ impl PendingCallers {
                 &receipts,
                 &roles.executor,
                 &remote_invocations,
+                &roles.receipt,
+                &origins,
             )?;
             let first = prepare_caller(&kernel, &roles, &authority, mode, "a", clock.now())?;
             let second = prepare_caller(&kernel, &roles, &authority, mode, "b", clock.now())?;
@@ -554,6 +563,8 @@ impl PendingCallers {
             &receipts,
             &roles.executor,
             &remote_invocations,
+            &roles.receipt,
+            &origins,
         )?;
         let pending = Self {
             kernel,
@@ -565,6 +576,7 @@ impl PendingCallers {
             remote_invocations,
             ledger,
             roles,
+            origins,
             _directory: directory,
         };
         pending.require_originals()?;

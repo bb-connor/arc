@@ -177,7 +177,7 @@ fn expected_signed_id(body: &ChioReceiptBody) -> String {
 //
 // Spawns 32 concurrent signing requests through the channel and asserts:
 //   (a) every reply succeeds (no `Err(_)` observed),
-//   (b) every signed receipt verifies against its embedded `kernel_key`,
+//   (b) every signed receipt verifies against the pinned Receipt slot key,
 //   (c) the receipt bodies are preserved end-to-end (id and timestamp
 //       round-trip without modification).
 //
@@ -214,17 +214,17 @@ async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() -> TestResul
         signed.push(handle.await.expect("signing task should not panic"));
     }
 
-    // Every signed receipt must verify against its embedded kernel_key
-    // (which equals the kernel's public key).
+    // Every signed receipt must verify against the pinned Receipt slot key
+    // and name that key as its signer.
     for (expected_id, expected_timestamp, receipt) in &signed {
         assert!(
             receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(&public_key)
                 .expect("signature verifiable"),
             "receipt {} signature failed verification",
             receipt.id
         );
-        assert_eq!(receipt.kernel_key, public_key, "kernel_key drift");
+        assert_eq!(receipt.signer, public_key.id(), "receipt signer drift");
         assert_eq!(
             &receipt.id, expected_id,
             "receipt id diverged from the canonical nonce-bound id"
@@ -337,7 +337,7 @@ async fn mpsc_signing_path_applies_backpressure_at_capacity() -> TestResult {
     for receipt in &signed {
         assert!(
             receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(&keypair.public_key())
                 .expect("signature verifiable"),
             "post-backpressure receipt {} failed verification",
             receipt.id
@@ -438,7 +438,7 @@ async fn shutdown_drains_in_flight_signing_requests() -> TestResult {
     for receipt in &phase_a_signed {
         assert!(
             receipt
-                .verify_integrity_embedded_key()
+                .verify_signature(&keypair.public_key())
                 .expect("signature verifiable"),
             "phase-A receipt {} failed verification",
             receipt.id
@@ -475,7 +475,7 @@ async fn shutdown_drains_in_flight_signing_requests() -> TestResult {
             // Receipt must be properly signed.
             assert!(
                 receipt
-                    .verify_integrity_embedded_key()
+                    .verify_signature(&keypair.public_key())
                     .expect("signature verifiable"),
                 "racing receipt {} failed verification on drain path",
                 receipt.id

@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission_operation::I_JSON_MAX_SAFE_INTEGER;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[path = "return_signing.rs"]
 mod signing;
@@ -91,6 +92,7 @@ fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
         let receipts = kernel.receipt_log().len();
         (
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -114,7 +116,7 @@ fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
     assert!(state.retained_request.is_none());
     assert!(state.raw_outcome.is_none());
     assert!(state.budget_authorization.is_none());
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         response
             .receipt
@@ -659,6 +661,7 @@ fn completed_in_session_replay_returns_the_session_anchor_and_the_witness() -> T
             let owner = make_operation_context(&session_id, owner_request_id, &request.agent_id);
             kernel.begin_session_request(&owner, OperationKind::ToolCall, true)?;
             let response = kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &owner,
                 &request,
                 &mut NoopNestedFlowClient,

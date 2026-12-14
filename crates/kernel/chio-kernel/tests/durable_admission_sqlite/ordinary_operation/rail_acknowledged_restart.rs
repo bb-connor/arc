@@ -97,6 +97,7 @@ fn sqlite_restart_after_capture_acknowledgement_fault_redrives_once() -> Result<
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let calls = Arc::new(PaymentCalls::default());
@@ -116,11 +117,13 @@ fn sqlite_restart_after_capture_acknowledgement_fault_redrives_once() -> Result<
                 source: chio_test_support::clock::clock(),
                 acknowledged: acknowledged.clone(),
             }),
-        );
+        )?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),
             fence.clone(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_payment_adapter(Box::new(AcknowledgingRail {
@@ -200,11 +203,13 @@ fn sqlite_restart_after_capture_acknowledgement_fault_redrives_once() -> Result<
         .ok_or("budget usage reconciled with the settlement intent")?;
     assert_eq!(reconciled.total_cost_realized_spend, 5);
     let mut recovered =
-        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock())?;
     recovered.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),
         fence.clone(),
+        origins.clone(),
+        origins.clone(),
     )?;
     recovered.set_budget_store_handle(budget.clone());
     recovered.set_payment_adapter(Box::new(ReversiblePaymentAdapter {

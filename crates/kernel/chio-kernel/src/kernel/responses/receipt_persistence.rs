@@ -120,14 +120,11 @@ impl ChioKernel {
             key_id,
             None,
         )?;
-        // CR-6: only the FindingPool slot signs a pool mutation receipt.
-        // ChioReceipt signs under chio.receipt.v1, which this role refuses,
-        // so issuance fails closed until core signs this body under
-        // chio.finding.pool-mutation-receipt.v1.
+        // CR-6: only the FindingPool slot signs, under its own wrapper id.
         let handle = chio_core_types::receipt::signing::ReceiptSigningHandle::from_content_preimage(
             canonical_content,
         );
-        ChioReceipt::sign_with_handle(body, signer, handle)
+        ChioReceipt::sign_finding_pool_mutation_with_handle(body, signer, handle)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))
     }
 

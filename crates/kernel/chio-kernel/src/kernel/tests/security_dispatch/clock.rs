@@ -1,6 +1,6 @@
 use super::credentials::evaluate;
 use super::*;
-use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
 use chio_security_types::clock::{Clock, ClockError, ClockReading};
 
 fn selected_receipt_key(kernel: &ChioKernel) -> Result<PublicKey, Box<dyn std::error::Error>> {
@@ -89,8 +89,9 @@ fn governed_window_refusals_keep_their_code_in_root_and_nested_receipts() -> Tes
                 .body();
             body.issued_at = now.checked_add_signed(issued_delta).ok_or("issued at")?;
             body.expires_at = now.checked_add_signed(expiry_delta).ok_or("expires at")?;
-            fixture.request.approval_token =
-                Some(GovernedApprovalToken::sign(body, &fixture.approver)?);
+            let approver =
+                RoleSigner::new(AuthorityRole::Subject, Arc::new(fixture.approver.clone()));
+            fixture.request.approval_token = Some(GovernedApprovalToken::sign(body, &approver)?);
             let receipt_key = selected_receipt_key(&fixture.kernel)?;
             assert_ne!(fixture.approver.public_key().id(), receipt_key.id());
             let response = evaluate(&fixture.kernel, &fixture.request, nested)?;
