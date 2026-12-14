@@ -384,5 +384,3 @@ a local source build does not carry those release attestations.
 - The packaged broker unit connects to the process host's production
   admission authority and preserves the configured durable state across
   restarts.
-- The relay units under `docs/release/chio-pheromone-relay/systemd/`, which
-  are unchanged.

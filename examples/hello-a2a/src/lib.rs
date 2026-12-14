@@ -187,7 +187,7 @@ pub fn build_demo_state() -> HelloA2aResult<HelloA2aDemoState> {
 
     let execution = A2aKernelExecutionContext {
         capability,
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,

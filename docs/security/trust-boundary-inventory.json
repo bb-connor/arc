@@ -335,18 +335,6 @@
     "crates/products/chio-cli/src/cli/chio/dispatch/authority.rs",
     "crates/products/chio-cli/src/cli/chio/dispatch/buyer.rs",
     "crates/products/chio-cli/src/cli/chio/dispatch/io.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/alerts.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/archive.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/package.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/reports.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/support.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/delivery.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/io.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount/reloader.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/relay.rs",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs",
     "crates/products/chio-cli/src/cli/chio/dispatch/runtime/ops.rs",
     "crates/products/chio-cli/src/cli/chio/dispatch/runtime/orchestration.rs",
     "crates/products/chio-cli/src/cli/chio/dispatch/runtime/signing.rs",
@@ -576,11 +564,6 @@
     "crates/trust/chio-federation-authority/src/frost_ceremony/sealing.rs",
     "crates/trust/chio-federation-authority/src/input.rs",
     "crates/trust/chio-federation-authority/src/lib.rs",
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs",
     "crates/trust/chio-federation/src/bilateral_dsse/types.rs",
     "crates/trust/chio-federation/src/bilateral_dsse/verify.rs",
     "crates/trust/chio-federation/src/frost/slot.rs",
@@ -588,19 +571,6 @@
     "crates/trust/chio-federation/src/treaty.rs",
     "crates/trust/chio-finding-challenge/src/ingress.rs",
     "crates/trust/chio-finding-verifier/src/verify.rs",
-    "crates/trust/chio-pheromone-relay/src/archive/package.rs",
-    "crates/trust/chio-pheromone-relay/src/archive/report/generators.rs",
-    "crates/trust/chio-pheromone-relay/src/assurance/export.rs",
-    "crates/trust/chio-pheromone-relay/src/client.rs",
-    "crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs",
-    "crates/trust/chio-pheromone-relay/src/delivery_report.rs",
-    "crates/trust/chio-pheromone-relay/src/directory.rs",
-    "crates/trust/chio-pheromone-relay/src/input.rs",
-    "crates/trust/chio-pheromone-relay/src/service.rs",
-    "crates/trust/chio-pheromone-relay/src/store.rs",
-    "crates/trust/chio-pheromone-runtime/src/input.rs",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs",
-    "crates/trust/chio-pheromone-runtime/src/store.rs",
     "crates/trust/chio-replay-corpus/src/fixture_writer.rs",
     "crates/trust/chio-reputation/src/input.rs",
     "crates/trust/chio-reputation/src/model.rs",
@@ -1664,21 +1634,10 @@
     "crates/trust/chio-federation-authority/src/input.rs::peer_pins_from_json::from_wire",
     "crates/trust/chio-federation-authority/src/input.rs::revocation_publication_request_from_json::from_wire",
     "crates/trust/chio-federation-authority/src/input.rs::signing_keys_from_json::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs::decode_and_verify_root_inner::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs::exchange::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs::serve::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs::decode_bind_treaty_and_verify::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs::handle::from_wire",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::read_frame::from_wire",
     "crates/trust/chio-federation/src/bilateral_dsse/types.rs::decode_statement::from_wire",
     "crates/trust/chio-federation/src/bilateral_dsse/verify.rs::decode_embedded_receipt::from_wire",
     "crates/trust/chio-federation/src/frost/slot.rs::verify_completed_frost_authorization_slot::from_wire",
     "crates/trust/chio-federation/src/input.rs::decode::from_wire",
-    "crates/trust/chio-pheromone-relay/src/input.rs::decode::from_wire",
-    "crates/trust/chio-pheromone-relay/src/input.rs::encode::from_wire",
-    "crates/trust/chio-pheromone-relay/src/input.rs::row_text::from_wire",
-    "crates/trust/chio-pheromone-runtime/src/input.rs::decode::from_wire",
-    "crates/trust/chio-pheromone-runtime/src/input.rs::encode::from_wire",
     "crates/trust/chio-replay-corpus/src/fixture_writer.rs::stripped_receipt::from_wire",
     "crates/trust/chio-reputation/src/input.rs::from_scope_json::from_wire",
     "crates/trust/chio-revocation-oracle/src/sqlite/partner_mirror.rs::decode_root::from_wire",
@@ -2391,7 +2350,6 @@
     "crates/products/chio-api-protect/src/proxy/sidecar.rs::deserialize::from_value",
     "crates/products/chio-api-protect/src/proxy/sidecar.rs::sidecar_capabilities_alias_handler::custom_deserialize",
     "crates/products/chio-cli/src/active_defense_migration.rs::strict_typed_value::from_value",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::parse_relay_peer_directory_json::from_value",
     "crates/products/chio-cli/src/cli/dispatch/finding/verified_fix.rs::load_verification_market::from_slice",
     "crates/products/chio-cli/src/cli/input.rs::literal::from_value",
     "crates/products/chio-cli/src/cli/input.rs::project::from_value",
@@ -2531,11 +2489,6 @@
     "crates/trust/chio-finding-verifier/src/verify.rs::evaluate_recipe_binding::from_str",
     "crates/trust/chio-finding-verifier/src/verify.rs::verify_finding_delivery_receipt::from_value",
     "crates/trust/chio-finding-verifier/src/verify.rs::verify_finding_evidence::from_str",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::peer_weights_from_json::from_value",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json::from_value",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json::from_value",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json::from_value",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::validate_json_schema::from_str",
     "crates/trust/chio-weights/src/card.rs::schema::custom_deserialize"
   ],
   "schemas": {
@@ -4845,7 +4798,6 @@
     "crates/products/chio-api-protect/src/proxy/sidecar.rs::deserialize::from_value": "The capability validate request is read by the bounded original-byte reader; its Deserialize splits expected_subject and expected_scope from the members and decodes the rest as a strict CapabilityToken, so no unknown member reaches the signed token. Signature, issuer trust and revocation checks follow.",
     "crates/products/chio-api-protect/src/proxy/sidecar.rs::sidecar_capabilities_alias_handler::custom_deserialize": "The capability validate request is read by the bounded original-byte reader; its Deserialize splits expected_subject and expected_scope from the members and decodes the rest as a strict CapabilityToken, so no unknown member reaches the signed token. Signature, issuer trust and revocation checks follow.",
     "crates/products/chio-cli/src/active_defense_migration.rs::strict_typed_value::from_value": "Bounded original strict I-JSON feeds typed migration records. Only signed chio.manifest.v1 in the closed shape is accepted with registered pinned keys; no conversion or unsigned-output API exists. Shadow telemetry remains diagnostic and cannot grant enforcement authority.",
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::parse_relay_peer_directory_json::from_value": "CLI directory schema selection uses bounded original native JSON and forwards the native input cause to the relay error. Existing signed directory/trusted issuer validation remains mandatory.",
     "crates/products/chio-cli/src/cli/dispatch/finding/verified_fix.rs::load_verification_market::from_slice": "Bounded exact canonical admission jobs preserve requested package/finding bindings. HTTP responses have actual-byte limits and request deadlines; oversized prefixes cannot decode as complete replies. Collateral evaluation increment is checked; existing profile, retained bundle and activation identities remain checked before completion.",
     "crates/products/chio-cli/src/cli/input.rs::literal::from_value": "Shared bounded original native JSON, separate canonical I-JSON and typed projection contracts. Input decoding grants no authentication authority.",
     "crates/products/chio-cli/src/cli/input.rs::project::from_value": "Shared bounded original native JSON, separate canonical I-JSON and typed projection contracts. Input decoding grants no authentication authority.",
@@ -4958,9 +4910,6 @@
     "crates/trust/chio-finding-verifier/src/verify.rs::evaluate_recipe_binding::from_str": "Finding/recipe ingress retains existing bounded strict I-JSON and exact canonical/typed equality; signed delivery overlay projection follows strict receipt verification and byte binding. Terminal raw/typed/canonical errors now retain native local causes with safe formatting. Facet reports remain explicit failed/unavailable evidence, not error-based authority.",
     "crates/trust/chio-finding-verifier/src/verify.rs::verify_finding_delivery_receipt::from_value": "Finding/recipe ingress retains existing bounded strict I-JSON and exact canonical/typed equality; signed delivery overlay projection follows strict receipt verification and byte binding. Terminal raw/typed/canonical errors now retain native local causes with safe formatting. Facet reports remain explicit failed/unavailable evidence, not error-based authority.",
     "crates/trust/chio-finding-verifier/src/verify.rs::verify_finding_evidence::from_str": "Finding/recipe ingress retains existing bounded strict I-JSON and exact canonical/typed equality; signed delivery overlay projection follows strict receipt verification and byte binding. Terminal raw/typed/canonical errors now retain native local causes with safe formatting. Facet reports remain explicit failed/unavailable evidence, not error-based authority.",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::peer_weights_from_json::from_value": "Policy/weight imports reject duplicate original native JSON under a 16 MiB bound before Value projection, embedded schema validation or signed envelope verification. Signature, trusted policy issuer, admission issuer and scarcity gates remain. Embedded schema JSON is repository-owned; typed Value projections preserve native integers.",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json::from_value": "Policy/weight imports reject duplicate original native JSON under a 16 MiB bound before Value projection, embedded schema validation or signed envelope verification. Signature, trusted policy issuer, admission issuer and scarcity gates remain. Embedded schema JSON is repository-owned; typed Value projections preserve native integers.",
-    "crates/trust/chio-pheromone-runtime/src/lib.rs::validate_json_schema::from_str": "Policy/weight imports reject duplicate original native JSON under a 16 MiB bound before Value projection, embedded schema validation or signed envelope verification. Signature, trusted policy issuer, admission issuer and scarcity gates remain. Embedded schema JSON is repository-owned; typed Value projections preserve native integers.",
     "crates/trust/chio-weights/src/card.rs::schema::custom_deserialize": "Model-card import requires 1 MiB bounded native canonical typed byte equality and existing card validation. StringSet custom Deserialize still rejects duplicates, blanks and padding; signature/cosign verification remains outside structural decoding.",
     "crates/protocol/chio-mcp-remote/src/remote_mcp/http_service.rs::deserialize::from_slice": "Lexical census alias for the Shape read inside initialize_request_shape. The fixed Source witness requires the original 8 MiB wire bound, object gate, borrowed RawValue method and ignored-value id presence; no full DOM is built. A classified initialize body can only return an immediate refusal before session resolution. Every nonclassification falls through to the same original body through accounted inbox decode; parsing grants no authority.",
     "crates/protocol/chio-mcp-remote/src/remote_mcp/http_service.rs::deserialize::from_str": "Lexical census alias for the bounded method conversion inside initialize_request_shape: borrow the original RawValue and require its wire length <=62 before decoding a small Cow string. The only successful classification is initialize id presence for immediate refusal; nonmatches/malformed values keep the original accounted decode. No positive request admission or authority is created.",
@@ -6195,9 +6144,6 @@
     "crates/products/chio-cli/src/active_defense_migration.rs": [
       "strict_typed_value::from_value"
     ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs": [
-      "parse_relay_peer_directory_json::from_value"
-    ],
     "crates/products/chio-cli/src/cli/dispatch/finding/verified_fix.rs": [
       "load_verification_market::from_slice"
     ],
@@ -6701,10 +6647,6 @@
     "crates/trust/chio-federation-authority/src/frost_ceremony/packages.rs": [
       "serialize::custom_deserialize"
     ],
-    "crates/trust/chio-federation-transport-iroh/examples/pheromone_exchange.rs": [
-      "direct_batch::from_value",
-      "handle::from_slice"
-    ],
     "crates/trust/chio-finding-challenge/src/digest_mismatch.rs": [
       "typed_block::from_value"
     ],
@@ -6718,19 +6660,6 @@
       "evaluate_recipe_binding::from_str",
       "verify_finding_delivery_receipt::from_value",
       "verify_finding_evidence::from_str"
-    ],
-    "crates/trust/chio-pheromone-relay/src/delivery/helpers.rs": [
-      "normalize_downstream_source::from_value"
-    ],
-    "crates/trust/chio-pheromone-relay/src/http_signing.rs": [
-      "verify_payload::from_value"
-    ],
-    "crates/trust/chio-pheromone-runtime/src/lib.rs": [
-      "peer_weights_from_json::from_value",
-      "runtime_policy_from_json::from_value",
-      "runtime_policy_from_json::from_value",
-      "runtime_policy_from_json::from_value",
-      "validate_json_schema::from_str"
     ],
     "crates/trust/chio-reputation/src/issuance.rs": [
       "receipt_attribution::from_value"
@@ -9194,22 +9123,6 @@
         }
       ]
     },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "CLI directory schema selection uses bounded original native JSON and forwards the native input cause to the relay error. Existing signed directory/trusted issuer validation remains mandatory.",
-      "readers": [
-        {
-          "reader": "parse_relay_peer_directory_json",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
     "crates/products/chio-cli/src/cli/dispatch/finding/verified_fix.rs": {
       "kind": "reviewed-bounded-input",
       "contract": "Bounded exact canonical admission jobs preserve requested package/finding bindings. HTTP responses have actual-byte limits and request deadlines; oversized prefixes cannot decode as complete replies. Collateral evaluation increment is checked; existing profile, retained bundle and activation identities remain checked before completion.",
@@ -11228,32 +11141,6 @@
         }
       ]
     },
-    "crates/trust/chio-federation-transport-iroh/examples/pheromone_exchange.rs": {
-      "kind": "example-or-fuzz",
-      "contract": "Example or fuzz entry point; not evidence of a production signed-reader migration.",
-      "readers": [
-        {
-          "reader": "direct_batch",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "example-or-fuzz"
-          ],
-          "checked": true
-        },
-        {
-          "reader": "handle",
-          "decoders": [
-            "from_slice"
-          ],
-          "apis": [
-            "example-or-fuzz"
-          ],
-          "checked": true
-        }
-      ]
-    },
     "crates/trust/chio-finding-challenge/src/digest_mismatch.rs": {
       "kind": "typed-value-conversion",
       "contract": "Converts an existing JSON value. This site cannot validate the original byte stream and does not establish authority.",
@@ -11335,76 +11222,6 @@
           "apis": [
             "canonical_json_bytes+original_equality",
             "canonical_json_bytes_from_str"
-          ],
-          "checked": true
-        }
-      ]
-    },
-    "crates/trust/chio-pheromone-relay/src/delivery/helpers.rs": {
-      "kind": "typed-value-conversion",
-      "contract": "Converts an existing JSON value. This site cannot validate the original byte stream and does not establish authority.",
-      "readers": [
-        {
-          "reader": "normalize_downstream_source",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
-    "crates/trust/chio-pheromone-relay/src/http_signing.rs": {
-      "kind": "typed-value-conversion",
-      "contract": "Converts an existing JSON value. This site cannot validate the original byte stream and does not establish authority.",
-      "readers": [
-        {
-          "reader": "verify_payload",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
-    "crates/trust/chio-pheromone-runtime/src/lib.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Policy/weight imports reject duplicate original native JSON under a 16 MiB bound before Value projection, embedded schema validation or signed envelope verification. Signature, trusted policy issuer, admission issuer and scarcity gates remain. Embedded schema JSON is repository-owned; typed Value projections preserve native integers.",
-      "readers": [
-        {
-          "reader": "peer_weights_from_json",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        },
-        {
-          "reader": "runtime_policy_from_json",
-          "decoders": [
-            "from_value",
-            "from_value",
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        },
-        {
-          "reader": "validate_json_schema",
-          "decoders": [
-            "from_str"
-          ],
-          "apis": [
-            "jsonschema::options::build"
           ],
           "checked": true
         }
@@ -16410,54 +16227,6 @@
       "kind": "parser-internal-or-typed",
       "contract": "Shared bounded regular UTF-8 JSON is validated as original duplicate-aware native JSON before downstream owner parsers. Signature, schema and authority checks remain downstream."
     },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/alerts.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Bounded original JSON before report projection or existing relay verification. Relay directory configuration preserves pinned issuer, profile, time and version gates; decoding alone is not authenticated identity. Collection readers share entry and retained-byte budgets; JSON signing keys use private canonical wiping custody."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/archive.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Archive decoding caps compressed bytes, expanded members, cumulative bytes and namespace entries. Names reject traversal, duplicate paths, case collisions and file/directory conflicts before extraction. Original manifest JSON is duplicate-aware and existing packager/exporter signature plus report hash checks precede verified extraction."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/package.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Bounded original JSON before report projection or existing relay verification. Relay directory configuration preserves pinned issuer, profile, time and version gates; decoding alone is not authenticated identity. Collection readers share entry and retained-byte budgets; JSON signing keys use private canonical wiping custody."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/reports.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Report directory readers delegate to shared bounded original collection ingress; report projections do not replace archive-package packager/exporter authentication or original report digest binding."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/support.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Bundle source discovery and retained artifacts share a cumulative budget. Original manifest/report decoding and unique portable member paths precede retention; output namespaces are validated in a private snapshot before directory writes. Candidate diagnostics do not reset consumed capacity."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/delivery.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Bounded original JSON before report projection or existing relay verification. Relay directory configuration preserves pinned issuer, profile, time and version gates; decoding alone is not authenticated identity. Collection readers share entry and retained-byte budgets; JSON signing keys use private canonical wiping custody."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "CLI directory schema selection uses bounded original native JSON and forwards the native input cause to the relay error. Existing signed directory/trusted issuer validation remains mandatory."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/io.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Bounded original JSON before report projection or existing relay verification. Relay directory configuration preserves pinned issuer, profile, time and version gates; decoding alone is not authenticated identity. Collection readers share entry and retained-byte budgets; JSON signing keys use private canonical wiping custody."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Original transport directory and issuer JSON is bounded and duplicate-aware; exact issuer, version, predecessor and local endpoint identity gates remain. Transport seeds use private canonical wiping custody. Fallible clocks freeze directory admission on observation failure; configured caller time remains explicit."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount/reloader.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Fallible reload clock errors swap admission to deny-all and mark the lane unavailable. Last verified chain state is retained for recovery; no invented zero or maximum timestamp is used."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/relay.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Runtime receiver/store errors retain their typed runtime causes at the relay seam; receive/recovery use the existing authenticated sender and durable batch digest contracts."
-    },
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Bounded original JSON before report projection or existing relay verification. Relay directory configuration preserves pinned issuer, profile, time and version gates; decoding alone is not authenticated identity. Collection readers share entry and retained-byte budgets; JSON signing keys use private canonical wiping custody."
-    },
     "crates/products/chio-cli/src/cli/chio/dispatch/runtime/ops.rs": {
       "kind": "reviewed-bounded-input",
       "contract": "Bounded original runtime operation documents delegate to current runtime-core decoders; optional current time is fallible and fenced. Explicit caller-provided time remains a caller-owned input, not trusted time inferred by decoding."
@@ -17074,10 +16843,6 @@
       "kind": "parser-internal-or-typed",
       "contract": "Reviewed existing round-one custom Deserialize: exact DKG schema/round/broadcast checks, denied unknown fields, nonempty bounded hex package and native FROST package validation. It creates transport material; ceremony signature, roster and epoch verification remain mandatory before authority. No compatibility decoder added."
     },
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Iroh requests use bounded original native JSON before scope/admission/inbox mutation. Positive delivery uses the shared complete runtime report parser and exact sent batch digest/recipient/frame binding before outbox retirement; permissive mirrored report type removed. Length/deadline bounds and authenticated peer re-resolution remain."
-    },
     "crates/trust/chio-federation/src/input.rs": {
       "kind": "parser-internal-or-typed",
       "contract": "Owner-specific bounded native JSON helper: duplicate-aware lossless integer decoding before projection, with redacted native input causes. Pheromone helpers additionally borrow SQLite cells before decode/copy and cap persisted encodings. No authentication authority is minted."
@@ -17093,58 +16858,6 @@
     "crates/trust/chio-finding-verifier/src/verify.rs": {
       "kind": "parser-internal-or-typed",
       "contract": "Finding/recipe ingress retains existing bounded strict I-JSON and exact canonical/typed equality; signed delivery overlay projection follows strict receipt verification and byte binding. Terminal raw/typed/canonical errors now retain native local causes with safe formatting. Facet reports remain explicit failed/unavailable evidence, not error-based authority."
-    },
-    "crates/trust/chio-pheromone-relay/src/archive/package.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/archive/report/generators.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/assurance/export.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/client.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "HTTP reply chunks are capped before retention; failure bodies are neither retained nor echoed. Complete strict native response binds the exact sent batch and sender through shared delivery gate before callers may retire durable work."
-    },
-    "crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/delivery_report.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Shared HTTP/Iroh acknowledgement parser requires bounded original native JSON and exact schema/batch digest/recipient plus complete accepted frame count/index/verdict agreement before positive delivery. HTTP additionally binds expected sender; authenticated transport peer remains a precondition."
-    },
-    "crates/trust/chio-pheromone-relay/src/directory.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/input.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Owner-specific bounded native JSON helper: duplicate-aware lossless integer decoding before projection, with redacted native input causes. Pheromone helpers additionally borrow SQLite cells before decode/copy and cap persisted encodings. No authentication authority is minted."
-    },
-    "crates/trust/chio-pheromone-relay/src/service.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-relay/src/store.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native relay directories, profiles, evidence and nested archive/export JSON reject duplicate original fields under a 16 MiB bound before projection. Existing schema, signed directory, archive digest/signature and delivery policy checks remain. Store cells are borrowed/bounded before decode; positive transport acknowledgements bind complete sent batch identity."
-    },
-    "crates/trust/chio-pheromone-runtime/src/input.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Owner-specific bounded native JSON helper: duplicate-aware lossless integer decoding before projection, with redacted native input causes. Pheromone helpers additionally borrow SQLite cells before decode/copy and cap persisted encodings. No authentication authority is minted."
-    },
-    "crates/trust/chio-pheromone-runtime/src/lib.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Policy/weight imports reject duplicate original native JSON under a 16 MiB bound before Value projection, embedded schema validation or signed envelope verification. Signature, trusted policy issuer, admission issuer and scarcity gates remain. Embedded schema JSON is repository-owned; typed Value projections preserve native integers."
-    },
-    "crates/trust/chio-pheromone-runtime/src/store.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Native passport/deposit/receive-report SQLite cells are borrowed and bounded before decoding. Parse failures retain sources rather than becoming last-key-wins report recovery. Persisted writers enforce matching size bounds; existing replay, deposit and report selection semantics remain."
     },
     "crates/trust/chio-replay-corpus/src/fixture_writer.rs": {
       "kind": "parser-internal-or-typed",
@@ -17716,21 +17429,10 @@
     "crates/trust/chio-federation-authority/src/input.rs::peer_pins_from_json::from_wire#1::decode_signed",
     "crates/trust/chio-federation-authority/src/input.rs::revocation_publication_request_from_json::from_wire#1::decode_signed",
     "crates/trust/chio-federation-authority/src/input.rs::signing_keys_from_json::from_wire#1::decode_canonical_with",
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs::decode_and_verify_root_inner::from_wire#1::decode_signed",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs::exchange::from_wire#1::decode_signed",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs::serve::from_wire#1::decode_signed",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs::decode_bind_treaty_and_verify::from_wire#1::decode_signed",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs::handle::from_wire#1::decode_signed",
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::read_frame::from_wire#1::decode_signed",
     "crates/trust/chio-federation/src/bilateral_dsse/types.rs::decode_statement::from_wire#1::decode_canonical",
     "crates/trust/chio-federation/src/bilateral_dsse/verify.rs::decode_embedded_receipt::from_wire#1::decode_canonical",
     "crates/trust/chio-federation/src/frost/slot.rs::verify_completed_frost_authorization_slot::from_wire#1::decode_canonical",
     "crates/trust/chio-federation/src/input.rs::decode::from_wire#1::decode_signed",
-    "crates/trust/chio-pheromone-relay/src/input.rs::decode::from_wire#1::decode_signed",
-    "crates/trust/chio-pheromone-relay/src/input.rs::encode::from_wire#1::bounds_only",
-    "crates/trust/chio-pheromone-relay/src/input.rs::row_text::from_wire#1::bounds_only",
-    "crates/trust/chio-pheromone-runtime/src/input.rs::decode::from_wire#1::decode_signed",
-    "crates/trust/chio-pheromone-runtime/src/input.rs::encode::from_wire#1::bounds_only",
     "crates/trust/chio-replay-corpus/src/fixture_writer.rs::stripped_receipt::from_wire#1::decode_signed",
     "crates/trust/chio-reputation/src/input.rs::from_scope_json::from_wire#1::decode_signed",
     "crates/trust/chio-revocation-oracle/src/sqlite/partner_mirror.rs::decode_root::from_wire#1::decode_signed",
@@ -21469,59 +21171,6 @@
       "cmd_chio_attest_buyer_verify::shared-reader::crates/trust/chio-attest-buyer/src/api.rs::verify_buyer_attestation_review_package_with_proof_replay_json",
       "cmd_chio_attest_buyer_verify_proof::shared-reader::crates/trust/chio-attest-buyer/src/api.rs::verify_proof_package_json"
     ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/alerts.rs": [
-      "cmd_chio_pheromone_relay_alert_evaluate::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_routing_profile_from_json",
-      "cmd_chio_pheromone_relay_alert_evaluate::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_suppression_state_from_json",
-      "cmd_chio_pheromone_relay_alert_handoff::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_handoff_profile_from_json",
-      "cmd_chio_pheromone_relay_alert_handoff::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_routing_profile_from_json"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/archive.rs": [
-      "cmd_chio_pheromone_relay_alert_assurance_archive_package_create::shared-reader::crates/trust/chio-pheromone-relay/src/archive/package.rs::verify_relay_alert_assurance_archive_package",
-      "cmd_chio_pheromone_relay_alert_assurance_archive_package_extract::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/archive.rs::verify_relay_alert_assurance_archive_package_from_inputs",
-      "cmd_chio_pheromone_relay_alert_assurance_archive_package_verify::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/archive.rs::verify_relay_alert_assurance_archive_package_from_inputs",
-      "cmd_chio_pheromone_relay_alert_assurance_archive_restore_drill_review::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/reports.rs::read_archive_restore_package_reports",
-      "cmd_chio_pheromone_relay_alert_assurance_retention_external_review::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/reports.rs::read_archive_restore_package_reports",
-      "cmd_chio_pheromone_relay_alert_assurance_retention_external_review::shared-reader::crates/trust/chio-pheromone-relay/src/archive/report/generators.rs::relay_alert_assurance_external_retention_profile_from_json",
-      "verify_relay_alert_assurance_archive_package_from_inputs::shared-reader::crates/trust/chio-pheromone-relay/src/archive/package.rs::verify_relay_alert_assurance_archive_package"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/assurance/reports.rs": [
-      "read_archive_restore_package_reports::shared-reader::crates/trust/chio-pheromone-relay/src/archive/package.rs::verify_relay_alert_assurance_archive_package"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/delivery.rs": [
-      "cmd_chio_pheromone_relay_alert_delivery_acknowledge::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_delivery_profile_from_json",
-      "cmd_chio_pheromone_relay_alert_delivery_drift::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_delivery_profile_from_json",
-      "cmd_chio_pheromone_relay_alert_delivery_drift_window::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_delivery_profile_from_json",
-      "cmd_chio_pheromone_relay_alert_delivery_import::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/delivery.rs::read_relay_alert_delivery_evidence",
-      "cmd_chio_pheromone_relay_alert_delivery_import::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_delivery_profile_from_json",
-      "read_relay_alert_delivery_evidence::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_delivery_evidence_from_json"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs": [
-      "cmd_chio_pheromone_relay_directory_inspect::shared-reader::crates/trust/chio-pheromone-relay/src/directory.rs::peer_directory_state_from_json",
-      "cmd_chio_pheromone_relay_directory_promote::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_or_create_peer_directory_state",
-      "cmd_chio_pheromone_relay_directory_reject::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_or_create_peer_directory_state",
-      "cmd_chio_pheromone_relay_supervisor_lint::shared-reader::crates/trust/chio-pheromone-relay/src/service.rs::relay_supervisor_profile_from_json",
-      "load_or_create_peer_directory_state::shared-reader::crates/trust/chio-pheromone-relay/src/directory.rs::peer_directory_state_from_json",
-      "load_relay_peer_directory_from_paths::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::parse_relay_peer_directory_json",
-      "load_relay_peer_directory_from_paths::shared-reader::crates/trust/chio-pheromone-relay/src/directory.rs::peer_directory_state_from_json",
-      "parse_relay_peer_directory_json::shared-reader::crates/trust/chio-pheromone-relay/src/directory.rs::peer_directory_from_json_with_profile"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/relay.rs": [
-      "cmd_chio_pheromone_relay_catchup::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_relay_peer_directory_from_paths",
-      "cmd_chio_pheromone_relay_enqueue::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_relay_peer_directory_from_paths",
-      "cmd_chio_pheromone_relay_enqueue::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json",
-      "cmd_chio_pheromone_relay_lint::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_relay_peer_directory_from_paths",
-      "cmd_chio_pheromone_relay_observe::shared-reader::crates/trust/chio-pheromone-relay/src/directory.rs::peer_directory_state_from_json",
-      "cmd_chio_pheromone_relay_serve::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_relay_peer_directory_from_paths",
-      "cmd_chio_pheromone_relay_serve::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json",
-      "cmd_chio_pheromone_relay_tick::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/directory.rs::load_relay_peer_directory_from_paths",
-      "cmd_chio_pheromone_relay_tick::shared-reader::crates/products/chio-cli/src/cli/chio/dispatch/pheromone/relay.rs::drain_due_batches_over_iroh",
-      "cmd_chio_pheromone_relay_trend::shared-reader::crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs::relay_alert_routing_profile_from_json",
-      "drain_due_batches_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs::drain_outbox_over_iroh"
-    ],
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs": [
-      "cmd_chio_pheromone_query::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::peer_weights_from_json",
-      "cmd_chio_pheromone_receive::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::runtime_policy_from_json"
-    ],
     "crates/products/chio-cli/src/cli/chio/dispatch/runtime/io.rs": [
       "load_runtime_orchestration_profile::shared-reader::crates/kernel/chio-runtime/src/lib.rs::runtime_orchestration_profile_from_json",
       "load_runtime_run_contract::shared-reader::crates/kernel/chio-runtime/src/lib.rs::runtime_run_contract_from_json"
@@ -23154,39 +22803,6 @@
       "revocation_publication_request_from_json::original-json-reader::UntrustedJsonText",
       "signing_keys_from_json::original-json-reader::UntrustedJsonText"
     ],
-    "crates/trust/chio-federation-transport-iroh/src/catchup.rs": [
-      "decode_and_verify_root::shared-reader::crates/trust/chio-federation-transport-iroh/src/catchup.rs::decode_and_verify_root_inner",
-      "decode_and_verify_root_inner::original-json-reader::UntrustedJsonText",
-      "fetch_range_with_limits::shared-reader::crates/trust/chio-federation-transport-iroh/src/catchup.rs::decode_and_verify_root"
-    ],
-    "crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs": [
-      "exchange::original-json-reader::UntrustedJsonText",
-      "serve::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs": [
-      "decode_and_verify::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs::decode_and_verify_fanout_frame",
-      "decode_and_verify_fanout_frame::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs::decode_bind_treaty_and_verify",
-      "decode_bind_treaty_and_verify::original-json-reader::UntrustedJsonText",
-      "recv_verified::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/fanout.rs::decode_bind_treaty_and_verify"
-    ],
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs": [
-      "deliver_batch_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs::deliver_batch_over_iroh_with_limits",
-      "deliver_batch_over_iroh_with_limits::shared-reader::crates/trust/chio-pheromone-relay/src/delivery_report.rs::decode_delivery_report",
-      "drain_outbox_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs::deliver_batch_over_iroh",
-      "handle::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs": [
-      "push_batch_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::push_batch_over_iroh_with_limits",
-      "push_batch_over_iroh_with_limits::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_over_iroh",
-      "read_frame::original-json-reader::UntrustedJsonText",
-      "request_catchup_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_catchup_over_iroh_with_limits",
-      "request_catchup_over_iroh_with_limits::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_over_iroh",
-      "request_exchange::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::read_frame",
-      "request_manifest_catchup_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_manifest_catchup_over_iroh_with_limits",
-      "request_manifest_catchup_over_iroh_with_limits::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_over_iroh",
-      "request_over_iroh::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::request_exchange",
-      "serve::shared-reader::crates/trust/chio-federation-transport-iroh/src/lanes/revocation.rs::read_frame"
-    ],
     "crates/trust/chio-federation/src/bilateral_dsse/types.rs": [
       "decode_statement::original-json-reader::UntrustedJsonText"
     ],
@@ -23222,85 +22838,6 @@
       "evaluate_status_liveness::shared-reader::crates/economy/chio-finding/src/status.rs::verify_status_proof_input",
       "verify_finding_evidence::shared-reader::crates/trust/chio-finding-verifier/src/verify.rs::evaluate_recipe_binding",
       "verify_finding_evidence::shared-reader::crates/trust/chio-finding-verifier/src/verify.rs::evaluate_status_liveness"
-    ],
-    "crates/trust/chio-pheromone-relay/src/archive/package.rs": [
-      "export_bundle_from_archive_package::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "export_bundle_from_archive_package::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "verify_relay_alert_assurance_archive_package::shared-reader::crates/trust/chio-pheromone-relay/src/archive/package.rs::export_bundle_from_archive_package"
-    ],
-    "crates/trust/chio-pheromone-relay/src/archive/report/generators.rs": [
-      "relay_alert_assurance_external_retention_profile_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/assurance/export.rs": [
-      "export_artifact_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/client.rs": [
-      "post_batch::shared-reader::crates/trust/chio-pheromone-relay/src/delivery_report.rs::decode_delivery_report"
-    ],
-    "crates/trust/chio-pheromone-relay/src/delivery/evaluators.rs": [
-      "relay_alert_delivery_evidence_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "relay_alert_delivery_profile_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "relay_alert_handoff_profile_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "relay_alert_routing_profile_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "relay_alert_suppression_state_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/delivery_report.rs": [
-      "decode_delivery_report::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/directory.rs": [
-      "peer_directory_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "peer_directory_from_json_with_profile::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "peer_directory_state_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/input.rs": [
-      "decode::original-json-reader::UntrustedJsonText",
-      "encode::original-json-reader::UntrustedJsonText",
-      "row_decode::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "row_text::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/trust/chio-pheromone-relay/src/service.rs": [
-      "handle_batch_relay::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "handle_catchup_relay::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "relay_supervisor_profile_from_json::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-relay/src/store.rs": [
-      "catchup_batches::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::decode",
-      "catchup_batches::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::row_text",
-      "enqueue_batch#1::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::encode",
-      "lease_due_batches#1::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::row_decode",
-      "lookup_inbox_report::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::row_decode",
-      "record_event_report::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::encode",
-      "record_inbox::shared-reader::crates/trust/chio-pheromone-relay/src/input.rs::encode"
-    ],
-    "crates/trust/chio-pheromone-runtime/src/input.rs": [
-      "decode::original-json-reader::UntrustedJsonText",
-      "encode::original-json-reader::UntrustedJsonText",
-      "row_decode::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::decode"
-    ],
-    "crates/trust/chio-pheromone-runtime/src/lib.rs": [
-      "from_json#1::shared-reader::crates/trust/chio-attest-buyer-core/src/proof_package.rs::proof_package_from_json",
-      "from_json#2::shared-reader::crates/trust/chio-attest-buyer-core/src/trust_bundle.rs::verifier_trust_bundle_from_json",
-      "from_json#3::shared-reader::crates/trust/chio-attest-buyer-core/src/context.rs::verification_context_from_json",
-      "peer_weights_from_json::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::decode",
-      "peer_weights_from_json::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::validate_json_schema",
-      "runtime_policy_from_json::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::decode",
-      "runtime_policy_from_json::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::validate_runtime_policy_schema",
-      "validate_runtime_policy_schema::shared-reader::crates/trust/chio-pheromone-runtime/src/lib.rs::validate_json_schema"
-    ],
-    "crates/trust/chio-pheromone-runtime/src/store.rs": [
-      "admit_deposit_scoped::shared-reader::crates/trust/chio-pheromone-runtime/src/store.rs::admit_deposit_scoped_tx",
-      "admit_deposit_scoped_tx::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::encode",
-      "admit_deposit_scoped_tx::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::encode",
-      "lookup_receive_report_by_batch::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::row_decode",
-      "query_deposits::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::row_decode",
-      "receive_batch::shared-reader::crates/trust/chio-pheromone-runtime/src/store.rs::admit_deposit_scoped_tx",
-      "receive_batch::shared-reader::crates/trust/chio-pheromone-runtime/src/store.rs::record_receive_report_tx",
-      "receive_batch::shared-reader::crates/trust/chio-pheromone-runtime/src/store.rs::record_receive_report_tx",
-      "receive_reports::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::row_decode",
-      "record_receive_report::shared-reader::crates/trust/chio-pheromone-runtime/src/store.rs::record_receive_report_connection",
-      "record_receive_report_connection::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::encode",
-      "record_receive_report_tx::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::encode",
-      "stored_passports::shared-reader::crates/trust/chio-pheromone-runtime/src/input.rs::row_decode"
     ],
     "crates/trust/chio-replay-corpus/src/fixture_writer.rs": [
       "stripped_receipt::original-json-reader::UntrustedJsonText",

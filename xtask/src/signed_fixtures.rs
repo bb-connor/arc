@@ -787,15 +787,12 @@ pub(crate) const STEPS: &[Step] = &[
         ],
     },
     Step {
-        name: "three-vendor, attestation loopback and pheromone relay fixtures",
+        name: "three-vendor and attestation loopback fixtures",
         regenerate: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),
         check: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),
         owns: &[
             "crates/trust/chio-attest-loopback/fixtures/**",
             "examples/chio-3vendor/fixtures/*.json",
-            "examples/chio-3vendor/fixtures/pheromone/*.json",
-            "examples/chio-3vendor/fixtures/pheromone/relay/alert-assurance/export-bundle/**",
-            "examples/chio-3vendor/fixtures/pheromone/relay/peer-directory*.json",
         ],
     },
     Step {

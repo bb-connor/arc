@@ -105,8 +105,6 @@ ALLOWED_TYPE_PATHS: dict[tuple[str, str], str] = {}
 ALLOWED_GENERIC_INFERRED: dict[tuple[str, str, str], str] = {
     ("crates/kernel/chio-runtime-core/src/work/decode.rs", "recovery_observation", "recovery_contract(value)"):
         "Decodes the observation value T of WorkObservationV1<T>, the function's DeserializeOwned parameter.",
-    ("crates/products/chio-cli/src/cli/chio/dispatch/pheromone/io.rs", "read_json_documents_from_dir", "crate::input::project(value)"):
-        "Each document is pushed into the returned Vec<T>; T is the function's DeserializeOwned parameter.",
     ("crates/products/chio-cli/src/cli/input/config.rs", "load_document", "super::UntrustedJsonText::from_wire(bytes,super::MAX_DOCUMENT_BYTES)"):
         "The load_with closure returns the decoded T, the function's DeserializeOwned parameter and return type.",
     ("crates/products/chio-finding-market-canary/src/main.rs", "read_canonical_private", "read_canonical_private_bytes(path)"):

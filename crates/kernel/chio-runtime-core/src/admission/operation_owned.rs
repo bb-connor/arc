@@ -111,15 +111,7 @@ impl PreparedRuntimeAdmission {
         if self.bundle.destructive {
             self.checks.push(passed("destructive.lease_reserved"));
         }
-        let mut metadata = receipt_metadata(
-            self.report_schema,
-            &self.bundle,
-            true,
-            None,
-            None,
-            self.pheromone_advisory.as_ref(),
-            self.policy_decision.as_ref(),
-        );
+        let mut metadata = receipt_metadata(self.report_schema, &self.bundle, true, None, None);
         if let Some(runtime) = metadata
             .get_mut("chio_runtime")
             .and_then(serde_json::Value::as_object_mut)
@@ -132,8 +124,6 @@ impl PreparedRuntimeAdmission {
             accepted: true,
             failure_code: None,
             checks: self.checks,
-            pheromone_advisory: self.pheromone_advisory,
-            pheromone_policy_decision: self.policy_decision,
             receipt_metadata: metadata,
         })
     }

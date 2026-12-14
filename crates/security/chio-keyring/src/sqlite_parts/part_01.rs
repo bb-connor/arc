@@ -740,6 +740,13 @@ impl SqliteKeyLogStore {
         load_checkpoints_from(&*self.connection()?)
     }
 
+    /// Every stored activation commit, in signing-epoch order. Each row is
+    /// decoded and its index checked against its body; replay authenticates
+    /// them against the witnessed history.
+    pub fn load_activation_commits(&self) -> Result<Vec<SignedKeyActivationCommit>> {
+        load_activation_commits_from(&*self.connection()?)
+    }
+
     fn check_checkpoint_journal(
         &self,
         connection: &Connection,
