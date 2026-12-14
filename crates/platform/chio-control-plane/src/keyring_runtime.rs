@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, Signer};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
 use chio_security_types::clock::{Clock, SystemClock};
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
@@ -360,7 +360,7 @@ impl KeyringRuntimeComposition {
         let mut pending = if state.pending_event_id().is_some() {
             self.require_key_log_verification()?;
             self.rotation_runtime
-                .resume_pending_rotation(Box::new(new_backend.clone()))
+                .resume_pending_rotation(Arc::new(new_backend.clone()))
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?
         } else {
             let previous = self
@@ -396,7 +396,7 @@ impl KeyringRuntimeComposition {
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?,
                 previous_event_hash: Some(
                     previous
-                        .envelope_hash()
+                        .event_hash()
                         .map_err(|error| CliError::cli_other_error(error.to_string()))?,
                 ),
                 authority_id: policy.authority_id().clone(),
@@ -433,7 +433,7 @@ impl KeyringRuntimeComposition {
             };
             self.require_key_log_verification()?;
             self.rotation_runtime
-                .begin_rotation(&event, Box::new(new_backend))
+                .begin_rotation(&event, Arc::new(new_backend))
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?
         };
         self.require_key_log_verification()?;
@@ -972,10 +972,13 @@ fn compose_keyring_runtime(
         &key_log_policy,
         &config.database_path,
     )?;
-    let artifact_time_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
-        inner: artifact_time_inner,
-        migration_binding: migration_binding.clone(),
-    });
+    let artifact_time_backend = Arc::new(RoleSigner::new(
+        AuthorityRole::KeyLogTimeAnchor,
+        Arc::new(MigrationGuardedSigner {
+            inner: artifact_time_inner,
+            migration_binding: migration_binding.clone(),
+        }),
+    ));
     let witness_service_endpoints = config
         .witness_service_endpoints
         .into_iter()
@@ -1053,12 +1056,15 @@ fn compose_keyring_runtime(
             .public_key()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     )?;
-    let operator_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
-        inner: operator_inner,
-        migration_binding: migration_binding.clone(),
-    });
+    let operator_backend = Arc::new(RoleSigner::new(
+        AuthorityRole::KeyLogOperator,
+        Arc::new(MigrationGuardedSigner {
+            inner: operator_inner,
+            migration_binding: migration_binding.clone(),
+        }),
+    ));
     let active_inner: Arc<dyn Signer> = Arc::new(kernel_kp.clone());
-    let active_backend: Box<dyn Signer> = Box::new(MigrationGuardedSigner {
+    let active_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
         inner: active_inner,
         migration_binding: migration_binding.clone(),
     });
@@ -1073,7 +1079,7 @@ fn compose_keyring_runtime(
     );
     let independent_services = Arc::new(independent_services);
     let keyring_authority_backend = Arc::new(
-        chio_keyring::KeyringAuthoritySigningBackend::new_enterprise(
+        chio_keyring::KeyringAuthoritySigner::new_enterprise(
             Arc::clone(&router),
             Arc::clone(&independent_services),
         )
