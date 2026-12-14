@@ -285,16 +285,21 @@ mod tests {
         assert!(serde_json::from_str::<Ppm>("1000001").is_err());
         assert!(serde_json::from_str::<Ppm>("0.5").is_err());
         assert!(serde_json::from_str::<Ppm>("-1").is_err());
-        assert_eq!(serde_json::from_str::<Ppm>("500000").ok(), Ppm::new(500_000).ok());
+        assert_eq!(
+            serde_json::from_str::<Ppm>("500000").ok(),
+            Ppm::new(500_000).ok()
+        );
     }
 
     #[test]
     fn metric_value_decodes_only_integer_ppm() {
-        let known: MetricValue =
-            serde_json::from_str(r#"{"state":"known","value_ppm":250000}"#).unwrap_or_else(|e| panic!("{e}"));
+        let known: MetricValue = serde_json::from_str(r#"{"state":"known","value_ppm":250000}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(known, MetricValue::Known(Ppm(250_000)));
-        assert!(serde_json::from_str::<MetricValue>(r#"{"state":"known","value_ppm":0.25}"#).is_err());
-        assert!(serde_json::from_str::<MetricValue>(r#"{"state":"known","value":0.25}"#).is_err());
+        let float_ppm = r#"{"state":"known","value_ppm":0.25}"#;
+        assert!(serde_json::from_str::<MetricValue>(float_ppm).is_err());
+        let float_value = r#"{"state":"known","value":0.25}"#;
+        assert!(serde_json::from_str::<MetricValue>(float_value).is_err());
     }
 
     #[test]

@@ -19,7 +19,9 @@ use chio_credentials::{
 };
 use chio_did::DidChio;
 use chio_reputation::{
-    BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics, IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm, ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
+    BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
+    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
+    ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 
 fn ppm(value: u32) -> Ppm {
