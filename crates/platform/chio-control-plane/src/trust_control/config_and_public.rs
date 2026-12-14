@@ -10,10 +10,7 @@ mod public_authority_read;
 mod public_authority_tests;
 
 use chio_security_types::clock::Clock;
-pub(crate) use generic_listing::{
-    build_public_generic_listing_report, build_signed_generic_namespace,
-    public_generic_registry_publisher,
-};
+pub(crate) use generic_listing::public_generic_registry_publisher;
 #[cfg(test)]
 pub(crate) use public_authority_read::public_passport_credential_issuer;
 pub(crate) use public_authority_read::resolve_public_authority_signing_key_for_status;
@@ -559,7 +556,7 @@ pub(crate) fn load_federation_policy_registry_for_admin(
 ) -> Result<(PathBuf, FederationAdmissionPolicyRegistry), CliError> {
     let path = configured_federation_policy_registry_path(config)?.to_path_buf();
     let registry = if path.exists() {
-        FederationAdmissionPolicyRegistry::load(&path)?
+        FederationAdmissionPolicyRegistry::load(&path, config.federation_identity_keys()?)?
     } else {
         FederationAdmissionPolicyRegistry::default()
     };
@@ -1531,6 +1528,7 @@ mod config_and_public_tests {
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
@@ -1838,7 +1836,7 @@ mod config_and_public_tests {
             authority_status_for_config(&config).test_expect("authority status from seed file");
         assert!(status.configured);
         assert_eq!(status.backend.as_deref(), Some("seed_file"));
-        let authority_public_key = authority_keypair.public_key().to_hex();
+        let authority_public_key = authority_keypair.public_key().to_text();
         assert_eq!(
             status.public_key.as_deref(),
             Some(authority_public_key.as_str())

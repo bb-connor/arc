@@ -42,7 +42,7 @@ stream's size and hash; an input-end marker binds the complete transfer count.
 ## Host execution and result flow
 
 `FirecrackerWorkerConfig::validate` checks absolute normalized paths, asset
-hash encodings, strong Ed25519 authority, host limits, and unique nonzero jail
+hash encodings, host limits, and unique nonzero jail
 UIDs/GIDs. `FirecrackerExecutor::new` validates configuration and worker signing
 key. It does not inspect installed assets; preflight is a separate operation.
 

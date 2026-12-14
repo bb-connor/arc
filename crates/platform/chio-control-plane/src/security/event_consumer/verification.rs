@@ -258,9 +258,9 @@ impl NativeSecurityEventVerifier {
         )
     }
 
-    /// Verifies the receipt under the kernel key it carries, and every
-    /// projection field, before comparing that key, its id and the policy pin
-    /// with the configured receipt producer.
+    /// Checks every projection field, then verifies the receipt under the
+    /// configured producer key its signer id names. A signer, key id or
+    /// policy pin outside the configured producer is a configuration refusal.
     fn verify_receipt_event(
         &self,
         event: &UnverifiedSecurityEvent,
@@ -281,9 +281,6 @@ impl NativeSecurityEventVerifier {
         })?;
         let canonical_receipt =
             canonical_json_bytes(&receipt).map_err(|_| PortError::invalid_data())?;
-        let sealed = receipt
-            .verify_integrity_embedded_key()
-            .map_err(|_| PortError::integrity_failure())?;
         let projection_value = receipt
             .metadata
             .as_ref()
@@ -301,7 +298,6 @@ impl NativeSecurityEventVerifier {
         let expected_metadata = json!({"security_event_projection": projection});
         let expected_content_hash = hex::encode(event.body_hash.as_bytes());
         if canonical_receipt.as_slice() != event.source_evidence.as_bytes()
-            || !sealed
             || body.trust_class != ProducerTrustClass::VerifiedReceipt
             || projection.version != SECURITY_EVENT_RECEIPT_PROJECTION_VERSION
             || projection.body != *body
@@ -323,18 +319,24 @@ impl NativeSecurityEventVerifier {
             || receipt.trust_level != TrustLevel::Verified
             || receipt.tenant_id.as_deref() != Some(body.tenant_id.as_str())
             || receipt.content_hash != expected_content_hash
-            || receipt.bbs_projection_version.is_some()
-            || receipt.bbs_signature.is_some()
         {
             return Err(PortError::integrity_failure());
         }
-        let mismatch = match self
+        let trusted = self
             .trusted_receipts
-            .get(&(event.tenant_id.clone(), event.producer_id.clone()))
-        {
+            .get(&(event.tenant_id.clone(), event.producer_id.clone()));
+        if let Some(trusted) = trusted.filter(|trusted| receipt.signer == trusted.signer_key.id()) {
+            if !receipt
+                .verify_signature(&trusted.signer_key)
+                .map_err(|_| PortError::integrity_failure())?
+            {
+                return Err(PortError::integrity_failure());
+            }
+        }
+        let mismatch = match trusted {
             None => Some(CorrelationIngressRejectionReason::UnconfiguredProducer),
             Some(trusted)
-                if receipt.kernel_key != trusted.signer_key
+                if receipt.signer != trusted.signer_key.id()
                     || body.producer_key_id != trusted.signer_key_id =>
             {
                 Some(CorrelationIngressRejectionReason::UnconfiguredProducerKey)

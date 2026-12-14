@@ -481,7 +481,7 @@ pub fn cmd_evidence_federation_policy_create(
         println!("partner:             {}", policy.body.partner);
         println!(
             "signer_public_key:   {}",
-            policy.body.signer_public_key.to_hex()
+            policy.body.signer_public_key.id().to_hex()
         );
         println!("require_proofs:      {}", policy.body.require_proofs);
     }
@@ -582,9 +582,19 @@ pub fn cmd_evidence_export(
     )
 }
 
-/// Verifies the HTTP receipts tool receipts embed, for the package verifier.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HttpReceiptProjection;
+/// Verifies the HTTP receipts tool receipts embed, for the package verifier,
+/// under the verifier's pinned Receipt keys.
+pub struct HttpReceiptProjection {
+    keys: chio_bundle_verify::PinnedKernels,
+}
+
+impl HttpReceiptProjection {
+    pub fn from_trust(trust: &VerifierTrust) -> Result<Self, chio_bundle_verify::BundleVerifyError> {
+        Ok(Self {
+            keys: chio_bundle_verify::PinnedKernels::from_trust(trust)?,
+        })
+    }
+}
 
 impl EmbeddedHttpReceiptVerifier for HttpReceiptProjection {
     fn verify_projection(
@@ -594,7 +604,7 @@ impl EmbeddedHttpReceiptVerifier for HttpReceiptProjection {
     ) -> Result<bool, EmbeddedHttpError> {
         let http: chio_http_core::HttpReceipt = serde_json::from_value(embedded.clone())
             .map_err(|error| EmbeddedHttpError::Decode(error.to_string()))?;
-        http.verify_chio_receipt_projection(receipt)
+        http.verify_chio_receipt_projection(receipt, &self.keys)
             .map_err(|error| EmbeddedHttpError::Projection(error.to_string()))
     }
 }
@@ -604,7 +614,8 @@ pub fn load_verified_evidence_package(
     input: &Path,
     trust: &VerifierTrust,
 ) -> Result<VerifiedPackage, CliError> {
-    Ok(verify_package(input, trust, Some(&HttpReceiptProjection))?)
+    let projection = HttpReceiptProjection::from_trust(trust)?;
+    Ok(verify_package(input, trust, Some(&projection))?)
 }
 
 /// Decode a remote import request. `value` comes from the route's
@@ -643,7 +654,8 @@ pub(crate) fn verify_import_package(
     package: &EvidenceImportPackage,
     trust: &VerifierTrust,
 ) -> Result<(), CliError> {
-    chio_bundle_verify::verify_decoded_bundle(package, trust, Some(&HttpReceiptProjection))?
+    let projection = HttpReceiptProjection::from_trust(trust)?;
+    chio_bundle_verify::verify_decoded_bundle(package, trust, Some(&projection))?
         .require_columns(trust)?;
     Ok(())
 }
@@ -655,10 +667,11 @@ fn verify_evidence_bundle(
     input: &Path,
     trust: &VerifierTrust,
 ) -> Result<chio_bundle_verify::VerifiedBundle, CliError> {
+    let projection = HttpReceiptProjection::from_trust(trust)?;
     Ok(chio_bundle_verify::verify_bundle(
         input,
         trust,
-        Some(&HttpReceiptProjection),
+        Some(&projection),
     )?)
 }
 
@@ -855,7 +868,7 @@ pub(crate) fn build_federated_share_import(
         exported_at: package.manifest.exported_at,
         issuer: federation_policy.body.issuer.clone(),
         partner: federation_policy.body.partner.clone(),
-        signer_public_key: federation_policy.body.signer_public_key.to_hex(),
+        signer_public_key: federation_policy.body.signer_public_key.to_text(),
         require_proofs: federation_policy.body.require_proofs,
         query_json: serde_json::to_string(&package.bundle.query)?,
         tool_receipts: package

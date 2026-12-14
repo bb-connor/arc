@@ -8,7 +8,7 @@ use crate::registration::{
 use crate::service::tests::{endpoint_test_handler_method, endpoint_test_request};
 use crate::service::tests::{execution, fixture, test_attempt_registration};
 use crate::service::{read_bounded_frame, write_bounded_frame, IpcResponse};
-use chio_core_types::SigningBackend;
+use chio_core_types::Signer;
 use chio_test_support::prelude::*;
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
@@ -90,8 +90,8 @@ fn now() -> u64 {
         .as_secs()
 }
 
-fn authority() -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[86; 32]))
+fn authority() -> Keypair {
+    Keypair::from_seed(&[86; 32])
 }
 
 fn requests(issued_at_unix_seconds: u64) -> (AuthenticatedIpcRequest, AuthenticatedIpcRequest) {
@@ -101,7 +101,7 @@ fn requests(issued_at_unix_seconds: u64) -> (AuthenticatedIpcRequest, Authentica
     body.issued_at_unix_seconds = issued_at_unix_seconds;
     body.not_before_unix_seconds = body.issued_at_unix_seconds;
     body.expires_at_unix_seconds = body.issued_at_unix_seconds + 120;
-    request.capability = issue_capability(body, &Ed25519Backend::new(fixture.issuer.clone()), true)
+    request.capability = issue_capability(body, &fixture.issuer.clone(), true)
         .test_expect("current signed capability");
     request.proof = issue_request_proof(
         &request.capability,

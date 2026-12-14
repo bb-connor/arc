@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use chio_core::canonical::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, Ed25519Backend, Keypair, PublicKey, SigningBackend};
+use chio_core::crypto::{sha256_hex, KeyId, Keypair, PublicKey, Signer};
 use chio_core::web3::anchors::AnchorInclusionProof;
 use chio_finding::{
     audit_epoch_precommitment_sha256, compute_enforcement_id, derive_outcome_id,
@@ -90,14 +90,13 @@ use chio_open_market::finding_slash_amount::{
 };
 use chio_open_market::governance::generic::SignedGenericGovernanceCase;
 use chio_open_market::listing::{
-    ensure_generic_listing_signed_by_namespace_owner, GenericRegistryPublisher,
-    SignedGenericListing, SignedGenericTrustActivation,
+    GenericRegistryPublisher, SignedGenericListing, SignedGenericTrustActivation,
 };
 use chio_open_market::penalty::{
-    build_open_market_penalty_artifact_with_trusted_signers, OpenMarketAbuseClass,
-    OpenMarketPenaltyAction, OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState,
-    SignedOpenMarketPenalty,
+    build_open_market_penalty_artifact, OpenMarketAbuseClass, OpenMarketPenaltyAction,
+    OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState, SignedOpenMarketPenalty,
 };
+use chio_open_market::OpenMarketAuthority;
 use chio_settle::{
     dispatch_finding_impairment, plan_finding_impairment,
     plan_finding_impairment_for_reconciliation, recheck_finding_bond_observation,
@@ -924,14 +923,14 @@ pub struct FindingChallengeCoordinator {
     market_config: FindingMarketConfig,
     status: SqliteFindingStatusStore,
     pins: ChallengeRolePins,
-    evaluator_authority: Arc<dyn SigningBackend>,
+    evaluator_authority: Arc<dyn Signer>,
     /// The evaluator role's full lifecycle pin. Like every other
     /// value-bearing role, its key, epoch, window, and authenticated
     /// revocation source all have to hold when it acts.
     evaluator_pin: FindingAuthorityPin,
-    finalization_authority: Arc<dyn SigningBackend>,
+    finalization_authority: Arc<dyn Signer>,
     finalization_pin: FindingAuthorityPin,
-    penalty_authority: Arc<dyn SigningBackend>,
+    penalty_authority: Arc<dyn Signer>,
     penalty_pin: FindingAuthorityPin,
     authority_status: Arc<dyn FindingAuthorityStatusResolver>,
     rail: Arc<dyn FindingRailObserver>,
@@ -949,7 +948,7 @@ pub struct FindingChallengeCoordinator {
 }
 
 /// The key a coordinator role signs with now; an unreadable identity refuses.
-fn role_key(authority: &dyn SigningBackend) -> Result<PublicKey, ChallengeCoordinatorError> {
+fn role_key(authority: &dyn Signer) -> Result<PublicKey, ChallengeCoordinatorError> {
     authority
         .public_key()
         .map_err(|_| ChallengeCoordinatorError::Signing)
@@ -977,9 +976,9 @@ impl FindingChallengeCoordinator {
         purchases: SqliteFindingPurchaseStore,
         status: SqliteFindingStatusStore,
         config: &FindingMarketConfig,
-        evaluator_authority: Arc<dyn SigningBackend>,
-        finalization_authority: Arc<dyn SigningBackend>,
-        penalty_authority: Arc<dyn SigningBackend>,
+        evaluator_authority: Arc<dyn Signer>,
+        finalization_authority: Arc<dyn Signer>,
+        penalty_authority: Arc<dyn Signer>,
         authority_status: Arc<dyn FindingAuthorityStatusResolver>,
         rail: Arc<dyn FindingRailObserver>,
         filings: Arc<dyn FindingFilingResolver>,

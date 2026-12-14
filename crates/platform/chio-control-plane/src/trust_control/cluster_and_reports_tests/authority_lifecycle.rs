@@ -48,7 +48,7 @@ fn request(capability: &CapabilityToken, id: &str) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "echo".into(),
         server_id: "test-server".into(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments: json!({"message":"authorized"}),
         dpop_proof: None,
         execution_nonce: None,

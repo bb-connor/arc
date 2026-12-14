@@ -1,6 +1,6 @@
 use chio_fiscal::{
-    FiscalCharterRegistry, FiscalGenesisPolicy, FiscalRuntimeAdapterRegistry, FiscalStateAnchor,
-    VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
+    FiscalCharterRegistry, FiscalEnrollment, FiscalGenesisPolicy, FiscalRuntimeAdapterRegistry,
+    FiscalStateAnchor, VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
 };
 use chio_kernel::admission_operation::StoreMutationFence;
 use chio_store_sqlite::fiscal_store::{FiscalStoreError, SqliteFiscalStore};
@@ -33,13 +33,14 @@ pub fn reconcile_fiscal_runtime_startup(
     store: &SqliteFiscalStore,
     anchor: &dyn FiscalStateAnchor,
     configured_policy: &FiscalGenesisPolicy,
+    enrollment: &FiscalEnrollment,
     installed_registry: &FiscalRuntimeAdapterRegistry,
     fence: &StoreMutationFence,
 ) -> Result<FiscalRuntimeStartup, FiscalRuntimeStartupError> {
     if store.load_genesis_policy()? != *configured_policy {
         return Err(FiscalRuntimeStartupError::GenesisPolicyMismatch);
     }
-    let stored_charters = store.load_charter_registry()?;
+    let stored_charters = store.load_charter_registry(enrollment)?;
     let recovery =
         reconcile_fiscal_startup(store, anchor, configured_policy, &stored_charters, fence)?;
     let readiness = store.load_runtime_readiness(

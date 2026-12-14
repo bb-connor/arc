@@ -14,7 +14,7 @@ impl TrustControlClient {
         request_path: &str,
         inner_body: &[u8],
         term: Option<u64>,
-    ) -> Result<(ureq::Request, Vec<u8>), CliError> {
+    ) -> Result<(ureq::RequestBuilder<ureq::typestate::WithBody>, Vec<u8>), CliError> {
         let cluster_peer_auth = self.cluster_peer_auth.as_ref().ok_or_else(|| {
             CliError::cli_other_error(
                 "internal trust-control routes require a cluster peer client".to_owned(),
@@ -46,8 +46,8 @@ impl TrustControlClient {
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let request = client
             .post(url)
-            .set("content-type", "application/json")
-            .set(CLUSTER_NODE_ID_HEADER, &node_id);
+            .header("content-type", "application/json")
+            .header(CLUSTER_NODE_ID_HEADER, &node_id);
         Ok((request, envelope))
     }
 }

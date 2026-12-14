@@ -336,9 +336,9 @@ fn finding_challenge_appeal_finality_uses_the_sanctions_retained_governance_poli
     let case = upheld_liability()?;
     let identity = liability_identity(&case.finding_id, &case.deployment.allocation_id);
     let mut rotated_config = market_config();
-    rotated_config.governance_root = authority_pin(52, "governance-rotated");
-    rotated_config.governance_root.key_epoch = PINNED_KEY_EPOCH + 1;
-    rotated_config.governance_root.valid_from = NOW + 1;
+    rotated_config.governance_authority = authority_pin(52, "governance-rotated");
+    rotated_config.governance_authority.key_epoch = PINNED_KEY_EPOCH + 1;
+    rotated_config.governance_authority.valid_from = NOW + 1;
     let rotated = case
         .deployment
         .coordinator_under(&rotated_config, FindingDisputeLockDisposition::Forfeited)?;

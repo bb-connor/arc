@@ -118,9 +118,10 @@ async fn the_root_route_signs_the_oracle_root_with_the_authority_key() -> TestRe
     let document: PassportRevocationRootDocument = serde_json::from_slice(&body)?;
     assert_eq!(document.schema, PASSPORT_REVOCATION_ROOT_SCHEMA);
     let signed = document.into_signed_root()?;
-    signed.verify(&passport_revocation_root_verifier(
-        &publisher.authority.public_key(),
-    ))?;
+    chio_revocation_oracle::verify_epoch_root(
+        &signed,
+        &passport_revocation_root_verifier(&publisher.authority.public_key()),
+    )?;
     assert_eq!(
         signed.root.leaf_count,
         1 + publisher.credential_digests.len()
