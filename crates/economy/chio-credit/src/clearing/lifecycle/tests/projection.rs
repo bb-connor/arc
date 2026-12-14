@@ -1,6 +1,25 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::clearing::{
+    clearing_reservation_root, compose_clearing_dispatch_transition,
+    compose_clearing_lifecycle_transition, compose_clearing_reconciliation_transition,
+    AnchoredClearingObligationV1, ClearingAuthorityTrustV1, ClearingError,
+    ClearingLifecycleAuthorityVerificationV1, ClearingLifecycleAuthorityVerifier,
+    ClearingLifecycleBatchVerifier, ClearingLifecycleProjectionV1, ClearingLifecycleProofResolver,
+    ClearingObligationInputV1, ClearingReplayResultV1, ClearingRoundLifecycleRecordV1,
+    ClearingRoundTransitionProofV1, ClearingRoundTransitionV1, ClearingSettlementIntentV1,
+    ClearingSettlementObservedStatusV1, ClearingSettlementOutcomeVerifier,
+    ClearingSettlementReconciliationBodyV1, NettingRoundCoreV1, SignedClearingSettlementIntentV1,
+    SignedClearingSettlementReconciliationV1, CLEARING_ALGORITHM_V1, CLEARING_ROUND_CORE_SCHEMA,
+    CLEARING_SETTLEMENT_DISPATCH_EFFECT_KIND, CLEARING_SETTLEMENT_INTENT_SCHEMA,
+    CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA,
+};
+use crate::obligation::{
+    derive_obligation_payee_binding_digest, ObligationAtomInputV1, ObligationAtomV1,
+    ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
+    ObligationDispositionV1,
+};
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{
     sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
@@ -12,30 +31,10 @@ use chio_core_types::economic_continuity::{
     EconomicEffectTerminalV1, EconomicQuorumBindingV1, EconomicRequestBindingV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
     EconomicStateAnchorPins, EconomicStateAnchorViewV1, EconomicStateBatchV1,
-    EconomicTransitionAuthorizationV1, CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA,
-    CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA, CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
-    CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+    CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA, CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA,
+    CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA, CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
 };
 use chio_core_types::StoreMutationFence;
-use crate::clearing::{
-    clearing_reservation_root, compose_clearing_dispatch_transition,
-    compose_clearing_lifecycle_transition, compose_clearing_reconciliation_transition,
-    AnchoredClearingObligationV1, ClearingAuthorityTrustV1, ClearingError,
-    ClearingLifecycleAuthorityVerificationV1, ClearingLifecycleAuthorityVerifier,
-    ClearingLifecycleBatchVerifier, ClearingLifecycleProofResolver, ClearingObligationInputV1,
-    ClearingRoundLifecycleRecordV1, ClearingRoundTransitionProofV1, ClearingRoundTransitionV1,
-    ClearingSettlementIntentV1, ClearingSettlementObservedStatusV1,
-    ClearingLifecycleProjectionV1, ClearingReplayResultV1, ClearingSettlementOutcomeVerifier,
-    ClearingSettlementReconciliationBodyV1, NettingRoundCoreV1,
-    SignedClearingSettlementIntentV1, SignedClearingSettlementReconciliationV1,
-    CLEARING_ALGORITHM_V1, CLEARING_ROUND_CORE_SCHEMA, CLEARING_SETTLEMENT_DISPATCH_EFFECT_KIND,
-    CLEARING_SETTLEMENT_INTENT_SCHEMA, CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA,
-};
-use crate::obligation::{
-    derive_obligation_payee_binding_digest, ObligationAtomInputV1, ObligationAtomV1,
-    ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
-    ObligationDispositionV1,
-};
 
 use chio_spec_validate::ValidateError;
 
@@ -689,7 +688,9 @@ fn trust_at(
 ) -> Result<ClearingAuthorityTrustV1, Box<dyn std::error::Error>> {
     Ok(ClearingAuthorityTrustV1 {
         governance_scope_id: "clearing-governance".to_owned(),
-        participant_keys: KeySet::from_untrusted_keys([Keypair::from_seed(&[54; 32]).public_key()])?,
+        participant_keys: KeySet::from_untrusted_keys(
+            [Keypair::from_seed(&[54; 32]).public_key()],
+        )?,
         admission_time_unix_ms: 100,
         clearing_authority_id: "clearing-authority".to_owned(),
         clearing_authority_key: Keypair::from_seed(&[51; 32]).public_key(),
@@ -776,8 +777,7 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
     let mut proofs = BTreeMap::new();
     proofs.insert(finalizing.proof().digest()?, finalizing.proof().clone());
     proofs.insert(aborting.proof().digest()?, aborting.proof().clone());
-    let verifier =
-        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
+    let verifier = ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
     let finalizing_advance = verify_economic_state_batch_advance(
         &verified_current,
         finalizing_batch,
@@ -910,10 +910,8 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     let finalized_batch = signed_batch(&finalized, &current_view)?;
     let proof_digest = finalized.proof().digest()?;
     let proofs = BTreeMap::from([(proof_digest, finalized.proof().clone())]);
-    let direct_verifier = ClearingLifecycleBatchVerifier::new(
-        Arc::new(Proofs(proofs.clone())),
-        Arc::new(DIRECT),
-    );
+    let direct_verifier =
+        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs.clone())), Arc::new(DIRECT));
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_current,
@@ -985,10 +983,8 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
         first_dispatch.proof().digest()?,
         first_dispatch.proof().clone(),
     )]);
-    let dispatch_verifier = ClearingLifecycleBatchVerifier::new(
-        Arc::new(Proofs(dispatch_proofs)),
-        Arc::new(DIRECT),
-    );
+    let dispatch_verifier =
+        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(dispatch_proofs)), Arc::new(DIRECT));
     verify_economic_state_batch_advance(
         &verified_dispatch_view,
         dispatch_batch.clone(),
@@ -1148,8 +1144,13 @@ fn terminal_clearing_transitions_require_a_dedicated_projection() -> TestResult 
         .ok_or("finalized projection omitted an obligation head")?;
     let intent = signed_dispatch_intent(&core.digest()?, "terminal")?;
     let slot = dispatch_slot(&finalized_head, &intent, "terminal")?;
-    let dispatch =
-        compose_clearing_dispatch_transition(&finalized_head, &anchored, &intent, slot, &trust_at(504)?)?;
+    let dispatch = compose_clearing_dispatch_transition(
+        &finalized_head,
+        &anchored,
+        &intent,
+        slot,
+        &trust_at(504)?,
+    )?;
     let dispatch_heads = next_heads(&dispatch);
     let dispatching_head = dispatch_heads
         .iter()
@@ -1220,8 +1221,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         disposition_authority_key_epoch: 1,
         observed_at_unix_ms: 506,
     };
-    let reconciliation =
-        SignedClearingSettlementReconciliationV1::sign(body, &subject(52))?;
+    let reconciliation = SignedClearingSettlementReconciliationV1::sign(body, &subject(52))?;
     validate_schema(
         "clearing-settlement-reconciliation.v1.json",
         &reconciliation,
@@ -1289,8 +1289,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
     let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let batch = signed_batch(&projection, &current_view)?;
     let proofs = BTreeMap::from([(projection.proof().digest()?, projection.proof().clone())]);
-    let verifier =
-        ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
+    let verifier = ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DIRECT));
     assert!(matches!(
         verify_economic_state_batch_advance(&verified_current, batch, &pins()?, &verifier),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))

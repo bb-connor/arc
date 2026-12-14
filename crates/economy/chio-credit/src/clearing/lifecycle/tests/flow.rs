@@ -8,32 +8,6 @@ fn assert_clearing_round_proof_rejected<T>(result: Result<T, EconomicStateAnchor
     ));
 }
 
-use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{
-    sha256_hex, sign_wrapped, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
-    Signer,
-};
-use chio_core_types::{MerkleProof, MerkleTree};
-use chio_federation::quorum_cert::{
-    quorum_authorization_session_id, quorum_authorization_slot_id, quorum_registration,
-    signing_message_digest, Digest32, MemberId, QuorumAuthorizationBodyV1,
-    QuorumAuthorizationDomain, QuorumAuthorizationV1, QuorumMemberSignatureV1, QuorumSignatures,
-    QuorumSlotCheckpointBodyV1, QuorumSlotCheckpointV1, QuorumSlotState,
-    CHIO_QUORUM_AUTHORIZATION_BODY_SCHEMA, CHIO_QUORUM_AUTHORIZATION_SCHEMA,
-    CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA,
-};
-use chio_core_types::economic_continuity::{
-    verify_economic_state_batch_advance, verify_economic_state_view,
-    EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicContentV1,
-    EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1, EconomicEffectTerminalV1,
-    EconomicQuorumBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
-    EconomicResourceKeyV1, EconomicStateAnchorError, EconomicStateAnchorPins,
-    EconomicStateAnchorViewV1, EconomicStateBatchV1, EconomicTransitionAuthorizationV1,
-    CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA, CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA,
-    CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA, CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
-};
-use chio_core_types::StoreMutationFence;
 use crate::clearing::{
     compose_clearing_dispatch_transition, compose_clearing_lifecycle_transition,
     compose_clearing_reconciliation_transition, compose_clearing_satisfaction_transition,
@@ -54,9 +28,9 @@ use crate::clearing::{
     ClearingLifecycleReplayEvidenceV1, ClearingLifecycleReplayV1, ClearingObligationInputV1,
     ClearingParticipantAcceptanceBodyV1, ClearingParticipantBindingV1,
     ClearingParticipantSnapshotAcknowledgementBodyV1, ClearingParticipantSnapshotBodyV1,
-    ClearingReconciliationReplayV1, ClearingReplayResultV1, ClearingRoundAbortReasonV1, ClearingRoundFinalizationBodyV1,
-    ClearingRoundLifecycleRecordV1, ClearingRoundRequestV1, ClearingRoundTransitionV1,
-    ClearingSatisfactionReplayV1, ClearingSettlementObservedStatusV1,
+    ClearingReconciliationReplayV1, ClearingReplayResultV1, ClearingRoundAbortReasonV1,
+    ClearingRoundFinalizationBodyV1, ClearingRoundLifecycleRecordV1, ClearingRoundRequestV1,
+    ClearingRoundTransitionV1, ClearingSatisfactionReplayV1, ClearingSettlementObservedStatusV1,
     ClearingSettlementOutcomeVerifier, ClearingSettlementReconciliationBodyV1,
     ClearingZeroDispatchTrustV1, ClearingZeroIntentReconciliationReplayV1,
     SignedClearingInputManifestV1, SignedClearingParticipantAcceptanceV1,
@@ -72,6 +46,31 @@ use crate::obligation::{
     derive_obligation_payee_binding_digest, ObligationAtomInputV1, ObligationAtomV1,
     ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1,
+};
+use chio_core_types::canonical::canonical_json_bytes;
+use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::{
+    sha256_hex, sign_wrapped, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner, Signer,
+};
+use chio_core_types::economic_continuity::{
+    verify_economic_state_batch_advance, verify_economic_state_view,
+    EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicContentV1,
+    EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1, EconomicEffectTerminalV1,
+    EconomicQuorumBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
+    EconomicResourceKeyV1, EconomicStateAnchorError, EconomicStateAnchorPins,
+    EconomicStateAnchorViewV1, EconomicStateBatchV1, CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA,
+    CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA, CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
+    CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+};
+use chio_core_types::StoreMutationFence;
+use chio_core_types::{MerkleProof, MerkleTree};
+use chio_federation::quorum_cert::{
+    quorum_authorization_session_id, quorum_authorization_slot_id, quorum_registration,
+    signing_message_digest, Digest32, MemberId, QuorumAuthorizationBodyV1,
+    QuorumAuthorizationDomain, QuorumAuthorizationV1, QuorumMemberSignatureV1, QuorumSignatures,
+    QuorumSlotCheckpointBodyV1, QuorumSlotCheckpointV1, QuorumSlotState,
+    CHIO_QUORUM_AUTHORIZATION_BODY_SCHEMA, CHIO_QUORUM_AUTHORIZATION_SCHEMA,
+    CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA,
 };
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -706,7 +705,12 @@ fn acyclic_chain_reduces_to_one_direct_intent() -> TestResult {
         .err(),
         Some(ClearingError::InvalidField("round_output"))
     ));
-    let signed = sign_netting_round(&request, &output, &authority_trust, &subject(&participant_authority))?;
+    let signed = sign_netting_round(
+        &request,
+        &output,
+        &authority_trust,
+        &subject(&participant_authority),
+    )?;
     validate_schema(
         "clearing-participant-snapshot.v1.json",
         &request.participant_snapshot,
@@ -779,8 +783,12 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     let mut finalization_trust = trust(&participant_authority, &obligation_authority)?;
     let admission_trust = finalization_trust.clone();
     let output = compute_netting_round(&request, &admission_trust)?;
-    let signed_output =
-        sign_netting_round(&request, &output, &admission_trust, &subject(&participant_authority))?;
+    let signed_output = sign_netting_round(
+        &request,
+        &output,
+        &admission_trust,
+        &subject(&participant_authority),
+    )?;
     let acceptances = signed_acceptances(&output)?;
     let closed_dispute_window = DisputeWindow {
         unresolved_dispute_count: 0,
@@ -1277,8 +1285,10 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         digest("round-satisfaction-authority"),
         563,
     )?;
-    let signed_satisfaction =
-        SignedClearingRoundSatisfactionV1::sign(satisfaction_body, &subject(&obligation_authority))?;
+    let signed_satisfaction = SignedClearingRoundSatisfactionV1::sign(
+        satisfaction_body,
+        &subject(&obligation_authority),
+    )?;
     validate_schema("clearing-round-satisfaction.v1.json", &signed_satisfaction)?;
     let satisfaction_projection = compose_clearing_satisfaction_transition(
         reconciled_round_head,
@@ -1335,12 +1345,8 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     let verified_satisfaction_view =
         verify_economic_state_view(satisfaction_view.clone(), &state_anchor_pins()?)?;
     let satisfaction_batch = signed_projection_batch(&satisfaction_projection, &satisfaction_view)?;
-    let satisfaction_verifier = ClearingLifecycleReplayBatchVerifier::new(
-        satisfaction_replay,
-        pins_at(563),
-        None,
-        None,
-    )?;
+    let satisfaction_verifier =
+        ClearingLifecycleReplayBatchVerifier::new(satisfaction_replay, pins_at(563), None, None)?;
     verify_economic_state_batch_advance(
         &verified_satisfaction_view,
         satisfaction_batch.clone(),
@@ -1547,8 +1553,12 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
     )?;
     let mut clearing_trust = trust(&participant_authority, &obligation_authority)?;
     let output = compute_netting_round(&request, &clearing_trust)?;
-    let signed_output =
-        sign_netting_round(&request, &output, &clearing_trust, &subject(&participant_authority))?;
+    let signed_output = sign_netting_round(
+        &request,
+        &output,
+        &clearing_trust,
+        &subject(&participant_authority),
+    )?;
     let reserved = ClearingRoundLifecycleRecordV1::reserved(&output.core)?;
     let reserved_head = clearing_head(&reserved)?;
     let anchored = anchored_obligations(&request.obligations, &output.core.governance_scope_id)?;
@@ -1596,8 +1606,11 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         &proof_trust,
         560,
     )?;
-    let signed_proof =
-        sign_clearing_zero_dispatch_proof(proof_body, &proof_trust, &subject(&admission_authority))?;
+    let signed_proof = sign_clearing_zero_dispatch_proof(
+        proof_body,
+        &proof_trust,
+        &subject(&admission_authority),
+    )?;
     validate_schema("clearing-zero-dispatch-proof.v1.json", &signed_proof)?;
     let verified_proof = verify_clearing_zero_dispatch_proof(
         proposed_head,

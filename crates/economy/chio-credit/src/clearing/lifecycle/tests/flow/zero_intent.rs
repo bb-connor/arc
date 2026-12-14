@@ -16,8 +16,12 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
     let output = compute_netting_round(&request, &authority_trust)?;
     assert!(output.intents.is_empty());
     assert_eq!(output.output_manifest.settlement_intent_count, 0);
-    let signed_output =
-        sign_netting_round(&request, &output, &authority_trust, &subject(&participant_authority))?;
+    let signed_output = sign_netting_round(
+        &request,
+        &output,
+        &authority_trust,
+        &subject(&participant_authority),
+    )?;
     let reserved = ClearingRoundLifecycleRecordV1::reserved(&output.core)?;
     let reserved_head = clearing_head(&reserved)?;
     let anchored = anchored_obligations(&request.obligations, &output.core.governance_scope_id)?;
@@ -99,7 +103,8 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         digest("zero-intent-reconciliation-authority"),
         504,
     )?;
-    let signed = SignedClearingZeroIntentReconciliationV1::sign(body, &subject(&obligation_authority))?;
+    let signed =
+        SignedClearingZeroIntentReconciliationV1::sign(body, &subject(&obligation_authority))?;
     validate_schema("clearing-zero-intent-reconciliation.v1.json", &signed)?;
     let projection = compose_clearing_zero_intent_reconciliation_transition(
         finalized_head,
@@ -157,8 +162,10 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
     .is_err());
     let mut malformed = signed;
     malformed.body.empty_intent_root = digest("nonempty-intent-root");
-    malformed =
-        SignedClearingZeroIntentReconciliationV1::sign(malformed.body, &subject(&obligation_authority))?;
+    malformed = SignedClearingZeroIntentReconciliationV1::sign(
+        malformed.body,
+        &subject(&obligation_authority),
+    )?;
     assert!(compose_clearing_zero_intent_reconciliation_transition(
         finalized_head,
         &finalized_obligations,
