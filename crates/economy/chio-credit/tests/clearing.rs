@@ -10,12 +10,14 @@ fn assert_clearing_round_proof_rejected<T>(result: Result<T, EconomicStateAnchor
 
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+};
 use chio_core_types::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view,
     EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicContentV1,
     EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1, EconomicEffectTerminalV1,
-    EconomicFrostBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
+    EconomicQuorumBindingV1, EconomicRequestBindingV1, EconomicResourceHeadV1,
     EconomicResourceKeyV1, EconomicStateAnchorError, EconomicStateAnchorPins,
     EconomicStateAnchorViewV1, EconomicStateBatchV1, EconomicTransitionAuthorizationV1,
     CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA, CHIO_ECONOMIC_RESOURCE_HEAD_SCHEMA,
@@ -42,7 +44,7 @@ use chio_credit::clearing::{
     ClearingLifecycleReplayEvidenceV1, ClearingLifecycleReplayV1, ClearingObligationInputV1,
     ClearingParticipantAcceptanceBodyV1, ClearingParticipantBindingV1,
     ClearingParticipantSnapshotAcknowledgementBodyV1, ClearingParticipantSnapshotBodyV1,
-    ClearingReconciliationReplayV1, ClearingRoundAbortReasonV1, ClearingRoundFinalizationBodyV1,
+    ClearingReconciliationReplayV1, ClearingReplayResultV1, ClearingRoundAbortReasonV1, ClearingRoundFinalizationBodyV1,
     ClearingRoundLifecycleRecordV1, ClearingRoundRequestV1, ClearingRoundTransitionV1,
     ClearingSatisfactionReplayV1, ClearingSettlementObservedStatusV1,
     ClearingSettlementOutcomeVerifier, ClearingSettlementReconciliationBodyV1,
@@ -61,20 +63,6 @@ use chio_credit::obligation::{
     ObligationCreditElectionV1, ObligationDispositionRecordV1, ObligationDispositionTransitionV1,
     ObligationDispositionV1,
 };
-use chio_federation::frost::{
-    frost_action_registration, frost_authorization_session_id, frost_authorization_slot_id,
-    FrostAnchoredAuthorizationSlot, FrostArtifactAuthorityRole, FrostArtifactTrustRoot,
-    FrostArtifactTrustStore, FrostAuthorizationBodyV1, FrostAuthorizationDomain,
-    FrostAuthorizationSlotCheckpointV1, FrostAuthorizationSlotState, FrostAuthorizationV1,
-    FrostParticipantV1, FrostRosterKeyOrigin, FrostRosterV1, CHIO_FROST_AUTHORIZATION_BODY_SCHEMA,
-    CHIO_FROST_AUTHORIZATION_SCHEMA, CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_SCHEMA,
-    CHIO_FROST_ROSTER_SCHEMA, FROST_ED25519_SHA512_SUITE_ID,
-};
-use frost_ed25519::keys::{SigningShare, VerifyingShare};
-use frost_ed25519::SigningKey;
-use rand_chacha::ChaCha20Rng;
-use rand_core::SeedableRng;
-
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn validate_schema(name: &str, artifact: &impl serde::Serialize) -> TestResult {
@@ -100,14 +88,25 @@ fn state_anchor_key() -> Keypair {
     Keypair::from_seed(&[0x41; 32])
 }
 
-fn state_anchor_pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: state_anchor_key().public_key(),
-    }
+fn state_anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(state_anchor_key()))
+}
+
+fn state_anchor_pins() -> Result<EconomicStateAnchorPins, Box<dyn std::error::Error>> {
+    let key = state_anchor_key().public_key();
+    let id = key.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])?;
+    Ok(EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )?)
+}
+
+fn subject(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
 }
 
 fn signed_anchor_view(
@@ -128,11 +127,11 @@ fn signed_anchor_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: state_anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&state_anchor_key())?;
+    view.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     Ok(view)
 }
 
@@ -159,200 +158,8 @@ fn signed_projection_batch(
         signer_key_epoch: current.signer_key_epoch,
         anchor_signature: String::new(),
     };
-    batch.seal(&state_anchor_key())?;
+    batch.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     Ok(batch)
-}
-
-const FROST_SECRET_KEY: &str = "7b1c33d3f5291d85de664833beb1ad469f7fb6025a0ec78b3a790c6e13a98304";
-const FROST_VERIFYING_KEY: &str =
-    "15d21ccd7ee42959562fc8aa63224c8851fb3ec85a3faf66040d380fb9738673";
-const FROST_SHARES: [&str; 3] = [
-    "929dcc590407aae7d388761cddb0c0db6f5627aea8e217f4a033f2ec83d93509",
-    "a91e66e012e4364ac9aaa405fcafd370402d9859f7b6685c07eed76bf409e80d",
-    "d3cb090a075eb154e82fdb4b3cb507f110040905468bb9c46da8bdea643a9a02",
-];
-
-struct FrostFinalizationFixture {
-    roster: FrostRosterV1,
-    authorization: FrostAuthorizationV1,
-    bound_slot: FrostAuthorizationSlotCheckpointV1,
-    completed_slot: FrostAnchoredAuthorizationSlot,
-    trust: FrostArtifactTrustStore,
-    binding: EconomicFrostBindingV1,
-}
-
-fn roster_authority() -> Keypair {
-    Keypair::from_seed(&[0x42; 32])
-}
-
-fn slot_authority() -> Keypair {
-    Keypair::from_seed(&[0x44; 32])
-}
-
-fn frost_verifying_share(share: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let signing_share = SigningShare::deserialize(&hex::decode(share)?)?;
-    Ok(hex::encode(
-        VerifyingShare::from(signing_share).serialize()?,
-    ))
-}
-
-fn sign_frost_roster(roster: &mut FrostRosterV1) -> TestResult {
-    roster.roster_id = roster.recompute_roster_id()?;
-    roster.roster_authority_signature = roster_authority()
-        .sign_wrapped(CHIO_FROST_ROSTER_SCHEMA, &roster.signing_body()?)?
-        .to_hex();
-    roster.roster_digest = roster.recompute_roster_digest()?;
-    Ok(())
-}
-
-fn sign_frost_slot(checkpoint: &mut FrostAuthorizationSlotCheckpointV1) -> TestResult {
-    checkpoint.anchor_signature = slot_authority()
-        .sign_wrapped(
-            CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_SCHEMA,
-            &checkpoint.signing_body()?,
-        )?
-        .to_hex();
-    checkpoint.checkpoint_digest = checkpoint.recompute_checkpoint_digest()?;
-    Ok(())
-}
-
-fn frost_finalization_fixture(
-    finalization: &ClearingRoundFinalizationBodyV1,
-) -> Result<FrostFinalizationFixture, Box<dyn std::error::Error>> {
-    let mut roster = FrostRosterV1 {
-        schema: CHIO_FROST_ROSTER_SCHEMA.to_owned(),
-        roster_id: String::new(),
-        roster_digest: String::new(),
-        authority_scope: "treaty".to_owned(),
-        scope_id: finalization.governance_scope_id.clone(),
-        allowed_domains: vec![FrostAuthorizationDomain::ClearingRoundFinalize],
-        key_epoch: 4,
-        threshold: 2,
-        participant_count: 3,
-        participants: FROST_SHARES
-            .iter()
-            .enumerate()
-            .map(|(index, share)| {
-                Ok(FrostParticipantV1 {
-                    participant_id: format!("operator-{}", index + 1),
-                    verification_share: frost_verifying_share(share)?,
-                })
-            })
-            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?,
-        group_public_key: FROST_VERIFYING_KEY.to_owned(),
-        suite_id: FROST_ED25519_SHA512_SUITE_ID.to_owned(),
-        key_origin: FrostRosterKeyOrigin::DistributedDkg,
-        ceremony_transcript_digest: digest("clearing-frost-ceremony"),
-        predecessor_roster_digest: Some(digest("clearing-frost-predecessor")),
-        valid_from: 500,
-        valid_until: 590,
-        roster_authority_key_id: "authority.treaty.v1".to_owned(),
-        roster_authority_signature: String::new(),
-    };
-    sign_frost_roster(&mut roster)?;
-    let action = finalization.frost_action_preimage()?;
-    let registration = frost_action_registration(FrostAuthorizationDomain::ClearingRoundFinalize)
-        .ok_or("clearing finalization FROST domain is disabled")?;
-    let mut body = FrostAuthorizationBodyV1 {
-        schema: CHIO_FROST_AUTHORIZATION_BODY_SCHEMA.to_owned(),
-        authorization_id: String::new(),
-        domain: registration.domain,
-        ladder_action_class: registration.ladder_action_class.to_owned(),
-        ladder_contract_digest: registration.ladder_contract_digest()?,
-        quorum_n: registration.quorum_n,
-        quorum_m: registration.quorum_m,
-        quorum_scope: registration.quorum_scope.to_owned(),
-        scope_id: finalization.governance_scope_id.clone(),
-        resource_id: action.resource_id().to_owned(),
-        resource_version: action.resource_version(),
-        resource_fence: action.resource_fence(),
-        action_digest: action.action_digest()?,
-        roster_digest: roster.roster_digest.clone(),
-        key_epoch: roster.key_epoch,
-        issued_at: 555,
-        expires_at: 580,
-    };
-    body.authorization_id = body.recompute_authorization_id()?;
-    let signing_bytes = body.signing_bytes()?;
-    let signing_key = SigningKey::deserialize(&hex::decode(FROST_SECRET_KEY)?)?;
-    let signature = signing_key.sign(ChaCha20Rng::from_seed([7; 32]), &signing_bytes);
-    let signature_bytes = signature.serialize()?;
-    let authorization = FrostAuthorizationV1 {
-        schema: CHIO_FROST_AUTHORIZATION_SCHEMA.to_owned(),
-        body,
-        suite_id: FROST_ED25519_SHA512_SUITE_ID.to_owned(),
-        group_signature: hex::encode(&signature_bytes),
-    };
-    let authorization_blob = authorization.canonical_bytes()?;
-    let mut bound_slot = FrostAuthorizationSlotCheckpointV1 {
-        schema: CHIO_FROST_AUTHORIZATION_SLOT_CHECKPOINT_SCHEMA.to_owned(),
-        anchor_id: "slot-anchor.primary".to_owned(),
-        checkpoint_digest: String::new(),
-        scope_id: authorization.body.scope_id.clone(),
-        slot_id: frost_authorization_slot_id(&authorization.body)?,
-        slot_version: 1,
-        predecessor_digest: None,
-        domain: authorization.body.domain,
-        ladder_action_class: authorization.body.ladder_action_class.clone(),
-        resource_id: authorization.body.resource_id.clone(),
-        resource_version: authorization.body.resource_version,
-        resource_fence: authorization.body.resource_fence,
-        authorization_id: authorization.body.authorization_id.clone(),
-        signing_message_digest: sha256_hex(&signing_bytes),
-        action_digest: authorization.body.action_digest.clone(),
-        roster_digest: authorization.body.roster_digest.clone(),
-        key_epoch: authorization.body.key_epoch,
-        session_id: frost_authorization_session_id(&authorization.body)?,
-        state: FrostAuthorizationSlotState::Bound,
-        aggregate_signature_digest: None,
-        authorization_blob_digest: None,
-        availability_receipt: None,
-        clock_high_water: 555,
-        anchor_key_id: "slot-anchor-key.v1".to_owned(),
-        anchor_signature: String::new(),
-    };
-    sign_frost_slot(&mut bound_slot)?;
-    let mut completed_checkpoint = bound_slot.clone();
-    completed_checkpoint.slot_version = 2;
-    completed_checkpoint.predecessor_digest = Some(bound_slot.checkpoint_digest.clone());
-    completed_checkpoint.state = FrostAuthorizationSlotState::Completed;
-    completed_checkpoint.aggregate_signature_digest = Some(sha256_hex(&signature_bytes));
-    completed_checkpoint.authorization_blob_digest = Some(sha256_hex(&authorization_blob));
-    completed_checkpoint.availability_receipt =
-        Some("availability.slot-anchor.primary.v1".to_owned());
-    completed_checkpoint.clock_high_water = 560;
-    completed_checkpoint.anchor_signature.clear();
-    completed_checkpoint.checkpoint_digest.clear();
-    sign_frost_slot(&mut completed_checkpoint)?;
-    let trust = FrostArtifactTrustStore::new([
-        FrostArtifactTrustRoot {
-            role: FrostArtifactAuthorityRole::Roster,
-            key_id: "authority.treaty.v1".to_owned(),
-            public_key: roster_authority().public_key(),
-        },
-        FrostArtifactTrustRoot {
-            role: FrostArtifactAuthorityRole::AuthorizationSlotAnchor,
-            key_id: "slot-anchor-key.v1".to_owned(),
-            public_key: slot_authority().public_key(),
-        },
-    ])?;
-    let binding = EconomicFrostBindingV1 {
-        authorization_slot_id: frost_authorization_slot_id(&authorization.body)?,
-        authorization_id: authorization.body.authorization_id.clone(),
-        action_digest: authorization.body.action_digest.clone(),
-        signed_envelope_digest: sha256_hex(&authorization_blob),
-    };
-    Ok(FrostFinalizationFixture {
-        roster,
-        authorization,
-        bound_slot,
-        completed_slot: FrostAnchoredAuthorizationSlot {
-            checkpoint: completed_checkpoint,
-            authorization_blob: Some(authorization_blob),
-        },
-        trust,
-        binding,
-    })
 }
 
 fn participant_key(participant: &str) -> Keypair {
@@ -425,12 +232,12 @@ fn signed_request(
                     participant_id: participant.to_owned(),
                     identities: vec![participant.to_owned()],
                     settlement_destination: format!("acct:{participant}"),
-                    acknowledgement_key: participant_key(participant).public_key(),
+                    acknowledgement_key: participant_key(participant).public_key().id(),
                     acknowledgement_key_epoch: 1,
                 })
                 .collect(),
         },
-        participant_authority,
+        &subject(participant_authority),
     )?;
     let participant_snapshot_digest = participant_snapshot.body.digest()?;
     let participant_acknowledgements = ["A", "B", "C"]
@@ -446,7 +253,7 @@ fn signed_request(
                     accepted_at_unix_ms: 90,
                     expires_at_unix_ms: 600,
                 },
-                &participant_key(participant),
+                &subject(&participant_key(participant)),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -471,7 +278,7 @@ fn signed_request(
             issued_at_unix_ms: 80,
             expires_at_unix_ms: 200,
         },
-        obligation_authority,
+        &subject(obligation_authority),
     )?;
     Ok(ClearingRoundRequestV1 {
         round_id: "round-1".to_owned(),
@@ -491,8 +298,13 @@ fn signed_request(
 fn trust(
     participant_authority: &Keypair,
     obligation_authority: &Keypair,
-) -> ClearingAuthorityTrustV1 {
-    ClearingAuthorityTrustV1 {
+) -> Result<ClearingAuthorityTrustV1, Box<dyn std::error::Error>> {
+    Ok(ClearingAuthorityTrustV1 {
+        governance_scope_id: "clearing-governance".to_owned(),
+        participant_keys: KeySet::from_untrusted_keys(
+            ["A", "B", "C"].map(|participant| participant_key(participant).public_key()),
+        )?,
+        admission_time_unix_ms: 100,
         clearing_authority_id: "clearing-authority".to_owned(),
         clearing_authority_key: participant_authority.public_key(),
         clearing_authority_key_epoch: 13,
@@ -503,11 +315,19 @@ fn trust(
         obligation_authority_key: obligation_authority.public_key(),
         obligation_key_epoch: 11,
         trusted_time_unix_ms: 100,
-    }
+    })
 }
 
 fn lifecycle_pins(trust: &ClearingAuthorityTrustV1) -> ClearingLifecycleAuthorityPinsV1 {
     ClearingLifecycleAuthorityPinsV1 {
+        governance_scope_id: trust.governance_scope_id.clone(),
+        participant_keys: trust.participant_keys.clone(),
+        admission_time_unix_ms: trust.admission_time_unix_ms,
+        trusted_time_unix_ms: trust.trusted_time_unix_ms,
+        acceptance_time_unix_ms: None,
+        quorum_completion_time_unix_ms: None,
+        abort_time_unix_ms: None,
+        admission_checkpoint: None,
         clearing_authority_id: trust.clearing_authority_id.clone(),
         clearing_authority_key: trust.clearing_authority_key.clone(),
         clearing_authority_key_epoch: trust.clearing_authority_key_epoch,
@@ -544,7 +364,7 @@ fn signed_acceptances(
                     accepted_at_unix_ms: 510,
                     expires_at_unix_ms: 600,
                 },
-                &participant_key(&statement.participant_id),
+                &subject(&participant_key(&statement.participant_id)),
             )?)
         })
         .collect()
@@ -597,7 +417,7 @@ fn clearing_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -633,7 +453,7 @@ fn anchored_obligations(
                     state,
                     operation_id: None,
                     effect_idempotency_key: None,
-                    frost: None,
+                    quorum: None,
                     terminal_result: None,
                     trusted_clock_high_water: 500,
                     predecessor_digest: None,
@@ -690,7 +510,7 @@ fn effect_slot_successor(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(current.digest()?),
@@ -743,7 +563,7 @@ fn acyclic_chain_reduces_to_one_direct_intent() -> TestResult {
     )?;
     let output = compute_netting_round(
         &request,
-        &trust(&participant_authority, &obligation_authority),
+        &trust(&participant_authority, &obligation_authority)?,
     )?;
 
     assert_eq!(output.intents.len(), 1);
@@ -752,7 +572,7 @@ fn acyclic_chain_reduces_to_one_direct_intent() -> TestResult {
     assert_eq!(output.intents[0].amount.units, 100);
     verify_netting_round(
         &request,
-        &trust(&participant_authority, &obligation_authority),
+        &trust(&participant_authority, &obligation_authority)?,
         &output,
     )?;
     let mut tampered = output.clone();
@@ -760,24 +580,24 @@ fn acyclic_chain_reduces_to_one_direct_intent() -> TestResult {
     assert!(matches!(
         verify_netting_round(
             &request,
-            &trust(&participant_authority, &obligation_authority),
+            &trust(&participant_authority, &obligation_authority)?,
             &tampered,
         )
         .err(),
         Some(ClearingError::InvalidField("round_output"))
     ));
-    let authority_trust = trust(&participant_authority, &obligation_authority);
+    let authority_trust = trust(&participant_authority, &obligation_authority)?;
     assert!(matches!(
         sign_netting_round(
             &request,
             &tampered,
             &authority_trust,
-            &participant_authority,
+            &subject(&participant_authority),
         )
         .err(),
         Some(ClearingError::InvalidField("round_output"))
     ));
-    let signed = sign_netting_round(&request, &output, &authority_trust, &participant_authority)?;
+    let signed = sign_netting_round(&request, &output, &authority_trust, &subject(&participant_authority))?;
     validate_schema(
         "clearing-participant-snapshot.v1.json",
         &request.participant_snapshot,
@@ -829,7 +649,7 @@ fn acyclic_chain_reduces_to_one_direct_intent() -> TestResult {
     shuffled.obligations.reverse();
     let shuffled_output = compute_netting_round(
         &shuffled,
-        &trust(&participant_authority, &obligation_authority),
+        &trust(&participant_authority, &obligation_authority)?,
     )?;
     assert_eq!(output, shuffled_output);
     Ok(())
@@ -847,11 +667,11 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         &participant_authority,
         &obligation_authority,
     )?;
-    let mut finalization_trust = trust(&participant_authority, &obligation_authority);
+    let mut finalization_trust = trust(&participant_authority, &obligation_authority)?;
     let admission_trust = finalization_trust.clone();
     let output = compute_netting_round(&request, &admission_trust)?;
     let signed_output =
-        sign_netting_round(&request, &output, &admission_trust, &participant_authority)?;
+        sign_netting_round(&request, &output, &admission_trust, &subject(&participant_authority))?;
     let acceptances = signed_acceptances(&output)?;
     let closed_dispute_window = DisputeWindow {
         unresolved_dispute_count: 0,
@@ -890,7 +710,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         &anchored,
         ClearingRoundTransitionV1::Propose {
             output_manifest_digest: output.output_manifest.digest()?,
-            authority_digest: signed_output.output_manifest.digest()?,
+            authority_digest: signed_output.output_manifest.body_ref()?.to_hex(),
         },
         501,
     )?;
@@ -921,7 +741,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     let signed_finalization = sign_clearing_round_finalization(
         finalization_body.clone(),
         &finalization_trust,
-        &participant_authority,
+        &subject(&participant_authority),
     )?;
     validate_schema("clearing-round-finalization.v1.json", &signed_finalization)?;
     let action = finalization_body.frost_action_preimage()?;
@@ -972,7 +792,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             None,
             Some(&closed_dispute_window),
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let mut forged_dispute_replay = begin_replay;
     let ClearingLifecycleReplayEvidenceV1::BeginFinalization {
@@ -1006,7 +826,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         finalizing_head,
         &finalizing_obligations,
         ClearingRoundTransitionV1::Finalize {
-            finalization_digest: signed_finalization.digest()?,
+            finalization_digest: signed_finalization.body_ref()?.to_hex(),
             frost: frost.binding.clone(),
         },
         560,
@@ -1079,10 +899,10 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             target_key_epoch: 2,
             qualification_digest: digest("settlement-rail-qualification"),
         },
-        action_digest: signed_intent.digest()?,
+        action_digest: signed_intent.body_ref()?.to_hex(),
         parameters_digest: signed_intent.body.digest()?,
         resource_head_digest: finalized_head.digest()?,
-        frost: None,
+        quorum: None,
         idempotency_key: signed_intent.body.dispatch_idempotency_key.clone(),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -1115,7 +935,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             None,
             None,
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let canonical_dispatch_replay = canonical_json_bytes(&dispatch_replay)?;
     let decoded_dispatch_replay: ClearingLifecycleReplayV1 =
@@ -1220,7 +1040,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             disposition_authority_key_epoch: finalization_trust.obligation_key_epoch,
             observed_at_unix_ms: 562,
         },
-        &obligation_authority,
+        &subject(&obligation_authority),
     )?;
     let reconciliation_projection = compose_clearing_reconciliation_transition(
         dispatching_head,
@@ -1253,7 +1073,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             None,
             Some(&ReplaySettledOutcome),
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let mut reconciliation_heads = vec![dispatching_head.clone(), committed_slot_head.clone()];
     reconciliation_heads.extend(
@@ -1263,7 +1083,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     );
     let reconciliation_view = signed_anchor_view(reconciliation_heads, 562)?;
     let verified_reconciliation_view =
-        verify_economic_state_view(reconciliation_view.clone(), &state_anchor_pins())?;
+        verify_economic_state_view(reconciliation_view.clone(), &state_anchor_pins()?)?;
     let reconciliation_batch =
         signed_projection_batch(&reconciliation_projection, &reconciliation_view)?;
     let replay_verifier = ClearingLifecycleReplayBatchVerifier::new(
@@ -1276,18 +1096,18 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     verify_economic_state_batch_advance(
         &verified_reconciliation_view,
         reconciliation_batch.clone(),
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &replay_verifier,
     )?;
     let mut substituted_reconciliation_clock = reconciliation_batch.clone();
     substituted_reconciliation_clock.transitions[0]
         .next_head
         .trusted_clock_high_water += 1;
-    substituted_reconciliation_clock.seal(&state_anchor_key())?;
+    substituted_reconciliation_clock.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     assert_clearing_round_proof_rejected(verify_economic_state_batch_advance(
         &verified_reconciliation_view,
         substituted_reconciliation_clock,
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &replay_verifier,
     ));
     let mut substituted_terminal = reconciliation_batch;
@@ -1310,11 +1130,11 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     });
     *value = serde_json::to_value(terminal_slot)?;
     terminal_transition.next_head.state_digest = terminal_transition.next_head.state.digest()?;
-    substituted_terminal.seal(&state_anchor_key())?;
+    substituted_terminal.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     assert_clearing_round_proof_rejected(verify_economic_state_batch_advance(
         &verified_reconciliation_view,
         substituted_terminal,
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &replay_verifier,
     ));
     let reconciled_heads = reconciliation_projection
@@ -1340,7 +1160,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
         563,
     )?;
     let signed_satisfaction =
-        SignedClearingRoundSatisfactionV1::sign(satisfaction_body, &obligation_authority)?;
+        SignedClearingRoundSatisfactionV1::sign(satisfaction_body, &subject(&obligation_authority))?;
     validate_schema("clearing-round-satisfaction.v1.json", &signed_satisfaction)?;
     let satisfaction_projection = compose_clearing_satisfaction_transition(
         reconciled_round_head,
@@ -1368,7 +1188,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
                 ObligationDispositionV1::ClearingSatisfied {
                     satisfaction_digest,
                     ..
-                } if satisfaction_digest == &signed_satisfaction.digest()?
+                } if satisfaction_digest == &signed_satisfaction.body_ref()?.to_hex()
             ));
         }
     }
@@ -1391,11 +1211,11 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             None,
             None,
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let satisfaction_view = signed_anchor_view(reconciled_heads.clone(), 563)?;
     let verified_satisfaction_view =
-        verify_economic_state_view(satisfaction_view.clone(), &state_anchor_pins())?;
+        verify_economic_state_view(satisfaction_view.clone(), &state_anchor_pins()?)?;
     let satisfaction_batch = signed_projection_batch(&satisfaction_projection, &satisfaction_view)?;
     let satisfaction_verifier = ClearingLifecycleReplayBatchVerifier::new(
         satisfaction_replay,
@@ -1406,18 +1226,18 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     verify_economic_state_batch_advance(
         &verified_satisfaction_view,
         satisfaction_batch.clone(),
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &satisfaction_verifier,
     )?;
     let mut substituted_satisfaction_clock = satisfaction_batch;
     substituted_satisfaction_clock.transitions[0]
         .next_head
         .trusted_clock_high_water += 1;
-    substituted_satisfaction_clock.seal(&state_anchor_key())?;
+    substituted_satisfaction_clock.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
     assert_clearing_round_proof_rejected(verify_economic_state_batch_advance(
         &verified_satisfaction_view,
         substituted_satisfaction_clock,
-        &state_anchor_pins(),
+        &state_anchor_pins()?,
         &satisfaction_verifier,
     ));
     let canonical_reconciliation_replay = canonical_json_bytes(&reconciliation_replay)?;
@@ -1480,7 +1300,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             accepted_at_unix_ms: 511,
             ..alternate_acceptances[0].body.clone()
         },
-        &participant_key("A"),
+        &subject(&participant_key("A")),
     )?;
     let alternate_verified = verify_clearing_participant_acceptances(
         &request,
@@ -1531,7 +1351,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             participant_statement_digest: output.participant_statements[1].digest()?,
             ..wrong_statement[0].body.clone()
         },
-        &participant_key("A"),
+        &subject(&participant_key("A")),
     )?;
     assert!(matches!(
         verify_clearing_participant_acceptances(
@@ -1551,7 +1371,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
             expires_at_unix_ms: 550,
             ..expired[0].body.clone()
         },
-        &participant_key("A"),
+        &subject(&participant_key("A")),
     )?;
     assert!(matches!(
         verify_clearing_participant_acceptances(
@@ -1607,10 +1427,10 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         &participant_authority,
         &obligation_authority,
     )?;
-    let mut clearing_trust = trust(&participant_authority, &obligation_authority);
+    let mut clearing_trust = trust(&participant_authority, &obligation_authority)?;
     let output = compute_netting_round(&request, &clearing_trust)?;
     let signed_output =
-        sign_netting_round(&request, &output, &clearing_trust, &participant_authority)?;
+        sign_netting_round(&request, &output, &clearing_trust, &subject(&participant_authority))?;
     let reserved = ClearingRoundLifecycleRecordV1::reserved(&output.core)?;
     let reserved_head = clearing_head(&reserved)?;
     let anchored = anchored_obligations(&request.obligations, &output.core.governance_scope_id)?;
@@ -1619,7 +1439,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         &anchored,
         ClearingRoundTransitionV1::Propose {
             output_manifest_digest: output.output_manifest.digest()?,
-            authority_digest: signed_output.output_manifest.digest()?,
+            authority_digest: signed_output.output_manifest.body_ref()?.to_hex(),
         },
         501,
     )?;
@@ -1659,7 +1479,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         560,
     )?;
     let signed_proof =
-        sign_clearing_zero_dispatch_proof(proof_body, &proof_trust, &admission_authority)?;
+        sign_clearing_zero_dispatch_proof(proof_body, &proof_trust, &subject(&admission_authority))?;
     validate_schema("clearing-zero-dispatch-proof.v1.json", &signed_proof)?;
     let verified_proof = verify_clearing_zero_dispatch_proof(
         proposed_head,
@@ -1695,7 +1515,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         &clearing_trust,
     )?;
     let signed_abort =
-        sign_clearing_round_abort(abort_body, &clearing_trust, &obligation_authority)?;
+        sign_clearing_round_abort(abort_body, &clearing_trust, &subject(&obligation_authority))?;
     validate_schema("clearing-round-abort.v1.json", &signed_abort)?;
     let verified_abort = verify_clearing_round_abort(
         proposed_head,
@@ -1733,19 +1553,21 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         .ok_or("missing aborted round head")?;
     assert_eq!(aborted_round.next_head.lifecycle_state, "aborted");
     let replay_pins = ClearingLifecycleAuthorityPinsV1 {
-        clearing_authority_id: clearing_trust.clearing_authority_id.clone(),
-        clearing_authority_key: clearing_trust.clearing_authority_key.clone(),
-        clearing_authority_key_epoch: clearing_trust.clearing_authority_key_epoch,
-        participant_authority_id: clearing_trust.participant_authority_id.clone(),
-        participant_authority_key: clearing_trust.participant_authority_key.clone(),
-        participant_key_epoch: clearing_trust.participant_key_epoch,
-        obligation_authority_id: clearing_trust.obligation_authority_id.clone(),
-        obligation_authority_key: clearing_trust.obligation_authority_key.clone(),
-        obligation_key_epoch: clearing_trust.obligation_key_epoch,
+        trusted_time_unix_ms: 501,
         zero_dispatch_authority_id: proof_trust.authority_id.clone(),
         zero_dispatch_authority_key: proof_trust.authority_key.clone(),
         zero_dispatch_authority_key_epoch: proof_trust.authority_key_epoch,
         admission_store_id: proof_trust.admission_store_id.clone(),
+        ..lifecycle_pins(&clearing_trust)
+    };
+    let abort_pins = |trusted_time_unix_ms| ClearingLifecycleAuthorityPinsV1 {
+        trusted_time_unix_ms,
+        abort_time_unix_ms: Some(525),
+        admission_checkpoint: Some((
+            proof_trust.admission_commit_sequence,
+            proof_trust.admission_commit_digest.clone(),
+        )),
+        ..replay_pins.clone()
     };
     let proposal_replay = ClearingLifecycleReplayV1 {
         format: CLEARING_LIFECYCLE_REPLAY_FORMAT.to_owned(),
@@ -1763,7 +1585,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
             None,
             None,
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let abort_replay = ClearingAbortReplayV1 {
         request: request.clone(),
@@ -1783,14 +1605,14 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         verify_clearing_lifecycle_replay_authority(
             proposed_head,
             &begin_replay,
-            &replay_pins,
+            &abort_pins(525),
             None,
             None,
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     assert_eq!(
-        begin_replay.admission_checkpoint(),
+        begin_replay.claimed_admission_checkpoint(),
         Some((
             proof_trust.admission_store_id.as_str(),
             proof_trust.admission_commit_sequence,
@@ -1810,11 +1632,11 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         verify_clearing_lifecycle_replay_authority(
             aborting_head,
             &completion_replay,
-            &replay_pins,
+            &abort_pins(526),
             None,
             None,
         )?,
-        EconomicTransitionAuthorizationV1::Direct
+        ClearingReplayResultV1::Direct
     );
     let canonical_replay = canonical_json_bytes(&completion_replay)?;
     let decoded_replay: ClearingLifecycleReplayV1 = serde_json::from_slice(&canonical_replay)?;
@@ -1831,7 +1653,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         verify_clearing_lifecycle_replay_authority(
             aborting_head,
             &substituted_replay,
-            &replay_pins,
+            &abort_pins(526),
             None,
             None,
         )
@@ -1869,7 +1691,7 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
         sign_clearing_round_abort(
             signed_abort.body.clone(),
             &clearing_trust,
-            &participant_authority,
+            &subject(&participant_authority),
         )
         .err(),
         Some(ClearingError::AuthorityVerification)

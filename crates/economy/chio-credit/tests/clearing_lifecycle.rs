@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+};
 use chio_core_types::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_batch_commit,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
     EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1, EconomicEffectTargetV1,
-    EconomicEffectTerminalV1, EconomicFrostBindingV1, EconomicRequestBindingV1,
+    EconomicEffectTerminalV1, EconomicQuorumBindingV1, EconomicRequestBindingV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
     EconomicStateAnchorPins, EconomicStateAnchorViewV1, EconomicStateBatchV1,
     EconomicTransitionAuthorizationV1, CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA,
@@ -71,14 +73,28 @@ fn anchor_key() -> Keypair {
     Keypair::from_seed(&[41; 32])
 }
 
-fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: anchor_key().public_key(),
-    }
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_key()))
+}
+
+fn pins() -> Result<EconomicStateAnchorPins, Box<dyn std::error::Error>> {
+    let key = anchor_key().public_key();
+    let id = key.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])?;
+    Ok(EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )?)
+}
+
+fn subject(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
 }
 
 fn reserved_obligation(
@@ -166,7 +182,7 @@ fn round_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -195,7 +211,7 @@ fn obligation_head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -221,11 +237,11 @@ fn signed_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 500 + sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&anchor_key())?;
+    view.seal(&anchor_signer(), &pins()?)?;
     Ok(view)
 }
 
@@ -248,11 +264,11 @@ fn signed_batch(
         request_replays: projection.request_replays().to_vec(),
         operation_id: projection.operation_id().map(str::to_owned),
         issued_at: current.observed_at + 1,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&anchor_key())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     Ok(batch)
 }
 
@@ -360,7 +376,7 @@ fn signed_dispatch_intent(
             contributing_reservation_root: digest("contributing-reservations"),
             dispatch_idempotency_key: digest(&format!("dispatch-key-{label}")),
         },
-        &Keypair::from_seed(&[51; 32]),
+        &subject(51),
     )?)
 }
 
@@ -397,10 +413,10 @@ fn dispatch_slot(
             target_key_epoch: 2,
             qualification_digest: digest("settlement-rail-qualification"),
         },
-        action_digest: intent.digest()?,
+        action_digest: intent.body_ref()?.to_hex(),
         parameters_digest: intent.body.digest()?,
         resource_head_digest: source_round_head.digest()?,
-        frost: None,
+        quorum: None,
         idempotency_key: intent.body.dispatch_idempotency_key.clone(),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -530,7 +546,7 @@ fn effect_slot_successor(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(current.digest()?),
@@ -652,12 +668,15 @@ fn signed_reconciliation(
             disposition_authority_key_epoch: 1,
             observed_at_unix_ms,
         },
-        &Keypair::from_seed(&[52; 32]),
+        &subject(52),
     )?)
 }
 
-fn reconciliation_trust() -> ClearingAuthorityTrustV1 {
-    ClearingAuthorityTrustV1 {
+fn reconciliation_trust() -> Result<ClearingAuthorityTrustV1, Box<dyn std::error::Error>> {
+    Ok(ClearingAuthorityTrustV1 {
+        governance_scope_id: "clearing-governance".to_owned(),
+        participant_keys: KeySet::from_untrusted_keys([Keypair::from_seed(&[54; 32]).public_key()])?,
+        admission_time_unix_ms: 100,
         clearing_authority_id: "clearing-authority".to_owned(),
         clearing_authority_key: Keypair::from_seed(&[51; 32]).public_key(),
         clearing_authority_key_epoch: 1,
@@ -668,7 +687,7 @@ fn reconciliation_trust() -> ClearingAuthorityTrustV1 {
         obligation_authority_key: Keypair::from_seed(&[52; 32]).public_key(),
         obligation_key_epoch: 1,
         trusted_time_unix_ms: 506,
-    }
+    })
 }
 
 #[test]
@@ -724,7 +743,7 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
             abort_digest: digest("abort"),
             zero_dispatch_proof_digest: digest("zero-dispatch"),
             authority_digest: digest("abort-authority"),
-            frost_burn_checkpoint_digest: None,
+            quorum_burn_checkpoint_digest: None,
         },
         502,
     )?;
@@ -737,7 +756,7 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
     );
 
     let current_view = signed_view(1, digest("checkpoint-1"), proposed_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let finalizing_batch = signed_batch(&finalizing, &current_view)?;
     let aborting_batch = signed_batch(&aborting, &current_view)?;
     let mut proofs = BTreeMap::new();
@@ -748,13 +767,13 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
     let finalizing_advance = verify_economic_state_batch_advance(
         &verified_current,
         finalizing_batch,
-        &pins(),
+        &pins()?,
         &verifier,
     )?;
     verify_economic_state_batch_advance(
         &verified_current,
         aborting_batch.clone(),
-        &pins(),
+        &pins()?,
         &verifier,
     )?;
 
@@ -768,13 +787,13 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
             .map(|transition| transition.next_head.clone())
             .collect(),
     )?;
-    let verified_committed = verify_economic_state_view(committed_view, &pins())?;
-    verify_economic_state_batch_commit(&finalizing_advance, &verified_committed, &pins())?;
+    let verified_committed = verify_economic_state_view(committed_view, &pins()?)?;
+    verify_economic_state_batch_commit(&finalizing_advance, &verified_committed, &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_committed,
             aborting_batch,
-            &pins(),
+            &pins()?,
             &verifier,
         ),
         Err(EconomicStateAnchorError::InvalidView(
@@ -784,9 +803,9 @@ fn finalization_and_abort_compete_on_one_complete_external_projection() -> TestR
 
     let mut omitted = signed_batch(&aborting, &current_view)?;
     omitted.transitions.pop();
-    omitted.seal(&anchor_key())?;
+    omitted.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
-        verify_economic_state_batch_advance(&verified_current, omitted, &pins(), &verifier),
+        verify_economic_state_batch_advance(&verified_current, omitted, &pins()?, &verifier),
         Err(EconomicStateAnchorError::TransitionProofRejected(_))
     ));
     Ok(())
@@ -859,7 +878,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
                 abort_digest: digest("abort"),
                 zero_dispatch_proof_digest: digest("zero-dispatch"),
                 authority_digest: digest("abort-authority"),
-                frost_burn_checkpoint_digest: None,
+                quorum_burn_checkpoint_digest: None,
             },
             503,
         ),
@@ -886,7 +905,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
         .ok_or("projection omitted an obligation head")?;
 
     let current_view = signed_view(1, digest("finalizing-checkpoint"), finalizing_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let finalized_batch = signed_batch(&finalized, &current_view)?;
     let proof_digest = finalized.proof().digest()?;
     let proofs = BTreeMap::from([(proof_digest, finalized.proof().clone())]);
@@ -898,7 +917,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
         verify_economic_state_batch_advance(
             &verified_current,
             finalized_batch.clone(),
-            &pins(),
+            &pins()?,
             &direct_verifier,
         ),
         Err(EconomicStateAnchorError::AuthorizationMismatch(key))
@@ -909,7 +928,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     verify_economic_state_batch_advance(
         &verified_current,
         finalized_batch,
-        &pins(),
+        &pins()?,
         &matching_verifier,
     )?;
 
@@ -921,7 +940,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
                 abort_digest: digest("late-abort"),
                 zero_dispatch_proof_digest: digest("zero-dispatch"),
                 authority_digest: digest("abort-authority"),
-                frost_burn_checkpoint_digest: Some(digest("burned-slot")),
+                quorum_burn_checkpoint_digest: Some(digest("burned-slot")),
             },
             504,
         ),
@@ -953,8 +972,8 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     let mut dispatch_view = signed_view(2, digest("finalized-checkpoint"), finalized_heads)?;
     dispatch_view.absent_resource_keys = vec![first_slot.resource_head_key()];
     dispatch_view.absent_request_keys = vec![first_slot.request.key()];
-    dispatch_view.seal(&anchor_key())?;
-    let verified_dispatch_view = verify_economic_state_view(dispatch_view.clone(), &pins())?;
+    dispatch_view.seal(&anchor_signer(), &pins()?)?;
+    let verified_dispatch_view = verify_economic_state_view(dispatch_view.clone(), &pins()?)?;
     let dispatch_batch = signed_batch(&first_dispatch, &dispatch_view)?;
     let dispatch_proofs = BTreeMap::from([(
         first_dispatch.proof().digest()?,
@@ -967,7 +986,7 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     verify_economic_state_batch_advance(
         &verified_dispatch_view,
         dispatch_batch.clone(),
-        &pins(),
+        &pins()?,
         &dispatch_verifier,
     )?;
     let mut substituted_slot = dispatch_batch.clone();
@@ -989,12 +1008,12 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
             prepared.effect_slot_digest = substituted_slot_digest.clone();
         }
     }
-    substituted_slot.seal(&anchor_key())?;
+    substituted_slot.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_dispatch_view,
             substituted_slot,
-            &pins(),
+            &pins()?,
             &dispatch_verifier,
         ),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
@@ -1004,12 +1023,12 @@ fn finalizing_abort_requires_a_burn_and_dispatch_is_effect_fenced() -> TestResul
     incomplete_dispatch
         .transitions
         .retain(|transition| transition.resource_key.resource_id != inputs[0].atom.obligation_id());
-    incomplete_dispatch.seal(&anchor_key())?;
+    incomplete_dispatch.seal(&anchor_signer(), &pins()?)?;
     assert!(matches!(
         verify_economic_state_batch_advance(
             &verified_dispatch_view,
             incomplete_dispatch,
-            &pins(),
+            &pins()?,
             &dispatch_verifier,
         ),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
@@ -1209,7 +1228,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         observed_at_unix_ms: 506,
     };
     let reconciliation =
-        SignedClearingSettlementReconciliationV1::sign(body, &Keypair::from_seed(&[52; 32]))?;
+        SignedClearingSettlementReconciliationV1::sign(body, &subject(52))?;
     validate_schema(
         "clearing-settlement-reconciliation.v1.json",
         &reconciliation,
@@ -1220,7 +1239,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         &committed_slot_head,
         &fixture.intent,
         &reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &SettledOutcome,
     )?;
     assert_eq!(projection.transitions().len(), fixture.inputs.len() + 2);
@@ -1274,13 +1293,13 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
             .map(|obligation| obligation.head.clone()),
     );
     let current_view = signed_view(5, digest("reconciliation-checkpoint"), current_heads)?;
-    let verified_current = verify_economic_state_view(current_view.clone(), &pins())?;
+    let verified_current = verify_economic_state_view(current_view.clone(), &pins()?)?;
     let batch = signed_batch(&projection, &current_view)?;
     let proofs = BTreeMap::from([(projection.proof().digest()?, projection.proof().clone())]);
     let verifier =
         ClearingLifecycleBatchVerifier::new(Arc::new(Proofs(proofs)), Arc::new(DirectAuthority));
     assert!(matches!(
-        verify_economic_state_batch_advance(&verified_current, batch, &pins(), &verifier),
+        verify_economic_state_batch_advance(&verified_current, batch, &pins()?, &verifier),
         Err(EconomicStateAnchorError::TransitionProofRejected(key))
             if key.resource_family == "clearing_round"
     ));
@@ -1307,7 +1326,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         &fixture.intent,
         &no_effect_reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &PermanentNoEffectOutcome,
     )?;
     let no_effect_heads = next_heads(&no_effect);
@@ -1357,7 +1376,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         &fixture.intent,
         &unknown_reconciliation,
-        &reconciliation_trust(),
+        &reconciliation_trust()?,
         &UnknownOutcome,
     )?;
     let unknown_heads = next_heads(&unknown);
@@ -1400,7 +1419,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         unknown_slot_head,
         ClearingSettlementObservedStatusV1::Settled,
     )?;
-    let mut trust = reconciliation_trust();
+    let mut trust = reconciliation_trust()?;
     trust.trusted_time_unix_ms = 508;
     let resolved = compose_clearing_reconciliation_transition(
         unknown_round_head,
@@ -1454,7 +1473,7 @@ fn aborted_round_releases_every_reservation_in_the_winning_batch() -> TestResult
             abort_digest: abort_digest.clone(),
             zero_dispatch_proof_digest: zero_dispatch_proof_digest.clone(),
             authority_digest: authority_digest.clone(),
-            frost_burn_checkpoint_digest: None,
+            quorum_burn_checkpoint_digest: None,
         },
         501,
     )?;
