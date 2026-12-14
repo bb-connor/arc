@@ -4,6 +4,7 @@ use chio_core::receipt::{
 use chio_core::{capability::scope::MonetaryAmount, crypto::Keypair};
 use proptest::prelude::*;
 
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 use crate::receipt_store::AuthorizationReceiptConsumption;
 
 use super::*;
@@ -198,10 +199,25 @@ fn receipt_metadata(
     }
 }
 
+/// One original Receipt slot whose key the test also holds for re-signing.
+fn test_kernel(seed: u8) -> TestOriginalReceipt {
+    TestOriginalReceipt::from_seed(seed).expect("test original receipt slot must build")
+}
+
+/// The fresh original authority for `operation`, selected independently of any row.
+fn original_authority(
+    operation: &AdmissionOperationV1,
+    kernel: &TestOriginalReceipt,
+) -> OriginalAdmissionAuthority {
+    kernel
+        .authority(operation.binding(), AdmissionAuthorityUse::Fresh)
+        .expect("test original authority must bind the operation")
+}
+
 fn signed_projection_receipt(
     operation: &AdmissionOperationV1,
     metadata: Option<AdmissionReceiptMetadataV1>,
-    keypair: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> ChioReceipt {
     let tenant_id = (operation.binding.authenticated_tenant_id.as_str() != LOCAL_SYSTEM_TENANT_ID)
         .then(|| {
@@ -211,22 +227,16 @@ fn signed_projection_receipt(
                 .as_str()
                 .to_owned()
         });
-    signed_projection_receipt_with_tenant(operation, metadata, tenant_id, keypair)
+    signed_projection_receipt_with_tenant(operation, metadata, tenant_id, kernel)
 }
 
 fn signed_projection_receipt_with_tenant(
     operation: &AdmissionOperationV1,
     metadata: Option<AdmissionReceiptMetadataV1>,
     tenant_id: Option<String>,
-    keypair: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> ChioReceipt {
-    signed_projection_receipt_with_decision(
-        operation,
-        metadata,
-        tenant_id,
-        Decision::Allow,
-        keypair,
-    )
+    signed_projection_receipt_with_decision(operation, metadata, tenant_id, Decision::Allow, kernel)
 }
 
 fn signed_projection_receipt_with_decision(
@@ -234,7 +244,7 @@ fn signed_projection_receipt_with_decision(
     metadata: Option<AdmissionReceiptMetadataV1>,
     tenant_id: Option<String>,
     decision: Decision,
-    keypair: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> ChioReceipt {
     let timestamp = metadata
         .as_ref()
@@ -261,22 +271,22 @@ fn signed_projection_receipt_with_decision(
             .map(|value| serde_json::json!({ ADMISSION_RECEIPT_METADATA_KEY: value })),
         trust_level: Default::default(),
         tenant_id,
-        signer: keypair.public_key().id(),
+        signer: kernel.receipt_key().public_key().id(),
         subject: None,
     };
-    ChioReceipt::sign(body, keypair).expect("test receipt must sign")
+    ChioReceipt::sign(body, kernel.receipt_key()).expect("test receipt must sign")
 }
 
 fn verify_completed_receipt(
     operation: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
     receipt: ChioReceipt,
-    keypair: &Keypair,
+    kernel: &TestOriginalReceipt,
     tool_outcome: Option<(&AdmissionDigest, u64)>,
 ) -> Result<VerifiedAdmissionReceipt, AdmissionOperationError> {
     VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         receipt,
-        &keypair.public_key(),
+        &original_authority(operation, kernel),
         &Decision::Allow,
         TOOL_SERVER,
         TOOL_NAME,
