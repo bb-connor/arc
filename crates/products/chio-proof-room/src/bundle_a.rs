@@ -273,7 +273,6 @@ fn strip_negative_failure_context(mut code: &str) -> &str {
         "public settlement proof invalid: ",
         "invalid settlement: ",
         "invalid proof: ",
-        "risk comptroller claim failed: ",
     ] {
         if let Some(stripped) = code.strip_prefix(prefix) {
             code = stripped.trim();

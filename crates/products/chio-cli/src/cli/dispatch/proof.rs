@@ -102,6 +102,10 @@ const RETIRED_CLAIM_FAMILIES: &[(&str, &str)] = &[
         CLAIM_PREFIX_AGENT_WEB,
         "proof verify: agent-web claims are no longer verifiable",
     ),
+    (
+        CLAIM_PREFIX_RISK,
+        "proof verify: risk claims are no longer verifiable",
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -195,7 +199,6 @@ fn strip_negative_failure_context(mut code: &str) -> &str {
         "public settlement proof invalid: ",
         "invalid settlement: ",
         "invalid proof: ",
-        "risk comptroller claim failed: ",
     ] {
         if let Some(stripped) = code.strip_prefix(prefix) {
             code = stripped.trim();
@@ -252,8 +255,6 @@ mod explain;
 mod export;
 #[path = "proof/fixture.rs"]
 mod fixture;
-#[path = "proof/risk.rs"]
-mod risk;
 #[path = "proof/serve.rs"]
 mod serve;
 
@@ -635,9 +636,6 @@ fn enforce_proof_verify_requirements(
                     CLAIM_PREFIX_DISCLOSURE,
                 )?;
             }
-            ProofVerifyRequirement::Risk => {
-                ensure_verified_claim_family(report, requirement.as_str(), CLAIM_PREFIX_RISK)?;
-            }
             ProofVerifyRequirement::Runtime => {
                 ensure_runtime_authority_claims_verified(report)?;
             }
@@ -823,7 +821,7 @@ pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json
     .map_err(map_proof_error)?;
 
     let claim_requirements = verifier_policy_claim_requirements(&verifier_policy_bytes)?;
-    if let Some(refusal) = claim_requirements.retired_family(&evidence_graph_bytes)? {
+    if let Some(refusal) = claim_requirements.retired_family() {
         return Err(verifier_feature_unsupported(refusal));
     }
     chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
@@ -847,15 +845,6 @@ pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json
                 spec,
             )?;
         }
-    }
-    if claim_requirements.requires(CLAIM_PREFIX_RISK) {
-        family_reports.push(risk::verify_standalone_risk_claim(
-            &passport,
-            bundle_dir,
-            &evidence_graph_bytes,
-            &claim_requirements,
-            &passport_report_path,
-        )?);
     }
     let finding_claim_set_path =
         resolve_bundle_artifact_path(bundle_dir, &passport.claim_set_path)?;
@@ -1177,8 +1166,6 @@ fn proof_verify_checker_for_claim(claim_id: &str) -> &'static str {
         "chio proof verify --require disclosure"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
-    } else if claim_id.starts_with("claim.risk.") {
-        "chio proof verify --require risk"
     } else if claim_id.starts_with("claim.swarm.") {
         "chio proof verify --require delegation"
     } else if claim_id.starts_with("claim.finding.") {
@@ -1543,34 +1530,19 @@ impl VerifierPolicyClaimRequirements {
     }
 
     /// The refusal for a removed family this policy needs: a claim of a
-    /// retired family, the public settlement trust-market claim, or risk
-    /// evidence whose context only a retired family proved.
-    fn retired_family(&self, evidence_graph_bytes: &[u8]) -> Result<Option<&'static str>, CliError> {
+    /// retired family or the public settlement trust-market claim.
+    fn retired_family(&self) -> Option<&'static str> {
         for (prefix, refusal) in RETIRED_CLAIM_FAMILIES {
             if self.requires(prefix) {
-                return Ok(Some(refusal));
+                return Some(refusal);
             }
         }
         if self.requires_claim(
             chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND,
         ) {
-            return Ok(Some(
-                "proof verify: trust-market claims are no longer verifiable",
-            ));
+            return Some("proof verify: trust-market claims are no longer verifiable");
         }
-        if self.requires(CLAIM_PREFIX_RISK) {
-            if risk::evidence_graph_has_trust_market_risk_context(evidence_graph_bytes)? {
-                return Ok(Some(
-                    "proof verify: trust-market claims are no longer verifiable",
-                ));
-            }
-            if risk::evidence_graph_has_enterprise_risk_context(evidence_graph_bytes)? {
-                return Ok(Some(
-                    "proof verify: enterprise-export claims are no longer verifiable",
-                ));
-            }
-        }
-        Ok(None)
+        None
     }
 }
 

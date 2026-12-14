@@ -251,67 +251,6 @@ fn source_family_required_claims_accept_verified_transaction_root_claims(
     Ok(())
 }
 
-#[tokio::test]
-async fn quickstart_router_serves_standalone_risk_fixture_verifier_report(
-) -> Result<(), Box<dyn Error>> {
-    let bundle =
-        repo_root()?.join("fixtures/proof-room/first-run/single-call-authority/proof-room-bundle");
-    let ui = tempfile::tempdir()?;
-    fs::write(
-        ui.path().join("index.html"),
-        "<!doctype html><main>Proof Room</main>",
-    )?;
-    let router = proof_room_router_with_repo_fixture_root(bundle, ui.path().to_path_buf())?;
-
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/proof-room-fixtures/risk-standalone-comptroller/verifier-report.json")
-                .body(Body::empty())?,
-        )
-        .await?;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1024 * 1024).await?;
-    let report: serde_json::Value = serde_json::from_slice(&body)?;
-    assert_eq!(report["schema"], "chio.transaction.verifier-report.v1");
-    assert_eq!(report["verdict"], "verified");
-    assert_eq!(report["passport_id"], "passport-enterprise-valid");
-    assert_eq!(
-        report["risk_comptroller_report_ref"],
-        "risk-comptroller-enterprise-valid"
-    );
-    assert!(report["verified_claims"]
-        .as_array()
-        .ok_or("verified_claims missing")?
-        .iter()
-        .any(|claim| claim == "claim.risk.comptroller_report_bound"));
-    Ok(())
-}
-
-#[test]
-fn source_standalone_risk_rejects_tampered_supporting_evidence() -> Result<(), Box<dyn Error>> {
-    let root = repo_root()?;
-    let source = root.join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let work = tempfile::tempdir()?;
-    copy_dir_all(&source, work.path())?;
-
-    let report_path = work.path().join("data-governance-report.json");
-    let mut report: serde_json::Value = serde_json::from_slice(&fs::read(&report_path)?)?;
-    report["observed_region"] = serde_json::json!("EU");
-    fs::write(&report_path, json_bytes(&report)?)?;
-
-    let passport_path = work.path().join("transaction-passport.json");
-    let error = verify_transaction_passport_family_report(work.path(), &passport_path)
-        .err()
-        .ok_or("tampered standalone risk evidence unexpectedly verified")?;
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle evidence missing"));
-    Ok(())
-}
-
 #[test]
 fn merge_source_family_reports_rejects_ok_but_unverified_family_report(
 ) -> Result<(), Box<dyn Error>> {
@@ -552,6 +491,10 @@ fn source_policy_requiring_a_removed_family_is_refused_with_its_code() -> Result
         (
             "claim.runtime.execution_lease_bound",
             "proof-room.runtime-security.removed",
+        ),
+        (
+            "claim.risk.comptroller_report_bound",
+            "proof-room.risk.removed",
         ),
     ] {
         let work = tempfile::tempdir()?;

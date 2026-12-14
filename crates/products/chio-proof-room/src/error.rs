@@ -90,21 +90,6 @@ impl ProofRoomError {
             use chio_transaction_passport::TransactionPassportError;
             return match error {
                 TransactionPassportError::Input(_) => Some("proof-room.schema-violation: artifact"),
-                TransactionPassportError::RiskComptrollerClaimFailed(reason) => {
-                    match reason.as_str() {
-                        "risk facility lifecycle authority missing" => {
-                            Some("risk facility lifecycle authority missing")
-                        }
-                        "risk facility lifecycle evidence missing" => {
-                            Some("risk facility lifecycle evidence missing")
-                        }
-                        "risk reserve ledger receipt missing" => {
-                            Some("risk reserve ledger receipt missing")
-                        }
-                        "risk claim outside coverage" => Some("risk claim outside coverage"),
-                        _ => None,
-                    }
-                }
                 _ => None,
             };
         }

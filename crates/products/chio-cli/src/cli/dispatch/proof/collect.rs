@@ -511,8 +511,6 @@ fn checker_for_claim(claim_id: &str) -> &'static str {
         "chio proof verify --require disclosure"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
-    } else if claim_id.starts_with("claim.risk.") {
-        "chio proof verify --require risk"
     } else if claim_id.starts_with("claim.runtime.") {
         "chio proof verify --require runtime"
     } else if claim_id.starts_with("claim.swarm.") {

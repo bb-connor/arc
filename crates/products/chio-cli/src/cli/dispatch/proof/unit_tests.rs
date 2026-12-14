@@ -48,6 +48,32 @@ fn assert_proof_rejection(error: CliError, spec: &chio_errors::ErrorCodeSpec, ex
 }
 
 #[test]
+fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError> {
+    for (claim, family) in [
+        ("claim.risk.comptroller_report_bound", "risk"),
+        ("claim.trust_market.listing_bound", "trust-market"),
+        ("claim.market.not_routed", "trust-market"),
+        ("claim.commerce.order_bound", "commerce-order"),
+        ("claim.enterprise.export_bound", "enterprise-export"),
+        ("claim.agent_web.envelope_bound", "agent-web"),
+        ("claim.runtime.profile_bound", "runtime-security"),
+    ] {
+        let policy = serde_json::to_vec(&serde_json::json!({ "required_claims": [claim] }))?;
+        let requirements = verifier_policy_claim_requirements(&policy)?;
+        assert_eq!(
+            requirements.retired_family(),
+            Some(format!("proof verify: {family} claims are no longer verifiable").as_str()),
+            "{claim}"
+        );
+    }
+    let policy = serde_json::to_vec(&serde_json::json!({
+        "required_claims": ["claim.transaction.passport_root_verified"]
+    }))?;
+    assert_eq!(verifier_policy_claim_requirements(&policy)?.retired_family(), None);
+    Ok(())
+}
+
+#[test]
 fn graph_artifact_rejections_ignore_bundle_supplied_text() {
     use chio_errors::_generated::error_codes::{
         TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
@@ -59,33 +85,33 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
     let node = |path: &str, schema: Option<&str>, sha256: Option<&str>| GraphArtifactNode {
         id: None,
         path: path.into(),
-        role: "risk-comptroller-report".into(),
+        role: "claim-set".into(),
         schema: schema.map(Into::into),
         sha256: sha256.map(Into::into),
     };
     assert_proof_rejection(
-        proof_test_rejection(graph_node_schema(&node(steering, None, None), "risk")),
+        proof_test_rejection(graph_node_schema(&node(steering, None, None), "claim set")),
         &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
         30,
     );
     assert_proof_rejection(
-        proof_test_rejection(graph_node_sha256(&node(steering, None, None), "risk")),
+        proof_test_rejection(graph_node_sha256(&node(steering, None, None), "claim set")),
         &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
         30,
     );
     assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node(&[], steering, "risk")),
+        proof_test_rejection(select_required_graph_node(&[], steering, "claim set")),
         &TRANSACTION_CLAIM_REJECTED,
         10,
     );
     assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(&[], steering, "risk")),
+        proof_test_rejection(select_required_graph_node_by_path(&[], steering, "claim set")),
         &TRANSACTION_GRAPH_NOT_CLOSED,
         20,
     );
     let twice = [node(steering, None, None), node(steering, None, None)];
     assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(&twice, steering, "risk")),
+        proof_test_rejection(select_required_graph_node_by_path(&twice, steering, "claim set")),
         &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
         30,
     );
@@ -93,8 +119,8 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
         proof_test_rejection(load_graph_bytes_artifact(
             dir.path(),
             &node("a.json", Some(steering), Some("00")),
-            "chio.risk.comptroller-report.v1",
-            "risk",
+            "chio.transaction.claim-set.v1",
+            "claim set",
         )),
         &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
         30,
@@ -104,11 +130,11 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
             dir.path(),
             &node(
                 "a.json",
-                Some("chio.risk.comptroller-report.v1"),
+                Some("chio.transaction.claim-set.v1"),
                 Some(steering),
             ),
-            "chio.risk.comptroller-report.v1",
-            "risk",
+            "chio.transaction.claim-set.v1",
+            "claim set",
         )),
         &TRANSACTION_ARTIFACT_HASH_MISMATCH,
         20,

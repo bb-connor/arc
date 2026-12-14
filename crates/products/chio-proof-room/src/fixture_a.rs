@@ -107,7 +107,6 @@ pub(crate) enum ProofRoomFixtureReportRoute {
     DisclosureLineage,
     Swarm,
     PublicSettlement,
-    StandaloneRisk,
     /// A removed family the policy requires: refused with its code.
     Retired(&'static str),
     MinimalPassport,
@@ -717,7 +716,7 @@ pub(crate) fn proof_room_fixture_verifier_report(
     let verifier_policy_bytes = source.file(&passport.verifier_policy_path, fixture_id)?;
     let requirements = proof_room_fixture_claim_requirements(fixture_id, &verifier_policy_bytes)?;
     let artifacts = source.artifact_map(fixture_id)?;
-    let route = proof_room_fixture_report_route(fixture_id, &requirements, &evidence_graph_bytes)?;
+    let route = proof_room_fixture_report_route(&requirements);
     let contents = proof_room_fixture_route_report_bytes(
         route,
         fixture_id,
@@ -731,25 +730,13 @@ pub(crate) fn proof_room_fixture_verifier_report(
 }
 
 pub(crate) fn proof_room_fixture_report_route(
-    fixture_id: &str,
     requirements: &SourceVerifierClaimRequirements,
-    evidence_graph_bytes: &[u8],
-) -> Result<ProofRoomFixtureReportRoute, (StatusCode, String)> {
-    if let Some(code) = requirements
-        .retired_family(evidence_graph_bytes)
-        .map_err(|error| proof_room_fixture_invalid(fixture_id, "evidence-graph", error))?
-    {
-        return Ok(ProofRoomFixtureReportRoute::Retired(code));
+) -> ProofRoomFixtureReportRoute {
+    if let Some(code) = requirements.retired_family() {
+        return ProofRoomFixtureReportRoute::Retired(code);
     }
-    if let Some(route) =
-        first_required_fixture_claim_route(requirements, PRIMARY_PROOF_ROOM_FIXTURE_ROUTES)
-    {
-        return Ok(route);
-    }
-    if requirements.requires(CLAIM_PREFIX_RISK) {
-        return Ok(ProofRoomFixtureReportRoute::StandaloneRisk);
-    }
-    Ok(ProofRoomFixtureReportRoute::MinimalPassport)
+    first_required_fixture_claim_route(requirements, PRIMARY_PROOF_ROOM_FIXTURE_ROUTES)
+        .unwrap_or(ProofRoomFixtureReportRoute::MinimalPassport)
 }
 
 pub(crate) fn first_required_fixture_claim_route(
@@ -843,14 +830,9 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
                 ),
             )
         }
-        ProofRoomFixtureReportRoute::StandaloneRisk => proof_room_fixture_standalone_risk_report(
-            fixture_id,
-            passport,
-            evidence_graph_bytes,
-            artifacts,
-        ),
         // A removed family (runtime-security #2054, and the D2 families
-        // trust-market, commerce-order, enterprise-export and agent-web):
+        // trust-market, commerce-order, enterprise-export, agent-web and
+        // risk):
         // its claims are refused, never passed by skipping their only check.
         ProofRoomFixtureReportRoute::Retired(code) => proof_room_fixture_verified_report_bytes::<
             serde_json::Value,
@@ -882,68 +864,6 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
     }
 }
 
-pub(crate) fn proof_room_fixture_standalone_risk_report(
-    fixture_id: &str,
-    passport: &chio_transaction_passport::TransactionPassport,
-    evidence_graph_bytes: &[u8],
-    artifacts: &BTreeMap<String, Vec<u8>>,
-) -> Result<Vec<u8>, (StatusCode, String)> {
-    let risk_report_value = embedded_risk_comptroller_report_value(evidence_graph_bytes, artifacts)
-        .map_err(|error| proof_room_fixture_invalid(fixture_id, "risk", error))?;
-    let risk_report = match standalone_risk_report(passport, risk_report_value) {
-        Ok(report) => report,
-        Err(error) => {
-            return proof_room_failed_verifier_report(
-                fixture_id,
-                passport,
-                &proof_room_fixture_verifier_failure_message(fixture_id, error),
-            )
-            .map(|(contents, _)| contents);
-        }
-    };
-    let risk_evidence_graph = parse_embedded_evidence_graph(evidence_graph_bytes, "evidence graph")
-        .map_err(|error| proof_room_fixture_invalid(fixture_id, "evidence-graph", error))?;
-    match chio_risk_comptroller::validate_risk_evidence_refs(&risk_report, |evidence_ref, kind| {
-        embedded_risk_evidence_ref_matches(
-            &risk_evidence_graph.nodes,
-            artifacts,
-            evidence_ref,
-            kind,
-        )
-    }) {
-        Ok(()) => {}
-        Err(error) => {
-            return proof_room_failed_verifier_report(
-                fixture_id,
-                passport,
-                &proof_room_fixture_verifier_failure_message(fixture_id, error),
-            )
-            .map(|(contents, _)| contents);
-        }
-    }
-    // The risk comptroller report is unsigned (D2): its checks are
-    // structural, so it is labelled and never reads verified.
-    let mut report = serde_json::json!({
-            "schema": "chio.transaction.verifier-report.v1",
-            "id": format!("verifier-report-{}", passport.id),
-            "issued_at": passport.issued_at,
-            "verdict": "verified",
-            "passport_id": passport.id,
-            "passport_path": "transaction-passport.json",
-            "evidence_graph_sha256": passport.evidence_graph_sha256,
-            "evidence_graph_path": passport.evidence_graph_path,
-            "verifier_policy_sha256": passport.verifier_policy_sha256,
-            "verifier_policy_path": passport.verifier_policy_path,
-            "risk_comptroller_report_ref": risk_report.id,
-            "order_id": risk_report.order_id,
-            "subject": risk_report.subject,
-            "verified_claims": [CLAIM_RISK_COMPTROLLER_REPORT_BOUND],
-    });
-    structural_check::label_structural_check(&mut report)
-        .map_err(|error| proof_room_fixture_invalid(fixture_id, "risk", error))?;
-    proof_room_fixture_report_bytes(fixture_id, &report)
-}
-
 /// The runtime-security family was removed with its profile (#2054).
 pub(crate) const RUNTIME_SECURITY_REMOVED: &str =
     "proof-room.runtime-security.removed: runtime-security claims are no longer verifiable";
@@ -957,6 +877,8 @@ pub(crate) const ENTERPRISE_EXPORT_REMOVED: &str =
     "proof-room.enterprise-export.removed: enterprise-export claims are no longer verifiable";
 pub(crate) const AGENT_WEB_REMOVED: &str =
     "proof-room.agent-web.removed: agent-web claims are no longer verifiable";
+pub(crate) const RISK_REMOVED: &str =
+    "proof-room.risk.removed: risk claims are no longer verifiable";
 
 /// Each removed claim family with its registered refusal code. The
 /// `claim.market.` claims were proved only through trust-market context.
@@ -967,22 +889,8 @@ pub(crate) const RETIRED_CLAIM_FAMILIES: &[(&str, &str)] = &[
     (CLAIM_PREFIX_COMMERCE, COMMERCE_ORDER_REMOVED),
     (CLAIM_PREFIX_ENTERPRISE, ENTERPRISE_EXPORT_REMOVED),
     (CLAIM_PREFIX_AGENT_WEB, AGENT_WEB_REMOVED),
+    (CLAIM_PREFIX_RISK, RISK_REMOVED),
 ];
-
-/// Decode and shape-check an unsigned risk comptroller report. A
-/// shape-valid report authorizes nothing (D2); callers label the result
-/// structural.
-pub(crate) fn standalone_risk_report(
-    passport: &chio_transaction_passport::TransactionPassport,
-    risk_report_value: serde_json::Value,
-) -> Result<chio_risk_comptroller::RiskComptrollerReport, String> {
-    let report: chio_risk_comptroller::RiskComptrollerReport =
-        serde_json::from_value(risk_report_value)
-            .map_err(|error| format!("risk comptroller report is invalid: {error}"))?;
-    chio_risk_comptroller::validate_risk_report(passport, &report)
-        .map_err(|error| error.to_string())?;
-    Ok(report)
-}
 
 pub(crate) fn proof_room_fixture_invalid(
     fixture_id: &str,
@@ -1042,12 +950,4 @@ pub(crate) fn parse_embedded_evidence_graph(
 ) -> Result<ProofRoomEmbeddedEvidenceGraph, String> {
     crate::input::decode(evidence_graph_bytes)
         .map_err(|error| format!("{error_prefix} is not valid JSON: {error}"))
-}
-
-pub(crate) fn embedded_evidence_graph_has_role(
-    evidence_graph_bytes: &[u8],
-    predicate: fn(&str) -> bool,
-) -> Result<bool, String> {
-    let graph = parse_embedded_evidence_graph(evidence_graph_bytes, "evidence graph")?;
-    Ok(graph.nodes.iter().any(|node| predicate(&node.role)))
 }

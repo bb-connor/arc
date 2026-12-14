@@ -1,6 +1,6 @@
 use super::*;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(serde::Serialize)]
 struct ProofExplainReport {
@@ -23,22 +23,6 @@ struct ProofExplainReport {
     evidence_paths: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     receipt_coverage: Vec<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    risk: Option<ProofExplainRisk>,
-}
-
-#[derive(serde::Serialize)]
-struct ProofExplainRisk {
-    risk_comptroller_report_ref: String,
-    facility: serde_json::Value,
-    facility_lifecycle: Vec<serde_json::Value>,
-    coverage: serde_json::Value,
-    reconciliation: serde_json::Value,
-    actuarial_evidence: serde_json::Value,
-    insurance_copy: serde_json::Value,
-    reserve_ledger: Vec<serde_json::Value>,
-    sanction_reserve_ledger: Vec<serde_json::Value>,
-    appeals: Vec<serde_json::Value>,
 }
 
 pub(super) fn explain_proof_claim(
@@ -60,7 +44,7 @@ pub(super) fn explain_proof_claim(
     let receipt_coverage = load_explain_receipt_coverage(input_path, claim_id)?;
     let manifest_metadata = manifest_claim_metadata(manifest_claim.as_ref());
     let verification = verify_transaction_passport_file(&passport_path);
-    let (status, verifier_report_id, verifier_error, failure_code, evidence_paths, risk) =
+    let (status, verifier_report_id, verifier_error, failure_code, evidence_paths) =
         match verification {
             Ok(report) => {
                 ensure_explain_claim_known(manifest_claim.as_ref(), &report, claim_id)?;
@@ -74,7 +58,6 @@ pub(super) fn explain_proof_claim(
                     None,
                     None,
                     proof_claim_evidence_paths(&report, &passport_path, manifest_claim.as_ref()),
-                    risk_claim_details(&report, &passport_path, claim_id)?,
                 )
             }
             Err(error) => {
@@ -85,7 +68,6 @@ pub(super) fn explain_proof_claim(
                     Some(error.to_string()),
                     cli_error_failure_code(&error),
                     proof_claim_failure_evidence_paths(&passport_path, manifest_claim.as_ref()),
-                    None,
                 )
             }
         };
@@ -105,7 +87,6 @@ pub(super) fn explain_proof_claim(
         caveat: manifest_metadata.caveat,
         evidence_paths,
         receipt_coverage,
-        risk,
     };
     write_explain_report(&explain_report, json_output)
 }
@@ -138,30 +119,6 @@ fn write_explain_report(report: &ProofExplainReport, json_output: bool) -> Resul
         }
         for coverage in &report.receipt_coverage {
             write_receipt_coverage_line(&mut stdout, coverage)?;
-        }
-        if let Some(risk) = &report.risk {
-            writeln!(
-                stdout,
-                "risk-comptroller-report: {}",
-                risk.risk_comptroller_report_ref
-            )?;
-            write_risk_value_line(&mut stdout, "risk-facility", &risk.facility)?;
-            for transition in &risk.facility_lifecycle {
-                write_risk_value_line(&mut stdout, "risk-facility-transition", transition)?;
-            }
-            write_risk_value_line(&mut stdout, "risk-coverage", &risk.coverage)?;
-            write_risk_value_line(&mut stdout, "risk-reconciliation", &risk.reconciliation)?;
-            write_risk_value_line(&mut stdout, "risk-actuarial", &risk.actuarial_evidence)?;
-            write_risk_value_line(&mut stdout, "risk-insurance-copy", &risk.insurance_copy)?;
-            for entry in &risk.reserve_ledger {
-                write_risk_value_line(&mut stdout, "risk-reserve-ledger", entry)?;
-            }
-            for entry in &risk.sanction_reserve_ledger {
-                write_risk_value_line(&mut stdout, "risk-sanction-reserve-ledger", entry)?;
-            }
-            for appeal in &risk.appeals {
-                write_risk_value_line(&mut stdout, "risk-appeal", appeal)?;
-            }
         }
     }
     Ok(())
@@ -200,17 +157,6 @@ fn manifest_claim_metadata(
 
 fn non_empty_manifest_string(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())
-}
-
-fn write_risk_value_line(
-    stdout: &mut impl Write,
-    label: &str,
-    value: &serde_json::Value,
-) -> Result<(), CliError> {
-    write!(stdout, "{label}: ")?;
-    serde_json::to_writer(&mut *stdout, value)?;
-    stdout.write_all(b"\n")?;
-    Ok(())
 }
 
 fn write_receipt_coverage_line(
@@ -307,166 +253,6 @@ fn proof_claim_failure_evidence_paths(
 fn report_verifies_claim(report: &serde_json::Value, claim_id: &str) -> bool {
     verified_claims_array(report)
         .is_some_and(|claims| claims.iter().any(|claim| claim.as_str() == Some(claim_id)))
-}
-
-fn risk_claim_details(
-    report: &serde_json::Value,
-    passport_path: &Path,
-    claim_id: &str,
-) -> Result<Option<ProofExplainRisk>, CliError> {
-    if !claim_id.starts_with("claim.risk.") {
-        return Ok(None);
-    }
-    let Some(risk_ref) = risk_comptroller_report_ref(report) else {
-        return Ok(None);
-    };
-    let Some(risk_report) = load_bound_risk_comptroller_report(passport_path, risk_ref)? else {
-        return Ok(None);
-    };
-
-    Ok(Some(ProofExplainRisk {
-        risk_comptroller_report_ref: risk_ref.to_string(),
-        facility: risk_report
-            .get("facility")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        facility_lifecycle: value_array_field(&risk_report, "facility_lifecycle"),
-        coverage: risk_report
-            .get("coverage")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        reconciliation: risk_report
-            .get("reconciliation")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        actuarial_evidence: risk_report
-            .get("actuarial_evidence")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        insurance_copy: risk_report
-            .get("insurance_copy")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        reserve_ledger: value_array_field(&risk_report, "reserve_ledger"),
-        sanction_reserve_ledger: value_array_field(&risk_report, "sanction_reserve_ledger"),
-        appeals: value_array_field(&risk_report, "appeals"),
-    }))
-}
-
-fn risk_comptroller_report_ref(report: &serde_json::Value) -> Option<&str> {
-    risk_comptroller_report_ref_from_report(report).or_else(|| {
-        report
-            .get("family_reports")
-            .and_then(serde_json::Value::as_array)
-            .and_then(|family_reports| {
-                family_reports
-                    .iter()
-                    .find_map(risk_comptroller_report_ref_from_report)
-            })
-    })
-}
-
-fn risk_comptroller_report_ref_from_report(report: &serde_json::Value) -> Option<&str> {
-    report
-        .get("risk_comptroller_report_ref")
-        .and_then(serde_json::Value::as_str)
-}
-
-fn load_bound_risk_comptroller_report(
-    passport_path: &Path,
-    risk_ref: &str,
-) -> Result<Option<serde_json::Value>, CliError> {
-    let passport = read_transaction_passport(passport_path)?;
-    let evidence_graph_path = bundle_relative_path(passport_path, &passport.evidence_graph_path)?;
-    let evidence_graph_bytes = crate::input::read(evidence_graph_path)?;
-    let evidence_graph: serde_json::Value = crate::input::json(&evidence_graph_bytes)?;
-    let Some(nodes) = evidence_graph
-        .get("nodes")
-        .and_then(serde_json::Value::as_array)
-    else {
-        return Ok(None);
-    };
-
-    let mut budget = crate::input::collection::Budget::default();
-    budget.charge(evidence_graph_bytes.len())?;
-    for node in nodes {
-        budget.enter(0)?;
-        if !is_risk_comptroller_node(node) {
-            continue;
-        }
-        let Some(path) = node.get("path").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        let artifact_path = bundle_relative_path(passport_path, path)?;
-        let artifact_bytes = budget.read(&artifact_path)?;
-        if !node_digest_matches(node, &artifact_bytes) {
-            continue;
-        }
-        let artifact: serde_json::Value = crate::input::json(&artifact_bytes)?;
-        if artifact.get("id").and_then(serde_json::Value::as_str) == Some(risk_ref) {
-            return Ok(Some(artifact));
-        }
-    }
-
-    Ok(None)
-}
-
-fn read_transaction_passport(
-    passport_path: &Path,
-) -> Result<chio_control_plane::transaction_passport::TransactionPassport, CliError> {
-    let bytes = crate::input::read(passport_path)?;
-    Ok(crate::input::json(&bytes)?)
-}
-
-fn bundle_relative_path(passport_path: &Path, relative: &str) -> Result<PathBuf, CliError> {
-    let path = Path::new(relative);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(CliError::cli_other_error(format!(
-            "proof explain: unsafe bundle-relative path: {relative}"
-        )));
-    }
-    Ok(passport_path
-        .parent()
-        .map(|parent| parent.join(path))
-        .unwrap_or_else(|| path.to_path_buf()))
-}
-
-fn is_risk_comptroller_node(node: &serde_json::Value) -> bool {
-    node.get("schema").and_then(serde_json::Value::as_str)
-        == Some("chio.risk.comptroller-report.v1")
-        || node.get("role").and_then(serde_json::Value::as_str) == Some("risk-comptroller-report")
-}
-
-fn node_digest_matches(node: &serde_json::Value, bytes: &[u8]) -> bool {
-    node.get("sha256")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|sha256| sha256 == chio_core::sha256_hex(bytes))
-}
-
-fn string_array_field(report: &serde_json::Value, field: &str) -> Vec<String> {
-    report
-        .get(field)
-        .and_then(serde_json::Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn value_array_field(report: &serde_json::Value, field: &str) -> Vec<serde_json::Value> {
-    report
-        .get(field)
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default()
 }
 
 fn manifest_claim_evidence_paths(claim: &ProofBundleManifestClaim) -> Vec<String> {

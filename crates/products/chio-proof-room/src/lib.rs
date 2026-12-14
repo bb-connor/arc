@@ -120,7 +120,6 @@ const CLAIM_PROOF_ROOM_ALLOW_AND_DENY_VISIBLE: &str = "claim.proof_room.allow_an
 const CLAIM_PROOF_ROOM_RECEIPT_COVERAGE_MATRIX_BOUND: &str =
     "claim.proof_room.receipt_coverage_matrix_bound";
 const CLAIM_PROOF_ROOM_AUTHORITY_EVIDENCE_BOUND: &str = "claim.proof_room.authority_evidence_bound";
-const CLAIM_RISK_COMPTROLLER_REPORT_BOUND: &str = "claim.risk.comptroller_report_bound";
 const CLAIM_PREFIX_RUNTIME: &str = "claim.runtime.";
 const CLAIM_PREFIX_RISK: &str = "claim.risk.";
 const CLAIM_PREFIX_ENTERPRISE: &str = "claim.enterprise.";
@@ -658,19 +657,7 @@ fn proof_room_pinned_keys_from_env(env_name: &str) -> Result<PinnedKeys, String>
         Err(env::VarError::NotUnicode(_)) => Err(format!("{env_name} must be valid UTF-8")),
     }
 }
-const ENTERPRISE_APPROVAL_CASE_SCHEMA: &str = "chio.enterprise.approval-case.v1";
-const ENTERPRISE_CONTROL_EVIDENCE_MAP_SCHEMA: &str = "chio.enterprise.control-evidence-map.v1";
-const ENTERPRISE_DATA_GOVERNANCE_REPORT_SCHEMA: &str = "chio.enterprise.data-governance-report.v1";
-const ENTERPRISE_EVIDENCE_EXPORT_BUNDLE_SCHEMA: &str = "chio.enterprise.evidence-export-bundle.v1";
-const ENTERPRISE_TELEMETRY_PROJECTION_SCHEMA: &str = "chio.enterprise.telemetry-projection.v1";
-const RISK_ADJUDICATION_JURISDICTION_RECEIPT_SCHEMA: &str =
-    "chio.risk.adjudication-jurisdiction-receipt.v1";
-const RISK_GUARANTEE_DECISION_SCHEMA: &str = "chio.risk.guarantee-decision.v1";
-const COMMERCE_PROVIDER_SELECTION_REPORT_SCHEMA: &str =
-    "chio.commerce.provider-selection-report.v1";
 const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
-const WEB3_SETTLEMENT_EXECUTION_RECEIPT_SCHEMA: &str = "chio.web3-settlement-execution-receipt.v1";
-const WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA: &str = "chio.web3-settlement-proof-bundle.v1";
 
 const REQUIRED_AUTHORITY_ARTIFACTS: &[(&str, &str)] = &[
     (

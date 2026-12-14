@@ -456,12 +456,6 @@
       "kind": "negative-transaction-passport",
       "path": "fixtures/proof-room/public-settlement/independent-head-block-hash-mismatch",
       "description": "Public settlement fixture rejected when independent chain head block hash disagrees with the settlement snapshot"
-    },
-    {
-      "id": "risk-standalone-comptroller",
-      "kind": "transaction-passport",
-      "path": "fixtures/proof-room/enterprise-export/standalone-risk-comptroller",
-      "description": "Standalone risk comptroller fixture verified without enterprise or trust-market routing context"
     }
   ]
 }

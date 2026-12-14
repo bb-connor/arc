@@ -200,38 +200,20 @@ impl SourceVerifierClaimRequirements {
     }
 
     /// The registered refusal code of a removed family this policy needs:
-    /// a claim of a retired family, the public settlement trust-market
-    /// claim, or risk evidence whose context only a retired family proved.
-    /// Such a policy is refused, never passed by skipping its check.
-    pub(crate) fn retired_family(
-        &self,
-        evidence_graph_bytes: &[u8],
-    ) -> Result<Option<&'static str>, String> {
+    /// a claim of a retired family or the public settlement trust-market
+    /// claim. Such a policy is refused, never passed by skipping its check.
+    pub(crate) fn retired_family(&self) -> Option<&'static str> {
         for (prefix, code) in crate::fixture_a::RETIRED_CLAIM_FAMILIES {
             if self.requires(prefix) {
-                return Ok(Some(code));
+                return Some(code);
             }
         }
         if self.required_claims.iter().any(|claim| {
             claim == chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND
         }) {
-            return Ok(Some(crate::fixture_a::TRUST_MARKET_REMOVED));
+            return Some(crate::fixture_a::TRUST_MARKET_REMOVED);
         }
-        if self.requires(CLAIM_PREFIX_RISK) {
-            if embedded_evidence_graph_has_role(
-                evidence_graph_bytes,
-                is_trust_market_risk_context_role,
-            )? {
-                return Ok(Some(crate::fixture_a::TRUST_MARKET_REMOVED));
-            }
-            if embedded_evidence_graph_has_role(
-                evidence_graph_bytes,
-                is_enterprise_risk_context_role,
-            )? {
-                return Ok(Some(crate::fixture_a::ENTERPRISE_EXPORT_REMOVED));
-            }
-        }
-        Ok(None)
+        None
     }
 }
 
@@ -280,10 +262,7 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
     )?;
     verify_source_passport_artifact_digests(&context)?;
     let requirements = source_verifier_claim_requirements(&context.verifier_policy_bytes)?;
-    if let Some(code) = requirements
-        .retired_family(&context.evidence_graph_bytes)
-        .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?
-    {
+    if let Some(code) = requirements.retired_family() {
         return Err(code.to_string().into());
     }
     let mut family_reports = Vec::new();
@@ -296,12 +275,6 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
                 route,
             )?;
         }
-    }
-    if requirements.requires(CLAIM_PREFIX_RISK) {
-        family_reports.push(verify_source_standalone_risk_report(
-            &context,
-            &requirements.required_claims,
-        )?);
     }
 
     let mut report = if family_reports.is_empty() {
@@ -394,8 +367,7 @@ pub(crate) fn push_source_local_family_report(
                 ),
             )
         }
-        ProofRoomFixtureReportRoute::StandaloneRisk
-        | ProofRoomFixtureReportRoute::Retired(_)
+        ProofRoomFixtureReportRoute::Retired(_)
         | ProofRoomFixtureReportRoute::MinimalPassport => {
             Err(("proof-room.source-verifier.route-invalid".to_string()).into())
         }
@@ -552,53 +524,6 @@ pub(crate) fn source_verifier_claim_requirements(
         }
     }
     Ok(requirements)
-}
-
-pub(crate) fn verify_source_standalone_risk_report(
-    context: &SourceVerifierContext,
-    required_claims: &[String],
-) -> Result<serde_json::Value, ProofRoomError> {
-    let risk_report_value =
-        embedded_risk_comptroller_report_value(&context.evidence_graph_bytes, &context.artifacts)
-            .map_err(|error| format!("proof-room.risk-invalid: {error}"))?;
-    let risk_report =
-        crate::fixture_a::standalone_risk_report(&context.passport, risk_report_value)
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-    let risk_evidence_graph =
-        parse_embedded_evidence_graph(&context.evidence_graph_bytes, "evidence graph")
-            .map_err(|error| format!("proof-room.evidence-graph-invalid: {error}"))?;
-    chio_risk_comptroller::validate_risk_evidence_refs(&risk_report, |evidence_ref, kind| {
-        embedded_risk_evidence_ref_matches(
-            &risk_evidence_graph.nodes,
-            &context.artifacts,
-            evidence_ref,
-            kind,
-        )
-    })
-    .map_err(|error| ProofRoomError::verification("proof-room.source-verifier.failed", error))?;
-    let verified_claims = vec![CLAIM_RISK_COMPTROLLER_REPORT_BOUND.to_string()];
-    // The risk comptroller report is unsigned (D2): structural only.
-    let mut report = serde_json::json!({
-        "schema": "chio.transaction.verifier-report.v1",
-        "id": format!("verifier-report-{}", context.passport.id),
-        "issued_at": context.passport.issued_at.clone(),
-        "verdict": "verified",
-        "passport_id": context.passport.id.clone(),
-        "passport_path": context.passport_report_path,
-        "evidence_graph_sha256": context.passport.evidence_graph_sha256.clone(),
-        "evidence_graph_path": context.passport.evidence_graph_path.clone(),
-        "verifier_policy_sha256": context.passport.verifier_policy_sha256.clone(),
-        "verifier_policy_path": context.passport.verifier_policy_path.clone(),
-        "risk_comptroller_report_ref": risk_report.id,
-        "order_id": risk_report.order_id,
-        "subject": risk_report.subject,
-        "verified_claims": verified_claims,
-    });
-    crate::structural_check::label_structural_check(&mut report).map_err(|error| {
-        ProofRoomError::verification("proof-room.source-verifier.failed", error)
-    })?;
-    ensure_source_required_claims_verified(required_claims, &report, CLAIM_PREFIX_RISK, "risk")?;
-    Ok(report)
 }
 
 pub(crate) fn merge_source_family_verifier_reports(
@@ -806,8 +731,6 @@ pub(crate) fn source_checker_for_claim(claim_id: &str) -> &'static str {
         "chio proof verify --require disclosure"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
-    } else if claim_id.starts_with("claim.risk.") {
-        "chio proof verify --require risk"
     } else if claim_id.starts_with("claim.swarm.") {
         "chio proof verify --require delegation"
     } else {

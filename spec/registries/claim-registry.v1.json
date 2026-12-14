@@ -326,14 +326,6 @@
       "proof_manifest_ref": "manifest.disclosure.leakage_ledger_complete"
     },
     {
-      "id": "claim.risk.comptroller_report_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-risk/v1/comptroller-report.schema.json",
-      "summary": "The enterprise verifier requires a verified risk comptroller report that binds the same transaction passport and reconciled commerce order context before Enterprise evidence can satisfy public proof claims.",
-      "introduced_in": "enterprise-export-v1",
-      "proof_manifest_ref": "manifest.risk.comptroller_report_bound"
-    },
-    {
       "id": "claim.enterprise.data_governance_bound",
       "status": "enforced",
       "schema_artifact": "spec/schemas/chio-enterprise/v1/data-governance-report.schema.json",

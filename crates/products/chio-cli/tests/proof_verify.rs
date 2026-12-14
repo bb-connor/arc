@@ -443,82 +443,6 @@ fn proof_verify_accepts_runtime_infrastructure_failure_receipt_fixture() {
 }
 
 #[test]
-fn proof_verify_require_risk_outputs_verified_risk_claim() {
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg("--require")
-        .arg("risk")
-        .arg(enterprise_fixture_path("standalone-risk-comptroller"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"claim.risk.comptroller_report_bound\""));
-}
-
-#[test]
-fn proof_verify_rejects_unknown_risk_claim() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let bundle_dir = tempdir.path().join("risk-only-comptroller");
-    copy_dir_all(&source, &bundle_dir);
-    add_verifier_policy_required_claim(&bundle_dir, "claim.risk.not_real");
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir)
-        .output()
-        .test_expect("chio command runs");
-
-    assert_eq!(output.status.code(), Some(10));
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("urn:chio:error:transaction:required-claim-missing"));
-    assert!(stderr.contains("claim.risk.not_real"));
-}
-
-#[test]
-fn proof_verify_rejects_standalone_risk_graph_node_without_schema() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let bundle_dir = tempdir.path().join("risk-only-comptroller");
-    copy_dir_all(&source, &bundle_dir);
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    for node in evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-    {
-        if node.get("role").and_then(serde_json::Value::as_str) == Some("risk-comptroller-report") {
-            node.as_object_mut()
-                .test_expect("evidence graph node object")
-                .remove("schema");
-        }
-    }
-    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg(bundle_dir)
-        .output()
-        .test_expect("chio command runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(stderr.contains("missing risk comptroller report artifact schema"));
-}
-
-#[test]
 fn proof_verify_accepts_public_settlement_fixture() {
     let output = chio_with_transaction_fixture_roots()
         .arg("proof")
@@ -1828,53 +1752,7 @@ fn proof_verify_refuses_a_required_agent_web_claim() {
     assert_removed_family_claim_refused("claim.agent_web.envelope_bound", "agent-web");
 }
 
-/// Risk evidence whose context only a removed family proved is refused,
-/// never verified as standalone risk.
-fn assert_risk_through_removed_family_refused(role: &str, family: &str) {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let source =
-        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let bundle_dir = tempdir.path().join("risk-only-comptroller");
-    copy_dir_all(&source, &bundle_dir);
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let node = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-        .iter_mut()
-        .find(|node| {
-            node.get("role").and_then(serde_json::Value::as_str)
-                == Some("risk-supporting-evidence")
-        })
-        .test_expect("a risk supporting evidence node");
-    node["role"] = serde_json::Value::String(role.to_string());
-    write_minimal_evidence_graph(&bundle_dir, evidence_graph);
-
-    let output = chio_with_transaction_fixture_roots()
-        .arg("proof")
-        .arg("verify")
-        .arg("--require")
-        .arg("risk")
-        .arg(bundle_dir.join("transaction-passport.json"))
-        .output()
-        .test_expect("chio command runs");
-
-    assert_eq!(output.status.code(), Some(50), "{role}");
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains(&format!(
-            "proof verify: {family} claims are no longer verifiable"
-        )),
-        "{stderr}"
-    );
-}
-
 #[test]
-fn proof_verify_refuses_risk_evidence_carried_by_a_removed_family() {
-    assert_risk_through_removed_family_refused("approval-case", "enterprise-export");
-    assert_risk_through_removed_family_refused("guarantee-decision", "trust-market");
+fn proof_verify_refuses_a_required_risk_claim() {
+    assert_removed_family_claim_refused("claim.risk.comptroller_report_bound", "risk");
 }

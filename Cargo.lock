@@ -4617,7 +4617,6 @@ dependencies = [
  "chio-disclosure-lineage",
  "chio-egress-contract",
  "chio-http-serve",
- "chio-risk-comptroller",
  "chio-runtime-proof-parity",
  "chio-selective-disclosure",
  "chio-swarm-authority",

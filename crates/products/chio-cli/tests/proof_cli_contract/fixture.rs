@@ -130,31 +130,6 @@ fn proof_room_negative_fixture_failure_codes_are_dotted() {
     );
 }
 
-#[test]
-fn proof_room_risk_negative_failure_codes_cover_launch_gates() {
-    let root = workspace_root().join("fixtures/proof-room");
-    let mut codes = BTreeSet::new();
-    collect_fixture_failure_codes(&root, &mut codes)
-        .test_expect("proof-room fixture tree can be scanned");
-
-    for expected in [
-        "proof-room.negative.risk-reserve-state-missing",
-        "proof-room.negative.risk-coverage-currency-mismatch",
-        "proof-room.negative.risk-coverage-subject-mismatch",
-        "proof-room.negative.risk-reserve-double-consumption",
-        "proof-room.negative.risk-market-slash-requires-sanction-bridge",
-        "proof-room.negative.risk-open-appeal-blocks-reserve-action",
-        "proof-room.negative.risk-payout-preobserved-instruction",
-        "proof-room.negative.risk-payout-settlement-mismatch",
-        "proof-room.negative.risk-actuarial-backtest-breach",
-    ] {
-        assert!(
-            codes.contains(expected),
-            "missing launch risk failure code {expected}"
-        );
-    }
-}
-
 fn collect_non_dotted_failure_codes(
     path: &Path,
     bad_codes: &mut Vec<String>,
@@ -252,36 +227,6 @@ fn is_dotted_fixture_failure_code(code: &str) -> bool {
                 || character.is_ascii_digit()
                 || matches!(character, '.' | '-' | '_')
         })
-}
-
-fn collect_risk_reports_missing_financial_invariants(
-    path: &Path,
-    missing_reports: &mut Vec<String>,
-) -> std::io::Result<()> {
-    if path.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            collect_risk_reports_missing_financial_invariants(&entry?.path(), missing_reports)?;
-        }
-        return Ok(());
-    }
-    if path.file_name().and_then(|file_name| file_name.to_str())
-        != Some("risk-comptroller-report.json")
-        && !path
-            .file_name()
-            .and_then(|file_name| file_name.to_str())
-            .is_some_and(|file_name| {
-                file_name.starts_with("risk-comptroller-report-") && file_name.ends_with(".json")
-            })
-    {
-        return Ok(());
-    }
-    let bytes = std::fs::read(path)?;
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).test_expect("risk comptroller report parses");
-    if value.get("premium").is_none() || value.get("capital_decomposition").is_none() {
-        missing_reports.push(path.display().to_string());
-    }
-    Ok(())
 }
 
 #[test]
