@@ -2,8 +2,6 @@
 
 use super::*;
 
-use sha2::{Digest, Sha256};
-
 const SECS_PER_DAY: u64 = 24 * 60 * 60;
 const ROOT_KEY_MAX_BYTES: usize = 64 * 1024;
 const PINNED_LEAF_MAX_DAYS: u64 = 90;
@@ -28,8 +26,13 @@ pub(crate) fn dispatch_pki(command: PkiCommands, json_output: bool) -> Result<()
                 root.certificate_pem().as_bytes(),
             )?;
             let not_after = now.checked_add(validity_secs).ok_or_else(time_range)?;
-            let sha256: [u8; 32] = Sha256::digest(root.certificate_der().as_ref()).into();
-            print_issued(json_output, &out_cert, &out_key, not_after, &sha256)
+            print_issued(
+                json_output,
+                &out_cert,
+                &out_key,
+                not_after,
+                &root.certificate_sha256(),
+            )
         }
         PkiCommands::IssueLeaf {
             root_cert,
@@ -188,9 +191,16 @@ fn write_key_then_public(
 ) -> Result<(), CliError> {
     chio_pki::write_private_new(key_path, key).map_err(|error| write_error(key_path, error))?;
     if let Err(error) = chio_pki::write_public_new(public_path, public) {
-        // The write error is the one to report.
-        let _ = std::fs::remove_file(key_path);
-        return Err(write_error(public_path, error));
+        // The write error is the one to report; a key file that could not
+        // be removed is named so the operator can delete it.
+        let primary = write_error(public_path, error);
+        return Err(match std::fs::remove_file(key_path) {
+            Ok(()) => primary,
+            Err(remove) => CliError::Other(format!(
+                "{primary}; the private key file at {} was left behind: {remove}",
+                key_path.display()
+            )),
+        });
     }
     Ok(())
 }

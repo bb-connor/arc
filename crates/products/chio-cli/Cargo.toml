@@ -142,6 +142,7 @@ jsonschema = { workspace = true }
 rand_core = { workspace = true }
 rsa = { version = "0.9", features = ["sha2"] }
 wiremock = "0.6"
+x509-parser = { workspace = true }
 
 [features]
 real-linux-enforcement = ["chio-cage/real-linux-enforcement"]

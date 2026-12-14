@@ -64,6 +64,18 @@ fn pki_pinned_leaf_writes_files_and_prints_only_the_pin() {
     );
     let key_bytes = std::fs::read(&key).unwrap();
     assert_eq!(key_bytes.len(), 54);
+    let (rest, parsed) = x509_parser::parse_x509_certificate(&der).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(
+        parsed.issuer(),
+        parsed.subject(),
+        "a pinned leaf is self-issued"
+    );
+    let validity = parsed.validity();
+    assert_eq!(
+        validity.not_after.timestamp() - validity.not_before.timestamp(),
+        i64::try_from(30 * DAY + chio_pki::BACKDATE_SECS).unwrap()
+    );
     #[cfg(unix)]
     assert_owner_only(&key);
     assert_no_key_material(&out, &key_bytes);
