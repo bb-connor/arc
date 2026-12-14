@@ -411,6 +411,8 @@ pub use agent_web_replay_store::{
 pub use approval_replay_store::{SqliteApprovalReplayStore, SqliteApprovalReplayStoreError};
 pub use approval_store::SqliteApprovalStore;
 pub use authority::SqliteCapabilityAuthority;
+#[cfg(feature = "authority-test-support")]
+pub use authority::test_support::TestAuthorityHost;
 pub use budget_store::{BudgetStoreSnapshot, SqliteBudgetStore};
 pub use channel_lifecycle_store::{
     ChannelLifecycleStoreError, ChannelPreparedAdmissionRecordV1, ChannelPreparedBeginResult,
