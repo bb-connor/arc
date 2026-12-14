@@ -32,13 +32,11 @@ rusqlite = { path = "../third_party/rusqlite-chio" }
 seccompiler = { path = "../third_party/seccompiler-chio" }
 
 [features]
-response_authority_protocol = ["dep:chio-control-plane"]
 response_lifecycle = ["dep:chio-quarantine"]
 
 [dependencies]
 chio-settle = { path = "../crates/economy/chio-settle" }
 chio-security-types = { path = "../crates/security/chio-security-types", features = ["std"] }
-chio-control-plane = { path = "../crates/platform/chio-control-plane", features = ["fuzz"], optional = true }
 chio-quarantine = { path = "../crates/security/chio-quarantine", features = ["fuzz"], optional = true }
 chio-a2a-adapter = { path = "../crates/protocol/chio-a2a-adapter", features = ["fuzz"] }
 chio-acp-edge = { path = "../crates/protocol/chio-acp-edge", features = ["fuzz"] }
@@ -305,14 +303,6 @@ bench = false
 [[bin]]
 name = "fuzz_tool_action"
 path = "fuzz_targets/tool_action.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "response_authority_protocol"
-required-features = ["response_authority_protocol"]
-path = "fuzz_targets/response_authority_protocol.rs"
 test = false
 doc = false
 bench = false
