@@ -1,7 +1,7 @@
 # chio-anchor
 
 `chio-anchor` builds signed checkpoint-ID batches and normalizes checkpoint
-proofs across EVM root registries, Bitcoin OTS, and Solana memo records.
+proofs across the EVM anchor registry, Bitcoin OTS, and Solana memo records.
 It consumes kernel checkpoints and evidence exports, with separate APIs for
 local proof checks, EVM publication, and public-witness verification.
 
@@ -17,11 +17,11 @@ use chio_anchor::{
 use chio_core::{hashing::Hash, Keypair};
 
 fn main() -> Result<(), chio_anchor::AnchorError> {
-    let signer = Keypair::generate();
+    let signer = Keypair::from_seed(&[7; 32]);
     let batch = build_anchor_batch(
         vec!["checkpoint-1".into(), "checkpoint-2".into()],
         AnchorBatchWitness {
-            kind: AnchorBatchWitnessKind::Rekor,
+            kind: AnchorBatchWitnessKind::Ots,
             witness_id: "local-pending".into(),
             root: Hash::zero(),
             observed_at: None,
@@ -29,7 +29,8 @@ fn main() -> Result<(), chio_anchor::AnchorError> {
         1_700_000_000,
         &signer,
     )?;
-    verify_anchor_batch(&batch)?;
+    // The verifier's key comes from its own configuration.
+    verify_anchor_batch(&batch, &signer.public_key())?;
     assert_eq!(batch.body.witness_state, WitnessState::Pending);
     Ok(())
 }
@@ -51,23 +52,29 @@ requires the asynchronous policy verifier and a trusted lane client.
 ## Guarantees
 
 `verify_anchor_batch` reconstructs the Merkle root, checks ordered inclusions
-and witness-root binding, and verifies the canonical body signature using the
-embedded signer key. Callers independently authorize that key.
+and witness-root binding, and verifies the canonical body signature under the
+key the caller pins. A batch naming any other signer is refused first.
 `verify_anchor_batch_with_witness_policy` rejects required public-witness
 policies; use `verify_anchor_batch_with_witness_policy_async` for that route.
 Its stale fallback uses verifier-owned cache times keyed by `batch_body_hash`.
 
-`confirm_root_publication` checks the transaction receipt, matching
-`RootPublished` event, and registry state at the publication block.
-`verify_proof_bundle` checks carried proof material locally; external chain
-observations and finality remain separate inputs.
+Every verifier takes the operator's role keys from the caller: a
+`Web3OperatorPins` (Subject, Receipt and Checkpoint key ids) and a
+`RoleKeyResolver`. Key ids are compared before any signature is checked, so a
+self-consistent proof from another key is refused. The inclusion proof and
+proof bundle containers are unsigned.
+
+`confirm_root_publication` checks the chain id, the transaction receipt, any
+matching `Anchored` event, and `anchoredAt` for the checkpoint's anchor id at
+a canonical finalized block. `verify_proof_bundle` checks carried proof
+material locally and reads no chain state.
 
 ## Status
 
-EVM RPC dispatch and Rekor HTTP clients are implemented. Rekor authenticates
-signed-entry timestamps and validates any supplied Merkle inclusion path
-against the response root. It does not authenticate that root as a checkpoint.
+EVM RPC dispatch and the OTS calendar client are implemented.
 `OtsClient` yields advisory receipts and rejects required-witness verification.
+The Chainlink Functions lane prepares audit requests but refuses every verified
+response: no Functions consumer verifies ML-DSA-87 receipt signatures.
 Solana support prepares memo data and validates records supplied by the caller.
 The application owns durable checkpoint storage, scheduling, and key trust.
 
@@ -76,5 +83,4 @@ The application owns durable checkpoint storage, scheduling, and key trust.
 - [Architecture](ARCHITECTURE.md)
 - [Protocol anchor batches](../../../spec/PROTOCOL.md#651-anchor-batch-v1)
 - [Contract bindings](../chio-web3-bindings/README.md)
-- [Kernel checkpoints](../../kernel/chio-kernel/README.md)
 - [License](../../../LICENSE)
