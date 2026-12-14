@@ -487,6 +487,9 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
         .as_str()
         .ok_or_else(|| std::io::Error::other("missing reservation operation id"))?
         .to_owned();
+    // The schema checks the sig1. text form only, so any well-formed
+    // signature stands in for the anchor signature here.
+    let anchor_signature = funding["authoritySignature"]["signature"].clone();
     let checkpoint_digest = digest("schema-replay-checkpoint");
     let anchor_view = serde_json::json!({
         "schema": "chio.economy.anchor-view.v1",
@@ -503,7 +506,7 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
         "observedAt": 1_700,
         "signerKeyId": "schema-anchor-key",
         "signerKeyEpoch": 1,
-        "anchorSignature": "00".repeat(64)
+        "anchorSignature": anchor_signature
     });
     Ok(serde_json::json!({
         "format": CHANNEL_TRANSITION_REPLAY_FORMAT,
