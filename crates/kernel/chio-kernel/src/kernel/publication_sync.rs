@@ -1,13 +1,18 @@
 use std::cell::RefCell;
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 
 use super::KernelError;
 
+#[cfg(test)]
+mod tests;
+
 thread_local! {
-    static HELD: RefCell<Vec<(usize, u8)>> = const { RefCell::new(Vec::new()) };
+    static HELD: RefCell<Vec<HeldRank>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Lock-order enforcement is per kernel; callbacks between kernels can form cycles.
+/// Within a kernel acquire the revocation fence, receipt barrier, then
+/// projection lock. A synchronous callback may only try one other kernel's
+/// shared admission fence. It cannot wait there or acquire a further rank.
 /// Receipt and projection poison refuse because publication effects may be incomplete.
 #[derive(Default)]
 pub(super) struct PublicationSync {
@@ -16,16 +21,37 @@ pub(super) struct PublicationSync {
     projection: Mutex<()>,
 }
 
-struct RankToken {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LockRequest {
+    Admission,
+    Fence,
+    Receipts,
+    Projection,
+}
+
+impl LockRequest {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Admission | Self::Fence => 1,
+            Self::Receipts => 2,
+            Self::Projection => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HeldRank {
     domain: usize,
     rank: u8,
+    foreign_read: bool,
 }
+
+struct RankToken(HeldRank);
 
 impl Drop for RankToken {
     fn drop(&mut self) {
         HELD.with(|held| {
-            held.borrow_mut()
-                .retain(|entry| *entry != (self.domain, self.rank));
+            held.borrow_mut().retain(|entry| *entry != self.0);
         });
     }
 }
@@ -47,22 +73,39 @@ pub(super) struct PublicationGuard<'a> {
 }
 
 impl PublicationSync {
-    fn enter(&self, rank: u8) -> Result<RankToken, KernelError> {
+    fn enter(&self, request: LockRequest) -> Result<RankToken, KernelError> {
         let domain = std::ptr::from_ref(self).addr();
+        let rank = request.rank();
         HELD.with(|held| {
             let mut held = held.try_borrow_mut().map_err(|_| {
                 KernelError::Internal("receipt publication lock tracking reentered".into())
             })?;
             if held
                 .iter()
-                .any(|(id, prior)| *id == domain && *prior >= rank)
+                .any(|entry| entry.domain == domain && entry.rank >= rank)
             {
                 return Err(KernelError::Internal(
                     "receipt publication lock order violation".into(),
                 ));
             }
-            held.push((domain, rank));
-            Ok(RankToken { domain, rank })
+            let foreign_read = held.iter().any(|entry| entry.domain != domain);
+            // The borrowed read is a leaf even if the caller drops its outer
+            // guard first. Do not allow a third kernel, a return to a higher
+            // rank on the first kernel, or publication under the borrowed read.
+            if held.iter().any(|entry| entry.foreign_read)
+                || (foreign_read && request != LockRequest::Admission)
+            {
+                return Err(KernelError::Internal(
+                    "nested cross-kernel receipt publication refused".into(),
+                ));
+            }
+            let entry = HeldRank {
+                domain,
+                rank,
+                foreign_read,
+            };
+            held.push(entry);
+            Ok(RankToken(entry))
         })
     }
 
@@ -71,7 +114,39 @@ impl PublicationSync {
         exclusive: bool,
         recover_poison: bool,
     ) -> Result<RankedGuard<'_>, KernelError> {
-        let rank = self.enter(1)?;
+        // This call shape is the admission read. Recovery requests no poison
+        // repair and publication takes a local-only fence directly below.
+        let request = if !exclusive && recover_poison {
+            LockRequest::Admission
+        } else {
+            LockRequest::Fence
+        };
+        let rank = self.enter(request)?;
+        if rank.0.foreign_read {
+            // Never queue behind the target kernel's writer. Poison recovery
+            // belongs to the target outside this callback.
+            let guard = self.fence.try_read().map_err(|error| match error {
+                TryLockError::WouldBlock => {
+                    KernelError::Internal("foreign receipt admission fence unavailable".into())
+                }
+                TryLockError::Poisoned(_) => {
+                    KernelError::Internal("receipt revocation fence poisoned".into())
+                }
+            })?;
+            return Ok(RankedGuard {
+                _guard: LockGuard::Read { _guard: guard },
+                _rank: rank,
+            });
+        }
+        self.local_fence(rank, exclusive, recover_poison)
+    }
+
+    fn local_fence(
+        &self,
+        rank: RankToken,
+        exclusive: bool,
+        recover_poison: bool,
+    ) -> Result<RankedGuard<'_>, KernelError> {
         let guard = if exclusive {
             let guard = match self.fence.write() {
                 Ok(guard) => guard,
@@ -114,7 +189,7 @@ impl PublicationSync {
     }
 
     pub(super) fn receipts(&self, exclusive: bool) -> Result<RankedGuard<'_>, KernelError> {
-        let rank = self.enter(2)?;
+        let rank = self.enter(LockRequest::Receipts)?;
         let error = || KernelError::Internal("receipt store barrier poisoned".into());
         let guard = if exclusive {
             LockGuard::Write {
@@ -132,7 +207,7 @@ impl PublicationSync {
     }
 
     pub(super) fn projection(&self) -> Result<RankedGuard<'_>, KernelError> {
-        let rank = self.enter(3)?;
+        let rank = self.enter(LockRequest::Projection)?;
         let guard = self
             .projection
             .lock()
@@ -148,7 +223,8 @@ impl PublicationSync {
         durable: bool,
         replay: bool,
     ) -> Result<PublicationGuard<'_>, KernelError> {
-        let fence = self.fence(!durable, true)?;
+        let rank = self.enter(LockRequest::Fence)?;
+        let fence = self.local_fence(rank, !durable, true)?;
         let receipts = self.receipts(replay)?;
         Ok(PublicationGuard {
             _receipts: receipts,

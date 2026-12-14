@@ -213,3 +213,57 @@ fn automatic_only_drives_this_attempts_exact_live_acknowledgement() -> TestResul
     assert!(require_current(&record, &prepared.response_plan, 20).is_err());
     Ok(())
 }
+
+#[test]
+fn automatic_preparation_wait_cannot_commit_after_expiry_or_clock_rollback() -> TestResult {
+    use super::super::prepare_automatic_dispatch;
+    use ActiveResponseExecutorError::RejectedBeforeCommit;
+
+    let (prepared, record) = dispatch_pair()?;
+    let commits = Cell::new(0);
+    let drives = Cell::new(0);
+    let attempt = |last: Option<u64>| {
+        let mut times = [Some(15), last].into_iter();
+        dispatch(
+            Ok(ResponseDispatchLoadOutcome::Missing),
+            &ResponseDispatchApproval::Automatic,
+            || {
+                prepare_automatic_dispatch(
+                    || {
+                        times
+                            .next()
+                            .flatten()
+                            .ok_or_else(|| RejectedBeforeCommit("clock".into()))
+                    },
+                    |now| {
+                        assert_eq!(now, 15);
+                        Ok(prepared.clone())
+                    },
+                )
+            },
+            |_| {
+                commits.set(commits.get() + 1);
+                Ok(ResponseDispatchCommitOutcome::Committed(record.clone()))
+            },
+            |_| {
+                drives.set(drives.get() + 1);
+                Ok(())
+            },
+        )
+    };
+    for now in [14, 20, 21] {
+        assert!(matches!(
+            attempt(Some(now)),
+            Err(RejectedBeforeCommit(reason)) if reason.contains("automatic dispatch window")
+        ));
+    }
+    assert!(matches!(
+        attempt(None),
+        Err(RejectedBeforeCommit(reason)) if reason == "clock"
+    ));
+    assert_eq!((commits.get(), drives.get()), (0, 0));
+    attempt(Some(15))?;
+    attempt(Some(19))?;
+    assert_eq!((commits.get(), drives.get()), (2, 2));
+    Ok(())
+}

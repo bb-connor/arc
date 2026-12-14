@@ -287,8 +287,10 @@ pub fn verify_quorum_epoch_advance(
         .ok_or(Invalid("checkpoint sequence"))?;
     validate_positive_safe_integer(expected_checkpoint_sequence, "checkpointSequence")
         .map_err(Error::from)?;
+    // Delegated governance can outlive the roster it is authorized to rotate.
     if !authorization.is_current_at(clock_high_water)
         || clock_high_water < previous.clock_high_water
+        || !old.roster().is_current_at(clock_high_water)
         || !target_roster.is_current_at(clock_high_water)
     {
         return Err(Invalid("clock high water"));

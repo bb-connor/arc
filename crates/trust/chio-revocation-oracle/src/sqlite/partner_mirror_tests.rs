@@ -285,15 +285,119 @@ fn conflict_log_keys_by_root_body_not_signature() -> TestResult {
     let mut mirror = SqlitePartnerMirror::open(&dir.path().join("mirror"), "alpha")?;
     let leaves = [leaf(1, "a")];
     mirror.apply(&partner_root(&leaves, 10), &leaves, 10)?;
-    for _ in 0..3 {
+    let mut retained = Vec::new();
+    for observed in 11..=13 {
         let conflict = partner_root(&[leaf(1, "b")], 10);
         assert_eq!(
-            mirror.apply(&conflict, &[], 11),
+            mirror.apply(&conflict, &[], observed),
             Err(PartnerMirrorRefusal::Equivocation { epoch: 1 }.into())
         );
-        mirror.record_conflict("equivocation", &conflict, 11)?;
+        let outcome = mirror.record_conflict("equivocation", &conflict, observed)?;
+        if observed == 11 {
+            assert_eq!(outcome, ConflictRecord::Recorded);
+            retained = mirror.conflicts()?;
+            assert_eq!(retained.len(), 1);
+            assert_eq!(&retained[0].offered_root, conflict.signed());
+        } else {
+            assert_eq!(outcome, ConflictRecord::AlreadyRecorded);
+            assert_eq!(mirror.conflicts()?, retained);
+        }
     }
     assert_eq!(mirror.conflicts()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn inconsistent_conflict_identity_is_refused_on_listing_and_matching_replay() -> TestResult {
+    use rusqlite::types::Value;
+
+    let offered = partner_root(&[leaf(1, "b")], 10);
+    let other_body = partner_root(&[leaf(1, "c")], 10);
+    let other_pin =
+        RevocationFeedPin::new(chio_core_types::Keypair::from_seed(&[2; 32]).public_key());
+    let other_authority = EpochRootAuthority::from_seed_text(&"02".repeat(32))?;
+    let other_signer = verify_epoch_root(&other_authority.sign(offered.root())?, &other_pin)?;
+    assert_ne!(other_body.body_ref(), offered.body_ref());
+    assert_eq!(other_body.signer(), offered.signer());
+    assert_eq!(other_signer.body_ref(), offered.body_ref());
+    assert_ne!(other_signer.signer(), offered.signer());
+
+    // Each replay targets the exact indexed pair present after the update.
+    for (update, replacement, replay) in [
+        (
+            "UPDATE chio_partner_revocation_conflicts SET offered_root_body_ref = ?1",
+            Value::Blob(other_body.body_ref().to_vec()),
+            &other_body,
+        ),
+        (
+            "UPDATE chio_partner_revocation_conflicts SET signer_key_id = ?1",
+            Value::Blob(other_signer.signer().as_bytes().to_vec()),
+            &other_signer,
+        ),
+        (
+            "UPDATE chio_partner_revocation_conflicts SET offered_root = ?1",
+            Value::Text(encode_root(other_body.signed())?),
+            &offered,
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mirror");
+        let mut mirror = SqlitePartnerMirror::open(&path, "alpha")?;
+        let leaves = [leaf(1, "a")];
+        let accepted = partner_root(&leaves, 10);
+        mirror.apply(&accepted, &leaves, 10)?;
+        assert_eq!(
+            mirror.record_conflict("equivocation", &offered, 11)?,
+            ConflictRecord::Recorded
+        );
+
+        let raw = Connection::open(&path)?;
+        assert_eq!(raw.execute(update, params![replacement])?, 1);
+        let matching: i64 = raw.query_row(
+            "SELECT count(*) FROM chio_partner_revocation_conflicts
+             WHERE offered_root_body_ref = ?1 AND signer_key_id = ?2",
+            params![
+                replay.body_ref().as_slice(),
+                replay.signer().as_bytes().as_slice()
+            ],
+            |row| row.get(0),
+        )?;
+        assert_eq!(matching, 1, "{update}");
+        let evidence = || -> rusqlite::Result<Vec<Vec<Value>>> {
+            let mut statement = raw.prepare(
+                "SELECT id, observed_at_unix_ms, reason, accepted_root, offered_root,
+                 offered_root_body_ref, signer_key_id FROM chio_partner_revocation_conflicts ORDER BY id",
+            )?;
+            let columns = statement.column_count();
+            let rows = statement.query_map([], |row| {
+                (0..columns)
+                    .map(|col| row.get(col))
+                    .collect::<rusqlite::Result<Vec<Value>>>()
+            })?;
+            rows.collect()
+        };
+        let retained = evidence()?;
+        assert_eq!(retained.len(), 1);
+        assert!(
+            matches!(
+                mirror.conflicts(),
+                Err(SqliteRevocationOracleError::CorruptRecord(_))
+            ),
+            "{update}"
+        );
+        assert_eq!(evidence()?, retained);
+        assert!(
+            matches!(
+                mirror.record_conflict("retry", replay, 12),
+                Err(PartnerMirrorError::Store(
+                    SqliteRevocationOracleError::CorruptRecord(_)
+                ))
+            ),
+            "{update}"
+        );
+        assert_eq!(evidence()?, retained);
+        assert_eq!(mirror.read_accepted(&pin())?.as_ref(), Some(&accepted));
+    }
     Ok(())
 }
 

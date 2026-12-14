@@ -284,6 +284,8 @@ pub struct ActiveResponseExecutionRequest {
     authorized_at_unix_ms: u64,
     expires_at_unix_ms: u64,
     origin: ActiveResponseExecutionOrigin,
+    // Deliberately absent from the durable request parts and dispatch identity.
+    automatic_window: Option<AutomaticDispatchWindow>,
 }
 
 #[derive(Clone, Debug)]
@@ -302,18 +304,143 @@ pub(crate) struct ActiveResponseExecutionRequestParts {
     pub(crate) expires_at_unix_ms: u64,
 }
 
+// The cutoff is fixed by verification. Only the consuming handoff can add
+// the final kernel clock sample, after the executor gate and all live checks.
+#[derive(Clone, Debug)]
+pub(super) struct AutomaticDispatchWindow {
+    authorized_at: u64,
+    plan_expiry: u64,
+    deadline: u64,
+    handoff: Option<u64>,
+}
+
+impl AutomaticDispatchWindow {
+    pub(super) fn new(
+        authorized_at: u64,
+        plan_expiry: u64,
+        deadline: u64,
+    ) -> Result<Self, super::KernelError> {
+        if deadline <= authorized_at || deadline > plan_expiry {
+            return Err(super::active_response_coordinator::active_response_denied(
+                "invalid automatic dispatch deadline",
+            ));
+        }
+        Ok(Self {
+            authorized_at,
+            plan_expiry,
+            deadline,
+            handoff: None,
+        })
+    }
+
+    pub(super) fn confirm(&mut self, sample: u64, deadline: u64) -> Result<(), super::KernelError> {
+        if self.handoff.is_some()
+            || self.deadline != deadline
+            || sample < self.authorized_at
+            || sample >= deadline
+        {
+            return Err(super::active_response_coordinator::active_response_denied(
+                "invalid automatic dispatch handoff",
+            ));
+        }
+        self.handoff = Some(sample);
+        Ok(())
+    }
+
+    pub(super) fn checked(&self) -> Option<core::ops::Range<u64>> {
+        self.handoff.map(|start| start..self.deadline)
+    }
+
+    pub(super) fn bound_lease(
+        &self,
+        now: u64,
+        requested: u64,
+    ) -> Result<u64, ActiveResponseExecutorError> {
+        use ActiveResponseExecutorError::{DispatchRejectedBeforeCommit, RejectedBeforeCommit};
+
+        let window = self
+            .checked()
+            .ok_or_else(|| RejectedBeforeCommit("missing automatic dispatch handoff".to_owned()))?;
+        // Preserve the original lease rejection. Clipping first could make
+        // an out-of-plan lease appear valid to the dispatch constructor.
+        if requested <= self.authorized_at || requested > self.plan_expiry {
+            return Err(DispatchRejectedBeforeCommit(
+                DispatchRejection::LeaseOutsideWindow {
+                    lease_expires_at_unix_ms: requested,
+                    authorized_at_unix_ms: self.authorized_at,
+                    plan_expires_at_unix_ms: self.plan_expiry,
+                },
+            ));
+        }
+        if !window.contains(&now) || requested <= now {
+            return Err(RejectedBeforeCommit(
+                "automatic dispatch window is not live".to_owned(),
+            ));
+        }
+        Ok(requested.min(window.end))
+    }
+}
+
 impl ActiveResponseExecutionRequest {
+    pub(super) fn with_automatic_deadline(
+        mut self,
+        deadline: u64,
+    ) -> Result<Self, super::KernelError> {
+        if self.automatic_window.is_some()
+            || self.origin != ActiveResponseExecutionOrigin::Fresh
+            || !matches!(self.approval, ActiveResponseExecutionApproval::Automatic)
+        {
+            return Err(super::active_response_coordinator::active_response_denied(
+                "automatic deadline requires an original fresh automatic request",
+            ));
+        }
+        self.automatic_window = Some(AutomaticDispatchWindow::new(
+            self.authorized_at_unix_ms,
+            self.response_plan.expires_at_unix_ms,
+            deadline,
+        )?);
+        Ok(self)
+    }
+
+    pub(super) fn confirm_automatic_handoff(
+        &mut self,
+        sample: u64,
+        deadline: u64,
+    ) -> Result<(), super::KernelError> {
+        self.automatic_window
+            .as_mut()
+            .ok_or_else(|| {
+                super::active_response_coordinator::active_response_denied(
+                    "missing automatic dispatch window",
+                )
+            })?
+            .confirm(sample, deadline)
+    }
+
+    /// The final kernel sample and exclusive cutoff for a fresh automatic
+    /// dispatch. Other requests, including committed recovery, have no window.
+    #[must_use]
+    pub fn fresh_automatic_dispatch_window(&self) -> Option<core::ops::Range<u64>> {
+        self.automatic_window.as_ref()?.checked()
+    }
+
     /// Prepare fresh work or the first dispatch owed by a verified admission.
     /// Already-committed dispatch authority permits only exact durable readback.
     /// Recovery mode follows the private origin minted by the kernel verifier.
     pub fn prepare_dispatch(
         &self,
-        initial_lease: chio_security_types::ports::ResponseDispatchLease,
+        mut initial_lease: chio_security_types::ports::ResponseDispatchLease,
         now_unix_ms: u64,
     ) -> Result<
         chio_security_types::ports::ResponseDispatchCommitRequest,
         ActiveResponseExecutorError,
     > {
+        if let Some(window) = &self.automatic_window {
+            // Clamp before deriving the normalized Applying record. The store
+            // compares this same lease against its clock inside the transaction.
+            initial_lease.lease_expires_at_unix_ms =
+                window.bound_lease(now_unix_ms, initial_lease.lease_expires_at_unix_ms)?;
+        }
         super::active_response_dispatch::prepare_kernel_dispatch(self, initial_lease, now_unix_ms)
     }
 
@@ -383,6 +510,7 @@ impl ActiveResponseExecutionRequest {
             authorized_at_unix_ms,
             expires_at_unix_ms,
             origin,
+            automatic_window: None,
         }
     }
 

@@ -95,7 +95,7 @@ impl<
             ));
         }
         if has_durable_execution_proof(&snapshot) {
-            return self.map_active_evidence(request, dispatch, &current, true);
+            return self.persist_active_evidence(request, dispatch, &current, true);
         }
         if snapshot.state != ResponseState::Applying
             || snapshot.plan.effects.as_slice().iter().any(|effect| {
@@ -147,7 +147,7 @@ impl<
                 latest
             }
         };
-        self.map_active_evidence(request, dispatch, &failed, recovered)
+        self.persist_active_evidence(request, dispatch, &failed, recovered)
     }
 }
 

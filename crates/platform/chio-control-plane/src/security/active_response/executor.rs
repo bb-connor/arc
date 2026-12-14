@@ -183,6 +183,23 @@ impl<
     }
 }
 
+// Readiness, proof and lookup waits precede the first sample. Normalizing
+// the Applying record can take time too, so sample again before committing.
+fn prepare_automatic_dispatch(
+    mut clock: impl FnMut() -> Result<u64, ActiveResponseExecutorError>,
+    prepare: impl FnOnce(u64) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError>,
+) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
+    let before = clock()?;
+    let prepared = prepare(before)?;
+    let after = clock()?;
+    if after < before || after >= prepared.initial_lease.lease_expires_at_unix_ms {
+        return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+            "automatic dispatch window changed before commit".to_owned(),
+        ));
+    }
+    Ok(prepared)
+}
+
 struct ValidatedExecutionRequest {
     raw: RawActiveResponseExecutionRequest,
     authorization_capability_hash: Digest32,
@@ -229,7 +246,16 @@ impl<
             return fresh::dispatch(
                 lookup,
                 &request.approval,
-                || self.prepare_fresh_dispatch(&request, source),
+                || {
+                    if mode == DispatchMode::FreshAutomatic {
+                        prepare_automatic_dispatch(
+                            || self.execution_time_before_commit(),
+                            |now| self.prepare_fresh_dispatch_at(&request, source, now),
+                        )
+                    } else {
+                        self.prepare_fresh_dispatch(&request, source)
+                    }
+                },
                 |prepared| self.store.commit_dispatch(prepared),
                 |record| self.drive_fresh_dispatch(&request, record),
             );
@@ -374,7 +400,15 @@ impl<
         request: &ValidatedExecutionRequest,
         source: &Q,
     ) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
-        let now_unix_ms = self.execution_time_before_commit()?;
+        self.prepare_fresh_dispatch_at(request, source, self.execution_time_before_commit()?)
+    }
+
+    fn prepare_fresh_dispatch_at<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        request: &ValidatedExecutionRequest,
+        source: &Q,
+        now_unix_ms: u64,
+    ) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
         let resumed_after_expiry = now_unix_ms >= request.raw.response_plan.expires_at_unix_ms;
         if now_unix_ms < request.raw.response_plan.created_at_unix_ms
             || request.raw.authorized_at_unix_ms > now_unix_ms
@@ -1117,6 +1151,11 @@ impl<
         &self,
         request: &ActiveResponseExecutionRequest,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        if request.fresh_automatic_dispatch_window().is_none() {
+            return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+                "fresh automatic execution requires the original dispatch window".to_owned(),
+            ));
+        }
         self.execute_checked(request, DispatchMode::FreshAutomatic)
     }
 
@@ -1167,6 +1206,16 @@ impl<
         &self,
         request: &ActiveResponseExecutionRequest,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        if request.origin() == ActiveResponseExecutionOrigin::Fresh
+            && matches!(
+                request.approval(),
+                ActiveResponseExecutionApproval::Automatic
+            )
+        {
+            return Err(ActiveResponseExecutorError::RejectedBeforeCommit(
+                "fresh automatic execution cannot use ordinary recovery".to_owned(),
+            ));
+        }
         self.execute_source(request)
     }
 }

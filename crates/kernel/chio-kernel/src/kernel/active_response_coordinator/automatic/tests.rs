@@ -193,3 +193,78 @@ fn every_authenticated_deadline_can_close_the_window() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn automatic_window_requires_exact_final_handoff_and_never_reopens() -> TestResult {
+    use crate::kernel::active_response_executor::AutomaticDispatchWindow;
+    use crate::kernel::ActiveResponseExecutorError::RejectedBeforeCommit;
+
+    for deadline in [9, 10, 31] {
+        assert!(matches!(
+            AutomaticDispatchWindow::new(10, 30, deadline),
+            Err(KernelError::GovernedTransactionDenied(reason))
+                if reason.ends_with("invalid automatic dispatch deadline")
+        ));
+    }
+    let mut window = AutomaticDispatchWindow::new(10, 30, 20)?;
+    assert_eq!(window.checked(), None);
+    assert!(matches!(
+        window.bound_lease(12, 25),
+        Err(RejectedBeforeCommit(reason)) if reason.contains("handoff")
+    ));
+    for (sample, deadline) in [(9, 20), (12, 19), (12, 21), (20, 20), (21, 20)] {
+        assert!(matches!(
+            window.confirm(sample, deadline),
+            Err(KernelError::GovernedTransactionDenied(reason))
+                if reason.ends_with("invalid automatic dispatch handoff")
+        ));
+        assert_eq!(window.checked(), None);
+    }
+    window.confirm(12, 20)?;
+    assert_eq!(window.checked(), Some(12..20));
+    assert!(matches!(
+        window.confirm(13, 20),
+        Err(KernelError::GovernedTransactionDenied(reason))
+            if reason.ends_with("invalid automatic dispatch handoff")
+    ));
+    assert_eq!(window.checked(), Some(12..20));
+    Ok(())
+}
+
+#[test]
+fn lease_cannot_hide_malformed_input_or_outlive_any_signed_deadline() -> TestResult {
+    use super::super::verification::automatic_deadline;
+    use crate::kernel::active_response_executor::AutomaticDispatchWindow;
+    use crate::kernel::ActiveResponseExecutorError::{
+        DispatchRejectedBeforeCommit, RejectedBeforeCommit,
+    };
+    use chio_security_types::DispatchRejection;
+
+    let plan = 14_999;
+    let deadline = automatic_deadline(14, 15, plan, 12_401, 12_400)?;
+    let mut window = AutomaticDispatchWindow::new(10_000, plan, deadline)?;
+    window.confirm(11_000, deadline)?;
+    assert_eq!(window.bound_lease(11_000, 11_500)?, 11_500);
+    assert_eq!(window.bound_lease(12_399, plan)?, 12_400);
+    assert_eq!(window.bound_lease(12_399, 12_400)?, 12_400);
+    for (now, lease) in [
+        (10_999, plan),
+        (12_400, plan),
+        (12_401, plan),
+        (11_001, 11_001),
+    ] {
+        assert!(matches!(
+            window.bound_lease(now, lease),
+            Err(RejectedBeforeCommit(reason)) if reason.contains("window")
+        ));
+    }
+    for lease in [0, 10_000, plan + 1, u64::MAX] {
+        assert!(matches!(
+            window.bound_lease(11_000, lease),
+            Err(DispatchRejectedBeforeCommit(DispatchRejection::LeaseOutsideWindow {
+                lease_expires_at_unix_ms, authorized_at_unix_ms: 10_000, plan_expires_at_unix_ms,
+            })) if lease_expires_at_unix_ms == lease && plan_expires_at_unix_ms == plan
+        ));
+    }
+    Ok(())
+}

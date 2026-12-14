@@ -344,6 +344,63 @@ fn checkpoint_validation_rejects_root_size_sequence_and_predecessor_mismatch() {
     );
 }
 
+#[test]
+fn matching_expectation_cannot_admit_an_impossible_signed_position() {
+    let operator = operator(10);
+    let pin = operator.public_key().test_unwrap();
+    let genesis = checkpoint(&operator);
+    let predecessor = genesis.checkpoint_hash().test_unwrap();
+    let validate = |sequence, tree_size| {
+        let mut body = genesis.body.clone();
+        body.checkpoint_sequence = sequence;
+        body.tree_size = tree_size;
+        body.previous_checkpoint_hash = (sequence != 0).then_some(predecessor);
+        // Contradictory operator statements remain verifiable fork evidence.
+        let signed = SignedKeyLogCheckpoint::sign(body, &operator).test_unwrap();
+        signed.verify_operator(&pin).test_unwrap();
+        signed.validate(KeyLogCheckpointExpectation {
+            log_id: &signed.body.log_id,
+            sequence,
+            tree_size,
+            root: &signed.body.root_hash,
+            previous_checkpoint_hash: signed.body.previous_checkpoint_hash.as_ref(),
+            last_issued_at: None,
+        })
+    };
+
+    let max_safe = (1_u64 << 53) - 1;
+    for (sequence, tree_size) in [(0, 1), (1, 2), (max_safe - 1, max_safe)] {
+        validate(sequence, tree_size).test_unwrap();
+    }
+    for (sequence, tree_size) in [(0, 0), (0, 2), (1, 1), (1, 3), (9, 1)] {
+        let result = validate(sequence, tree_size);
+        assert!(
+            matches!(
+                result,
+                Err(KeyringError::InvalidCheckpoint("tree size mismatch"))
+            ),
+            "sequence {sequence}, tree size {tree_size}: {result:?}"
+        );
+    }
+    // u64::MAX cannot be signed as an I-JSON number. Exercise the checked
+    // addition directly on an untrusted body before signature verification.
+    let mut overflow = genesis;
+    overflow.body.checkpoint_sequence = u64::MAX;
+    overflow.body.tree_size = u64::MAX;
+    overflow.body.previous_checkpoint_hash = Some(predecessor);
+    assert!(matches!(
+        overflow.validate(KeyLogCheckpointExpectation {
+            log_id: &overflow.body.log_id,
+            sequence: u64::MAX,
+            tree_size: u64::MAX,
+            root: &overflow.body.root_hash,
+            previous_checkpoint_hash: Some(&predecessor),
+            last_issued_at: None,
+        }),
+        Err(KeyringError::NumericRange)
+    ));
+}
+
 fn activation(operator: &RoleSigner) -> SignedKeyActivationCommit {
     let head = checkpoint(operator);
     let witnesses = [("witness.a", 20), ("witness.b", 21)].map(|(id, seed)| {

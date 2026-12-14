@@ -580,19 +580,29 @@ fn fork_two_successors_execution_follows_the_anchor_and_refuses_the_other() {
     assert_eq!(f.slot_reads.get(), before);
 }
 
-fn delegated_rotation(
-    signer_scope: &str,
-) -> (
+type DelegatedRotation = (
     Fixture,
     QuorumAnchoredEpoch,
     QuorumRosterV1,
     QuorumRosterRotateActionV1,
     QuorumSessionBurnSummaryV1,
-) {
+);
+
+fn delegated_rotation(signer_scope: &str) -> DelegatedRotation {
+    delegated_rotation_with_expiry(signer_scope, None)
+}
+
+fn delegated_rotation_with_expiry(
+    signer_scope: &str,
+    outgoing_expiry: Option<u64>,
+) -> DelegatedRotation {
     // Both governance rosters are pinned and have the same members. Only the
     // scope named in the predecessor may authorize its successor.
     let mut old = genesis("settlement", CLEARING, &[11, 12, 13]);
     old.rotation_scope_id = "governance".into();
+    if let Some(expiry) = outgoing_expiry {
+        old.valid_until = expiry;
+    }
     old.roster_digest = ok(old.recompute_roster_digest());
     let next = successor(&old, &[11, 12, 14], 120);
     let mut links = Links::default();
@@ -658,6 +668,42 @@ fn epoch_advance_requires_the_designated_governance_quorum_and_matching_burn_roo
         ),
         Err(QuorumEpochAdvanceError::Invalid("session burns"))
     ));
+}
+
+#[test]
+fn delegated_epoch_advance_requires_a_live_outgoing_roster() {
+    // The action is issued at 100 and completed at 110. Expiry is exclusive.
+    for (expiry, live) in [(101, false), (120, false), (121, true)] {
+        let (f, previous, next, action, burns) =
+            delegated_rotation_with_expiry("governance", Some(expiry));
+        let history = f.history();
+        let old = ok(previous.verify(&history));
+        let authorization = ok(f.execute());
+        assert_eq!(authorization.scope_id(), "governance");
+        assert!(authorization.is_current_at(120));
+        assert_eq!(old.roster().valid_until, expiry);
+        assert!(old.roster().is_current_at(authorization.issued_at()));
+        assert!(next.is_current_at(120));
+        assert_eq!(ok(history.roster(&next.roster_digest)).roster(), &next);
+
+        let result = verify_quorum_epoch_advance(
+            &previous,
+            &next,
+            authorization,
+            &action,
+            &burns,
+            &history,
+            120,
+        );
+        if live {
+            assert_eq!(ok(result).target_roster(), &next);
+        } else {
+            assert!(matches!(
+                result,
+                Err(QuorumEpochAdvanceError::Invalid("clock high water"))
+            ));
+        }
+    }
 }
 
 #[test]

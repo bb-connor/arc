@@ -108,6 +108,17 @@ impl VerifiedEpochRoot {
     }
 }
 
+/// Identity of an epoch body, independent of how often it was signed.
+/// Comparing this digest checks stored consistency. Trust still requires
+/// [`verify_epoch_root`] with an independently enrolled key.
+pub(crate) fn root_body_ref(body: &CanonicalBytes) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(ROOT_BODY_REF_DOMAIN)
+        .chain_update(body.as_bytes())
+        .finalize()
+        .into()
+}
+
 pub fn verify_epoch_root(
     signed: &SignedEpochRoot,
     keys: &dyn RoleKeyResolver,
@@ -127,11 +138,7 @@ pub fn verify_epoch_root(
         &signed.signature.signature,
     )
     .map_err(|_| Error::SignatureVerificationFailed)?;
-    let body_ref = Sha256::new()
-        .chain_update(ROOT_BODY_REF_DOMAIN)
-        .chain_update(body.as_bytes())
-        .finalize()
-        .into();
+    let body_ref = root_body_ref(&body);
     Ok(VerifiedEpochRoot {
         signed: signed.clone(),
         body_ref,

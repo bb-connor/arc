@@ -315,7 +315,11 @@ impl SignedKeyLogCheckpoint {
                 "checkpoint sequence mismatch",
             ));
         }
-        if self.body.tree_size == 0 || self.body.tree_size != expected.tree_size {
+        // A signed fork can be retained as evidence even when its position
+        // cannot be admitted as a head of this log.
+        let position = crate::LogPosition::including_sequence(self.body.checkpoint_sequence)?;
+        if self.body.tree_size != position.tree_size() || self.body.tree_size != expected.tree_size
+        {
             return Err(KeyringError::InvalidCheckpoint("tree size mismatch"));
         }
         if &self.body.root_hash != expected.root {

@@ -313,7 +313,7 @@ fn service_fragment(base: &str, ordinal: usize) -> String {
     if ordinal == 0 {
         base.to_string()
     } else {
-        format!("{base}-{}", ordinal + 1)
+        format!("{base}-{}", ordinal as u128 + 1)
     }
 }
 
@@ -525,6 +525,54 @@ mod tests {
         assert_eq!(service_fragment("receipt-log", 0), "receipt-log");
         assert_eq!(service_fragment("receipt-log", 1), "receipt-log-2");
         assert_eq!(service_fragment("passport-status", 9), "passport-status-10");
+    }
+
+    #[test]
+    fn receipt_log_preserves_one_based_suffixes_at_the_ordinal_limit() -> Result<(), DidError> {
+        let did = fixed_did();
+        let endpoint = "https://trust.example.com/v1/receipts";
+        let penultimate = DidService::receipt_log(&did, usize::MAX - 1, endpoint)?;
+        let last = DidService::receipt_log(&did, usize::MAX, endpoint)?;
+        assert_eq!(penultimate.id, format!("{did}#receipt-log-{}", usize::MAX));
+        assert_eq!(
+            last.id,
+            format!("{did}#receipt-log-{}", 1_u128 << usize::BITS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn passport_status_preserves_one_based_suffixes_at_the_ordinal_limit() -> Result<(), DidError> {
+        let did = fixed_did();
+        let endpoint = "https://trust.example.com/v1/status";
+        let penultimate = DidService::passport_status(&did, usize::MAX - 1, endpoint)?;
+        let last = DidService::passport_status(&did, usize::MAX, endpoint)?;
+        assert_eq!(
+            penultimate.id,
+            format!("{did}#passport-status-{}", usize::MAX)
+        );
+        assert_eq!(
+            last.id,
+            format!("{did}#passport-status-{}", 1_u128 << usize::BITS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn service_endpoints_are_still_validated_at_the_ordinal_limit() {
+        let did = fixed_did();
+        for ordinal in [usize::MAX - 1, usize::MAX] {
+            for endpoint in ["not-a-url", "http://trust.example.com/"] {
+                assert!(matches!(
+                    DidService::receipt_log(&did, ordinal, endpoint),
+                    Err(DidError::InvalidServiceEndpoint(_))
+                ));
+                assert!(matches!(
+                    DidService::passport_status(&did, ordinal, endpoint),
+                    Err(DidError::InvalidServiceEndpoint(_))
+                ));
+            }
+        }
     }
 
     #[test]

@@ -165,7 +165,7 @@ impl ChioKernel {
                 Ok(Selection::Automatic(Box::new(VerifiedAutomaticResponse {
                     operator,
                     permit,
-                    execution,
+                    execution: execution.with_automatic_deadline(deadline)?,
                     checked_at: validation_now_unix_ms,
                     deadline,
                 })))

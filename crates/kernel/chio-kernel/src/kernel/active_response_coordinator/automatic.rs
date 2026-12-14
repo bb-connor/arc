@@ -22,6 +22,15 @@ pub struct FreshAutomaticResponsePreparation {
     binding: PreparedActiveResponseDispatchBinding,
 }
 
+// Borrow disjoint parts of the original owner while the gate is held. Only
+// execution confirms its final sample. Cancellation uses the intact binding.
+struct CheckedAutomatic<'a> {
+    gate: AutomaticGate<'a>,
+    verified: &'a mut VerifiedAutomaticResponse,
+    binding: &'a PreparedActiveResponseDispatchBinding,
+    sample: u64,
+}
+
 impl FreshAutomaticResponsePreparation {
     /// Project the authenticated admission for the host's dispatch journal.
     /// This copy carries no authority to execute or cancel.
@@ -31,15 +40,20 @@ impl FreshAutomaticResponsePreparation {
     }
 
     fn enter<'a>(
-        &'a self,
+        &'a mut self,
         kernel: &'a ChioKernel,
         request: &ActiveResponseAdmissionRequest,
-    ) -> Result<AutomaticGate<'a>, KernelError> {
+    ) -> Result<CheckedAutomatic<'a>, KernelError> {
         require_allocation(&self.kernel, kernel)?;
         require_allocation(&self.request, request)?;
         let gate = AutomaticGate::enter(kernel, &self.original)?;
-        gate.recheck(request, &self.verified, &self.binding)?;
-        Ok(gate)
+        let sample = gate.recheck(request, &self.verified, &self.binding)?;
+        Ok(CheckedAutomatic {
+            gate,
+            verified: &mut self.verified,
+            binding: &self.binding,
+            sample,
+        })
     }
 }
 
@@ -79,10 +93,19 @@ impl ChioKernel {
     pub fn execute_fresh_automatic_active_response(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshAutomaticResponsePreparation,
+        mut fresh: FreshAutomaticResponsePreparation,
     ) -> Result<ActiveResponseExecutionEvidence, KernelError> {
-        let gate = fresh.enter(self, request).map_err(unresolved)?;
-        let execution = &fresh.verified.execution;
+        let CheckedAutomatic {
+            gate,
+            verified,
+            sample,
+            ..
+        } = fresh.enter(self, request).map_err(unresolved)?;
+        verified
+            .execution
+            .confirm_automatic_handoff(sample, verified.deadline)
+            .map_err(unresolved)?;
+        let execution = &verified.execution;
         let evidence = gate
             .installed
             .authority
@@ -104,16 +127,21 @@ impl ChioKernel {
     pub fn cancel_fresh_automatic_active_response(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshAutomaticResponsePreparation,
+        mut fresh: FreshAutomaticResponsePreparation,
     ) -> Result<(), KernelError> {
-        let gate = fresh.enter(self, request).map_err(unresolved)?;
+        let CheckedAutomatic {
+            gate,
+            verified,
+            binding,
+            ..
+        } = fresh.enter(self, request).map_err(unresolved)?;
         let outcome = gate
             .installed
             .authority
-            .fence_uncommitted_automatic_dispatch(request.response_plan(), &fresh.binding)
+            .fence_uncommitted_automatic_dispatch(request.response_plan(), binding)
             .map_err(executor_error::map_executor_dispatch_error)
             .map_err(unresolved)?;
-        gate.require_executor(fresh.verified.execution.executor_authority())
+        gate.require_executor(verified.execution.executor_authority())
             .map_err(unresolved)?;
         require_fenced(outcome)
     }
@@ -221,7 +249,7 @@ impl<'a> AutomaticGate<'a> {
         request: &ActiveResponseAdmissionRequest,
         verified: &VerifiedAutomaticResponse,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<(), KernelError> {
+    ) -> Result<u64, KernelError> {
         let checked = self.select(request, Some(verified.permit.authorized_at_unix_ms))?;
         if !verified.operator.same_verified_body(&checked.operator)
             || verified.permit != checked.permit
@@ -260,19 +288,21 @@ impl<'a> AutomaticGate<'a> {
         &self,
         request: &ActiveResponseAdmissionRequest,
         checked: &VerifiedAutomaticResponse,
-    ) -> Result<(), KernelError> {
+    ) -> Result<u64, KernelError> {
         // Finding, resolver, executor readiness and identity checks can wait.
         // Recheck revocation and the shortest verified window after those calls.
         self.require_executor(checked.execution.executor_authority())?;
         let token = request.authorization().operator_capability();
         self.kernel.check_revocation(token)?;
         self.kernel.validate_delegation_admission(token)?;
+        let sample = self.kernel.read_authority_time()?.get();
         require_window(
             checked.permit.authorized_at_unix_ms,
             checked.checked_at,
             checked.deadline,
-            self.kernel.read_authority_time()?.get(),
-        )
+            sample,
+        )?;
+        Ok(sample)
     }
 }
 

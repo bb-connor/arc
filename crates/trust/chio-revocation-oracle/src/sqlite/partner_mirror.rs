@@ -10,7 +10,7 @@ use crate::{verify_epoch_root, VerifiedEpochRoot};
 use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use std::path::Path;
 
-use chio_core_types::canonical::UntrustedJsonText;
+use chio_core_types::canonical::{CanonicalBytes, UntrustedJsonText};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{Result, SqliteRevocationOracle, SqliteRevocationOracleError};
@@ -18,6 +18,7 @@ use crate::partner_mirror::{
     check_history, ConflictRecord, PartnerMirrorConflict, PartnerMirrorRefusal,
     MAX_RECORDED_PARTNER_CONFLICTS,
 };
+use crate::signer::root_body_ref;
 use crate::{EpochRoot, PassportRevocationLeaf, RevocationKey, RevocationOracle, SignedEpochRoot};
 
 const SCHEMA: &str = include_str!("partner_mirror.sql");
@@ -33,8 +34,8 @@ const UPDATE_ACCEPTED: &str =
     "UPDATE chio_partner_revocation_mirror SET signed_root = ?1, signer_key_id = ?2 WHERE singleton = 1";
 const SELECT_CONFLICTS: &str = "SELECT observed_at_unix_ms, reason, accepted_root, offered_root, offered_root_body_ref, signer_key_id
      FROM chio_partner_revocation_conflicts ORDER BY id ASC";
-const CONFLICT_RECORDED: &str = "SELECT EXISTS(SELECT 1 FROM chio_partner_revocation_conflicts
-     WHERE offered_root_body_ref = ?1 AND signer_key_id = ?2)";
+const SELECT_CONFLICT_OFFER: &str = "SELECT offered_root FROM chio_partner_revocation_conflicts
+     WHERE offered_root_body_ref = ?1 AND signer_key_id = ?2";
 const COUNT_CONFLICTS: &str = "SELECT count(*) FROM chio_partner_revocation_conflicts";
 const INSERT_CONFLICT: &str = "INSERT INTO chio_partner_revocation_conflicts
         (observed_at_unix_ms, reason, accepted_root, offered_root, offered_root_body_ref, signer_key_id)
@@ -163,14 +164,13 @@ impl SqlitePartnerMirror {
             while let Some(row) = rows.next()? {
                 let observed: i64 = row.get(0)?;
                 let accepted: Option<String> = row.get(2)?;
-                let offered_root = decode_root(&row.get::<_, String>(3)?)?;
+                let body_ref = row.get(4)?;
                 let signer = KeyId::from_bytes(row.get(5)?);
-                if signer != offered_root.signature.signer {
-                    return Err(corrupt("conflict signer"));
-                }
+                let offered_root =
+                    decode_conflict_offer(&row.get::<_, String>(3)?, body_ref, signer)?;
                 conflicts.push(PartnerMirrorConflict {
                     signer,
-                    body_ref: row.get(4)?,
+                    body_ref,
                     observed_at_unix_ms: u64::try_from(observed)
                         .map_err(|_| corrupt("conflict observation time"))?,
                     reason: row.get(1)?,
@@ -278,12 +278,15 @@ impl SqlitePartnerMirror {
         let signer = offered.signer();
         let (record, _) = self.oracle.transact(now_unix_ms, |txn| {
             let connection = txn.connection();
-            let recorded: bool = connection.query_row(
-                CONFLICT_RECORDED,
-                params![digest.as_slice(), signer.as_bytes().as_slice()],
-                |row| row.get(0),
-            )?;
-            if recorded {
+            let recorded: Option<String> = connection
+                .query_row(
+                    SELECT_CONFLICT_OFFER,
+                    params![digest.as_slice(), signer.as_bytes().as_slice()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(json) = recorded {
+                decode_conflict_offer(&json, digest, signer)?;
                 return Ok(ConflictRecord::AlreadyRecorded);
             }
             let count: i64 = connection.query_row(COUNT_CONFLICTS, [], |row| row.get(0))?;
@@ -312,6 +315,21 @@ impl SqlitePartnerMirror {
         })?;
         Ok(record)
     }
+}
+
+// Check the recorded conflict identity only. A fresh signature over the
+// same root by the same signer still denotes the original conflict.
+fn decode_conflict_offer(json: &str, body_ref: [u8; 32], signer: KeyId) -> Result<SignedEpochRoot> {
+    let offered = decode_root(json)?;
+    if offered.signature.signer != signer {
+        return Err(corrupt("conflict signer"));
+    }
+    let body = CanonicalBytes::from_serializable(&offered.root)
+        .map_err(|_| corrupt("conflict root body"))?;
+    if root_body_ref(&body) != body_ref {
+        return Err(corrupt("conflict body reference"));
+    }
+    Ok(offered)
 }
 
 fn stored_root(connection: &Connection) -> Result<Option<SignedEpochRoot>> {

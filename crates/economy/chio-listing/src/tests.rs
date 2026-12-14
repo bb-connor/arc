@@ -812,6 +812,76 @@ fn generic_listing_search_excludes_divergent_results() {
     assert_eq!(response.divergences[0].publisher_operator_ids.len(), 2);
 }
 
+fn namespace_replica_reports(origin: &Keypair, mirror: &Keypair) -> [GenericListingReport; 2] {
+    let report = |role, operator, key: &Keypair| {
+        let listing = signed_sample_listing("registry-owner", key, "artifact-1", "deadbeef");
+        let mut report = sample_report(role, operator, 12, 30, vec![listing]);
+        report.namespace = report.listings[0].body.namespace_ownership.clone();
+        report
+    };
+    [
+        report(GenericRegistryPublisherRole::Origin, "origin-a", origin),
+        report(GenericRegistryPublisherRole::Mirror, "mirror-a", mirror),
+    ]
+}
+
+fn aggregate_valid_replicas(
+    keys: &KeySet,
+    reports: &[GenericListingReport; 2],
+) -> GenericListingSearchResponse {
+    for report in reports {
+        assert_eq!(report.listings.len(), 1);
+        require_ok(verify_listing(&report.listings[0], keys), "verify replica");
+    }
+    let response =
+        aggregate_generic_listing_reports(keys, reports, &GenericListingQuery::default(), 15);
+    assert_eq!(response.peer_count, 2);
+    assert_eq!(response.reachable_count, 2);
+    assert_eq!(response.stale_peer_count, 0);
+    assert!(response.errors.is_empty());
+    response
+}
+
+#[test]
+fn generic_listing_search_diverges_on_namespace_signer_alone_in_either_order() {
+    let first = Keypair::from_seed(&[11; 32]);
+    let second = Keypair::from_seed(&[12; 32]);
+    let keys = require_ok(
+        KeySet::from_untrusted_keys([first.public_key(), second.public_key()]),
+        "index both namespace signers",
+    );
+    let [origin, mirror] = namespace_replica_reports(&first, &second);
+    assert_ne!(origin.namespace.signer, mirror.namespace.signer);
+    let mut expected = origin.listings[0].body.clone();
+    expected.namespace_ownership.signer = mirror.namespace.signer;
+    assert_eq!(expected, mirror.listings[0].body);
+
+    for reports in [[origin.clone(), mirror.clone()], [mirror, origin]] {
+        let response = aggregate_valid_replicas(&keys, &reports);
+        assert_eq!(response.result_count, 0);
+        assert!(response.results.is_empty());
+        assert_eq!(response.divergence_count, 1);
+        assert_eq!(response.divergences.len(), 1);
+        let mut publishers = response.divergences[0].publisher_operator_ids.clone();
+        publishers.sort();
+        assert_eq!(publishers, ["mirror-a", "origin-a"]);
+    }
+}
+
+#[test]
+fn generic_listing_search_coalesces_fresh_signatures_by_the_same_namespace_signer() {
+    let key = Keypair::from_seed(&[11; 32]);
+    let reports = namespace_replica_reports(&key, &key);
+    assert_eq!(reports[0].listings[0].body, reports[1].listings[0].body);
+    let response = aggregate_valid_replicas(&side_keys(&key), &reports);
+    assert_eq!(response.divergence_count, 0);
+    assert!(response.divergences.is_empty());
+    assert_eq!(response.result_count, 1);
+    assert_eq!(response.results.len(), 1);
+    assert_eq!(response.results[0].publisher.operator_id, "origin-a");
+    assert_eq!(response.results[0].replica_operator_ids, ["mirror-a"]);
+}
+
 #[test]
 fn generic_listing_search_rejects_reports_with_invalid_listing_signatures() {
     let signing_keypair = Keypair::generate();

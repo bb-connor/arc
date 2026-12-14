@@ -41,6 +41,12 @@ pub fn verify_listing(
         .map_err(|error| format!("listing signature is invalid or key unavailable: {error}"))
 }
 
+// Reports must agree on the namespace signing authority as well as its
+// human-readable owner and registry. A fresh signature leaves this ID intact.
+fn same_namespace_authority(a: &GenericNamespaceOwnership, b: &GenericNamespaceOwnership) -> bool {
+    a.owner_id == b.owner_id && a.registry_url == b.registry_url && a.signer == b.signer
+}
+
 pub fn ensure_generic_listing_namespace_consistency<'a>(
     listings: impl IntoIterator<Item = &'a GenericListingArtifact>,
 ) -> Result<(), String> {
@@ -52,10 +58,7 @@ pub fn ensure_generic_listing_namespace_consistency<'a>(
         }
         let ownership = listing.namespace_ownership.clone();
         if let Some(existing) = namespaces.get(&namespace) {
-            if existing.owner_id != ownership.owner_id
-                || existing.registry_url != ownership.registry_url
-                || existing.signer != ownership.signer
-            {
+            if !same_namespace_authority(existing, &ownership) {
                 return Err(format!(
                     "generic listing namespace `{namespace}` has conflicting ownership claims"
                 ));
@@ -159,19 +162,11 @@ pub fn aggregate_generic_listing_reports(
 
     for (divergence_key, mut group) in groups {
         let first = &group[0].0.body;
-        let canonical_fingerprint = (
-            first.compatibility.source_artifact_sha256.clone(),
-            first.status,
-            first.namespace_ownership.owner_id.clone(),
-            first.namespace_ownership.registry_url.clone(),
-        );
         let is_divergent = group.iter().skip(1).any(|(listing, _, _)| {
-            (
-                listing.body.compatibility.source_artifact_sha256.clone(),
-                listing.body.status,
-                listing.body.namespace_ownership.owner_id.clone(),
-                listing.body.namespace_ownership.registry_url.clone(),
-            ) != canonical_fingerprint
+            let other = &listing.body;
+            first.compatibility.source_artifact_sha256 != other.compatibility.source_artifact_sha256
+                || first.status != other.status
+                || !same_namespace_authority(&first.namespace_ownership, &other.namespace_ownership)
         });
         if is_divergent {
             divergences.push(GenericListingDivergence {
