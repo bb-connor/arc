@@ -19,67 +19,21 @@ fi
 
 lib="$repo_root/scripts/lib/chio-proof-trusted-keys.sh"
 quickstart_env="$repo_root/scripts/proof-room-quickstart-env.sh"
-flagship_runner="$repo_root/scripts/demo/flagship-wall-stops-money.sh"
 
-canonical_agent_web_kernel_key="204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21"
-negative_sidecar_key="d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"
-before_source="$(date +%s)"
-mapfile -t shared_values < <(
-  # Expand fixture variables inside the clean child environment.
-  # shellcheck disable=SC2016
-  env -i PATH="$PATH" bash -c '
-    source "$1"
-    printf "%s\n%s\n%s\n%s\n" \
-      "$CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS" \
-      "$CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS" \
-      "$CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS" \
-      "$CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS"
-  ' _ "$lib"
-)
-after_source="$(date +%s)"
-
-if [[ ",${shared_values[0]}," != *",$canonical_agent_web_kernel_key,"* ]]; then
-  echo "check-chio-transaction-passport.test.sh: shared trust config must pin the fixture kernel key" >&2
-  exit 1
-fi
-if [[ ",${shared_values[0]}," == *",$negative_sidecar_key,"* ]]; then
-  echo "check-chio-transaction-passport.test.sh: invalid unbound-receipt sidecar key must not be trusted as a kernel key" >&2
-  exit 1
-fi
-if [[ "${shared_values[1]}" != "$negative_sidecar_key" ]]; then
-  echo "check-chio-transaction-passport.test.sh: shared trust config must keep the envelope sidecar key in its own trust class" >&2
-  exit 1
-fi
-if (( shared_values[2] < before_source + 60 || shared_values[2] > after_source + 60 )); then
-  echo "check-chio-transaction-passport.test.sh: shared verifier time must track the live clock" >&2
-  exit 1
-fi
-if (( shared_values[3] != shared_values[2] - 1770508800 + 300 )); then
-  echo "check-chio-transaction-passport.test.sh: shared fixture freshness window is inconsistent" >&2
-  exit 1
-fi
-
-for consumer in "$script" "$quickstart_env" "$flagship_runner"; do
+for consumer in "$script" "$quickstart_env"; do
   if ! grep -Fq "chio-proof-trusted-keys.sh" "$consumer"; then
     echo "check-chio-transaction-passport.test.sh: $consumer must source the shared proof trust config" >&2
     exit 1
   fi
 done
 
-if ! grep -Fq "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS" "$script" && ! grep -Fq "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS" "$lib"; then
-  echo "check-chio-transaction-passport.test.sh: gate must pin enterprise receipt kernel keys" >&2
-  exit 1
-fi
-
-if ! grep -Fq "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS" "$script" && ! grep -Fq "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS" "$lib"; then
-  echo "check-chio-transaction-passport.test.sh: gate must pin commerce event authority receipt keys" >&2
-  exit 1
-fi
-
-if ! grep -Fq "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS" "$script" && ! grep -Fq "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS" "$lib"; then
-  echo "check-chio-transaction-passport.test.sh: gate must pin commerce payment signer keys" >&2
-  exit 1
-fi
+# The removed claim families have no verifier, so nothing may pin trust for them.
+for removed in CHIO_AGENT_WEB_ CHIO_ENTERPRISE_ CHIO_TRUST_MARKET_ CHIO_COMMERCE_; do
+  if grep -Fq "$removed" "$lib" "$script"; then
+    echo "check-chio-transaction-passport.test.sh: shared trust config still pins the removed $removed family" >&2
+    exit 1
+  fi
+done
 
 fixture_tree="$(mktemp -d)"
 trap 'rm -rf "$fixture_tree"' EXIT
@@ -217,7 +171,8 @@ for valid in \
   "30|urn:chio:error:transaction:artifact-schema-invalid" \
   "30|urn:chio:error:attest:signed-json-invalid-input" \
   "30|CHIO-CLI-JSON" \
-  "50|urn:chio:error:transaction:verifier-context-invalid"; do
+  "50|urn:chio:error:transaction:verifier-context-invalid" \
+  "50|urn:chio:error:transaction:risk-claims-removed"; do
   IFS='|' read -r accepted code <<<"$valid"
   if ! run_stub_gate "$accepted" "$right_message" "$code"; then
     echo "check-chio-transaction-passport.test.sh: gate refused a negative rejected with exit $accepted and the expected code" >&2

@@ -663,10 +663,7 @@ pub(crate) const STEPS: &[Step] = &[
         ]),
         owns: &[
             "fixtures/proof-room/*.json",
-            "fixtures/proof-room/agent-web/**",
-            "fixtures/proof-room/commerce-payments/**",
             "fixtures/proof-room/disclosure-lineage/**",
-            "fixtures/proof-room/enterprise-export/**",
             "fixtures/proof-room/finding/**",
             "fixtures/proof-room/first-run/**",
             "fixtures/proof-room/product-overlays/**",
@@ -674,7 +671,6 @@ pub(crate) const STEPS: &[Step] = &[
             "fixtures/proof-room/public-stages/**",
             "fixtures/proof-room/runtime-security/**",
             "fixtures/proof-room/swarm-authority/**",
-            "fixtures/proof-room/trust-market/**",
             "fixtures/proof-room/workflow-preflight/**",
         ],
     },
