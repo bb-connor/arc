@@ -168,7 +168,13 @@ pub(crate) fn build_mediation_kernel(
         MediationBudget::Durable(durable) => {
             kernel.set_budget_store_handle(durable.budget_store);
             kernel
-                .set_durable_admission_store(durable.store, durable.outcome_store, durable.fence)
+                .set_durable_admission_store(
+                    durable.store,
+                    durable.outcome_store,
+                    durable.fence,
+                    durable.origins.authorities,
+                    durable.origins.tool_recoveries,
+                )
                 .map_err(|error| {
                     ProtectError::Config(format!(
                         "failed to install durable admission stores on the mediation kernel: {error}"

@@ -1645,7 +1645,10 @@ async fn run_refuses_to_start_without_durable_receipts_unless_opted_in() {
         allow_advisory: false,
         upstream_request_timeout: DEFAULT_UPSTREAM_REQUEST_TIMEOUT,
     };
-    let error = ProtectProxy::new(config).run().await.test_unwrap_err();
+    let error = crate::proxy::test_custody::proxy(config)
+        .run()
+        .await
+        .test_unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains("durable receipt store"),
@@ -1685,7 +1688,10 @@ async fn run_refuses_to_start_with_an_in_memory_receipt_path_unless_opted_in() {
             allow_advisory: false,
             upstream_request_timeout: DEFAULT_UPSTREAM_REQUEST_TIMEOUT,
         };
-        let error = ProtectProxy::new(config).run().await.test_unwrap_err();
+        let error = crate::proxy::test_custody::proxy(config)
+            .run()
+            .await
+            .test_unwrap_err();
         let message = error.to_string();
         assert!(
             message.contains("durable receipt store"),

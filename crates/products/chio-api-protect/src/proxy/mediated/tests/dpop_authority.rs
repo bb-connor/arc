@@ -20,7 +20,10 @@ fn activated_authority(
     directory: &std::path::Path,
 ) -> (chio_store_sqlite::SqliteAuthorityStore, DpopReplayAuthority) {
     let authority = durable_admission_authority(directory);
-    let durable = DurableAdmissionStores::serving(&authority);
+    let durable = DurableAdmissionStores::serving(
+        &authority,
+        crate::proxy::test_custody::original_admission_custody(),
+    );
     let operations = authority.admission_operation_store();
     let source = chio_kernel::dpop::DpopNonceStore::with_clock(
         8,
@@ -103,7 +106,10 @@ impl DpopFixture {
     fn without_caller_executor(signer: Keypair) -> Self {
         let directory = tempfile::tempdir().test_unwrap();
         let (authority, domain) = activated_authority(directory.path());
-        let durable = DurableAdmissionStores::serving(&authority);
+        let durable = DurableAdmissionStores::serving(
+            &authority,
+            crate::proxy::test_custody::original_admission_custody(),
+        );
         let budget = Arc::clone(&durable.budget_store);
         let state = mediated_test_state_with_durable_admission(
             signer,

@@ -239,7 +239,10 @@ fn durable_admission_authority(
 }
 
 fn durable_admission_stores(directory: &std::path::Path) -> DurableAdmissionStores {
-    DurableAdmissionStores::serving(&durable_admission_authority(directory))
+    DurableAdmissionStores::serving(
+        &durable_admission_authority(directory),
+        crate::proxy::test_custody::original_admission_custody(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

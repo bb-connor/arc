@@ -109,7 +109,10 @@ impl ApprovalHarness {
             self.directory.path().join("locks"),
             Arc::new(self.clock.clone()),
         )?;
-        let durable = DurableAdmissionStores::serving(&authority);
+        let durable = DurableAdmissionStores::serving(
+            &authority,
+            crate::proxy::test_custody::original_admission_custody(),
+        );
         let budget = durable.budget_store.clone();
         let revocation: Arc<dyn chio_kernel::RevocationStore> =
             Arc::new(chio_store_sqlite::SqliteRevocationStore::open(

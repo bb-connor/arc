@@ -96,7 +96,15 @@ fn prepare_authority_lock_root(path: &std::path::Path) -> Result<(), ProtectErro
 pub(super) fn open_durable_admission(
     path: &str,
     clock: Arc<dyn chio_security_types::clock::Clock>,
+    origins: Option<&OriginalAdmissionCustody>,
 ) -> Result<DurableAdmissionStores, ProtectError> {
+    let origins = origins.cloned().ok_or_else(|| {
+        ProtectError::Config(
+            "durable admission requires host custody of original admission authorities \
+             and tool recoveries"
+                .into(),
+        )
+    })?;
     let (database, lock_root) = authority_sibling_paths(path);
     prepare_authority_lock_root(&lock_root)?;
     chio_store_sqlite::SqliteAuthorityStore::provision(&database, &lock_root)
@@ -105,7 +113,7 @@ pub(super) fn open_durable_admission(
         &database, &lock_root, clock,
     )
     .map_err(|error| ProtectError::ReceiptStore(error.to_string()))?;
-    Ok(DurableAdmissionStores::serving(&authority))
+    Ok(DurableAdmissionStores::serving(&authority, origins))
 }
 
 /// Drain window for the proxy serve site, derived from the configured upstream
@@ -270,6 +278,7 @@ pub struct ProtectProxy {
     payment_adapter: Option<Box<dyn chio_kernel::PaymentAdapter>>,
     caller_executor: Option<chio_kernel::caller_delivery::CallerExecutorIdentityV1>,
     threshold_approvals: Option<ProtectThresholdApprovals>,
+    original_admission_custody: Option<OriginalAdmissionCustody>,
 }
 
 /// Threshold approval collection, configured independently of the sidecar's
@@ -292,7 +301,16 @@ impl ProtectProxy {
             payment_adapter: None,
             caller_executor: None,
             threshold_approvals: None,
+            original_admission_custody: None,
         }
+    }
+
+    /// Install the host's custody of original admission authorities and tool
+    /// recoveries. Durable serving refuses to start without it.
+    #[must_use]
+    pub fn with_original_admission_custody(mut self, custody: OriginalAdmissionCustody) -> Self {
+        self.original_admission_custody = Some(custody);
+        self
     }
 
     /// Pin the trusted executor before admitting caller reservations. Start and
@@ -538,7 +556,11 @@ impl ProtectProxy {
 
         let clock = clock::ProxyClock::default();
         let durable_admission = match durable_receipt_db {
-            Some(path) => Some(open_durable_admission(path, Arc::new(clock.clone()))?),
+            Some(path) => Some(open_durable_admission(
+                path,
+                Arc::new(clock.clone()),
+                self.original_admission_custody.as_ref(),
+            )?),
             None if self.caller_executor.is_some() || self.config.approval.is_some() => {
                 return Err(ProtectError::Config(
                     "authenticated caller execution requires a durable budget authority".into(),

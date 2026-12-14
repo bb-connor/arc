@@ -13,7 +13,7 @@ async fn protect_transport_denies_public_plaintext_before_spec_or_store_work(
     config.receipt_db = Some(database.to_string_lossy().into_owned());
     config.spec_path = Some("missing-spec.yaml".into());
     config.spec_content = None;
-    let result = ProtectProxy::new(config)
+    let result = crate::proxy::test_custody::proxy(config)
         .run_with_observer(|_| panic!("unsafe listener published"))
         .await;
     assert!(result
@@ -48,9 +48,11 @@ async fn protect_transport_serves_over_tls() -> Result<(), Box<dyn std::error::E
         tls_profile: Default::default(),
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(ProtectProxy::new(config).run_with_observer(|address| {
-        let _ = sender.send(address);
-    }));
+    let server = tokio::spawn(crate::proxy::test_custody::proxy(config).run_with_observer(
+        |address| {
+            let _ = sender.send(address);
+        },
+    ));
     let address = tokio::time::timeout(std::time::Duration::from_secs(5), receiver).await??;
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -82,7 +84,7 @@ async fn api_protect_without_seed_refuses() {
         }
         config.spec_content = None;
         config.spec_path = Some("missing-spec.yaml".into());
-        let error = ProtectProxy::new(config)
+        let error = crate::proxy::test_custody::proxy(config)
             .run_with_observer(|_| panic!("a sidecar without custody served"))
             .await
             .test_unwrap_err();
@@ -191,7 +193,8 @@ async fn evidence_startup_refuses_unknown_receipt_tables() -> Result<(), Box<dyn
         Some("openapi: 3.0.3\ninfo:\n  title: Evidence\n  version: 1.0.0\npaths: {}\n".into());
     let error = tokio::time::timeout(
         Duration::from_secs(10),
-        ProtectProxy::new(config).run_with_observer(|_| panic!("invalid receipt catalog served")),
+        crate::proxy::test_custody::proxy(config)
+            .run_with_observer(|_| panic!("invalid receipt catalog served")),
     )
     .await?
     .err()
@@ -230,7 +233,7 @@ async fn evidence_startup_refuses_a_receipt_database_holding_revocations(
         Some("openapi: 3.0.3\ninfo:\n  title: Evidence\n  version: 1.0.0\npaths: {}\n".into());
     let outcome = tokio::time::timeout(
         Duration::from_secs(10),
-        ProtectProxy::new(config).run_with_observer(|_| {}),
+        crate::proxy::test_custody::proxy(config).run_with_observer(|_| {}),
     )
     .await;
     assert!(
@@ -291,9 +294,11 @@ async fn receipt_retention_runs_from_the_actual_proxy_serving_lifetime(
     config.spec_content =
         Some("openapi: 3.0.3\ninfo:\n  title: Evidence\n  version: 1.0.0\npaths: {}\n".into());
     let (ready, address) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(ProtectProxy::new(config).run_with_observer(move |address| {
-        let _ = ready.send(address);
-    }));
+    let task = tokio::spawn(crate::proxy::test_custody::proxy(config).run_with_observer(
+        move |address| {
+            let _ = ready.send(address);
+        },
+    ));
     let _address = tokio::time::timeout(Duration::from_secs(10), address).await??;
     let query = chio_kernel::ReceiptQuery::default().local_operator_admin();
     tokio::time::timeout(Duration::from_secs(8), async {
@@ -338,7 +343,7 @@ async fn durable_admission_refuses_external_budget_before_serving(
         drop(external);
         let mut config = sidecar.config;
         configure_external(&mut config, budget_db.to_string_lossy().into_owned());
-        let error = ProtectProxy::new(config)
+        let error = crate::proxy::test_custody::proxy(config)
             .run_with_observer(|_| panic!("sidecar served with an external budget"))
             .await
             .err()
@@ -364,7 +369,7 @@ async fn durable_receipt_store_enables_mediation_without_external_budget(
     let sidecar = durable_sidecar(directory.path())?;
     let (ready, address) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(
-        ProtectProxy::new(sidecar.config).run_with_observer(move |address| {
+        crate::proxy::test_custody::proxy(sidecar.config).run_with_observer(move |address| {
             let _ = ready.send(address);
         }),
     );
@@ -411,7 +416,7 @@ paths: {}
 "
         .into(),
     );
-    let outcome = ProtectProxy::new(config)
+    let outcome = crate::proxy::test_custody::proxy(config)
         .with_payment_adapter(Some(Box::new(
             chio_kernel::payment::SimPaymentAdapter::new(),
         )))
@@ -437,7 +442,7 @@ async fn payment_adapter_without_any_budget_authority_refuses_startup(
     assert!(config.receipt_db.is_none());
     assert!(config.budget_db.is_none());
     assert!(config.control_url.is_none());
-    let outcome = ProtectProxy::new(config)
+    let outcome = crate::proxy::test_custody::proxy(config)
         .with_payment_adapter(Some(Box::new(
             chio_kernel::payment::SimPaymentAdapter::new(),
         )))
@@ -462,7 +467,7 @@ async fn payment_adapter_installs_the_settlement_ledger_on_the_durable_receipt_s
     let sidecar = durable_sidecar(directory.path())?;
     let (ready, address) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(
-        ProtectProxy::new(sidecar.config)
+        crate::proxy::test_custody::proxy(sidecar.config)
             .with_payment_adapter(Some(Box::new(
                 chio_kernel::payment::SimPaymentAdapter::new(),
             )))
@@ -561,15 +566,15 @@ fn with_payment_adapter_threads_adapter_and_defaults_none() {
     // the proxy installs it on the mediation kernel and governed MustPrepay
     // can be prepaid. Absent the builder call the adapter defaults to `None`,
     // which keeps governed MustPrepay denied fail-closed.
-    let default = ProtectProxy::new(minimal_config());
+    let default = crate::proxy::test_custody::proxy(minimal_config());
     assert!(
         default.payment_adapter.is_none(),
         "a proxy defaults to no payment adapter, keeping governed MustPrepay denied"
     );
 
-    let configured = ProtectProxy::new(minimal_config()).with_payment_adapter(Some(Box::new(
-        chio_kernel::payment::SimPaymentAdapter::new(),
-    )));
+    let configured = crate::proxy::test_custody::proxy(minimal_config()).with_payment_adapter(
+        Some(Box::new(chio_kernel::payment::SimPaymentAdapter::new())),
+    );
     assert!(
         configured.payment_adapter.is_some(),
         "with_payment_adapter must thread the configured adapter into the proxy"
@@ -578,7 +583,7 @@ fn with_payment_adapter_threads_adapter_and_defaults_none() {
 
 #[test]
 fn threshold_approval_context_requires_explicit_trusted_source() {
-    let default = ProtectProxy::new(minimal_config());
+    let default = crate::proxy::test_custody::proxy(minimal_config());
     assert!(default.threshold_approvals.is_none());
 
     let resolver: Arc<dyn ThresholdApprovalContextResolver> = Arc::new(|_: &str, _: u64| {
@@ -592,12 +597,13 @@ fn threshold_approval_context_requires_explicit_trusted_source() {
         authority.clone(),
     )])
     .test_unwrap();
-    let configured =
-        ProtectProxy::new(minimal_config()).with_threshold_approvals(ProtectThresholdApprovals {
+    let configured = crate::proxy::test_custody::proxy(minimal_config()).with_threshold_approvals(
+        ProtectThresholdApprovals {
             policy_authority: authority.id(),
             keys: Arc::new(keys),
             context_resolver: resolver.clone(),
-        });
+        },
+    );
     assert!(configured
         .threshold_approvals
         .as_ref()
@@ -609,7 +615,7 @@ fn local_signing_key_does_not_enroll_an_approver() {
     use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver as _};
     let signers = crate::proxy::test_custody::signers();
     // Without threshold configuration the sidecar exposes no collector.
-    assert!(ProtectProxy::new(minimal_config())
+    assert!(crate::proxy::test_custody::proxy(minimal_config())
         .threshold_approvals
         .is_none());
     // With it, the policy authority and approvers are exactly the configured
@@ -626,12 +632,13 @@ fn local_signing_key_does_not_enroll_an_approver() {
             "authority unavailable".into(),
         ))
     });
-    let configured =
-        ProtectProxy::new(minimal_config()).with_threshold_approvals(ProtectThresholdApprovals {
+    let configured = crate::proxy::test_custody::proxy(minimal_config()).with_threshold_approvals(
+        ProtectThresholdApprovals {
             policy_authority: authority.id(),
             keys: Arc::new(keys),
             context_resolver: resolver,
-        });
+        },
+    );
     let approvals = configured.threshold_approvals.as_ref().test_unwrap();
     assert_eq!(approvals.policy_authority, authority.id());
     for key in [signers.receipt_key(), signers.capability_key()] {
@@ -642,4 +649,33 @@ fn local_signing_key_does_not_enroll_an_approver() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn durable_serving_refuses_without_original_admission_custody() {
+    let directory = tempfile::tempdir().test_unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+            .test_unwrap();
+    }
+    let mut config = minimal_config();
+    config.receipt_db = Some(
+        directory
+            .path()
+            .join("receipts.db")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let error = ProtectProxy::new(config)
+        .run_with_observer(|_| panic!("durable serving started without original custody"))
+        .await
+        .test_unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("requires host custody of original admission authorities"),
+        "{error}"
+    );
 }

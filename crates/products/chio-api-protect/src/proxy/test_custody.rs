@@ -152,3 +152,18 @@ impl VerifiesUnderCustody for chio_core_types::capability::CapabilityToken {
             .is_some_and(|key| matches!(self.verify_signature(key), Ok(true)))
     }
 }
+
+/// Test custody of original admission authorities and tool recoveries.
+pub(crate) fn original_admission_custody() -> crate::evaluator::OriginalAdmissionCustody {
+    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
+    crate::evaluator::OriginalAdmissionCustody {
+        authorities: origins.clone(),
+        tool_recoveries: origins,
+    }
+}
+
+/// A proxy with test custody of original admissions, as a durable host installs.
+pub(crate) fn proxy(config: crate::proxy::ProtectConfig) -> crate::proxy::ProtectProxy {
+    crate::proxy::ProtectProxy::new(config)
+        .with_original_admission_custody(original_admission_custody())
+}

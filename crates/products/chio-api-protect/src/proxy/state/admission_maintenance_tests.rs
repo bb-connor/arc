@@ -263,7 +263,10 @@ impl Fixture {
                 Arc::new(clock.clone()),
             )?,
         );
-        let durable = DurableAdmissionStores::serving(&authority);
+        let durable = DurableAdmissionStores::serving(
+            &authority,
+            crate::proxy::test_custody::original_admission_custody(),
+        );
         let budget = durable.budget_store.clone();
         let signer = Keypair::from_seed(&[27; 32]);
         let signers = crate::proxy::test_custody::signers_with_capability(&signer);

@@ -153,6 +153,7 @@ fn service_clock_is_shared_by_durable_admission_and_configured_budget_owners(
     let durable = open_durable_admission(
         receipt_path.to_str().ok_or("non-UTF8 path")?,
         Arc::new(clock.clone()),
+        Some(&crate::proxy::test_custody::original_admission_custody()),
     )?;
     let config = ProtectConfig {
         transport: Default::default(),

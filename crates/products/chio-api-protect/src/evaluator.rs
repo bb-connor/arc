@@ -66,10 +66,24 @@ pub(crate) struct DurableAdmissionStores {
     pub(crate) budget_store: Arc<dyn chio_kernel::budget_store::BudgetStore>,
     /// The stop control every kernel over this authority binds.
     pub(crate) stop: StopControl,
+    /// The host's independent custody of original admission authorities and
+    /// tool recoveries. No store read supplies it.
+    pub(crate) origins: OriginalAdmissionCustody,
+}
+
+/// Host custody of original admission authorities and tool recoveries for
+/// durable admission. The sidecar never defaults it.
+#[derive(Clone)]
+pub struct OriginalAdmissionCustody {
+    pub authorities: Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+    pub tool_recoveries: Arc<dyn chio_kernel::OriginalToolRecoveries>,
 }
 
 impl DurableAdmissionStores {
-    pub(crate) fn serving(authority: &chio_store_sqlite::SqliteAuthorityStore) -> Self {
+    pub(crate) fn serving(
+        authority: &chio_store_sqlite::SqliteAuthorityStore,
+        origins: OriginalAdmissionCustody,
+    ) -> Self {
         let store = Arc::new(authority.admission_operation_store());
         let fence = authority.mutation_fence();
         Self {
@@ -78,6 +92,7 @@ impl DurableAdmissionStores {
             outcome_store: Arc::new(authority.tool_outcome_store()),
             fence,
             budget_store: Arc::new(authority.budget_store()),
+            origins,
         }
     }
 }
@@ -245,7 +260,13 @@ impl RequestEvaluator {
         }
         if let Some(durable) = durable_admission {
             builder = builder
-                .durable_admission_stores(durable.store, durable.outcome_store, durable.fence)
+                .durable_admission_stores(
+                    durable.store,
+                    durable.outcome_store,
+                    durable.fence,
+                    durable.origins.authorities,
+                    durable.origins.tool_recoveries,
+                )
                 .stop_control(durable.stop);
         }
         if let Some(authority) = dpop_replay_authority {
@@ -647,7 +668,10 @@ mod tests {
             Vec::new(),
             Some(receipt_store),
             Some(revocation_store),
-            Some(DurableAdmissionStores::serving(&authority)),
+            Some(DurableAdmissionStores::serving(
+                &authority,
+                test_custody::original_admission_custody(),
+            )),
             None,
             false,
             Arc::new(chio_security_types::clock::SystemClock),
@@ -696,7 +720,10 @@ mod tests {
                 &authority_locks,
                 Arc::new(clock),
             )?;
-            Ok(DurableAdmissionStores::serving(&authority))
+            Ok(DurableAdmissionStores::serving(
+                &authority,
+                test_custody::original_admission_custody(),
+            ))
         };
         let authorizer = || StopAuthorizer::shared_credential("api-protect-test");
         {
