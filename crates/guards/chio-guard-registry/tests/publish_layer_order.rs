@@ -12,7 +12,7 @@ use chio_guard_registry::{
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, GUARD_WIT_WORLD, GUARD_WIT_WORLD_ANNOTATION,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
-use oci_client::manifest::OciDescriptor;
+use chio_guard_registry::wire::OciDescriptor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

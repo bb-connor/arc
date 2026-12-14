@@ -74,8 +74,14 @@ incomplete or tampered cache entries before verification.
 
 ## Dependencies
 
-`oci-client` supplies reference parsing and publication transport.
-Reqwest plus `chio-egress-contract` implement constrained HTTP retrieval.
+`oci-spec` supplies reference parsing. `wire` holds the serde shapes of the
+OCI image manifest and descriptor. Every registry request, pull and publish,
+goes through `chio-egress-contract`, whose TLS configuration comes from
+`chio-tls`. Publish uploads each blob in one request (POST, then PUT with the
+digest), puts the manifest under the tag, and answers a Bearer challenge with a
+`pull,push` token. A status other than the one the distribution spec names for
+a step fails the publish, and an upload `Location` on another origin is
+refused.
 `chio-core-types` provides strict JSON input decoding and key ids, SHA-256 binds
 descriptors, and `chio-wasm-guards` owns guard module signature verification.
 The optional `chio-reputation` dependency supplies marketplace reputation tiers.

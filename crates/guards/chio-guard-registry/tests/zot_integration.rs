@@ -2,7 +2,6 @@
 
 mod common;
 
-use std::convert::TryFrom;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -15,9 +14,6 @@ use chio_guard_registry::{
     GuardRegistryConfig, GuardRegistryError, RegistryCredentials, Sha256Digest,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
-use oci_client::client::{Client, ClientConfig, ClientProtocol};
-use oci_client::secrets::RegistryAuth;
-use oci_client::Reference;
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::GenericImage;
@@ -53,7 +49,7 @@ async fn zot_publish_pull_verify_and_offline_paths() -> TestResult<()> {
     assert!(publish.config_url.contains(&publish.config_digest));
     assert!(publish.manifest_url.contains(REPOSITORY));
 
-    let digest = registry.manifest_digest().await?;
+    let digest = publish.manifest_digest.clone();
     let pull_ref = registry.pull_ref(&digest)?;
     let trusted = publisher.trust();
     let expected = GuardModuleExpectation {
@@ -156,7 +152,6 @@ impl ZotRegistry {
     fn guard_client(&self) -> Result<GuardRegistryClient, GuardRegistryError> {
         GuardRegistryClient::try_new(GuardRegistryConfig {
             allow_http_registries: vec![self.registry.clone()],
-            ..GuardRegistryConfig::default()
         })
     }
 
@@ -166,17 +161,6 @@ impl ZotRegistry {
 
     fn pull_ref(&self, digest: &str) -> Result<GuardOciRef, GuardRegistryError> {
         format!("oci://{}/{REPOSITORY}@{digest}", self.registry).parse::<GuardOciRef>()
-    }
-
-    async fn manifest_digest(&self) -> TestResult<String> {
-        let reference = format!("{}/{REPOSITORY}:{TAG}", self.registry).parse::<Reference>()?;
-        let client = Client::try_from(ClientConfig {
-            protocol: ClientProtocol::HttpsExcept(vec![self.registry.clone()]),
-            ..ClientConfig::default()
-        })?;
-        Ok(client
-            .fetch_manifest_digest(&reference, &RegistryAuth::Anonymous)
-            .await?)
     }
 }
 

@@ -1,7 +1,6 @@
 //! OCI distribution primitives for Chio guard artifacts.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::TryFrom;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -10,13 +9,11 @@ use chio_egress_contract::{
     client_builder_with_contract, send_with_contract, ContractClient, ContractRequestBuilder,
     ContractResponse, HttpEgressContract,
 };
-use oci_client::client::{ClientConfig, ClientProtocol, Config, ImageData, ImageLayer};
-use oci_client::errors::OciDistributionError;
-use oci_client::secrets::RegistryAuth;
-use oci_client::{Client, ParseError, Reference};
+use oci_spec::distribution::{ParseError, Reference};
 use reqwest::header::{ACCEPT, USER_AGENT, WWW_AUTHENTICATE};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+
+use crate::wire::{Config, ImageData, ImageLayer};
 
 /// OCI artifact media type for a Chio guard bundle.
 pub const GUARD_ARTIFACT_MEDIA_TYPE: &str = "application/vnd.chio.guard.v1+wasm";
@@ -78,9 +75,19 @@ pub enum GuardRegistryError {
     #[error("invalid registry client config: {0}")]
     InvalidClientConfig(&'static str),
 
-    /// The OCI registry client returned an error.
-    #[error("registry operation failed: {0}")]
-    Registry(#[from] OciDistributionError),
+    /// A publish artifact's manifest descriptors do not name its blobs.
+    #[error("guard publish artifact is inconsistent: {0}")]
+    PublishArtifactMismatch(String),
+
+    /// A registry publish request was refused or answered with an
+    /// unexpected status or header.
+    #[error("guard publish to {url} failed: {message}")]
+    PublishRejected {
+        /// Upload, manifest or token URL.
+        url: String,
+        /// What was refused or unexpected.
+        message: String,
+    },
 
     /// The OCI artifact config media type was not the Chio guard config type.
     #[error("guard OCI config media type mismatch: expected {expected}, got {actual}")]
@@ -391,33 +398,11 @@ pub enum RegistryCredentials {
     },
 }
 
-impl RegistryCredentials {
-    pub(crate) fn to_registry_auth(&self) -> RegistryAuth {
-        match self {
-            Self::Anonymous => RegistryAuth::Anonymous,
-            Self::Basic { username, password } => {
-                RegistryAuth::Basic(username.clone(), password.clone())
-            }
-        }
-    }
-}
-
 /// Configuration for the guard registry client.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardRegistryConfig {
     /// Registries allowed to use HTTP instead of HTTPS.
     pub allow_http_registries: Vec<String>,
-    /// Maximum concurrent uploads.
-    pub max_concurrent_upload: usize,
-}
-
-impl Default for GuardRegistryConfig {
-    fn default() -> Self {
-        Self {
-            allow_http_registries: Vec::new(),
-            max_concurrent_upload: oci_client::client::DEFAULT_MAX_CONCURRENT_UPLOAD,
-        }
-    }
 }
 
 impl GuardRegistryConfig {
@@ -428,47 +413,23 @@ impl GuardRegistryConfig {
             ));
         }
 
-        if self.max_concurrent_upload == 0 {
-            return Err(GuardRegistryError::InvalidClientConfig(
-                "registry concurrency limits must be greater than zero",
-            ));
-        }
-
         Ok(())
-    }
-
-    fn into_oci_config(self) -> Result<ClientConfig> {
-        self.validate()?;
-
-        Ok(ClientConfig {
-            protocol: if self.allow_http_registries.is_empty() {
-                ClientProtocol::Https
-            } else {
-                ClientProtocol::HttpsExcept(self.allow_http_registries)
-            },
-            accept_invalid_certificates: false,
-            platform_resolver: None,
-            max_concurrent_upload: self.max_concurrent_upload,
-            ..ClientConfig::default()
-        })
     }
 }
 
-/// OCI registry client for guard artifacts.
-#[derive(Clone)]
+/// OCI registry client for guard artifacts. Every request goes through
+/// `chio-egress-contract`, so TLS comes from `chio-tls`.
+#[derive(Debug, Clone)]
 pub struct GuardRegistryClient {
-    pub(crate) client: Client,
     allow_http_registries: Vec<String>,
 }
 
 impl GuardRegistryClient {
     /// Build a registry client with fail-closed defaults.
     pub fn try_new(config: GuardRegistryConfig) -> Result<Self> {
-        let allow_http_registries = config.allow_http_registries.clone();
-        let client = Client::try_from(config.into_oci_config()?)?;
+        config.validate()?;
         Ok(Self {
-            client,
-            allow_http_registries,
+            allow_http_registries: config.allow_http_registries,
         })
     }
 
@@ -494,54 +455,72 @@ impl GuardRegistryClient {
             max_bytes,
             not_found,
         } = read;
-        let mut contract = self.registry_egress_contract_for_url(url)?;
-        contract.max_response_bytes = max_bytes.max(1);
-        let client = self.registry_http_client(url, &contract)?;
-        let mut request = client
-            .get(url)
-            .header(USER_AGENT, "chio-guard-registry")
-            .header(ACCEPT, accept)
-            .query(query);
-        if let RegistryCredentials::Basic { username, password } = credentials {
-            request = request.basic_auth(username, Some(password));
-        }
+        let mut auth = RegistryAuthState::new(
+            reference.registry(),
+            reference.repository(),
+            RegistryScope::Pull,
+            credentials,
+        );
         let response = self
-            .send_registry_request(url, &contract, &client, request)
-            .await?;
-
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            let challenge = response
-                .headers()
-                .get(WWW_AUTHENTICATE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(parse_bearer_challenge);
-            if let Some(challenge) = challenge {
-                let token = self
-                    .registry_bearer_token(reference, credentials, &challenge)
-                    .await?;
-                let response = client
+            .send_authorized(&mut auth, url, max_bytes, |client| {
+                client
                     .get(url)
                     .header(USER_AGENT, "chio-guard-registry")
                     .header(ACCEPT, accept)
-                    .bearer_auth(token)
-                    .query(query);
-                let response = self
-                    .send_registry_request(url, &contract, &client, response)
-                    .await?;
-                return registry_response_body(url, response, not_found);
-            }
-        }
-
+                    .query(query)
+            })
+            .await?;
         registry_response_body(url, response, not_found)
+    }
+
+    /// Send one registry request with the credentials of `auth`. On a 401
+    /// with a Bearer challenge it fetches a token for the scope of `auth`,
+    /// keeps it for later requests, and sends the request once more.
+    pub(crate) async fn send_authorized<F>(
+        &self,
+        auth: &mut RegistryAuthState<'_>,
+        url: &str,
+        max_bytes: u64,
+        build: F,
+    ) -> Result<ContractResponse>
+    where
+        F: Fn(&ContractClient) -> ContractRequestBuilder,
+    {
+        let mut contract = self.registry_egress_contract_for_url(url)?;
+        contract.max_response_bytes = max_bytes.max(1);
+        let client = self.registry_http_client(url, &contract)?;
+        let request = auth.apply(build(&client));
+        let response = self
+            .send_registry_request(url, &contract, &client, request)
+            .await?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED || auth.token.is_some() {
+            return Ok(response);
+        }
+        let challenge = response
+            .headers()
+            .get(WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_bearer_challenge);
+        let Some(challenge) = challenge else {
+            return Ok(response);
+        };
+        let token = self.registry_bearer_token(auth, &challenge).await?;
+        auth.token = Some(token);
+        let request = auth.apply(build(&client));
+        self.send_registry_request(url, &contract, &client, request)
+            .await
     }
 
     async fn registry_bearer_token(
         &self,
-        reference: &GuardOciRef,
-        credentials: &RegistryCredentials,
+        auth: &RegistryAuthState<'_>,
         challenge: &BearerChallenge,
     ) -> Result<String> {
-        let scope = format!("repository:{}:pull", reference.repository());
+        let scope = format!(
+            "repository:{}:{}",
+            auth.repository,
+            auth.scope.actions()
+        );
         let contract = self.registry_egress_contract_for_url(&challenge.realm)?;
         let client = self.registry_http_client(&challenge.realm, &contract)?;
         let mut request = client
@@ -551,11 +530,11 @@ impl GuardRegistryClient {
         if let Some(service) = challenge.service.as_deref() {
             request = request.query(&[("service", service)]);
         }
-        if let RegistryCredentials::Basic { username, password } = credentials {
+        if let RegistryCredentials::Basic { username, password } = auth.credentials {
             let realm = reqwest::Url::parse(&challenge.realm).map_err(|_| {
                 GuardRegistryError::InvalidClientConfig("invalid registry token realm")
             })?;
-            if normalized_reqwest_url_authority(&realm)? != reference.registry() {
+            if normalized_reqwest_url_authority(&realm)? != auth.registry {
                 return Err(GuardRegistryError::InvalidClientConfig(
                     "cross-origin registry credential delegation is not configured",
                 ));
@@ -672,6 +651,58 @@ impl GuardRegistryClient {
     }
 }
 
+/// The action set a bearer token is requested for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegistryScope {
+    Pull,
+    PullPush,
+}
+
+impl RegistryScope {
+    fn actions(self) -> &'static str {
+        match self {
+            Self::Pull => "pull",
+            Self::PullPush => "pull,push",
+        }
+    }
+}
+
+/// Credentials and the bearer token obtained for one registry repository.
+pub(crate) struct RegistryAuthState<'a> {
+    registry: &'a str,
+    repository: &'a str,
+    scope: RegistryScope,
+    credentials: &'a RegistryCredentials,
+    token: Option<String>,
+}
+
+impl<'a> RegistryAuthState<'a> {
+    pub(crate) fn new(
+        registry: &'a str,
+        repository: &'a str,
+        scope: RegistryScope,
+        credentials: &'a RegistryCredentials,
+    ) -> Self {
+        Self {
+            registry,
+            repository,
+            scope,
+            credentials,
+            token: None,
+        }
+    }
+
+    fn apply(&self, request: ContractRequestBuilder) -> ContractRequestBuilder {
+        match (&self.token, self.credentials) {
+            (Some(token), _) => request.bearer_auth(token),
+            (None, RegistryCredentials::Basic { username, password }) => {
+                request.basic_auth(username, Some(password))
+            }
+            (None, RegistryCredentials::Anonymous) => request,
+        }
+    }
+}
+
 pub(crate) struct RegistryRead<'a> {
     pub url: &'a str,
     pub query: &'a [(&'a str, &'a str)],
@@ -713,7 +744,7 @@ fn registry_response_body(
     Ok(Some(body.to_vec()))
 }
 
-fn normalized_reqwest_url_authority(url: &reqwest::Url) -> Result<String> {
+pub(crate) fn normalized_reqwest_url_authority(url: &reqwest::Url) -> Result<String> {
     let host = url
         .host_str()
         .ok_or_else(|| GuardRegistryError::ReferrersMalformed {
@@ -783,7 +814,7 @@ impl PulledGuardArtifact {
 
         Ok(Self {
             reference,
-            config: image.config.data.to_vec(),
+            config: image.config.data,
             wit: GuardArtifactLayer::new(wit, GUARD_WIT_LAYER_ROLE),
             module: GuardArtifactLayer::new(module, GUARD_MODULE_LAYER_ROLE),
             manifest: GuardArtifactLayer::new(manifest, GUARD_MANIFEST_LAYER_ROLE),
@@ -854,7 +885,7 @@ pub struct GuardArtifactLayer {
 impl GuardArtifactLayer {
     fn new(layer: ImageLayer, role: &'static str) -> Self {
         Self {
-            data: layer.data.to_vec(),
+            data: layer.data,
             media_type: layer.media_type,
             role,
         }
@@ -914,34 +945,25 @@ mod tests {
 
     #[test]
     fn registry_config_defaults_are_fail_closed() {
-        let config = match GuardRegistryConfig::default().into_oci_config() {
-            Ok(config) => config,
+        let client = match GuardRegistryClient::try_new(GuardRegistryConfig::default()) {
+            Ok(client) => client,
             Err(error) => panic!("default config should validate: {error}"),
         };
 
-        assert!(matches!(config.protocol, ClientProtocol::Https));
-        assert!(!config.accept_invalid_certificates);
-        assert!(config.platform_resolver.is_none());
-        assert!(config.max_concurrent_upload > 0);
+        assert_eq!(client.scheme_for("ghcr.io"), "https");
+        assert!(matches!(
+            client.registry_egress_contract_for_url("http://ghcr.io/v2/"),
+            Err(GuardRegistryError::InvalidClientConfig(_))
+        ));
     }
 
     #[test]
     fn rejects_invalid_registry_config() {
         let empty_http_exception = GuardRegistryConfig {
             allow_http_registries: vec![String::new()],
-            ..GuardRegistryConfig::default()
         };
         assert!(matches!(
-            empty_http_exception.into_oci_config(),
-            Err(GuardRegistryError::InvalidClientConfig(_))
-        ));
-
-        let zero_concurrency = GuardRegistryConfig {
-            max_concurrent_upload: 0,
-            ..GuardRegistryConfig::default()
-        };
-        assert!(matches!(
-            zero_concurrency.into_oci_config(),
+            GuardRegistryClient::try_new(empty_http_exception),
             Err(GuardRegistryError::InvalidClientConfig(_))
         ));
     }
@@ -1028,7 +1050,6 @@ mod tests {
             layers,
             digest: Some(DIGEST.to_owned()),
             config: Config::new(b"{}".to_vec(), GUARD_CONFIG_MEDIA_TYPE.to_owned(), None),
-            manifest: None,
         }
     }
 }

@@ -59,7 +59,6 @@ impl Registry {
     fn client(&self) -> Result<GuardRegistryClient, GuardRegistryError> {
         GuardRegistryClient::try_new(GuardRegistryConfig {
             allow_http_registries: vec![self.authority.clone()],
-            ..Default::default()
         })
     }
 

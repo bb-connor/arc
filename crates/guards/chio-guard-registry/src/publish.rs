@@ -4,20 +4,28 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use oci_client::client::{Config, ImageLayer, PushResponse};
-use oci_client::manifest::{OciImageManifest, OCI_IMAGE_MEDIA_TYPE};
-use oci_client::Reference;
 use chio_core_types::crypto::KeyId;
+use chio_egress_contract::ContractResponse;
 use chio_wasm_guards::SignedWasmModule;
+use oci_spec::distribution::Reference;
+use reqwest::header::{CONTENT_TYPE, LOCATION, USER_AGENT};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::oci::{
-    has_explicit_registry, has_explicit_tag, GuardRegistryClient, GuardRegistryError,
-    RegistryCredentials, Result, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE,
-    GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MANIFEST_LAYER_ROLE, GUARD_MODULE_LAYER_MEDIA_TYPE,
-    GUARD_MODULE_LAYER_ROLE, GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, OCI_SCHEME,
+    has_explicit_registry, has_explicit_tag, normalized_reqwest_url_authority,
+    GuardRegistryClient, GuardRegistryError, RegistryAuthState, RegistryCredentials, RegistryScope,
+    Result, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_MANIFEST_LAYER_MEDIA_TYPE,
+    GUARD_MANIFEST_LAYER_ROLE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_ROLE,
+    GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, OCI_SCHEME,
 };
+use crate::wire::{sha256_digest, Config, ImageLayer, OciImageManifest, OCI_IMAGE_MEDIA_TYPE};
+
+/// Response bodies of publish requests are not used; this bounds them.
+const PUBLISH_MAX_RESPONSE_BYTES: u64 = 64 * 1024;
+/// Header in which a registry reports the digest of stored content.
+const DOCKER_CONTENT_DIGEST: &str = "docker-content-digest";
 
 /// Current Chio guard WIT world pinned by the v2 artifact schema.
 pub const GUARD_WIT_WORLD: &str = "chio:guard/guard@0.2.0";
@@ -37,7 +45,7 @@ pub struct GuardPublishRef {
 }
 
 impl GuardPublishRef {
-    /// Return the underlying `oci-client` reference.
+    /// Return the underlying OCI reference.
     pub fn as_oci_reference(&self) -> &Reference {
         &self.reference
     }
@@ -255,52 +263,184 @@ impl GuardPublishArtifact {
 pub struct GuardPublishResponse {
     /// Pullable URL for the config blob.
     pub config_url: String,
-    /// Pullable URL for the image manifest.
+    /// URL of the tagged image manifest.
     pub manifest_url: String,
     /// Digest of the config blob included in the manifest descriptor.
     pub config_digest: String,
+    /// Digest of the manifest bytes sent, the pin for a later pull.
+    pub manifest_digest: String,
+}
+
+impl GuardPublishArtifact {
+    /// Check that the manifest descriptors name the exact config and layer
+    /// bytes, in order.
+    fn ensure_descriptors_match(&self) -> Result<()> {
+        let mismatch = GuardRegistryError::PublishArtifactMismatch;
+        if self.manifest.config.digest != sha256_digest(&self.config.data)
+            || self.manifest.config.media_type != self.config.media_type
+        {
+            return Err(mismatch(
+                "manifest config descriptor does not name the config blob".to_owned(),
+            ));
+        }
+        if self.manifest.layers.len() != self.layers.len() {
+            return Err(mismatch(format!(
+                "manifest names {} layers, artifact has {}",
+                self.manifest.layers.len(),
+                self.layers.len()
+            )));
+        }
+        for (index, (descriptor, layer)) in self.manifest.layers.iter().zip(&self.layers).enumerate()
+        {
+            if descriptor.digest != sha256_digest(&layer.data)
+                || descriptor.media_type != layer.media_type
+            {
+                return Err(mismatch(format!(
+                    "manifest layer descriptor {index} does not name its layer blob"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl GuardRegistryClient {
     /// Push a prebuilt guard artifact to a concrete OCI registry.
+    ///
+    /// Each blob is uploaded monolithically (POST, then PUT with its
+    /// digest), then the manifest is put under the tag. A Bearer challenge
+    /// is answered with a `pull,push` token. Any status other than the one
+    /// the distribution spec names for a step fails the publish.
     pub async fn publish_guard_artifact(
         &self,
         reference: &GuardPublishRef,
         artifact: GuardPublishArtifact,
         credentials: &RegistryCredentials,
     ) -> Result<GuardPublishResponse> {
-        let push = self
-            .client
-            .push(
-                reference.as_oci_reference(),
-                &artifact.layers,
-                artifact.config.clone(),
-                &credentials.to_registry_auth(),
-                Some(artifact.manifest.clone()),
-            )
+        artifact.ensure_descriptors_match()?;
+        let manifest_media_type = artifact
+            .manifest
+            .media_type
+            .clone()
+            .unwrap_or_else(|| OCI_IMAGE_MEDIA_TYPE.to_owned());
+        let manifest_json = serde_json::to_vec(&artifact.manifest)?;
+        let manifest_digest = sha256_digest(&manifest_json);
+        let base = format!(
+            "{}://{}/v2/{}",
+            self.scheme_for(reference.registry()),
+            reference.registry(),
+            reference.repository()
+        );
+        let mut auth = RegistryAuthState::new(
+            reference.registry(),
+            reference.repository(),
+            RegistryScope::PullPush,
+            credentials,
+        );
+
+        let config_digest = artifact.manifest.config.digest.clone();
+        self.push_blob(&mut auth, &base, reference.registry(), &artifact.config.data, &config_digest)
             .await?;
+        for (descriptor, layer) in artifact.manifest.layers.iter().zip(&artifact.layers) {
+            self.push_blob(&mut auth, &base, reference.registry(), &layer.data, &descriptor.digest)
+                .await?;
+        }
 
-        Ok(push_response(push, artifact.manifest.config.digest))
+        let manifest_url = format!("{base}/manifests/{}", reference.tag());
+        let response = self
+            .send_authorized(&mut auth, &manifest_url, PUBLISH_MAX_RESPONSE_BYTES, |client| {
+                client
+                    .put(manifest_url.as_str())
+                    .header(USER_AGENT, "chio-guard-registry")
+                    .header(CONTENT_TYPE, manifest_media_type.as_str())
+                    .body(manifest_json.clone())
+            })
+            .await?;
+        expect_status(&manifest_url, &response, StatusCode::CREATED)?;
+        if let Some(reported) = response.headers().get(DOCKER_CONTENT_DIGEST) {
+            let reported = reported.to_str().unwrap_or_default();
+            if reported != manifest_digest {
+                return Err(GuardRegistryError::PublishRejected {
+                    url: manifest_url,
+                    message: format!(
+                        "registry stored manifest {reported}, sent {manifest_digest}"
+                    ),
+                });
+            }
+        }
+
+        Ok(GuardPublishResponse {
+            config_url: format!("{base}/blobs/{config_digest}"),
+            manifest_url,
+            config_digest,
+            manifest_digest,
+        })
+    }
+
+    async fn push_blob(
+        &self,
+        auth: &mut RegistryAuthState<'_>,
+        base: &str,
+        registry: &str,
+        data: &[u8],
+        digest: &str,
+    ) -> Result<()> {
+        let start_url = format!("{base}/blobs/uploads/");
+        let response = self
+            .send_authorized(auth, &start_url, PUBLISH_MAX_RESPONSE_BYTES, |client| {
+                client
+                    .post(start_url.as_str())
+                    .header(USER_AGENT, "chio-guard-registry")
+                    .body(Vec::<u8>::new())
+            })
+            .await?;
+        expect_status(&start_url, &response, StatusCode::ACCEPTED)?;
+        let upload_url = upload_location(&start_url, registry, &response)?;
+        let response = self
+            .send_authorized(auth, &upload_url, PUBLISH_MAX_RESPONSE_BYTES, |client| {
+                client
+                    .put(upload_url.as_str())
+                    .header(USER_AGENT, "chio-guard-registry")
+                    .header(CONTENT_TYPE, "application/octet-stream")
+                    .query(&[("digest", digest)])
+                    .body(data.to_vec())
+            })
+            .await?;
+        expect_status(&upload_url, &response, StatusCode::CREATED)
     }
 }
 
-fn layer(data: Vec<u8>, media_type: &str, role: &str) -> ImageLayer {
-    ImageLayer::new(
-        data,
-        media_type.to_owned(),
-        Some(BTreeMap::from([(
-            GUARD_LAYER_ROLE_ANNOTATION.to_owned(),
-            role.to_owned(),
-        )])),
-    )
+fn expect_status(url: &str, response: &ContractResponse, expected: StatusCode) -> Result<()> {
+    if response.status() == expected {
+        return Ok(());
+    }
+    Err(GuardRegistryError::PublishRejected {
+        url: url.to_owned(),
+        message: format!("expected HTTP {expected}, got HTTP {}", response.status()),
+    })
 }
 
-fn push_response(push: PushResponse, config_digest: String) -> GuardPublishResponse {
-    GuardPublishResponse {
-        config_url: push.config_url,
-        manifest_url: push.manifest_url,
-        config_digest,
+/// The upload session URL from `Location`. It must stay on the registry's
+/// own scheme and authority, so credentials never go to another origin.
+fn upload_location(start_url: &str, registry: &str, response: &ContractResponse) -> Result<String> {
+    let rejected = |message: &str| GuardRegistryError::PublishRejected {
+        url: start_url.to_owned(),
+        message: message.to_owned(),
+    };
+    let location = response
+        .headers()
+        .get(LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| rejected("upload response omitted Location"))?;
+    let start = reqwest::Url::parse(start_url).map_err(|_| rejected("invalid upload URL"))?;
+    let upload = start
+        .join(location)
+        .map_err(|_| rejected("invalid upload Location"))?;
+    if upload.scheme() != start.scheme() || normalized_reqwest_url_authority(&upload)? != registry
+    {
+        return Err(rejected("upload Location leaves the registry origin"));
     }
+    Ok(upload.to_string())
 }
 
 #[cfg(test)]

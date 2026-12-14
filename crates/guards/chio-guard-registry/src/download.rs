@@ -8,10 +8,7 @@ use crate::{
     cache::{descriptor_for_layer, validate_descriptor, validate_top_level_manifest_shape},
     input::{MAX_ARTIFACT_BYTES, MAX_JSON_BYTES},
 };
-use oci_client::{
-    client::{Config, ImageData, ImageLayer},
-    manifest::{OciDescriptor, OciImageManifest},
-};
+use crate::wire::{Config, ImageData, ImageLayer, OciDescriptor, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 impl GuardRegistryClient {
@@ -158,7 +155,6 @@ impl GuardRegistryClient {
                 layers,
                 config,
                 digest: Some(reference.digest().as_str().to_string()),
-                manifest: Some(manifest),
             },
         )
     }

@@ -17,6 +17,7 @@ pub mod offline;
 pub mod publish;
 pub mod pull;
 pub mod verify;
+pub mod wire;
 
 #[cfg(feature = "marketplace")]
 pub use marketplace::{
