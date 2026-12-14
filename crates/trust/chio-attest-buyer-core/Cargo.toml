@@ -15,7 +15,7 @@ name = "chio_attest_buyer_core"
 chio-core-types = { workspace = true }
 chio-federation = { workspace = true }
 chio-governance = { workspace = true }
-chio-selective-disclosure = { workspace = true, features = ["bbs"] }
+chio-selective-disclosure = { workspace = true }
 chio-workflow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -14,10 +14,6 @@ pub enum ChioPackageError {
     Governance(String),
     #[error("federation verification failed: {0}")]
     Federation(String),
-    #[error("selective disclosure verification failed: {0}")]
-    SelectiveDisclosure(String),
-    #[error("trusted issuer registry failed: {0}")]
-    TrustedIssuer(String),
     #[error("verifier trust bundle failed: {0}")]
     TrustBundle(String),
     #[error("workflow intersection failed: {0}")]
