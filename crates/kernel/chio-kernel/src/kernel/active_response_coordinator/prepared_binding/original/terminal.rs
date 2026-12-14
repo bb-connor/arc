@@ -7,7 +7,7 @@ use crate::kernel::authorities::{
 };
 use crate::kernel::signing_task::signing_error;
 use chio_core_types::crypto::{AuthorityRole, PublicKey};
-use chio_kernel_core::receipts::GovernedTerminalBinding;
+use chio_kernel_core::receipts::{validate_governed_terminal_operator, GovernedTerminalBinding};
 use chio_kernel_core::{ReceiptOperation, ReceiptSigningError};
 
 /// Neither a replay row nor a borrowed proof can mint this one-use attempt.
@@ -31,7 +31,7 @@ impl<'a> GovernedTerminalAttempt<'a> {
 /// The outbox consumes the exact signed pair while the installation remains
 /// pinned. The private permit also prevents manufacture outside this module.
 pub(in crate::kernel) struct IssuedGovernedTerminal<'a> {
-    pub(in crate::kernel) original: &'a KernelAuthoritySnapshot,
+    pub(in crate::kernel) origin: GovernedTerminalOrigin<'a>,
     pub(in crate::kernel) current: &'a AdmissionOperation,
     pub(in crate::kernel) executor_receipt: &'a ChioReceipt,
     pub(in crate::kernel) receipt: ChioReceipt,
@@ -49,7 +49,50 @@ fn original_key(snapshot: &KernelAuthoritySnapshot) -> Result<&PublicKey, Kernel
     Ok(key)
 }
 
-impl FreshActiveResponseCommit<'_> {
+impl FreshSelection {
+    /// Check receipt eligibility before the first write, approval commit
+    /// and effect. Keep the selected installation pinned through each use.
+    pub(in crate::kernel::active_response_coordinator::prepared_binding) fn pin_issuance(
+        &self,
+    ) -> Result<(OriginalUsePermit, &PublicKey), KernelError> {
+        let kernel = self.kernel.as_ref();
+        let original = self.original.as_ref();
+        let in_use = acquire_original_use(original).ok_or_else(changed)?;
+        self.original_threshold()
+            .require_live_installation(&kernel.authority_snapshot())?;
+        let key = original_key(original)?;
+        let execution = &self.execution;
+        let executor = execution.executor_authority();
+        if self.verified.operation.policy_hash() != kernel.config.policy_hash
+            || execution.response_plan().tenant_id != self.request.response_plan().tenant_id
+        {
+            return Err(changed());
+        }
+        kernel.validate_active_response_executor_enrollment(original, executor)?;
+        kernel.validate_live_active_response_executor_roles(executor)?;
+        kernel.validate_active_response_executor_roster(
+            executor,
+            &self.verified.threshold_requirement,
+        )?;
+        kernel.ensure_receipt_persistence_ready()?;
+        let authorization = self.request.authorization();
+        let intent = authorization
+            .governed_intent()
+            .as_active_response_plan()
+            .ok_or_else(changed)?;
+        validate_governed_terminal_operator(
+            &self.verified.operator,
+            authorization.operator_capability(),
+            intent.ordered_effects(),
+            executor.subject(),
+            key,
+        )
+        .map_err(signing_error)?;
+        Ok((in_use, key))
+    }
+}
+
+impl FreshActiveResponseCommit {
     /// The caller holds the installed executor's dispatch gate. Acquire
     /// before any work and keep the original-use permit through publication.
     pub(in crate::kernel::active_response_coordinator::prepared_binding) fn execute_and_finalize(
@@ -59,21 +102,8 @@ impl FreshActiveResponseCommit<'_> {
     ) -> Result<ActiveResponseExecutionEvidence, KernelError> {
         let selection = &self.selection;
         selection.require_owner(kernel, request)?;
-        let original = selection.original.as_ref();
-        let in_use = acquire_original_use(original).ok_or_else(changed)?;
-        selection
-            .original_threshold()
-            .require_live_installation(&kernel.authority_snapshot())?;
-        let key = original_key(original)?;
+        let (in_use, key) = selection.pin_issuance()?;
         let execution = &selection.execution;
-        let executor = execution.executor_authority();
-        kernel.validate_active_response_executor_enrollment(original, executor)?;
-        kernel.validate_live_active_response_executor_roles(executor)?;
-        kernel.validate_active_response_executor_roster(
-            executor,
-            &selection.verified.threshold_requirement,
-        )?;
-        kernel.ensure_receipt_persistence_ready()?;
         let installed = kernel
             .active_response_executor
             .as_ref()
@@ -113,8 +143,8 @@ impl FreshActiveResponseCommit<'_> {
         in_use: OriginalUsePermit,
     ) -> Result<(), KernelError> {
         let selection = &self.selection;
-        let kernel = selection.kernel;
-        let request = selection.request;
+        let kernel = selection.kernel.as_ref();
+        let request = selection.request.as_ref();
         let original = selection.original.as_ref();
         let execution = &selection.execution;
         let operator = &selection.verified.operator;
@@ -166,7 +196,7 @@ impl FreshActiveResponseCommit<'_> {
         // unless the same dispatch and approval still own this operation.
         let checked = self.prove_terminal(kernel, request, permit, execution, evidence)?;
         kernel.publish_governed_terminal(IssuedGovernedTerminal {
-            original,
+            origin: selection.terminal_origin(&self.committed, &self.applied)?,
             current: &checked.commit.committed,
             executor_receipt: checked.completion.completion_receipt(),
             receipt,

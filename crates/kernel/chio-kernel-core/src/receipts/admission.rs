@@ -35,6 +35,9 @@ pub use governed::{
     validate_governed_terminal_operator, GovernedTerminalBinding, GovernedTerminalSigner,
 };
 
+mod governed_compensation;
+pub use governed_compensation::{GovernedCompensationBinding, GovernedCompensationSigner};
+
 mod native;
 pub use native::{NativeReceiptBinding, NativeReceiptSigner};
 

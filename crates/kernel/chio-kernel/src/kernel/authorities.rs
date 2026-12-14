@@ -265,6 +265,23 @@ impl KernelAuthorities {
         .sign(attempt)
     }
 
+    /// The original classified cancellation alone can supply this attempt.
+    pub(in crate::kernel) fn sign_governed_compensation(
+        &self,
+        attempt: super::active_response_coordinator::GovernedCompensationAttempt<'_>,
+    ) -> Result<chio_core_types::receipt::body::ChioReceipt, ReceiptSigningError> {
+        use super::active_response_coordinator::GovernedCompensationAttempt;
+
+        if !attempt.belongs_to(self) {
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        chio_kernel_core::receipts::GovernedCompensationSigner::new(
+            &self.receipt.signer,
+            GovernedCompensationAttempt::project,
+        )?
+        .sign(attempt)
+    }
+
     /// Only the original durable finalizer can consume this slot. Even
     /// another installation with the same public key is not its owner.
     pub(in crate::kernel) fn sign_durable_terminal(

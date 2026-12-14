@@ -108,7 +108,7 @@ impl ChioKernel {
         &self,
         issued: IssuedGovernedTerminal<'_>,
     ) -> Result<(), KernelError> {
-        let original = issued.original;
+        let original = issued.origin.original.as_ref();
         let owner = original.authorities();
         let kernel_pin = owner
             .freeze(AuthorityRole::Receipt)
@@ -145,14 +145,10 @@ impl ChioKernel {
             AdmissionCleanupActionKind::TerminalReceipt,
             &payload,
         )?;
-        let staged =
-            self.swap_terminal_receipt_with_action(store, current, &terminal, action.clone())?;
-        // This operation cannot report success while another lease holder
-        // still owes the publication, even if the CAS has committed.
-        if !self.claim_and_publish_terminal_receipt(store, &staged, &action, || {
-            self.validate_anchored_terminal_payload(store, &staged, &payload, kernel_pin)?;
-            self.record_terminal_outbox_receipt(original, &payload.receipt)
-        })? {
+        let held =
+            super::OriginalTerminal::retain(self, issued.origin, current, None, terminal, action)?;
+        let staged = held.stage_first(self, store)?;
+        if !held.publish(self, store, self.approval_store.as_deref(), &staged)? {
             return Err(KernelError::Internal(
                 "governed terminal receipt is pending under another lease".into(),
             ));

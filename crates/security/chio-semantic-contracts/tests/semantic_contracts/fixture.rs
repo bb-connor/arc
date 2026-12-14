@@ -338,6 +338,24 @@ pub fn semantic_fixture(
 }
 
 impl SemanticFixture {
+    pub fn keys(&self) -> Result<chio_core_types::crypto::DisjointRoleKeys, ContractError> {
+        use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
+        DisjointRoleKeys::from_pins(
+            [
+                &self.operator,
+                &self.publisher,
+                &self.resolver,
+                &self.endorser,
+                &self.annotator,
+                &self.transformer,
+                &self.prerequisite,
+            ]
+            .into_iter()
+            .map(|key| (AuthorityRole::SemanticRootRecovery, key.public_key())),
+        )
+        .map_err(|_| ContractError::BindingMismatch)
+    }
+
     pub fn compile_with(
         &self,
         expected_scope: &RecoveryScopeV1,
@@ -347,8 +365,11 @@ impl SemanticFixture {
             &self.deployment,
             expected_scope,
             core::slice::from_ref(&self.package),
-            &self.operator.public_key(),
-            &[self.publisher.public_key()],
+            chio_semantic_contracts::SemanticRoots {
+                operator: self.operator.public_key().id(),
+                publishers: &[self.publisher.public_key().id()],
+                keys: &self.keys()?,
+            },
             exposed,
             &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,
         )
@@ -381,6 +402,7 @@ impl SemanticFixture {
     ) -> Result<VerifiedSemanticInvocationV1, ContractError> {
         verify_semantic_invocation(
             &self.compiled()?,
+            &self.keys()?,
             invocation,
             expected,
             &mut VerificationBudget::new(4096, MAX_RECOVERY_VERIFICATION_WORK)?,

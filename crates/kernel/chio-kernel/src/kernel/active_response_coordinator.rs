@@ -66,8 +66,13 @@ mod executor_error;
 #[cfg(test)]
 mod fresh_tests;
 mod prepared_binding;
-pub use prepared_binding::OriginalActiveResponseAuthority;
-pub(in crate::kernel) use prepared_binding::{GovernedTerminalAttempt, IssuedGovernedTerminal};
+pub use prepared_binding::{
+    FreshActiveResponseCommit, FreshActiveResponsePreparation, OriginalActiveResponseAuthority,
+};
+pub(in crate::kernel) use prepared_binding::{
+    GovernedCompensationAttempt, GovernedTerminalAttempt, GovernedTerminalOrigin,
+    IssuedGovernedCompensation, IssuedGovernedTerminal,
+};
 
 pub use admission_request::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit,
@@ -277,7 +282,7 @@ impl ChioKernel {
             }
             VerifiedActiveResponseAdmission::Governed(mut verified) => {
                 self.validate_active_response_coordinator_profiles()?;
-                let (mut operation, created_by_this_attempt) =
+                let (mut operation, _) =
                     self.create_active_response_operation(&verified.operation)?;
                 let executor_authority = self.active_response_executor_identity_in(live)?;
                 if operation.coordinator_authority_id() != executor_authority.authority_id() {
@@ -318,22 +323,11 @@ impl ChioKernel {
                         return Err(error);
                     }
                     Err(ActiveResponseOperationAnchorJournalError::Conflict) => {
-                        let denial = active_response_denied(
+                        // A journal conflict does not establish who owns
+                        // the approval. No cancellation or signature here.
+                        return Err(active_response_internal(
                             "persisted active-response preparation is stale",
-                        );
-                        if created_by_this_attempt
-                            && matches!(
-                                operation.state(),
-                                AdmissionOperationState::Prepared
-                                    | AdmissionOperationState::ApprovalReserved
-                            )
-                        {
-                            let _ = self.claim_pre_dispatch_compensation(
-                                operation.operation_id(),
-                                &denial.to_string(),
-                            )?;
-                        }
-                        return Err(denial);
+                        ));
                     }
                 };
                 verified.authorized_at_unix_ms = retained_anchor.authorized_at_unix_ms;

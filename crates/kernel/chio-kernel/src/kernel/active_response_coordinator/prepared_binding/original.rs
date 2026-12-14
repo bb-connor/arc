@@ -12,12 +12,12 @@ pub(in crate::kernel) use terminal::{GovernedTerminalAttempt, IssuedGovernedTerm
 /// A restart needs a separate independently authenticated history source.
 #[must_use]
 pub struct OriginalActiveResponseAuthority<'a> {
-    selection: &'a FreshSelection<'a>,
+    selection: &'a FreshSelection,
     operation: &'a AdmissionOperation,
     approval: &'a ApprovalReservation,
 }
 
-impl FreshActiveResponsePreparation<'_> {
+impl FreshActiveResponsePreparation {
     pub(in crate::kernel::active_response_coordinator) fn original_authority(
         &self,
     ) -> OriginalActiveResponseAuthority<'_> {
@@ -29,7 +29,7 @@ impl FreshActiveResponsePreparation<'_> {
     }
 }
 
-impl FreshActiveResponseCommit<'_> {
+impl FreshActiveResponseCommit {
     pub(in crate::kernel::active_response_coordinator) fn original_authority(
         &self,
     ) -> OriginalActiveResponseAuthority<'_> {
@@ -92,7 +92,7 @@ impl OriginalActiveResponseAuthority<'_> {
         plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
     ) -> Result<&ActiveResponseAdmissionRequest, KernelError> {
-        let request = self.selection.request;
+        let request = self.selection.request.as_ref();
         self.require_binding(kernel, request, binding)?;
         if request.response_plan() != plan {
             return Err(active_response_denied(
@@ -207,7 +207,7 @@ impl OriginalActiveResponseAuthority<'_> {
 /// operation needs independent authority. Keep the classified owner alive.
 #[must_use]
 pub(super) struct CommittedResponseProof<'a> {
-    commit: &'a FreshActiveResponseCommit<'a>,
+    commit: &'a FreshActiveResponseCommit,
     completion: &'a ActiveResponseExecutionEvidence,
 }
 
@@ -271,12 +271,12 @@ fn require_committed_dispatch(
     Ok(())
 }
 
-impl FreshActiveResponseCommit<'_> {
+impl FreshActiveResponseCommit {
     /// Only the selected commit and its own executor request can be
     /// corroborated. No lookup here may substitute a new installation.
     fn check_terminal_installation(&self) -> Result<(), KernelError> {
         let selected = &self.selection;
-        let kernel = selected.kernel;
+        let kernel = selected.kernel.as_ref();
         let original = selected.original_threshold();
         original.require_live_installation(&kernel.authority_snapshot())?;
         let installed = kernel
@@ -304,7 +304,7 @@ impl FreshActiveResponseCommit<'_> {
         evidence: &ActiveResponseExecutionEvidence,
     ) -> Result<(), KernelError> {
         let selected = &self.selection;
-        let request = selected.request;
+        let request = selected.request.as_ref();
         let execution = &selected.execution;
         let verified = &selected.verified;
         let operator = &verified.operator;

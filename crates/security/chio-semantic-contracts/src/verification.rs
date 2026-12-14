@@ -1,11 +1,13 @@
 //! Pure recomputation of one semantic invocation against an explicit native
 //! observation. No effect port, clock or store is reachable from here.
+use crate::registry::resolve_semantic_key;
 use crate::work::units;
 use crate::{
     evaluate_semantic_selector, resolve_semantic_constraints, validate_semantic_payload,
     CompiledSemanticRegistryV1, ResolvedSemanticConstraintsV1,
 };
 use alloc::vec::Vec;
+use chio_core_types::crypto::RoleKeyResolver;
 use chio_core_types::recovery::{
     semantic_action_digest, semantic_content_digest, semantic_key_digest, SemanticInvocationV1,
     SignedSemanticAnnotationV1,
@@ -181,11 +183,12 @@ pub fn semantic_annotated_influence(
 /// - `WorkBudgetExceeded` on exhaustion.
 pub fn verify_semantic_invocation(
     registry: &CompiledSemanticRegistryV1,
+    keys: &dyn RoleKeyResolver,
     invocation: &SemanticInvocationV1,
     expected: &SemanticInvocationExpectationV1<'_>,
     budget: &mut VerificationBudget,
 ) -> Result<VerifiedSemanticInvocationV1, ContractError> {
-    verify_invocation(registry, invocation, expected, budget, true)
+    verify_invocation(registry, keys, invocation, expected, budget, true)
 }
 
 /// Recompute input restriction data only. Every signature, binding, source,
@@ -194,11 +197,12 @@ pub fn verify_semantic_invocation(
 /// authority.
 pub fn verify_semantic_input_restrictions(
     registry: &CompiledSemanticRegistryV1,
+    keys: &dyn RoleKeyResolver,
     invocation: &SemanticInvocationV1,
     expected: &SemanticInvocationExpectationV1<'_>,
     budget: &mut VerificationBudget,
 ) -> Result<VerifiedSemanticInputRestrictionsV1, ContractError> {
-    verify_invocation(registry, invocation, expected, budget, false)
+    verify_invocation(registry, keys, invocation, expected, budget, false)
         .map(|facts| VerifiedSemanticInputRestrictionsV1 { facts })
 }
 
@@ -209,6 +213,7 @@ fn signed(valid: chio_core_types::Result<bool>) -> Result<bool, ContractError> {
 
 fn verify_invocation(
     registry: &CompiledSemanticRegistryV1,
+    keys: &dyn RoleKeyResolver,
     invocation: &SemanticInvocationV1,
     expected: &SemanticInvocationExpectationV1<'_>,
     budget: &mut VerificationBudget,
@@ -244,9 +249,9 @@ fn verify_invocation(
     budget.charge(32)?;
     let audience = &invocation.audience;
     let acl = audience.body();
-    if semantic_key_digest(audience.authority_key()).map_err(|_| ContractError::Malformed)?
-        != route.resolver_key
-        || !signed(audience.verify_integrity_embedded_key())?
+    let resolved = resolve_semantic_key(keys, audience.authority_key().id())?;
+    if semantic_key_digest(&resolved).map_err(|_| ContractError::Malformed)? != route.resolver_key
+        || !signed(audience.verify_signature(&resolved))?
         || acl.scope != action.scope
         || acl.provider != destination.provider
         || acl.account != destination.account
@@ -293,13 +298,13 @@ fn verify_invocation(
         budget.charge(units(&[32, annotators.len()])?)?;
         let body = annotation.body();
         observed_facts = add_facts(observed_facts, body.facts.as_slice().len())?;
-        let key = semantic_key_digest(annotation.authority_key())
-            .map_err(|_| ContractError::Malformed)?;
+        let resolved = resolve_semantic_key(keys, annotation.authority_key().id())?;
+        let key = semantic_key_digest(&resolved).map_err(|_| ContractError::Malformed)?;
         let authority = annotators
             .iter()
             .find(|authority| authority.key == key)
             .ok_or(ContractError::BindingMismatch)?;
-        if !signed(annotation.verify_integrity_embedded_key())?
+        if !signed(annotation.verify_signature(&resolved))?
             || body.scope != action.scope
             || !action.inputs.as_slice().contains(&body.input)
             || (body.externally_influenced && !action.externally_influenced)
@@ -400,9 +405,10 @@ fn verify_invocation(
         budget.charge(units(&[32, endorsements.len(), required_assertions.len()])?)?;
         let body = endorsement.body();
         observed_facts = add_facts(observed_facts, body.assertions.as_slice().len())?;
-        if semantic_key_digest(endorsement.authority_key()).map_err(|_| ContractError::Malformed)?
+        let resolved = resolve_semantic_key(keys, endorsement.authority_key().id())?;
+        if semantic_key_digest(&resolved).map_err(|_| ContractError::Malformed)?
             != route.endorsement_key
-            || !signed(endorsement.verify_integrity_embedded_key())?
+            || !signed(endorsement.verify_signature(&resolved))?
             || body.scope != action.scope
             || body.target != (SemanticEndorsementTargetV1::ExactAction { action: digest })
             || body.influence != action.influence
@@ -440,10 +446,10 @@ fn verify_invocation(
     if let Some(transformation) = &invocation.transformation {
         budget.charge(32)?;
         let body = transformation.body();
-        if semantic_key_digest(transformation.authority_key())
-            .map_err(|_| ContractError::Malformed)?
+        let resolved = resolve_semantic_key(keys, transformation.authority_key().id())?;
+        if semantic_key_digest(&resolved).map_err(|_| ContractError::Malformed)?
             != route.transformation_key
-            || !signed(transformation.verify_integrity_embedded_key())?
+            || !signed(transformation.verify_signature(&resolved))?
             || body.scope != action.scope
             || body.output != action.payload
             || body.output_label != action.source_label
@@ -470,10 +476,10 @@ fn verify_invocation(
         observed_facts = add_facts(observed_facts, 1)?;
         // A proof covers the dependent action's exact reviewed input version
         // and material, never another version of the same resource.
-        if semantic_key_digest(prerequisite.authority_key())
-            .map_err(|_| ContractError::Malformed)?
+        let resolved = resolve_semantic_key(keys, prerequisite.authority_key().id())?;
+        if semantic_key_digest(&resolved).map_err(|_| ContractError::Malformed)?
             != route.prerequisite_key
-            || !signed(prerequisite.verify_integrity_embedded_key())?
+            || !signed(prerequisite.verify_signature(&resolved))?
             || body.scope != action.scope
             || body.action != digest
             || body.purpose != destination.purpose

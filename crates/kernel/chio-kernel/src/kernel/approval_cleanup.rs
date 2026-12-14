@@ -1,8 +1,13 @@
 use crate::approval::{ApprovalReservation, ApprovalSetReservationInput, ApprovalStore};
-use crate::security_admission_operation::{AdmissionOperation, ReplayReservationState};
+use crate::security_admission_operation::{
+    AdmissionDispatchState, AdmissionOperation, AdmissionOperationKind, ReplayReservationState,
+};
 
 use super::admission_cleanup::ApprovalCleanupPayload;
 use super::{ChioKernel, KernelError};
+
+#[cfg(test)]
+mod governed_tests;
 
 pub(super) fn approval_set_input_is_valid(input: &ApprovalSetReservationInput) -> bool {
     ApprovalSetReservationInput::new(
@@ -28,6 +33,64 @@ fn exact_reservation(
     Ok(reservation)
 }
 
+fn approval_cleanup_store<'a>(
+    approval_store: Option<&'a dyn ApprovalStore>,
+    operation: &AdmissionOperation,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<&'a dyn ApprovalStore, KernelError> {
+    if operation.approval_set_hash() != Some(approval_set.approval_set_hash())
+        || !approval_set_input_is_valid(approval_set)
+    {
+        return Err(KernelError::Internal(
+            "approval cleanup input does not match the operation".to_string(),
+        ));
+    }
+    approval_store.ok_or_else(|| {
+        KernelError::Internal(
+            "approval cleanup authority is unavailable for a journaled action".to_string(),
+        )
+    })
+}
+
+/// Corroborate a pre-dispatch cancellation against the original approval store.
+/// Recovery cannot create the tombstone or acquire fresh denial ownership.
+pub(in crate::kernel) fn require_cancelled_governed_approval(
+    approval_store: Option<&dyn ApprovalStore>,
+    operation: &AdmissionOperation,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<(), KernelError> {
+    if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
+        || operation.dispatch_state() != AdmissionDispatchState::NotStarted
+    {
+        return Err(KernelError::Internal(
+            "governed approval cancellation requires a pre-dispatch operation".to_string(),
+        ));
+    }
+    let store = approval_cleanup_store(approval_store, operation, approval_set)?;
+    if !store.supports_classified_approval_reservations()
+        || !store.supports_classified_approval_cancellation()
+    {
+        return Err(KernelError::Internal(
+            "governed approval cleanup requires classified reservation and cancellation"
+                .to_string(),
+        ));
+    }
+    let reservation = store
+        .get_approval_reservation(operation.operation_id())
+        .map_err(|error| KernelError::Internal(format!("approval cleanup lookup failed: {error}")))?
+        .ok_or_else(|| {
+            KernelError::Internal("governed approval reservation is missing".to_string())
+        })?;
+    if exact_reservation(reservation, operation, approval_set)?.state()
+        != ReplayReservationState::Cancelled
+    {
+        return Err(KernelError::Internal(
+            "governed approval cleanup requires a cancelled reservation".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 impl ChioKernel {
     pub(super) fn execute_approval_cleanup(
         &self,
@@ -35,19 +98,23 @@ impl ChioKernel {
         operation: &AdmissionOperation,
         payload: ApprovalCleanupPayload,
     ) -> Result<(), KernelError> {
-        if payload.operation_id != operation.operation_id()
-            || operation.approval_set_hash() != Some(payload.approval_set.approval_set_hash())
-            || !approval_set_input_is_valid(&payload.approval_set)
-        {
+        if payload.operation_id != operation.operation_id() {
             return Err(KernelError::Internal(
                 "approval cleanup input does not match the operation".to_string(),
             ));
         }
-        let store = approval_store.ok_or_else(|| {
-            KernelError::Internal(
-                "approval cleanup authority is unavailable for a journaled action".to_string(),
-            )
-        })?;
+        let store = match operation.kind() {
+            AdmissionOperationKind::GovernedActiveResponse => {
+                return require_cancelled_governed_approval(
+                    approval_store,
+                    operation,
+                    &payload.approval_set,
+                );
+            }
+            AdmissionOperationKind::ToolDispatch => {
+                approval_cleanup_store(approval_store, operation, &payload.approval_set)?
+            }
+        };
         let reservation = match store
             .get_approval_reservation(operation.operation_id())
             .map_err(|error| {

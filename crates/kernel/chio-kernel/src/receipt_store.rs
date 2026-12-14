@@ -21,6 +21,9 @@ use chio_security_types::ports::OpaqueReceiptRef;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::evidence::CapabilitySnapshot;
 
+mod receipt_trust;
+pub use receipt_trust::{ReceiptTrustError, TrustedKernelKeys};
+
 /// Durable logical active-defense evidence index backed by signed receipts.
 ///
 /// Implementations append the receipt and publish the unique logical evidence

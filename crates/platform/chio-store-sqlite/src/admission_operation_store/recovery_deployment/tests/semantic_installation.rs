@@ -148,18 +148,7 @@ fn installation(
         native_authority: binding.clone(),
         security_context: profile.security_context,
     };
-    chio_semantic_contracts::compile_semantic_registry(
-        &value.deployment,
-        &value.deployment.body().scope,
-        value.packages.as_slice(),
-        &value.operator_root,
-        value.publisher_roots.as_slice(),
-        value.exposed.as_slice(),
-        &mut chio_security_types::work::VerificationBudget::new(
-            4096,
-            chio_security_types::recovery::MAX_RECOVERY_VERIFICATION_WORK,
-        )?,
-    )?;
+    value.compile(&profile.scope)?;
     Ok(value)
 }
 

@@ -25,21 +25,27 @@ fn prepared() -> TestResult<AdmissionOperation> {
 fn only_a_committed_dispatch_can_be_wrapped_once() -> TestResult {
     let initial = prepared()?;
     let policy = initial.policy_hash();
-    assert!(checked_terminal_transition(&initial, policy).is_err());
+    assert!(
+        matches!(checked_terminal_transition(&initial, policy), Err(KernelError::ReceiptSigningFailed(message)) if message == "governed terminal receipt lost its original binding")
+    );
     let reserved = initial.transition_checked(
         AdmissionOperationState::ApprovalReserved,
         AdmissionDispatchState::NotStarted,
         7,
         None,
     )?;
-    assert!(checked_terminal_transition(&reserved, policy).is_err());
+    assert!(
+        matches!(checked_terminal_transition(&reserved, policy), Err(KernelError::ReceiptSigningFailed(message)) if message == "governed terminal receipt lost its original binding")
+    );
     let dispatch = reserved.transition_checked(
         AdmissionOperationState::DispatchCommitted,
         AdmissionDispatchState::Committed,
         7,
         None,
     )?;
-    assert!(checked_terminal_transition(&dispatch, &"55".repeat(32)).is_err());
+    assert!(
+        matches!(checked_terminal_transition(&dispatch, &"55".repeat(32)), Err(KernelError::ReceiptSigningFailed(message)) if message == "governed terminal receipt lost its original binding")
+    );
     let terminal = checked_terminal_transition(&dispatch, policy)?;
     assert_eq!(terminal.state(), AdmissionOperationState::Completed);
     assert_eq!(
@@ -49,7 +55,9 @@ fn only_a_committed_dispatch_can_be_wrapped_once() -> TestResult {
     assert_eq!(terminal.version(), dispatch.version() + 1);
     assert_eq!(terminal.coordinator_lease_epoch(), 7);
     assert!(terminal.has_same_prepared_binding(&initial));
-    assert!(checked_terminal_transition(&terminal, policy).is_err());
+    assert!(
+        matches!(checked_terminal_transition(&terminal, policy), Err(KernelError::ReceiptSigningFailed(message)) if message == "governed terminal receipt lost its original binding")
+    );
     Ok(())
 }
 
@@ -69,6 +77,8 @@ fn a_previous_error_cannot_be_erased_by_success_projection() -> TestResult {
             7,
             Some("prior authority failure".into()),
         )?;
-    assert!(checked_terminal_transition(&dispatch, initial.policy_hash()).is_err());
+    assert!(
+        matches!(checked_terminal_transition(&dispatch, initial.policy_hash()), Err(KernelError::ReceiptSigningFailed(message)) if message == "governed terminal receipt lost its original binding")
+    );
     Ok(())
 }

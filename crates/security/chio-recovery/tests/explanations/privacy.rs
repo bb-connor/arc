@@ -1,6 +1,6 @@
 use super::common::*;
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::recovery::{decode_contract, SignedRecoveryExplanationViewV1};
+use chio_core_types::recovery::decode_contract;
 use chio_recovery::evaluate_explanation;
 use chio_security_types::recovery::{
     BoundedList, ContractError, EvidenceRef, ExplanationFactStateV1, ExplanationFactTargetV1,
@@ -10,14 +10,11 @@ use chio_security_types::recovery::{
 use chio_security_types::InformationLabel;
 
 #[test]
-fn hidden_membership_candidates_costs_and_deadlines_have_identical_public_signatures() -> Result {
+fn hidden_membership_candidates_costs_and_deadlines_preserve_verified_public_views() -> Result {
     let baseline = Fixture::new()?;
     let (expected, baseline_report) = baseline.payloads()?;
-    let expected_signed = canonical_json_bytes(&SignedRecoveryExplanationViewV1::sign(
-        expected.clone(),
-        &baseline.key,
-    )?)?;
-    let text = String::from_utf8(expected_signed.clone())?;
+    let expected_signed = baseline.verified_public_view(expected.clone())?;
+    let text = std::str::from_utf8(&expected_signed.0)?;
     for secret in [
         "secret-group",
         "low-entropy",
@@ -68,7 +65,7 @@ fn hidden_membership_candidates_costs_and_deadlines_have_identical_public_signat
         let (view, report) = f.payloads()?;
         assert_eq!(view, expected, "hidden world {world}");
         assert_eq!(
-            canonical_json_bytes(&SignedRecoveryExplanationViewV1::sign(view, &f.key)?)?,
+            f.verified_public_view(view)?,
             expected_signed,
             "hidden world {world}"
         );

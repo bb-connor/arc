@@ -5,6 +5,8 @@
 //! surface after a human responds. The design follows
 //! `docs/protocols/HUMAN-IN-THE-LOOP-PROTOCOL.md`.
 
+#[cfg(test)]
+mod classified_cancellation_tests;
 mod collector;
 mod tool_context;
 
@@ -449,6 +451,17 @@ impl ApprovalReservationCommitOutcome {
     }
 }
 
+/// Only the transaction that changed the exact reservation from `Reserved`
+/// to `Cancelled` may return `Applied`. An identical cancelled tombstone
+/// proves the earlier decision for reconciliation only. It confers no
+/// ownership of a fresh cancellation or pre-dispatch denial.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCancelOutcome {
+    Applied(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
 impl ApprovalReservation {
     pub fn new(
         operation_id: String,
@@ -653,6 +666,12 @@ pub trait ApprovalStore: Send + Sync {
         false
     }
 
+    /// Whether exact cancellation is classified atomically against commit.
+    /// Neither durability nor classified reserve/commit implies this guarantee.
+    fn supports_classified_approval_cancellation(&self) -> bool {
+        false
+    }
+
     /// Atomically bind a normalized approval-token digest set to an operation.
     /// A failed or uncertain write never establishes creation ownership.
     fn reserve_approval_set(
@@ -674,6 +693,26 @@ pub trait ApprovalStore: Send + Sync {
     ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
+        ))
+    }
+
+    /// Match the operation ID, set hash, ordered token IDs and digests, and
+    /// proposal deadline in the same transaction as cancellation, including
+    /// on retry. Serialize against commit so at most one transition can win.
+    /// Return `Applied` only after durably changing `Reserved` to `Cancelled`,
+    /// and `Existing` only for an already exact `Cancelled` tombstone. Neither
+    /// commit nor a new reservation may revive the cancelled operation.
+    ///
+    /// Missing, committed, malformed or mismatched rows and uncertain writes
+    /// are errors. Never create a reservation, infer ownership from readback,
+    /// or delegate to cancellation by operation ID alone.
+    fn cancel_exact_approval_reservation(
+        &self,
+        _operation_id: &str,
+        _approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCancelOutcome, ApprovalStoreError> {
+        Err(ApprovalStoreError::Backend(
+            "classified approval cancellation is unavailable".to_string(),
         ))
     }
 

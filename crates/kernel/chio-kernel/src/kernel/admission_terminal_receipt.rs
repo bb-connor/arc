@@ -8,7 +8,11 @@ use crate::security_admission_operation::{
     AdmissionOperationStore,
 };
 
+mod compensation;
 mod executor;
+mod original;
+pub(in crate::kernel) mod pending;
+pub(in crate::kernel) use original::OriginalTerminal;
 mod governed;
 mod verification;
 use verification::terminal_action;
@@ -59,161 +63,14 @@ impl ChioKernel {
             )));
         }
         let bounded_reason = super::active_response_coordinator::bounded_admission_error(reason);
-        let compensation_pending = current.transition_checked(
-            AdmissionOperationState::CompensationPending,
-            AdmissionDispatchState::NotStarted,
-            current.coordinator_lease_epoch(),
-            Some(bounded_reason.clone()),
-        )?;
-        let terminal = compensation_pending.transition_checked(
-            AdmissionOperationState::CompensatedBeforeDispatch,
-            AdmissionDispatchState::NotStarted,
-            compensation_pending.coordinator_lease_epoch(),
-            Some(bounded_reason.clone()),
-        )?;
-        let payload =
-            self.build_compensation_terminal_receipt_payload(&terminal, &bounded_reason)?;
-        validate_terminal_receipt_payload(&terminal, &payload, &self.public_key())?;
-        let action = AdmissionCleanupAction::pending(
+        // Re-entry can only stage the previously signed instance. Reading
+        // a reservation or observing a conflict cannot authorize a denial.
+        OriginalTerminal::lookup(self, store, current)?.repeat_stage(
+            self,
+            store,
             current,
-            AdmissionCleanupActionKind::TerminalReceipt,
-            &payload,
-        )?;
-        let request = AdmissionOperationCompareAndSwap {
-            operation_id: current.operation_id(),
-            expected_version: current.version(),
-            coordinator_lease_epoch: current.coordinator_lease_epoch(),
-            next_state: compensation_pending.state(),
-            next_dispatch_state: compensation_pending.dispatch_state(),
-            next_coordinator_lease_epoch: compensation_pending.coordinator_lease_epoch(),
-            last_error: compensation_pending.last_error().map(ToOwned::to_owned),
-        };
-        match store.compare_and_swap_with_cleanup_action(request, action.clone()) {
-            Ok(AdmissionOperationCasOutcome::Applied(staged)) => Ok(staged),
-            Ok(AdmissionOperationCasOutcome::Conflict(observed)) => self
-                .validate_recovered_compensation_stage(
-                    store,
-                    &compensation_pending,
-                    &action,
-                    observed,
-                    None,
-                ),
-            Ok(AdmissionOperationCasOutcome::Missing) => Err(KernelError::Internal(
-                "compensation operation disappeared during signed outbox staging".to_string(),
-            )),
-            Err(error) => {
-                let observed = store.load(current.operation_id())?.ok_or_else(|| {
-                    KernelError::Internal(
-                        "compensation operation disappeared after uncertain signed outbox staging"
-                            .to_string(),
-                    )
-                })?;
-                self.validate_recovered_compensation_stage(
-                    store,
-                    &compensation_pending,
-                    &action,
-                    observed,
-                    Some(error.to_string()),
-                )
-            }
-        }
-    }
-
-    fn validate_recovered_compensation_stage(
-        &self,
-        store: &dyn AdmissionOperationStore,
-        expected_pending: &AdmissionOperation,
-        expected_action: &AdmissionCleanupAction,
-        observed: AdmissionOperation,
-        uncertain_error: Option<String>,
-    ) -> Result<AdmissionOperation, KernelError> {
-        let retained = terminal_action(
-            store.load_cleanup_actions(expected_pending.operation_id())?,
-            expected_pending,
-        );
-        if same_operation_projection(&observed, expected_pending)
-            && retained.is_ok_and(|action| {
-                action.state() == AdmissionCleanupActionState::Pending
-                    && exact_cleanup_action(&action, expected_action)
-            })
-        {
-            return Ok(observed);
-        }
-        Err(KernelError::Internal(match uncertain_error {
-            Some(error) => format!(
-                "signed compensation staging is uncertain after `{error}` and exact recovery failed"
-            ),
-            None => format!(
-                "signed compensation staging conflicted at {} without its exact outbox",
-                observed.state().as_str()
-            ),
-        }))
-    }
-
-    fn build_compensation_terminal_receipt_payload(
-        &self,
-        terminal: &AdmissionOperation,
-        reason: &str,
-    ) -> Result<TerminalReceiptOutboxPayload, KernelError> {
-        if terminal.policy_hash() != self.config.policy_hash {
-            return Err(KernelError::ReceiptSigningFailed(
-                "compensation receipt policy hash does not match the installed kernel policy"
-                    .to_string(),
-            ));
-        }
-        let receipt_authority_id = format!("kernel:{}", self.public_key().id().to_hex());
-        if terminal.kind() == AdmissionOperationKind::ToolDispatch
-            && terminal.coordinator_authority_id() != receipt_authority_id
-        {
-            return Err(KernelError::ReceiptSigningFailed(
-                "tool-dispatch compensation receipt signer does not match the operation coordinator"
-                    .to_string(),
-            ));
-        }
-        let receipt_content = receipt_content_for_output(None, None)?;
-        let action = ToolCallAction::from_parameters(serde_json::json!({
-            "operation_id": terminal.operation_id(),
-            "request_binding_hash": terminal.request_binding_hash(),
-            "terminal_state": terminal.state().as_str(),
-        }))
-        .map_err(|error| {
-            KernelError::ReceiptSigningFailed(format!(
-                "failed to bind compensation receipt action: {error}"
-            ))
-        })?;
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(terminal.request_id()),
-            capability_id: terminal.capability_id(),
-            tool_name: "admission_compensation",
-            server_id: "chio.kernel",
-            decision: Decision::Deny {
-                reason: reason.to_string(),
-                guard: "kernel.admission_compensation".to_string(),
-            },
-            action,
-            content_hash: receipt_content.content_hash,
-            canonical_content: receipt_content.canonical_content,
-            metadata: crate::kernel::receipt_identity::with_identity_disposition(
-                Some(security_admission_operation_metadata(terminal)),
-                IdentityDisposition::Terminal,
-            ),
-            timestamp: self.read_authority_time()?.as_secs(),
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })?;
-        Ok(TerminalReceiptOutboxPayload {
-            schema: TERMINAL_RECEIPT_OUTBOX_SCHEMA.to_string(),
-            operation_id: terminal.operation_id().to_string(),
-            request_binding_hash: terminal.request_binding_hash().to_string(),
-            terminal_state: terminal.state(),
-            terminal_dispatch_state: terminal.dispatch_state(),
-            terminal_coordinator_lease_epoch: terminal.coordinator_lease_epoch(),
-            terminal_version: terminal.version(),
-            terminal_last_error: terminal.last_error().map(ToOwned::to_owned),
-            receipt_authority_id,
-            receipt,
-            executor_receipt: None,
-        })
+            &bounded_reason,
+        )
     }
 
     fn validate_staged_compensation_receipt(
@@ -226,30 +83,11 @@ impl ChioKernel {
                 "staged compensation receipt requires compensation_pending state".to_string(),
             ));
         }
-        let terminal = compensation_pending.transition_checked(
-            AdmissionOperationState::CompensatedBeforeDispatch,
-            AdmissionDispatchState::NotStarted,
-            compensation_pending.coordinator_lease_epoch(),
-            compensation_pending.last_error().map(ToOwned::to_owned),
-        )?;
-        let action = terminal_action(
-            store.load_cleanup_actions(compensation_pending.operation_id())?,
+        OriginalTerminal::lookup(self, store, compensation_pending)?.verify_staged(
+            self,
+            store,
             compensation_pending,
-        )?;
-        if action.state() != AdmissionCleanupActionState::Pending {
-            return Err(KernelError::Internal(
-                "staged compensation receipt changed its action binding".to_string(),
-            ));
-        }
-        let payload: TerminalReceiptOutboxPayload =
-            chio_core::canonical::UntrustedJsonText::from_wire(
-                (action.payload_json()).as_bytes(),
-                crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
-            )
-            .and_then(|input| input.decode_signed())
-            .map_err(crate::KernelError::from)?;
-        validate_terminal_receipt_payload(&terminal, &payload, &self.public_key())?;
-        Ok(payload)
+        )
     }
 
     fn validate_terminal_compensation_receipt(
@@ -263,19 +101,7 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        let action = terminal_action(
-            store.load_cleanup_actions(terminal.operation_id())?,
-            terminal,
-        )?;
-        let payload: TerminalReceiptOutboxPayload =
-            chio_core::canonical::UntrustedJsonText::from_wire(
-                (action.payload_json()).as_bytes(),
-                crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
-            )
-            .and_then(|input| input.decode_signed())
-            .map_err(crate::KernelError::from)?;
-        self.validate_terminal_receipt_payload_with_store(store, terminal, &payload)?;
-        Ok(payload)
+        OriginalTerminal::lookup(self, store, terminal)?.verify_staged(self, store, terminal)
     }
 
     pub(super) fn validate_terminal_receipt_binding_with_store(
@@ -283,37 +109,21 @@ impl ChioKernel {
         store: &dyn AdmissionOperationStore,
         terminal: &AdmissionOperation,
     ) -> Result<(), KernelError> {
-        let action = terminal_action(
-            store.load_cleanup_actions(terminal.operation_id())?,
-            terminal,
-        )?;
-        let payload: TerminalReceiptOutboxPayload =
-            chio_core::canonical::UntrustedJsonText::from_wire(
-                (action.payload_json()).as_bytes(),
-                crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
-            )
-            .and_then(|input| input.decode_signed())
-            .map_err(crate::KernelError::from)?;
-        self.validate_terminal_receipt_payload_with_store(store, terminal, &payload)
+        OriginalTerminal::lookup(self, store, terminal)?.verify_staged(self, store, terminal)?;
+        Ok(())
     }
 
     pub(super) fn finalize_staged_compensation_terminal_receipt(
         &self,
         store: &dyn AdmissionOperationStore,
         compensation_pending: &AdmissionOperation,
+        approval_store: Option<&dyn crate::approval::ApprovalStore>,
     ) -> Result<AdmissionOperation, KernelError> {
-        let payload = self.validate_staged_compensation_receipt(store, compensation_pending)?;
-        let terminal = compensation_pending.transition_checked(
-            AdmissionOperationState::CompensatedBeforeDispatch,
-            AdmissionDispatchState::NotStarted,
-            compensation_pending.coordinator_lease_epoch(),
-            compensation_pending.last_error().map(ToOwned::to_owned),
-        )?;
-        self.commit_terminal_receipt_outbox_with_store(
+        OriginalTerminal::lookup(self, store, compensation_pending)?.finalize_compensation(
+            self,
             store,
+            approval_store,
             compensation_pending,
-            &terminal,
-            &payload,
         )
     }
 
@@ -338,72 +148,12 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        let terminal = dispatch_committed.transition_checked(
-            AdmissionOperationState::Completed,
-            AdmissionDispatchState::EffectCompleted,
-            dispatch_committed.coordinator_lease_epoch(),
-            None,
-        )?;
-        // The kernel must authenticate the executor before requesting an
-        // outer signature. Recheck the same binding before every write.
-        let evidence = self.verified_terminal_executor(store, &terminal, executor_receipt)?;
-        let metadata = merge_metadata_objects(
-            Some(security_admission_operation_metadata(&terminal)),
-            Some(serde_json::json!({
-                "active_response_terminal_evidence": evidence.metadata,
-            })),
-        );
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
-            request_id: Some(terminal.request_id()),
-            capability_id: terminal.capability_id(),
-            tool_name: "governed_active_response",
-            server_id: "chio.kernel",
-            decision: Decision::Allow,
-            action: evidence.action,
-            content_hash: evidence.body_ref,
-            canonical_content: evidence.preimage,
-            metadata,
-            timestamp: self.read_authority_time()?.as_secs(),
-            trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
-            tenant_id: executor_receipt.tenant_id.clone(),
-        })?;
-        let payload = TerminalReceiptOutboxPayload {
-            schema: TERMINAL_RECEIPT_OUTBOX_SCHEMA.to_string(),
-            operation_id: terminal.operation_id().to_string(),
-            request_binding_hash: terminal.request_binding_hash().to_string(),
-            terminal_state: terminal.state(),
-            terminal_dispatch_state: terminal.dispatch_state(),
-            terminal_coordinator_lease_epoch: terminal.coordinator_lease_epoch(),
-            terminal_version: terminal.version(),
-            terminal_last_error: None,
-            receipt_authority_id: format!("kernel:{}", receipt.signer.to_hex()),
-            receipt,
-            executor_receipt: Some(executor_receipt.clone()),
-        };
-        self.commit_terminal_receipt_outbox_with_store(
+        OriginalTerminal::lookup(self, store, dispatch_committed)?.repeat_completion(
+            self,
             store,
             dispatch_committed,
-            &terminal,
-            &payload,
+            executor_receipt,
         )
-    }
-
-    fn commit_terminal_receipt_outbox_with_store(
-        &self,
-        store: &dyn AdmissionOperationStore,
-        current: &AdmissionOperation,
-        expected_terminal: &AdmissionOperation,
-        payload: &TerminalReceiptOutboxPayload,
-    ) -> Result<AdmissionOperation, KernelError> {
-        self.ensure_receipt_persistence_ready()?;
-        let terminal = self.stage_terminal_receipt_outbox_with_store(
-            store,
-            current,
-            expected_terminal,
-            payload,
-        )?;
-        self.persist_and_acknowledge_terminal_receipt(store, &terminal, payload)?;
-        Ok(terminal)
     }
 
     fn stage_terminal_receipt_outbox_with_store(
@@ -413,13 +163,8 @@ impl ChioKernel {
         expected_terminal: &AdmissionOperation,
         payload: &TerminalReceiptOutboxPayload,
     ) -> Result<AdmissionOperation, KernelError> {
-        self.validate_terminal_receipt_payload_with_store(store, expected_terminal, payload)?;
-        let action = AdmissionCleanupAction::pending(
-            current,
-            AdmissionCleanupActionKind::TerminalReceipt,
-            payload,
-        )?;
-        self.swap_terminal_receipt_with_action(store, current, expected_terminal, action)
+        let held = OriginalTerminal::lookup(self, store, current)?;
+        held.stage_compensation(self, store, current, expected_terminal, payload)
     }
 
     fn swap_terminal_receipt_with_action(
@@ -507,23 +252,6 @@ impl ChioKernel {
         }))
     }
 
-    /// Returns `false` when another token holds an unexpired lease on the
-    /// outbox, which then stays pending for that holder.
-    fn persist_and_acknowledge_terminal_receipt(
-        &self,
-        store: &dyn AdmissionOperationStore,
-        operation: &AdmissionOperation,
-        payload: &TerminalReceiptOutboxPayload,
-    ) -> Result<bool, KernelError> {
-        self.validate_terminal_receipt_payload_with_store(store, operation, payload)?;
-        self.record_chio_receipt(&payload.receipt)?;
-        self.discharge_admission_cleanup_action_with_store(
-            store,
-            operation,
-            AdmissionCleanupActionKind::TerminalReceipt,
-        )
-    }
-
     pub(super) fn recover_terminal_receipt_outboxes_with_store(
         &self,
         store: &dyn AdmissionOperationStore,
@@ -534,6 +262,7 @@ impl ChioKernel {
             store,
             kind,
             expected_coordinator_authority_id,
+            self.approval_store.as_deref(),
         )?
         .into_ready_count()
     }
@@ -549,6 +278,7 @@ impl ChioKernel {
         store: &dyn AdmissionOperationStore,
         kind: AdmissionOperationKind,
         expected_coordinator_authority_id: Option<&str>,
+        approval_store: Option<&dyn crate::approval::ApprovalStore>,
     ) -> Result<super::admission_cleanup::ActiveResponseRecoveryProgress, KernelError> {
         self.ensure_receipt_persistence_ready()?;
         let mut progress = super::admission_cleanup::ActiveResponseRecoveryProgress::default();
@@ -601,14 +331,17 @@ impl ChioKernel {
                             "terminal receipt operation {operation_id} has no pending signed outbox"
                         )));
                     }
-                    let payload: TerminalReceiptOutboxPayload =
-                        chio_core::canonical::UntrustedJsonText::from_wire(
-                            (action.payload_json()).as_bytes(),
-                            crate::security_admission_operation::MAX_ADMISSION_CLEANUP_PAYLOAD_BYTES,
-                        )
-                        .and_then(|input| input.decode_signed())
-                        .map_err(crate::KernelError::from)?;
-                    self.persist_and_acknowledge_terminal_receipt(store, &operation, &payload)
+                    if operation.kind() != kind {
+                        return Err(KernelError::Internal(
+                            "terminal receipt inventory returned another kind".into(),
+                        ));
+                    }
+                    OriginalTerminal::lookup(self, store, &operation)?.publish(
+                        self,
+                        store,
+                        approval_store,
+                        &operation,
+                    )
                 })();
                 match result {
                     Ok(true) => progress.record_completed()?,
@@ -683,15 +416,6 @@ impl ChioKernel {
             }
         }
         Ok(progress)
-    }
-
-    fn validate_terminal_receipt_payload_with_store(
-        &self,
-        store: &dyn AdmissionOperationStore,
-        operation: &AdmissionOperation,
-        payload: &TerminalReceiptOutboxPayload,
-    ) -> Result<(), KernelError> {
-        self.validate_anchored_terminal_payload(store, operation, payload, &self.public_key())
     }
 
     fn validate_anchored_terminal_payload(

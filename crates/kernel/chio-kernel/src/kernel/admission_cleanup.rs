@@ -15,6 +15,7 @@ use crate::security_admission_operation::{
     AdmissionOperationStore, ReplayReservationState,
 };
 
+mod governed_tombstone;
 mod terminal_claim;
 
 const CLEANUP_CLAIM_LEASE_MS: u64 = 30_000;
@@ -45,22 +46,36 @@ struct ActiveResponseApprovalCleanupPayload {
     approval_set: ApprovalSetReservationInput,
 }
 
-fn fresh_approval_action(
+pub(in crate::kernel) fn fresh_approval_action(
+    operation: &AdmissionOperation,
+    anchor: &ActiveResponseOperationAnchor,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<AdmissionCleanupAction, KernelError> {
+    if !matches!(
+        (operation.state(), operation.dispatch_state()),
+        (
+            AdmissionOperationState::Prepared | AdmissionOperationState::ApprovalReserved,
+            AdmissionDispatchState::NotStarted
+        ) | (
+            AdmissionOperationState::DispatchCommitted,
+            AdmissionDispatchState::Committed
+        )
+    ) {
+        return Err(KernelError::Internal(
+            "invalid fresh approval state".to_string(),
+        ));
+    }
+    bound_approval_action(operation, anchor, approval_set)
+}
+
+// Recovery can reconstruct the original pending bytes after a state
+// transition. Only fresh_approval_action grants access to the fresh path.
+fn bound_approval_action(
     operation: &AdmissionOperation,
     anchor: &ActiveResponseOperationAnchor,
     approval_set: &ApprovalSetReservationInput,
 ) -> Result<AdmissionCleanupAction, KernelError> {
     if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
-        || !matches!(
-            (operation.state(), operation.dispatch_state()),
-            (
-                AdmissionOperationState::Prepared | AdmissionOperationState::ApprovalReserved,
-                AdmissionDispatchState::NotStarted
-            ) | (
-                AdmissionOperationState::DispatchCommitted,
-                AdmissionDispatchState::Committed
-            )
-        )
         || !anchor.is_valid()
         || operation.coordinator_authority_id() != anchor.executor_authority_id.as_str()
         || operation.authorization_capability_hash()
@@ -70,7 +85,7 @@ fn fresh_approval_action(
         || anchor.approval_set_hash != approval_set.approval_set_hash()
     {
         return Err(KernelError::Internal(
-            "invalid fresh approval anchor".to_string(),
+            "invalid governed approval anchor".to_string(),
         ));
     }
     let binding = derive_active_response_operation_request_binding_hash(
@@ -369,52 +384,6 @@ impl ChioKernel {
         Ok(payload)
     }
 
-    pub(super) fn claim_pre_dispatch_compensation(
-        &self,
-        operation_id: &str,
-        reason: &str,
-    ) -> Result<Option<AdmissionOperation>, KernelError> {
-        let store = self.admission_operation_store.as_ref().ok_or_else(|| {
-            KernelError::Internal("durable admission operation store is unavailable".to_string())
-        })?;
-        let operation = store.load(operation_id)?.ok_or_else(|| {
-            KernelError::Internal(format!("admission operation {operation_id} disappeared"))
-        })?;
-        if operation.kind() != AdmissionOperationKind::GovernedActiveResponse {
-            return Ok(None);
-        }
-        if matches!(
-            operation.state(),
-            AdmissionOperationState::CompensationPending
-                | AdmissionOperationState::CompensatedBeforeDispatch
-        ) {
-            self.recover_compensated_active_response_operation_with_store(
-                store.as_ref(),
-                self.approval_store.as_deref(),
-                operation_id,
-            )?;
-            return store.load(operation_id).map_err(KernelError::from);
-        }
-        if operation.dispatch_state() != AdmissionDispatchState::NotStarted
-            || operation.state().is_terminal()
-        {
-            return Ok(None);
-        }
-        let staged = self.stage_compensation_pending_with_terminal_receipt(
-            store.as_ref(),
-            &operation,
-            reason,
-        )?;
-        if staged.state() == AdmissionOperationState::CompensationPending {
-            self.recover_compensated_active_response_operation_with_store(
-                store.as_ref(),
-                self.approval_store.as_deref(),
-                operation_id,
-            )?;
-        }
-        store.load(operation_id).map_err(KernelError::from)
-    }
-
     pub(super) fn recover_compensated_admission_operation(
         &self,
         operation_id: &str,
@@ -488,106 +457,12 @@ impl ChioKernel {
                 "active-response cleanup operation {operation_id} disappeared"
             ))
         })?;
-        if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
-            || !matches!(
-                operation.state(),
-                AdmissionOperationState::CompensationPending
-                    | AdmissionOperationState::CompensatedBeforeDispatch
-            )
-        {
-            return Err(KernelError::Internal(format!(
-                "active-response cleanup refused operation {} in {}",
-                operation.operation_id(),
-                operation.state().as_str()
-            )));
+        if operation.operation_id() != operation_id {
+            return Err(KernelError::Internal(
+                "active-response cleanup returned a different operation".into(),
+            ));
         }
-        if operation.state() == AdmissionOperationState::CompensatedBeforeDispatch {
-            self.validate_terminal_receipt_binding_with_store(operation_store, &operation)?;
-            let receipts = self.recover_terminal_receipt_outboxes_progress(
-                operation_store,
-                AdmissionOperationKind::GovernedActiveResponse,
-                Some(operation.coordinator_authority_id()),
-            )?;
-            if receipts.pending == 0 {
-                return Ok(true);
-            }
-            // Another lease holds an outbox. This operation is resolved only
-            // by its own exactly bound outbox reading back as Completed.
-            let mut own_receipts = operation_store
-                .load_cleanup_actions(operation_id)?
-                .into_iter()
-                .filter(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt);
-            let own_receipt = match (own_receipts.next(), own_receipts.next()) {
-                (Some(action), None) => action,
-                _ => {
-                    return Err(KernelError::Internal(format!(
-                        "compensated operation {operation_id} does not have exactly one terminal receipt outbox"
-                    )))
-                }
-            };
-            if own_receipt.operation_id() != operation.operation_id()
-                || own_receipt.request_binding_hash() != operation.request_binding_hash()
-            {
-                return Err(KernelError::Internal(format!(
-                    "terminal receipt outbox for operation {operation_id} changed its immutable binding"
-                )));
-            }
-            return Ok(own_receipt.state() == AdmissionCleanupActionState::Completed);
-        }
-
-        let actions = operation_store.load_cleanup_actions(operation_id)?;
-        for action in actions.iter().filter(|action| {
-            action.kind() != AdmissionCleanupActionKind::TerminalReceipt
-                && action.state() != AdmissionCleanupActionState::Completed
-        }) {
-            if action.kind() != AdmissionCleanupActionKind::Approval {
-                return Err(KernelError::Internal(format!(
-                    "governed active-response operation contains unsupported {} cleanup",
-                    action.kind().as_str()
-                )));
-            }
-            let active: ActiveResponseApprovalCleanupPayload = parse_cleanup_payload(action)?;
-            validate_schema(&active.schema, ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA)?;
-            let payload = ApprovalCleanupPayload {
-                schema: APPROVAL_CLEANUP_SCHEMA.to_string(),
-                operation_id: active.operation_id,
-                approval_set: active.approval_set,
-            };
-            self.execute_claimed_cleanup_action(operation_store, &operation, action, || {
-                self.execute_approval_cleanup(approval_store, &operation, payload)
-            })?;
-        }
-
-        let participants_completed = operation_store
-            .load_cleanup_actions(operation_id)?
-            .iter()
-            .all(|action| {
-                action.kind() == AdmissionCleanupActionKind::TerminalReceipt
-                    || action.state() == AdmissionCleanupActionState::Completed
-            });
-        if !participants_completed {
-            return Ok(false);
-        }
-        let current = operation_store.load(operation_id)?.ok_or_else(|| {
-            KernelError::Internal(
-                "active-response operation disappeared before terminal receipt commit".to_string(),
-            )
-        })?;
-        match current.state() {
-            AdmissionOperationState::CompensationPending => {
-                self.finalize_staged_compensation_terminal_receipt(operation_store, &current)?;
-            }
-            AdmissionOperationState::CompensatedBeforeDispatch => {
-                self.validate_terminal_receipt_binding_with_store(operation_store, &current)?;
-            }
-            state => {
-                return Err(KernelError::Internal(format!(
-                    "active-response compensation changed to {} before terminal receipt commit",
-                    state.as_str()
-                )))
-            }
-        }
-        Ok(true)
+        self.recover_governed_compensation(operation_store, approval_store, &operation)
     }
 
     /// Returns `false` only for the typed `Busy` claim outcome: another token
@@ -840,6 +715,7 @@ impl ChioKernel {
             operation_store,
             AdmissionOperationKind::GovernedActiveResponse,
             Some(expected_coordinator_authority_id),
+            approval_store,
         )?;
         let mut cursor: Option<String> = None;
         loop {
@@ -903,24 +779,20 @@ impl ChioKernel {
             }
         }
         match operation.state() {
-            AdmissionOperationState::Prepared
-            | AdmissionOperationState::ApprovalReserved
-            | AdmissionOperationState::CompensationPending
+            // Neither a bare preparation nor an uncommitted reservation
+            // supplies the fresh owner's authority to cancel, sign or stage.
+            AdmissionOperationState::Prepared | AdmissionOperationState::ApprovalReserved => Err(
+                ActiveResponseRecoveryFailure::ItemRefusal(KernelError::Internal(format!(
+                    "active-response operation {} lacks a staged compensation",
+                    operation.operation_id()
+                ))),
+            ),
+            AdmissionOperationState::CompensationPending
             | AdmissionOperationState::CompensatedBeforeDispatch => {
-                if matches!(
-                    operation.state(),
-                    AdmissionOperationState::Prepared | AdmissionOperationState::ApprovalReserved
-                ) {
-                    self.stage_compensation_pending_with_terminal_receipt(
-                        operation_store,
-                        &operation,
-                        "governed security runtime recovered an uncommitted active response",
-                    )?;
-                }
-                let completed = self.recover_compensated_active_response_operation_with_store(
+                let completed = self.recover_governed_compensation(
                     operation_store,
                     approval_store,
-                    operation.operation_id(),
+                    &operation,
                 )?;
                 if !completed {
                     return Err(ActiveResponseRecoveryFailure::ItemRefusal(

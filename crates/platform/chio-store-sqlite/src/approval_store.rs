@@ -15,8 +15,9 @@ use std::fs;
 use std::path::Path;
 
 use chio_kernel::approval::{
-    ApprovalReservation, ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome,
-    ApprovalReservationMember, ApprovalSetReservationInput, ApprovalStoreProfile,
+    ApprovalReservation, ApprovalReservationCancelOutcome, ApprovalReservationCommitOutcome,
+    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+    ApprovalStoreProfile,
 };
 use chio_kernel::security_admission_operation::ReplayReservationState;
 use chio_kernel::{
@@ -713,6 +714,10 @@ impl ApprovalStore for SqliteApprovalStore {
         true
     }
 
+    fn supports_classified_approval_cancellation(&self) -> bool {
+        true
+    }
+
     fn reserve_approval_set(
         &self,
         operation_id: &str,
@@ -866,11 +871,30 @@ impl ApprovalStore for SqliteApprovalStore {
         }
     }
 
+    fn cancel_exact_approval_reservation(
+        &self,
+        operation_id: &str,
+        approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCancelOutcome, ApprovalStoreError> {
+        match transition_approval_reservation(
+            self,
+            operation_id,
+            ReservationTransition::CancelExact(approval_set),
+        )? {
+            ReservationWrite::Applied(row) => Ok(ApprovalReservationCancelOutcome::Applied(row)),
+            ReservationWrite::Existing(row) => Ok(ApprovalReservationCancelOutcome::Existing(row)),
+        }
+    }
+
     fn cancel_approval_reservation(
         &self,
         operation_id: &str,
     ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        match transition_approval_reservation(self, operation_id, ReservationTransition::Cancel)? {
+        match transition_approval_reservation(
+            self,
+            operation_id,
+            ReservationTransition::CancelById,
+        )? {
             ReservationWrite::Applied(row) | ReservationWrite::Existing(row) => Ok(row),
         }
     }
@@ -1006,7 +1030,8 @@ fn load_approval_reservation(
 
 enum ReservationTransition<'a> {
     Commit(&'a ApprovalSetReservationInput),
-    Cancel,
+    CancelExact(&'a ApprovalSetReservationInput),
+    CancelById,
 }
 
 enum ReservationWrite {
@@ -1033,15 +1058,17 @@ fn transition_approval_reservation(
     // Match the complete expected set before either a state change or an
     // idempotent success. The immediate transaction spans both checks.
     let target = match transition {
-        ReservationTransition::Commit(expected) => {
-            if current.approval_set() != expected {
-                return Err(ApprovalStoreError::Replay(format!(
-                    "operation `{operation_id}` is bound to a different approval-token set"
-                )));
-            }
-            ReplayReservationState::Committed
+        ReservationTransition::Commit(expected) | ReservationTransition::CancelExact(expected)
+            if current.approval_set() != expected =>
+        {
+            return Err(ApprovalStoreError::Replay(format!(
+                "operation `{operation_id}` is bound to a different approval-token set"
+            )));
         }
-        ReservationTransition::Cancel => ReplayReservationState::Cancelled,
+        ReservationTransition::Commit(_) => ReplayReservationState::Committed,
+        ReservationTransition::CancelExact(_) | ReservationTransition::CancelById => {
+            ReplayReservationState::Cancelled
+        }
     };
     if current.state() == target {
         tx.rollback()
@@ -1080,6 +1107,10 @@ fn transition_approval_reservation(
         .map_err(|e| ApprovalStoreError::Backend(format!("commit reservation transition: {e}")))?;
     Ok(ReservationWrite::Applied(transitioned))
 }
+
+#[cfg(test)]
+#[path = "approval_store/classified_cancel_tests.rs"]
+mod classified_cancel_tests;
 
 #[cfg(test)]
 #[path = "approval_store/decision_tests.rs"]

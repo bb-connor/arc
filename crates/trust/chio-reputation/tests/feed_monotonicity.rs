@@ -236,3 +236,88 @@ fn empty_inputs_always_tier_0() {
     let tier = tier_from_deltas(&[arena_delta, cross_delta]);
     assert_eq!(tier, ReputationTier::Tier0);
 }
+
+/// With fixed, valid evidence, tightening either allowlist can only remove admissions.
+#[test]
+fn imported_admission_is_monotonic_under_allowlist_restriction(
+) -> Result<(), chio_reputation::ImportedAllowListError> {
+    use chio_core::crypto::KeyId;
+    use chio_reputation::{
+        build_imported_reputation_signal, AllowedIssuers, AllowedSigners,
+        ImportedReputationProvenance, ImportedTrustPolicy, LocalReputationCorpus, ReputationConfig,
+    };
+    use std::collections::BTreeSet;
+
+    fn subsets<T: Ord + Copy>([a, b, c]: [T; 3]) -> [BTreeSet<T>; 7] {
+        [
+            BTreeSet::from([a]),
+            BTreeSet::from([b]),
+            BTreeSet::from([c]),
+            BTreeSet::from([a, b]),
+            BTreeSet::from([a, c]),
+            BTreeSet::from([b, c]),
+            BTreeSet::from([a, b, c]),
+        ]
+    }
+
+    let provenance = ImportedReputationProvenance {
+        share_id: "share-1".into(),
+        issuer: "operator-b".into(),
+        partner: "partner".into(),
+        signer: KeyId::from_bytes([2; 32]),
+        exported_at: 100,
+        imported_at: 200,
+        require_proofs: true,
+        tool_receipts: 0,
+        capability_lineage: 0,
+    };
+    let issuer_sets = subsets(["operator-a", "operator-b", "operator-c"]);
+    let signer_sets = subsets([1, 2, 3].map(|byte| KeyId::from_bytes([byte; 32])));
+    let corpus = LocalReputationCorpus::default();
+    let config = ReputationConfig::default();
+    let mut decisions = Vec::new();
+
+    for issuers in &issuer_sets {
+        for signers in &signer_sets {
+            let policy = ImportedTrustPolicy::new(
+                AllowedIssuers::new(issuers.iter().copied())?,
+                AllowedSigners::new(signers.iter().copied())?,
+            );
+            let signal = build_imported_reputation_signal(
+                "subject",
+                provenance.clone(),
+                &corpus,
+                300,
+                &config,
+                &policy,
+            );
+            assert_eq!(
+                signal.accepted,
+                issuers.contains(provenance.issuer.as_str())
+                    && signers.contains(&provenance.signer),
+                "issuers={issuers:?}, signers={signers:?}",
+            );
+            decisions.push((issuers, signers, signal.accepted));
+        }
+    }
+
+    // Four of the seven nonempty subsets on each side contain the matching identity.
+    assert_eq!(
+        decisions.iter().filter(|(_, _, allowed)| *allowed).count(),
+        16
+    );
+    for &(issuers, signers, allowed) in &decisions {
+        if allowed {
+            continue;
+        }
+        for &(fewer_issuers, fewer_signers, admitted) in &decisions {
+            if fewer_issuers.is_subset(issuers) && fewer_signers.is_subset(signers) {
+                assert!(
+                    !admitted,
+                    "admission changed after restricting {issuers:?}, {signers:?} to {fewer_issuers:?}, {fewer_signers:?}",
+                );
+            }
+        }
+    }
+    Ok(())
+}

@@ -3,10 +3,10 @@
 //! permission.
 use crate::{evaluate_explanation, project_explanation};
 use chio_core_types::canonical::CanonicalBytes;
+use chio_core_types::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
 use chio_core_types::recovery::{
     RecoveryDigestDomain, SignedRecoveryExplanationReportV1, SignedRecoveryExplanationViewV1,
 };
-use chio_core_types::PublicKey;
 use chio_security_types::recovery::{
     ActorId, AuthorityDomainId, ContractDigest, ContractError, DeploymentDigest, EvaluationDigest,
     ExplanationLimitsV1, ExplanationRef, ExplanationViewSummaryV1, IntentDigest, IssuerId,
@@ -20,7 +20,8 @@ use chio_security_types::InformationLabel;
 /// Values come from the verifier's selected deployment, never from a signed
 /// report.
 pub struct ExplanationExpectedTrust<'a> {
-    pub key: &'a PublicKey,
+    pub key: KeyId,
+    pub keys: &'a dyn RoleKeyResolver,
     pub trust_domain: &'a AuthorityDomainId,
     pub issuer: &'a IssuerId,
     pub scope: &'a RecoveryScopeV1,
@@ -237,7 +238,7 @@ pub fn verify_explanation_report(
     now: SafeInteger,
 ) -> Result<(), ContractError> {
     let body = report.body();
-    if report.authority_key() != expected.key
+    if report.authority_key().id() != expected.key
         || &body.trust_domain != expected.trust_domain
         || &body.issuer != expected.issuer
         || &body.scope != expected.scope
@@ -249,7 +250,12 @@ pub fn verify_explanation_report(
         || now < body.issued_at_unix_ms
         || now >= body.expires_at_unix_ms
         || !report
-            .verify_integrity_embedded_key()
+            .verify_signature(
+                &expected
+                    .keys
+                    .resolve(AuthorityRole::FlowRecovery, &expected.key)
+                    .ok_or(ContractError::BindingMismatch)?,
+            )
             .map_err(|_| ContractError::BindingMismatch)?
     {
         return Err(ContractError::BindingMismatch);
@@ -265,21 +271,26 @@ pub fn verify_explanation_report(
 /// recomputation without the authorized basis.
 pub fn verify_explanation_view(
     view: &SignedRecoveryExplanationViewV1,
-    key: &PublicKey,
+    key: KeyId,
+    keys: &dyn RoleKeyResolver,
     trust_domain: &AuthorityDomainId,
     issuer: &IssuerId,
     recipient: &ActorId,
     now: SafeInteger,
 ) -> Result<(), ContractError> {
     let body = view.body();
-    if view.authority_key() != key
+    if view.authority_key().id() != key
         || &body.trust_domain != trust_domain
         || &body.issuer != issuer
         || &body.recipient != recipient
         || now < body.issued_at_unix_ms
         || now >= body.expires_at_unix_ms
         || !view
-            .verify_integrity_embedded_key()
+            .verify_signature(
+                &keys
+                    .resolve(AuthorityRole::FlowRecovery, &key)
+                    .ok_or(ContractError::BindingMismatch)?,
+            )
             .map_err(|_| ContractError::BindingMismatch)?
     {
         return Err(ContractError::BindingMismatch);

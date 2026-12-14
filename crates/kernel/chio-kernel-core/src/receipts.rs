@@ -31,11 +31,12 @@ mod admission;
 mod admission_terminal_tests;
 pub use admission::{
     evaluate_for_receipt, validate_governed_terminal_operator, DurableTerminalBinding,
-    DurableTerminalSigner, GovernedTerminalBinding, GovernedTerminalSigner,
-    NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
-    NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
-    NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner,
-    ReceiptAdmission, ReceiptOperation,
+    DurableTerminalSigner, GovernedCompensationBinding, GovernedCompensationSigner,
+    GovernedTerminalBinding, GovernedTerminalSigner, NativeCancellationAdmission,
+    NativeCancellationBinding, NativeCancellationPayment, NativeCancellationReturn,
+    NativeCancellationReturnSigner, NativeCancellationSigner, NativeCleanupBinding,
+    NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
+    ReceiptOperation,
 };
 
 const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";

@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::receipt::body::chio_receipt_id;
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
 use chio_core::receipt::{
     body::ChioReceipt, decision::Decision, metadata::ReceiptAttributionMetadata,
 };
@@ -47,30 +48,34 @@ fn reset_empty_trusted_keys_warning_for_tests() {
     EMPTY_TRUSTED_KEYS_WARNED.store(false, Ordering::Release);
 }
 
+/// Whether `receipt` counts for scoring under `config`. Evaluated at scoring
+/// time against the current trust set, so a kernel key removed from
+/// [`ReputationConfig::trusted_kernel_keys`] stops counting at the next score.
+/// An empty trust set counts nothing.
 fn receipt_integrity_valid(receipt: &ChioReceipt, config: &ReputationConfig) -> bool {
     if config.trusted_kernel_keys.is_empty() {
         warn_empty_trusted_keys_once();
         return false;
     }
-    if !config
-        .trusted_kernel_keys
-        .contains(&receipt.kernel_key.to_hex())
-    {
+    receipt_signed_by_trusted_kernel(receipt, &config.trusted_kernel_keys)
+}
+
+/// Resolves the receipt signer's [`KeyId`] under [`AuthorityRole::Receipt`]
+/// through the host's current policy. The receipt supplies only the ID.
+/// Refuse a resolver response for a different ID before checking the signature.
+fn receipt_signed_by_trusted_kernel(receipt: &ChioReceipt, keys: &dyn RoleKeyResolver) -> bool {
+    if ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt).is_err() {
         return false;
     }
-    if !chio_receipt_id(&receipt.body())
-        .map(|id| id == receipt.id)
-        .unwrap_or(false)
-    {
+    let Some(pinned) = keys
+        .resolve(AuthorityRole::Receipt, &receipt.signer)
+        .filter(|key| key.id() == receipt.signer)
+    else {
         return false;
-    }
-    if !receipt.verify_integrity_embedded_key().unwrap_or(false) {
-        return false;
-    }
-    if !receipt.action.verify_hash().unwrap_or(false) {
-        return false;
-    }
-    true
+    };
+    // Core verifies the canonical receipt ID as part of signature verification.
+    receipt.verify_signature(&pinned).unwrap_or(false)
+        && receipt.action.verify_hash().unwrap_or(false)
 }
 
 fn receipt_authority_valid(receipt: &ChioReceipt, config: &ReputationConfig) -> bool {

@@ -2,6 +2,10 @@
 use super::*;
 use std::sync::Arc;
 
+mod issued;
+pub(in crate::kernel) use issued::{
+    GovernedCompensationAttempt, GovernedTerminalOrigin, IssuedGovernedCompensation,
+};
 mod original;
 pub use original::OriginalActiveResponseAuthority;
 pub(in crate::kernel) use original::{GovernedTerminalAttempt, IssuedGovernedTerminal};
@@ -322,37 +326,42 @@ impl ChioKernel {
     }
 }
 
-/// Borrow the actual kernel and request across all three phases. Nothing
-/// decoded from a durable binding can construct this selection.
-struct FreshSelection<'a> {
-    kernel: &'a ChioKernel,
-    request: &'a ActiveResponseAdmissionRequest,
+/// Keep both allocations alive while the host moves a phase between
+/// callbacks. A durable binding alone cannot establish this provenance.
+struct FreshSelection {
+    kernel: Arc<ChioKernel>,
+    request: Arc<ActiveResponseAdmissionRequest>,
     original: Arc<KernelAuthoritySnapshot>,
     approvals: Arc<dyn crate::approval::ApprovalStore>,
+    terminal_slot: crate::kernel::admission_terminal_receipt::pending::TerminalSlot,
     anchor: ActiveResponseOperationAnchor,
     verified: VerifiedGovernedActiveResponse,
     execution: ActiveResponseExecutionRequest,
 }
 
+/// A classified, newly reserved governed operation. Consumed by commit or
+/// cancellation. The projected admission carries no right to execute.
 #[must_use]
-pub(super) struct FreshActiveResponsePreparation<'a> {
-    selection: FreshSelection<'a>,
+pub struct FreshActiveResponsePreparation {
+    selection: FreshSelection,
     reserved: AdmissionOperation,
     created: ApprovalReservation,
 }
 
+/// A single classified approval commit, bound to its original request.
+/// The sole execution entry point consumes this value.
 #[must_use]
-pub(super) struct FreshActiveResponseCommit<'a> {
-    selection: FreshSelection<'a>,
+pub struct FreshActiveResponseCommit {
+    selection: FreshSelection,
     committed: AdmissionOperation,
     applied: ApprovalReservation,
 }
 
-impl FreshSelection<'_> {
+impl FreshSelection {
     fn original_threshold(&self) -> OriginalThreshold<'_> {
         OriginalThreshold {
-            owner: self.kernel,
-            request: self.request,
+            owner: self.kernel.as_ref(),
+            request: self.request.as_ref(),
             snapshot: &self.original,
             verified: &self.verified,
         }
@@ -373,7 +382,7 @@ impl FreshSelection<'_> {
         expected: ReplayReservationState,
     ) -> Result<(), KernelError> {
         require_original_operation(&self.verified.operation, operation)?;
-        let kernel = self.kernel;
+        let kernel = self.kernel.as_ref();
         let id = operation.operation_id();
         if !self.approvals.supports_classified_approval_reservations()
             || approval.operation_id() != id
@@ -410,13 +419,13 @@ impl FreshSelection<'_> {
         &self,
         uncommitted: Option<&GovernedActiveResponseReservation>,
     ) -> Result<(), KernelError> {
-        let kernel = self.kernel;
+        let kernel = self.kernel.as_ref();
         let binding = self.binding()?;
         let authorized_at = self.verified.authorized_at_unix_ms;
         let observed_at = kernel.read_authority_time()?.get();
         let authenticated_expiry = kernel.verify_active_response_prepared_request_binding_at(
             self.original_threshold(),
-            self.request,
+            self.request.as_ref(),
             &binding,
             observed_at,
         )?;
@@ -446,7 +455,7 @@ impl FreshSelection<'_> {
         };
         let checked = match kernel.verify_active_response_admission_with_authorized_at(
             &live,
-            self.request,
+            self.request.as_ref(),
             now,
             authorized_at,
             LiveThresholdCheck::Recheck(self.original_threshold()),
@@ -516,6 +525,7 @@ impl FreshSelection<'_> {
         created: &ApprovalReservation,
         uncommitted: Option<&GovernedActiveResponseReservation>,
     ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
+        let (_in_use, _) = self.pin_issuance()?;
         self.check_state(reserved, created, ReplayReservationState::Reserved)?;
         self.recheck_live(uncommitted)?;
         let id = reserved.operation_id();
@@ -537,10 +547,10 @@ impl FreshSelection<'_> {
         Ok((committed, applied))
     }
 
-    fn binding(&self) -> Result<PreparedActiveResponseDispatchBinding, KernelError> {
+    fn reservation(&self) -> Result<GovernedActiveResponseReservation, KernelError> {
         let verified = &self.verified;
         let execution = &self.execution;
-        let reservation = GovernedActiveResponseReservation {
+        Ok(GovernedActiveResponseReservation {
             operation: verified.operation.clone(),
             approval_set: verified.approval_set.clone(),
             policy_decision_hash: verified.policy_decision_hash.clone(),
@@ -554,8 +564,11 @@ impl FreshSelection<'_> {
                 &verified.operation,
             )?,
             dispatch_id: execution.dispatch_id().clone(),
-        };
-        PreparedActiveResponseAdmission::Governed(reservation)
+        })
+    }
+
+    fn binding(&self) -> Result<PreparedActiveResponseDispatchBinding, KernelError> {
+        PreparedActiveResponseAdmission::Governed(self.reservation()?)
             .durable_dispatch_binding(self.request.response_plan())
     }
 }
@@ -563,17 +576,19 @@ impl FreshSelection<'_> {
 impl ChioKernel {
     /// Fresh governed admissions only. An automatic claim may return an
     /// older preparation and exposes no separate creation acknowledgement.
-    pub(super) fn prepare_fresh_active_response<'a>(
-        &'a self,
-        request: &'a ActiveResponseAdmissionRequest,
-    ) -> Result<FreshActiveResponsePreparation<'a>, KernelError> {
+    fn select_fresh_active_response(
+        self: &Arc<Self>,
+        request: &Arc<ActiveResponseAdmissionRequest>,
+    ) -> Result<FreshActiveResponsePreparation, KernelError> {
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let approvals = self
             .approval_store
             .as_ref()
             .ok_or_else(|| active_response_internal("active-response approval store missing"))?;
-        if !approvals.supports_classified_approval_reservations() {
+        if !approvals.supports_classified_approval_reservations()
+            || !approvals.supports_classified_approval_cancellation()
+        {
             return Err(active_response_denied(
                 "fresh approval classification unavailable",
             ));
@@ -625,16 +640,31 @@ impl ChioKernel {
             ));
         }
         let selection = FreshSelection {
-            kernel: self,
-            request,
+            kernel: Arc::clone(self),
+            request: Arc::clone(request),
             original,
-            approvals: approvals.clone(),
+            approvals: Arc::clone(approvals),
+            terminal_slot: self
+                .pending_terminal_receipts
+                .reserve(expected.operation_id())?,
             anchor,
             verified,
             execution,
         };
         selection.require_owner(self, request)?;
-        selection.binding()?;
+        let (_in_use, _) = selection.pin_issuance()?;
+        selection.recheck_live(None)?;
+        // After the first attempted write, conflicts, uncertain results and
+        // failed readbacks all require reconciliation.
+        self.reserve_selection(selection)
+            .map_err(issued::unresolved)
+    }
+
+    fn reserve_selection(
+        &self,
+        selection: FreshSelection,
+    ) -> Result<FreshActiveResponsePreparation, KernelError> {
+        let approvals = &selection.approvals;
         let expected = selection.verified.operation.as_ref();
         let store = self
             .admission_operation_store
@@ -709,11 +739,11 @@ impl ChioKernel {
         )
     }
 
-    pub(super) fn commit_fresh_active_response<'a>(
+    fn commit_selection(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshActiveResponsePreparation<'a>,
-    ) -> Result<FreshActiveResponseCommit<'a>, KernelError> {
+        fresh: FreshActiveResponsePreparation,
+    ) -> Result<FreshActiveResponseCommit, KernelError> {
         fresh
             .original_authority()
             .require_binding(self, request, &fresh.selection.binding()?)?;
@@ -738,10 +768,10 @@ impl ChioKernel {
         })
     }
 
-    pub(super) fn execute_fresh_active_response(
+    fn execute_selection(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshActiveResponseCommit<'_>,
+        fresh: FreshActiveResponseCommit,
     ) -> Result<ActiveResponseExecutionEvidence, KernelError> {
         fresh
             .original_authority()

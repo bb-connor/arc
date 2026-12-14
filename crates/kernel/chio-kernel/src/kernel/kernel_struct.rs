@@ -539,6 +539,8 @@ pub struct ChioKernel {
     pub(super) budget_store_lock: Mutex<()>,
     pub(super) admission_operation_store:
         Option<Arc<dyn crate::security_admission_operation::AdmissionOperationStore>>,
+    pub(super) pending_terminal_receipts:
+        super::admission_terminal_receipt::pending::PendingTerminals,
     pub(super) approval_store: Option<Arc<dyn crate::approval::ApprovalStore>>,
     pub(super) dispatch_worker_count: usize,
     pub(super) revocation_store: Arc<dyn RevocationStore>,

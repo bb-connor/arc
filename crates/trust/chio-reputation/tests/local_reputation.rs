@@ -1,5 +1,5 @@
 use chio_core::capability::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
@@ -8,6 +8,7 @@ use chio_reputation::{
     compute_local_scorecard, BudgetUsageRecord, CapabilityLineageRecord, IncidentRecord,
     LocalReputationCorpus, MetricValue, ReputationConfig,
 };
+use std::sync::Arc;
 
 fn tool_grant(
     server_id: &str,
@@ -55,8 +56,8 @@ fn capability(
 
 #[allow(clippy::too_many_arguments)]
 fn receipt(
-    kernel: &Keypair,
-    id: &str,
+    kernel: &Arc<Keypair>,
+    nonce: &str,
     timestamp: u64,
     capability_id: &str,
     subject_key: &str,
@@ -75,7 +76,7 @@ fn receipt(
         }
     });
     let body = ChioReceiptBody {
-        id: id.to_string(),
+        id: nonce.to_string(),
         timestamp,
         capability_id: capability_id.to_string(),
         tool_server: tool_server.to_string(),
@@ -95,11 +96,22 @@ fn receipt(
         metadata: Some(metadata),
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        // This local corpus carries attribution metadata only.
+        subject: None,
     };
-    ChioReceipt::sign(body, kernel)
-        .unwrap_or_else(|error| panic!("sign reputation receipt: {error}"))
+    ChioReceipt::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Receipt, kernel.clone()),
+    )
+    .unwrap_or_else(|error| panic!("sign reputation receipt: {error}"))
+}
+
+fn scoring_config(seed: u8) -> ReputationConfig {
+    let pin = Keypair::from_seed(&[seed; 32]).public_key();
+    ReputationConfig::default()
+        .with_trusted_kernel_keys([pin])
+        .unwrap_or_else(|error| panic!("distinct test receipt keys: {error:?}"))
 }
 
 fn score_value(score: MetricValue, label: &str) -> f64 {
@@ -111,7 +123,7 @@ fn score_value(score: MetricValue, label: &str) -> f64 {
 
 #[test]
 fn local_scorecard_renormalizes_when_incidents_are_unavailable() {
-    let kernel = Keypair::generate();
+    let kernel = Arc::new(Keypair::from_seed(&[3; 32]));
     let subject = "agent-1";
     let corpus = LocalReputationCorpus {
         receipts: vec![
@@ -206,8 +218,7 @@ fn local_scorecard_renormalizes_when_incidents_are_unavailable() {
         incident_reports: None,
     };
 
-    let config =
-        ReputationConfig::default().with_trusted_kernel_keys([kernel.public_key().to_hex()]);
+    let config = scoring_config(3);
     let scorecard = compute_local_scorecard(subject, 1_710_172_800, &corpus, &config);
 
     assert!(matches!(
@@ -223,7 +234,7 @@ fn local_scorecard_renormalizes_when_incidents_are_unavailable() {
 
 #[test]
 fn structural_delegation_hygiene_scores_attenuating_delegator_above_passthrough() {
-    let kernel = Keypair::generate();
+    let kernel = Arc::new(Keypair::from_seed(&[3; 32]));
     let delegator = "agent-delegator";
 
     let passthrough_parent = capability(
@@ -337,8 +348,7 @@ fn structural_delegation_hygiene_scores_attenuating_delegator_above_passthrough(
         incident_reports: Some(vec![]),
     };
 
-    let config =
-        ReputationConfig::default().with_trusted_kernel_keys([kernel.public_key().to_hex()]);
+    let config = scoring_config(3);
     let scorecard = compute_local_scorecard(delegator, 1_710_172_800, &corpus, &config);
 
     assert_eq!(scorecard.delegation_hygiene.delegations_observed, 2);
@@ -416,7 +426,7 @@ fn expanded_child_grants_do_not_score_as_reductions() {
 
 #[test]
 fn mature_agent_scores_above_concerning_agent() {
-    let kernel = Keypair::generate();
+    let kernel = Arc::new(Keypair::from_seed(&[3; 32]));
     let now = 1_710_259_200;
     let mature = "agent-mature";
     let concerning = "agent-concerning";
@@ -559,6 +569,23 @@ fn mature_agent_scores_above_concerning_agent() {
         incident_reports: Some(vec![]),
     };
 
+    let incomplete = receipt(
+        &kernel,
+        "c3",
+        now - 80,
+        "c-cap-1",
+        concerning,
+        "shell",
+        "exec",
+        Decision::Incomplete {
+            reason: "timeout".to_string(),
+        },
+        "policy-x",
+        Some(0),
+    );
+    let incident_receipt_id = incomplete.id.clone();
+    let canonical_id = chio_core::receipt::body::chio_receipt_id(&incomplete.body())
+        .unwrap_or_else(|error| panic!("canonical incident receipt id: {error}"));
     let concerning_corpus = LocalReputationCorpus {
         receipts: vec![
             receipt(
@@ -591,20 +618,7 @@ fn mature_agent_scores_above_concerning_agent() {
                 "policy-x",
                 Some(0),
             ),
-            receipt(
-                &kernel,
-                "c3",
-                now - 80,
-                "c-cap-1",
-                concerning,
-                "shell",
-                "exec",
-                Decision::Incomplete {
-                    reason: "timeout".to_string(),
-                },
-                "policy-x",
-                Some(0),
-            ),
+            incomplete,
         ],
         capabilities: vec![capability(
             "c-cap-1",
@@ -633,14 +647,24 @@ fn mature_agent_scores_above_concerning_agent() {
         }],
         incident_reports: Some(vec![IncidentRecord {
             timestamp: now - 50,
-            receipt_id: Some("c3".to_string()),
+            receipt_id: Some(incident_receipt_id),
         }]),
     };
 
-    let config =
-        ReputationConfig::default().with_trusted_kernel_keys([kernel.public_key().to_hex()]);
+    let referenced_id = concerning_corpus
+        .incident_reports
+        .as_ref()
+        .and_then(|reports| reports.first())
+        .and_then(|report| report.receipt_id.as_deref());
+    assert_eq!(referenced_id, Some(canonical_id.as_str()));
+
+    let config = scoring_config(3);
     let mature_score = compute_local_scorecard(mature, now, &mature_corpus, &config);
     let concerning_score = compute_local_scorecard(concerning, now, &concerning_corpus, &config);
+    assert_eq!(
+        concerning_score.incident_correlation.incidents_observed,
+        Some(1)
+    );
 
     let mature_value = score_value(mature_score.composite_score, "mature");
     let concerning_value = score_value(concerning_score.composite_score, "concerning");
@@ -648,4 +672,70 @@ fn mature_agent_scores_above_concerning_agent() {
     assert!(mature_value > concerning_value);
     assert!(mature_value > 0.6);
     assert!(concerning_value < 0.5);
+}
+
+fn scoring_corpus(seed: u8) -> LocalReputationCorpus {
+    let kernel = Arc::new(Keypair::from_seed(&[seed; 32]));
+    LocalReputationCorpus {
+        receipts: vec![receipt(
+            &kernel,
+            "r",
+            100,
+            "cap",
+            "agent",
+            "server",
+            "tool",
+            Decision::Allow,
+            "policy",
+            None,
+        )],
+        ..LocalReputationCorpus::default()
+    }
+}
+
+fn scored(corpus: &LocalReputationCorpus, config: &ReputationConfig) -> usize {
+    compute_local_scorecard("agent", 101, corpus, config)
+        .history_depth
+        .receipt_count
+}
+
+#[test]
+fn receipt_signed_by_an_unenrolled_kernel_key_is_not_scored() {
+    let config = scoring_config(2);
+    assert_eq!(scored(&scoring_corpus(1), &config), 0);
+}
+
+#[test]
+fn receipt_naming_an_enrolled_key_id_but_signed_by_another_key_is_not_scored() {
+    let mut corpus = scoring_corpus(1);
+    let config = scoring_config(1);
+    assert_eq!(scored(&corpus, &config), 1);
+    let signer = corpus.receipts[0].signer;
+    let receipt_id = corpus.receipts[0].id.clone();
+    corpus.receipts[0].signature = scoring_corpus(2).receipts[0].signature.clone();
+    assert_eq!(corpus.receipts[0].signer, signer);
+    assert_eq!(corpus.receipts[0].id, receipt_id);
+    assert_eq!(scored(&corpus, &config), 0);
+}
+
+#[test]
+fn kernel_key_removed_from_the_trust_set_stops_counting_at_the_next_score() {
+    let corpus = scoring_corpus(1);
+    let config = scoring_config(1);
+    assert_eq!(scored(&corpus, &config), 1);
+    let removed = config
+        .with_trusted_kernel_keys([])
+        .unwrap_or_else(|error| panic!("remove test receipt keys: {error:?}"));
+    assert_eq!(scored(&corpus, &removed), 0);
+}
+
+#[test]
+fn substituted_receipt_id_is_not_scored_even_with_a_trusted_signature() {
+    let mut corpus = scoring_corpus(1);
+    let config = scoring_config(1);
+    assert_eq!(scored(&corpus, &config), 1);
+    let other_id = scoring_corpus(2).receipts[0].id.clone();
+    assert_ne!(corpus.receipts[0].id, other_id);
+    corpus.receipts[0].id = other_id;
+    assert_eq!(scored(&corpus, &config), 0);
 }

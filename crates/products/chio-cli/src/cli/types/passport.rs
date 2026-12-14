@@ -31,9 +31,16 @@ pub(crate) enum PassportCommands {
 
     /// Create a single-issuer Agent Passport from local receipt and lineage data.
     Create {
-        /// Subject Ed25519 public key in hex.
-        #[arg(long)]
+        /// Subject public key in canonical pk1. text.
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
         subject_public_key: String,
+        /// Trusted receipt signer in canonical pk1. text. Repeat for each kernel key.
+        #[arg(
+            long = "trusted-kernel-key",
+            value_name = "PK1_PUBLIC_KEY",
+            required = true
+        )]
+        trusted_kernel_keys: Vec<String>,
         /// Output path for the passport JSON.
         #[arg(long)]
         output: PathBuf,
@@ -533,4 +540,79 @@ pub(crate) enum PassportIssuanceCommands {
         #[arg(long = "credential-format")]
         credential_format: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod passport_create_tests {
+    use super::PassportCommands;
+    use clap::{error::ErrorKind, Parser};
+
+    #[derive(Parser)]
+    struct Passport {
+        #[command(subcommand)]
+        command: PassportCommands,
+    }
+
+    // Exercise argument routing only. The command validates the public key text.
+    fn parse_create(flags: &[&str]) -> Result<Vec<String>, clap::Error> {
+        let args = [
+            "passport",
+            "create",
+            "--subject-public-key",
+            "pk1.subject",
+            "--output",
+            "passport.json",
+            "--signing-seed-file",
+            "credential.seed",
+        ];
+        let parsed = Passport::try_parse_from(args.into_iter().chain(flags.iter().copied()))?;
+        let PassportCommands::Create {
+            trusted_kernel_keys,
+            ..
+        } = parsed.command
+        else {
+            panic!("expected passport create");
+        };
+        Ok(trusted_kernel_keys)
+    }
+
+    #[test]
+    fn passport_create_requires_explicit_kernel_trust() {
+        let Err(error) = parse_create(&[]) else {
+            panic!("accepted missing kernel trust");
+        };
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--trusted-kernel-key"));
+    }
+
+    #[test]
+    fn passport_create_forwards_kernel_keys_including_duplicates_in_order(
+    ) -> Result<(), clap::Error> {
+        let kernels = parse_create(&["--trusted-kernel-key", "pk1.first"])?;
+        assert_eq!(kernels, ["pk1.first"]);
+
+        let kernels = parse_create(&[
+            "--trusted-kernel-key",
+            "pk1.second",
+            "--trusted-kernel-key",
+            "pk1.first",
+            "--trusted-kernel-key",
+            "pk1.second",
+        ])?;
+        assert_eq!(kernels, ["pk1.second", "pk1.first", "pk1.second"]);
+        Ok(())
+    }
+
+    #[test]
+    fn passport_create_rejects_unsupported_trust_flags() {
+        let Err(error) = parse_create(&[
+            "--trusted-kernel-key",
+            "pk1.first",
+            "--trusted-signer",
+            "pk1.other",
+        ]) else {
+            panic!("accepted unsupported trust flag");
+        };
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
 }
