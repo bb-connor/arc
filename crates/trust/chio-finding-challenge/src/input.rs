@@ -6,8 +6,9 @@
 //! whole value of a separately signed outcome is that its inputs are exactly
 //! the ones the outcome names.
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::receipt::checkpoint::{CheckpointTransparencySummary, KernelCheckpoint};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{
     FindingAuthorityKeyPolicy, FindingChallengeFacet, FindingChallengeVerdict, FindingError,
     SignedFindingAuditEpoch, SignedFindingAuditRoundAuthorization, SignedFindingAuthorityStatus,
@@ -27,15 +28,23 @@ pub struct FindingChallengeEvaluationInput<'a> {
     /// ingress; this evaluator re-verifies it from the bytes rather than
     /// trusting that it was done.
     pub challenge: &'a SignedFindingChallenge,
+    /// Role key enrollments from deployment configuration. Every pinned id
+    /// below resolves here under the role its schema requires; nothing is
+    /// taken from the submission or its evidence.
+    pub keys: &'a dyn RoleKeyResolver,
     /// The externally pinned audit authority. A venue audit is authorized by
     /// this key alone, so a buyer cannot file a bondless audit.
-    pub pinned_audit_authority: &'a PublicKey,
+    pub pinned_audit_authority: &'a KeyId,
+    /// The challenger the coordinator authenticated at ingress, independent
+    /// of the challenge body. Required for a buyer submission, absent for a
+    /// venue audit.
+    pub pinned_challenger: Option<&'a KeyId>,
     /// Independently pinned witness key for audit seed commitments. Audit
     /// evidence cannot select this trust root for itself.
-    pub pinned_audit_randomness_witness: &'a PublicKey,
-    /// Fee schedule digest authenticated by the challenged listing's venue
+    pub pinned_audit_randomness_witness: &'a KeyId,
+    /// Fee schedule reference authenticated by the challenged listing's venue
     /// admission. Audit evidence cannot import a round from another schedule.
-    pub pinned_admission_fee_schedule_envelope_sha256: &'a str,
+    pub pinned_admission_fee_schedule_ref: SignedBodyRef,
     /// The EXACT canonical bytes of the signed finding artifact. The typed
     /// view is re-derived here; a deserialized `Finding` is never accepted in
     /// its place.
@@ -45,7 +54,7 @@ pub struct FindingChallengeEvaluationInput<'a> {
     /// this adjudication is allowed to trust.
     pub profile: &'a SignedFindingChallengeVerifierProfile,
     /// The governance root that must have signed the profile envelope.
-    pub governance_authority: &'a PublicKey,
+    pub governance_authority: &'a KeyId,
     /// Exact lifecycle policy retained for the governance key that signed
     /// the profile. Revocation statements count only while this policy was
     /// live at the statement's recording time.
@@ -54,9 +63,10 @@ pub struct FindingChallengeEvaluationInput<'a> {
     /// The reading must bind the exact retained policy and establish that the
     /// key was live when the profile was issued.
     pub governance_authority_status: &'a SignedFindingAuthorityStatus,
-    /// Profile digest pinned by the exact retained, authenticated admission.
-    /// This is independent of the caller-controlled challenge and profile.
-    pub pinned_admission_profile_envelope_sha256: &'a str,
+    /// Profile reference pinned by the exact retained, authenticated
+    /// admission. This is independent of the caller-controlled challenge and
+    /// profile.
+    pub pinned_admission_profile_ref: SignedBodyRef,
     /// Purchase-authority policy from the exact retained, venue-signed
     /// admission the challenge names. This may differ from the reusable
     /// verifier profile after an admission-specific rotation.
@@ -70,7 +80,7 @@ pub struct FindingChallengeEvaluationInput<'a> {
     pub purchase_authority_status: Option<&'a SignedFindingAuthorityStatus>,
     /// Independent signer for authenticated readings from the revocation
     /// references pinned by role policies.
-    pub pinned_authority_status_key: &'a PublicKey,
+    pub pinned_authority_status_key: &'a KeyId,
     /// Trusted evaluation time supplied by the coordinator. The evaluator
     /// remains pure and uses this only to bound signed role-status readings.
     pub evaluated_at: u64,
@@ -90,8 +100,8 @@ pub struct FindingVenueAuditSelectionEvidence<'a> {
     pub authorization: &'a SignedFindingAuditRoundAuthorization,
     pub revealed_seed: &'a str,
     pub eligible: &'a [EligibleListing],
-    pub pinned_randomness_witness: &'a PublicKey,
-    pub pinned_governance_authority: &'a PublicKey,
+    pub pinned_randomness_witness: &'a KeyId,
+    pub pinned_governance_authority: &'a KeyId,
 }
 
 /// Lifecycle fields retained for a historical authority configuration.
@@ -100,7 +110,7 @@ pub struct FindingVenueAuditSelectionEvidence<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct FindingRetainedAuthorityPolicy<'a> {
     pub authority_id: &'a str,
-    pub key: &'a PublicKey,
+    pub key: &'a KeyId,
     pub key_epoch: u64,
     pub valid_from: u64,
     pub valid_until: u64,
