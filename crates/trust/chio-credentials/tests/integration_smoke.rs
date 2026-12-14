@@ -402,6 +402,9 @@ fn oid4vp_artifacts_expire_at_exact_exp() {
         &signer(AuthorityRole::ExemptJws, &holder_jws),
         &portable.compact,
         &long_lived_request,
+        &binding,
+        &jws_keys(&issuer_jws),
+        &keys,
         1_710_000_200,
     )
     .test_unwrap("respond to oid4vp request");

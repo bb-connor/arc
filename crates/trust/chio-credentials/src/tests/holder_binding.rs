@@ -322,9 +322,27 @@ fn holder_binding_rejects_substituted_presentation_proof_key() {
         &jws_signer(&f.holder_jws),
         &sd_jwt.compact,
         &request,
+        &binding,
+        &jws_keys(&[&f.issuer_jws]),
+        &keys,
         NOT_BEFORE + 10,
     )
     .expect("respond");
+    // The holder refuses to answer with a binding another valid subject
+    // signed for its key: the credential's native subject must sign it.
+    let other_subject = Keypair::from_seed(&[55u8; 32]);
+    assert_binding_refused(
+        respond_to_oid4vp_request(
+            &jws_signer(&f.holder_jws),
+            &sd_jwt.compact,
+            &request,
+            &f.bind(&other_subject, &f.holder_jws),
+            &jws_keys(&[&f.issuer_jws]),
+            &f.keys(&[&f.subject, &other_subject], &[&f.holder_jws]),
+            NOT_BEFORE + 10,
+        ),
+        "subject does not match",
+    );
     verify_oid4vp_direct_post_response(
         &response,
         &request,
