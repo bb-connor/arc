@@ -68,13 +68,7 @@ async fn defaults_admit_more_than_256_real_pending_nondurable_calls() {
             "ordinary-pending-server",
         );
         calls.spawn(async move {
-            let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
-                &kernel,
-                &snapshot,
-                &request,
-                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-            )?;
-            kernel.evaluate_tool_call(original, &request).await
+            kernel.evaluate_tool_call(&request).await
         });
     }
     let admitted = tokio::time::timeout(

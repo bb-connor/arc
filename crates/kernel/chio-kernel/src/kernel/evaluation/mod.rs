@@ -29,9 +29,7 @@ mod sync_evaluation_wrapper;
 
 pub(in crate::kernel) use authority::EvaluationAuthority;
 pub use caller_execution::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
-use original::EvaluationPurpose;
 pub(in crate::kernel) use original::LocalToolCalls;
-pub use original::OriginalEvaluationAuthority;
 
 /// Disposition of the pre-execution budget hold when a strict-nonce preflight
 /// is reached (nonce required, no nonce presented on the request).

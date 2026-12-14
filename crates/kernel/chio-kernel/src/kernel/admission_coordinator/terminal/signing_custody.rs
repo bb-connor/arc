@@ -225,7 +225,7 @@ impl TerminalEvidence<'_> {
             }
         }
         kernel.require_caller_output_release(self.returned, self.request)?;
-        let enrollment = runtime.fresh_terminal_enrollment(self.admission, self.original)?;
+        let enrollment = runtime.fresh_terminal_enrollment(self.admission.operation.binding(), self.original)?;
         let fresh = runtime.fresh_terminal_authority(self.admission, self.original)?;
         let (snapshot, verified) =
             enrollment.require_original_fresh(binding, self.request, &fresh)?;
