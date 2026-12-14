@@ -7,8 +7,8 @@ use chio_arena::{
     load_scenario, write_arena_bundle, ArenaRuntime, KernelStepRequest, ScenarioVerdict,
     ARENA_MANIFEST_FILENAME,
 };
-use chio_core::crypto::sha256_hex;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::crypto::sha256_hex;
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
 };

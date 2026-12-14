@@ -278,7 +278,12 @@ async fn corrupted_or_substituted_receipts_are_refused() -> TestResult {
     let scenario = load_scenario(&scenario_path)?;
     let run = run_scenario(&scenario).await?;
     let step = scenario.steps.first().ok_or("scenario has no steps")?;
-    let genuine = run.receipts.first().ok_or("run has no receipts")?.receipt.clone();
+    let genuine = run
+        .receipts
+        .first()
+        .ok_or("run has no receipts")?
+        .receipt
+        .clone();
     let trust = support::receipt_trust()?;
     verify_receipt(&trust, &genuine, &step.tool, &step.arguments)?;
 
