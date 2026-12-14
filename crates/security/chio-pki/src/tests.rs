@@ -776,7 +776,9 @@ fn not_yet_valid_leaf_is_refused() -> TestResult<()> {
 fn leaf_from_another_root_is_refused() -> TestResult<()> {
     let now = clock()?;
     let trusted = root_at(now)?;
-    let other = root_at(now)?;
+    // A distinct subject, so the path builder finds no issuer at all. A root
+    // with the trusted root's name instead fails its signature check.
+    let other = RootCa::generate("chio-pki other root", now, ROOT_VALIDITY_DEFAULT_SECS)?;
     let leaf = other.issue_leaf(&request(LeafUsage::Server, DAY), now)?;
     let refused = handshake(
         client_trusting(trusted.certificate_der())?,
