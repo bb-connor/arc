@@ -1460,18 +1460,6 @@
       "schemaFile": "spec/schemas/chio-trust/v1/financial-loss-history.schema.json"
     },
     {
-      "schema": "chio.financial-agent-passport.v1",
-      "artifactKind": "financial_agent_passport",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-trust/v1/financial-agent-passport.schema.json"
-    },
-    {
-      "schema": "chio.financial-agent-passport.presentation.v1",
-      "artifactKind": "presented_financial_agent_passport",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-trust/v1/presented-financial-agent-passport.schema.json"
-    },
-    {
       "schema": "chio.econsim.scenario-result.v1",
       "artifactKind": "economic_simulation_scenario_result",
       "introducedBy": "economic-wind-tunnel-v1",
