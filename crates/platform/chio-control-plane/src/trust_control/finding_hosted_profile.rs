@@ -45,7 +45,10 @@ pub struct FindingHostedProfile {
     pub database: FindingHostedDatabaseProfile,
     pub identity: FindingHostedIdentityProfile,
     pub market: FindingMarketConfig,
-    pub kernel_public_key_hex: String,
+    /// Signs the worker job capabilities.
+    pub worker_capability_public_key_hex: String,
+    /// Signs the kernel receipts the server accepts.
+    pub kernel_receipt_public_key_hex: String,
     pub signers: Vec<FindingHostedSignerProfile>,
     pub payment: FindingHostedAcpProfile,
     pub bond_observer: FindingHostedBondObserverProfile,
@@ -150,6 +153,7 @@ pub enum FindingHostedSigningRole {
     VerifierReport,
     Collateral,
     Purchase,
+    Reservation,
     FailedDelivery,
     ChallengeEvaluator,
     VenueFinalization,
@@ -160,12 +164,13 @@ pub enum FindingHostedSigningRole {
     AuditRandomnessWitness,
     StatusFeedOperator,
     FeeScheduleOperator,
-    Kernel,
+    WorkerCapability,
+    KernelReceipt,
     Worker,
 }
 
 impl FindingHostedSigningRole {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::Venue,
         Self::Listing,
         Self::GovernanceRoot,
@@ -173,6 +178,7 @@ impl FindingHostedSigningRole {
         Self::VerifierReport,
         Self::Collateral,
         Self::Purchase,
+        Self::Reservation,
         Self::FailedDelivery,
         Self::ChallengeEvaluator,
         Self::VenueFinalization,
@@ -183,7 +189,8 @@ impl FindingHostedSigningRole {
         Self::AuditRandomnessWitness,
         Self::StatusFeedOperator,
         Self::FeeScheduleOperator,
-        Self::Kernel,
+        Self::WorkerCapability,
+        Self::KernelReceipt,
         Self::Worker,
     ];
 }
@@ -524,28 +531,41 @@ impl FindingHostedProfile {
         Ok(Arc::new(loaded))
     }
 
-    /// The authority role a hosted signer's artifacts verify under: the
-    /// market roster role of its pin, `OperatorConfig` for the fee schedule,
-    /// `Capability` for the kernel, which issues the worker capabilities, and
-    /// `AttestationAuthority` for the worker.
+    /// The authority role a hosted signer's artifacts verify under. A
+    /// market pin keeps its roster role; every other signer takes the role
+    /// its signed schema registers.
     fn authority_role(
         &self,
         role: FindingHostedSigningRole,
         key: &PublicKey,
     ) -> Result<AuthorityRole, String> {
-        match role {
-            FindingHostedSigningRole::FeeScheduleOperator => Ok(AuthorityRole::OperatorConfig),
-            FindingHostedSigningRole::Kernel => Ok(AuthorityRole::Capability),
-            FindingHostedSigningRole::Worker => Ok(AuthorityRole::AttestationAuthority),
-            _ => self
-                .market
-                .roster()
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .find(|(_, _, pinned)| pinned == key)
-                .map(|(_, authority_role, _)| authority_role)
-                .ok_or_else(|| "hosted signer key is not in the market roster".to_owned()),
-        }
+        use chio_core::receipt::lineage::SignedExportPayload;
+        let schema = match role {
+            FindingHostedSigningRole::FeeScheduleOperator => {
+                chio_fiscal::fee_schedule::OpenMarketFeeScheduleArtifact::SCHEMA_ID
+            }
+            FindingHostedSigningRole::WorkerCapability => {
+                chio_finding_worker::FindingWorkerCapabilityBody::SCHEMA_ID
+            }
+            FindingHostedSigningRole::KernelReceipt => {
+                chio_core::receipt::body::CHIO_RECEIPT_SCHEMA
+            }
+            FindingHostedSigningRole::Worker => {
+                chio_finding_worker::FindingWorkerAttestedResult::SCHEMA_ID
+            }
+            _ => {
+                return self
+                    .market
+                    .roster()
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .find(|(_, _, pinned)| pinned == key)
+                    .map(|(_, authority_role, _)| authority_role)
+                    .ok_or_else(|| "hosted signer key is not in the market roster".to_owned())
+            }
+        };
+        chio_core::crypto::registered_wrapper_schema_role(schema)
+            .ok_or_else(|| format!("{schema} has no registered signing role"))
     }
 
     /// Build the bounded Firecracker worker after validating the full profile.
@@ -584,7 +604,7 @@ impl FindingHostedProfile {
                 max_open_files: self.worker.max_open_files,
                 guest_vsock_port: self.worker.guest_vsock_port,
                 capability_authority: parse_key(
-                    &self.kernel_public_key_hex,
+                    &self.worker_capability_public_key_hex,
                     "worker capability authority",
                 )?,
             },
@@ -737,7 +757,6 @@ impl FindingHostedProfile {
     }
 
     fn validate_signers(&self) -> Result<(), String> {
-        let kernel_key = parse_key(&self.kernel_public_key_hex, "kernel public key")?;
         let mut roles = BTreeSet::new();
         let mut public_keys = BTreeSet::new();
         let mut seed_paths = BTreeSet::new();
@@ -753,7 +772,6 @@ impl FindingHostedProfile {
             if !public_keys.insert(key.id()) {
                 return Err("hosted signing roles must use distinct public keys".to_owned());
             }
-            let expected = self.expected_signer_key(signer.role, &kernel_key)?;
             if signer.role == FindingHostedSigningRole::FeeScheduleOperator {
                 if !self
                     .market
@@ -763,7 +781,7 @@ impl FindingHostedProfile {
                 {
                     return Err("fee schedule signer does not match its roster".to_owned());
                 }
-            } else if key != expected {
+            } else if key != self.expected_signer_key(signer.role)? {
                 return Err("hosted signer does not match its market role pin".to_owned());
             }
         }
@@ -796,11 +814,7 @@ impl FindingHostedProfile {
         Ok(())
     }
 
-    fn expected_signer_key(
-        &self,
-        role: FindingHostedSigningRole,
-        kernel_key: &PublicKey,
-    ) -> Result<PublicKey, String> {
+    fn expected_signer_key(&self, role: FindingHostedSigningRole) -> Result<PublicKey, String> {
         let pin = match role {
             FindingHostedSigningRole::Venue => &self.market.venue,
             FindingHostedSigningRole::Listing => &self.market.listing,
@@ -809,6 +823,7 @@ impl FindingHostedProfile {
             FindingHostedSigningRole::VerifierReport => &self.market.verifier_report,
             FindingHostedSigningRole::Collateral => &self.market.collateral,
             FindingHostedSigningRole::Purchase => &self.market.purchase,
+            FindingHostedSigningRole::Reservation => &self.market.reservation_authority,
             FindingHostedSigningRole::FailedDelivery => &self.market.failed_delivery,
             FindingHostedSigningRole::ChallengeEvaluator => &self.market.challenge_evaluator,
             FindingHostedSigningRole::VenueFinalization => &self.market.venue_finalization,
@@ -822,8 +837,18 @@ impl FindingHostedProfile {
             FindingHostedSigningRole::StatusFeedOperator => {
                 &self.market.status_feed_operator.authority
             }
-            FindingHostedSigningRole::FeeScheduleOperator => return Ok(kernel_key.clone()),
-            FindingHostedSigningRole::Kernel => return Ok(kernel_key.clone()),
+            FindingHostedSigningRole::FeeScheduleOperator => {
+                return Err("fee schedule signers verify against their roster".to_owned())
+            }
+            FindingHostedSigningRole::WorkerCapability => {
+                return parse_key(
+                    &self.worker_capability_public_key_hex,
+                    "worker capability public key",
+                )
+            }
+            FindingHostedSigningRole::KernelReceipt => {
+                return parse_key(&self.kernel_receipt_public_key_hex, "kernel receipt public key")
+            }
             FindingHostedSigningRole::Worker => {
                 return parse_key(&self.worker_public_key_hex, "worker public key")
             }
@@ -1392,9 +1417,10 @@ mod tests {
     #[test]
     fn signing_role_roster_is_closed() {
         let roles: BTreeSet<_> = FindingHostedSigningRole::ALL.into_iter().collect();
-        assert_eq!(roles.len(), 19);
+        assert_eq!(roles.len(), 21);
         assert!(roles.contains(&FindingHostedSigningRole::ChallengeEvaluator));
-        assert!(roles.contains(&FindingHostedSigningRole::Kernel));
+        assert!(roles.contains(&FindingHostedSigningRole::WorkerCapability));
+        assert!(roles.contains(&FindingHostedSigningRole::KernelReceipt));
         assert!(roles.contains(&FindingHostedSigningRole::Worker));
     }
 
