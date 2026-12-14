@@ -24,9 +24,9 @@ impl RetainedChildren {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("live.sqlite3");
         let archive = directory.path().join("archive.sqlite3");
-        let store = SqliteReceiptStore::open(&path)?;
+        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
         let keypair = receipt_test_keypair();
-        store.enable_background_checkpoints(signer(&keypair, 2))?;
+        store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 2))?;
         let mut children = Vec::new();
         for index in 0..4 {
             let child = sample_child_receipt_with_keypair_and_timestamp(
@@ -85,7 +85,7 @@ fn live_child_lookup_misses_archived_children_and_keeps_live_children() -> TestR
 #[test]
 fn retained_child_lookup_reads_an_uncheckpointed_live_append() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"))?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), receipt_trust()).map(with_test_keys)?;
     let child = sample_child_receipt_with_keypair_and_timestamp(
         "retained-child-live-tail",
         100,
@@ -176,7 +176,7 @@ fn retained_child_lookup_rejects_a_rebound_archive_id() -> TestResult {
 #[test]
 fn retained_child_lookup_rejects_a_rebound_live_id() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"))?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), receipt_trust()).map(with_test_keys)?;
     let child = sample_child_receipt_with_keypair_and_timestamp(
         "retained-child-live-identity",
         100,

@@ -1,6 +1,10 @@
 //! Signed historical rows exercise read-time validation independently of the
 //! current append guard. Both rows share every filter except timestamp.
 use super::*;
+use crate::receipt_store::tests::support::{
+    capability_issuer_keypair, receipt_test_keypair, receipt_trust, test_trusted,
+    with_test_keys,
+};
 use chio_core::capability::token::CapabilityTokenBody;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
@@ -19,7 +23,7 @@ fn valid_signed_receipt_cannot_supply_another_rows_totals() -> TestResult {
     )?;
     let mut rows = statement.query([])?;
     let row = rows.next()?.ok_or("missing crossed projection")?;
-    assert!(matches!(report_receipt(row),
+    assert!(matches!(report_receipt(row, test_trusted()),
         Err(ReceiptStoreError::Conflict(message)) if message == "report receipt ID disagrees with signed row"
     ));
     assert!(rows.next()?.is_none());
@@ -57,12 +61,12 @@ pub(super) fn population(
 ) -> TestResult<(tempfile::TempDir, SqliteReceiptStore)> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("governed-reports.db");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     let mut writer = Connection::open(&path)?;
     let tx = writer.transaction()?;
-    let signer = Keypair::from_seed(&[0x61; 32]);
+    let signer = receipt_test_keypair();
     let subject = Keypair::from_seed(&[0x62; 32]).public_key().id();
-    let issuer_key = Arc::new(Keypair::from_seed(&[0x63; 32]));
+    let issuer_key = Arc::new(capability_issuer_keypair());
     let issuer = issuer_key.public_key().id();
     let grants = json!({"grants": [{
         "server_id": "server", "tool_name": "tool", "operations": ["invoke"],
@@ -359,7 +363,7 @@ fn metered_totals_and_evidence_follow_the_pinned_read_snapshot() -> TestResult {
         1
     );
     let before =
-        SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &operator)?;
+        SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &operator, test_trusted())?;
     assert_eq!(before.missing_evidence_receipts, 2);
     assert_eq!(before.evidence_attached_receipts, 0);
     assert_eq!(before.reconciled_receipts, 0);

@@ -265,18 +265,18 @@ fn selected_integrity_preserves_null_attribution_lineage_fallback(
         .and_then(serde_json::Value::as_object_mut)
         .test_expect("metadata")
         .remove("attribution");
-    let keypair = Keypair::from_seed(&[63; 32]);
-    body.kernel_key = keypair.public_key();
+    let keypair = receipt_test_keypair();
+    body.signer = keypair.public_key().id();
     fixture
         .store
         .append_chio_receipt(&ChioReceipt::sign(body, &keypair)?)?;
     let subject = Keypair::from_seed(&[64; 32]);
-    let issuer = Keypair::from_seed(&[65; 32]);
+    let issuer = capability_issuer_keypair();
     let token = chio_core::capability::token::CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "cap-null-attribution".into(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: chio_core::capability::scope::ChioScope {
                 grants: vec![chio_core::capability::scope::ToolGrant {
                     server_id: "shell".into(),
@@ -295,10 +295,10 @@ fn selected_integrity_preserves_null_attribution_lineage_fallback(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_role_signer(&issuer),
     )?;
     fixture.store.record_capability_snapshot(&token, None)?;
-    let subject_key = subject.public_key().to_hex();
+    let subject_key = subject.public_key().id().to_hex();
     let report = fixture
         .store
         .query_receipt_analytics(&ReceiptAnalyticsQuery {
