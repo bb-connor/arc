@@ -47,7 +47,7 @@ pub struct SignedPublicIssuerDiscoveryBody {
     pub schema: String,
     pub discovery_id: String,
     pub issuer: String,
-    pub signer_public_key: PublicKey,
+    pub signer: KeyId,
     pub version: u64,
     pub published_at: u64,
     pub expires_at: u64,
@@ -76,7 +76,7 @@ pub struct SignedPublicVerifierDiscoveryBody {
     pub schema: String,
     pub discovery_id: String,
     pub verifier: String,
-    pub signer_public_key: PublicKey,
+    pub signer: KeyId,
     pub version: u64,
     pub published_at: u64,
     pub expires_at: u64,
@@ -108,7 +108,7 @@ pub struct PublicDiscoveryTransparencyEntry {
     pub kind: PublicDiscoveryEntryKind,
     pub discovery_id: String,
     pub metadata_url: String,
-    pub document_sha256: String,
+    pub document_body_digest: String,
     pub published_at: u64,
     pub expires_at: u64,
 }
@@ -119,7 +119,7 @@ pub struct SignedPublicDiscoveryTransparencyBody {
     pub schema: String,
     pub transparency_id: String,
     pub publisher: String,
-    pub signer_public_key: PublicKey,
+    pub signer: KeyId,
     pub version: u64,
     pub published_at: u64,
     pub expires_at: u64,
@@ -152,7 +152,7 @@ pub struct SignedPublicIssuerDiscoveryInput {
 }
 
 pub fn create_signed_public_issuer_discovery(
-    signer_keypair: &Keypair,
+    signer: &RoleSigner,
     input: SignedPublicIssuerDiscoveryInput,
 ) -> Result<SignedPublicIssuerDiscovery, CredentialError> {
     let SignedPublicIssuerDiscoveryInput {
@@ -172,7 +172,7 @@ pub fn create_signed_public_issuer_discovery(
         schema: CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA.to_string(),
         discovery_id,
         issuer,
-        signer_public_key: signer_keypair.public_key(),
+        signer: signer.public_key()?.id(),
         version,
         published_at,
         expires_at,
@@ -184,27 +184,34 @@ pub fn create_signed_public_issuer_discovery(
         import_guardrails,
     };
     verify_signed_public_issuer_discovery_body(&body)?;
-    let signature = signer_keypair.sign_wrapped(CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA, &chio_core::canonical::CanonicalBytes::from_serializable(&body)?)?;
-    let document = SignedPublicIssuerDiscovery { body, signature };
-    verify_signed_public_issuer_discovery(&document)?;
-    Ok(document)
+    let (outcome, _) =
+        chio_core::crypto::sign_wrapped(signer, CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA, &body)?;
+    if outcome.public_key.id() != body.signer {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    Ok(SignedPublicIssuerDiscovery {
+        body,
+        signature: outcome.signature,
+    })
 }
 
+/// Verify under the key `keys` enrolls for the `TrustServiceAttestation`
+/// role with the body's `signer` id. An unresolved signer is refused before
+/// any signature check.
 pub fn verify_signed_public_issuer_discovery(
     document: &SignedPublicIssuerDiscovery,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CredentialError> {
     verify_signed_public_issuer_discovery_body(&document.body)?;
-    if chio_core::crypto::verify_wrapped(
-        &document.body.signer_public_key,
+    verify_for_role(
+        keys,
+        AuthorityRole::TrustServiceAttestation,
         CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA,
+        &document.body.signer,
         &document.body,
         &document.signature,
     )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidPublicDiscoverySignature);
-    }
-    Ok(())
+    .map_err(|error| signature_error(error, CredentialError::InvalidPublicDiscoverySignature))
 }
 
 pub fn ensure_signed_public_issuer_discovery_active(
@@ -229,7 +236,7 @@ pub struct SignedPublicVerifierDiscoveryInput {
 }
 
 pub fn create_signed_public_verifier_discovery(
-    signer_keypair: &Keypair,
+    signer: &RoleSigner,
     input: SignedPublicVerifierDiscoveryInput,
 ) -> Result<SignedPublicVerifierDiscovery, CredentialError> {
     let SignedPublicVerifierDiscoveryInput {
@@ -248,7 +255,7 @@ pub fn create_signed_public_verifier_discovery(
         schema: CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA.to_string(),
         discovery_id,
         verifier,
-        signer_public_key: signer_keypair.public_key(),
+        signer: signer.public_key()?.id(),
         version,
         published_at,
         expires_at,
@@ -259,27 +266,34 @@ pub fn create_signed_public_verifier_discovery(
         import_guardrails,
     };
     verify_signed_public_verifier_discovery_body(&body)?;
-    let signature = signer_keypair.sign_wrapped(CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA, &chio_core::canonical::CanonicalBytes::from_serializable(&body)?)?;
-    let document = SignedPublicVerifierDiscovery { body, signature };
-    verify_signed_public_verifier_discovery(&document)?;
-    Ok(document)
+    let (outcome, _) =
+        chio_core::crypto::sign_wrapped(signer, CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA, &body)?;
+    if outcome.public_key.id() != body.signer {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    Ok(SignedPublicVerifierDiscovery {
+        body,
+        signature: outcome.signature,
+    })
 }
 
+/// Verify under the key `keys` enrolls for the `TrustServiceAttestation`
+/// role with the body's `signer` id. An unresolved signer is refused before
+/// any signature check.
 pub fn verify_signed_public_verifier_discovery(
     document: &SignedPublicVerifierDiscovery,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CredentialError> {
     verify_signed_public_verifier_discovery_body(&document.body)?;
-    if chio_core::crypto::verify_wrapped(
-        &document.body.signer_public_key,
+    verify_for_role(
+        keys,
+        AuthorityRole::TrustServiceAttestation,
         CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA,
+        &document.body.signer,
         &document.body,
         &document.signature,
     )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidPublicDiscoverySignature);
-    }
-    Ok(())
+    .map_err(|error| signature_error(error, CredentialError::InvalidPublicDiscoverySignature))
 }
 
 pub fn ensure_signed_public_verifier_discovery_active(
@@ -301,7 +315,7 @@ pub struct SignedPublicDiscoveryTransparencyInput {
 }
 
 pub fn create_signed_public_discovery_transparency(
-    signer_keypair: &Keypair,
+    signer: &RoleSigner,
     input: SignedPublicDiscoveryTransparencyInput,
 ) -> Result<SignedPublicDiscoveryTransparency, CredentialError> {
     let SignedPublicDiscoveryTransparencyInput {
@@ -317,7 +331,7 @@ pub fn create_signed_public_discovery_transparency(
         schema: CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA.to_string(),
         transparency_id,
         publisher,
-        signer_public_key: signer_keypair.public_key(),
+        signer: signer.public_key()?.id(),
         version,
         published_at,
         expires_at,
@@ -325,27 +339,34 @@ pub fn create_signed_public_discovery_transparency(
         import_guardrails,
     };
     verify_signed_public_discovery_transparency_body(&body)?;
-    let signature = signer_keypair.sign_wrapped(CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA, &chio_core::canonical::CanonicalBytes::from_serializable(&body)?)?;
-    let document = SignedPublicDiscoveryTransparency { body, signature };
-    verify_signed_public_discovery_transparency(&document)?;
-    Ok(document)
+    let (outcome, _) =
+        chio_core::crypto::sign_wrapped(signer, CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA, &body)?;
+    if outcome.public_key.id() != body.signer {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    Ok(SignedPublicDiscoveryTransparency {
+        body,
+        signature: outcome.signature,
+    })
 }
 
+/// Verify under the key `keys` enrolls for the `TrustServiceAttestation`
+/// role with the body's `signer` id. An unresolved signer is refused before
+/// any signature check.
 pub fn verify_signed_public_discovery_transparency(
     document: &SignedPublicDiscoveryTransparency,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CredentialError> {
     verify_signed_public_discovery_transparency_body(&document.body)?;
-    if chio_core::crypto::verify_wrapped(
-        &document.body.signer_public_key,
+    verify_for_role(
+        keys,
+        AuthorityRole::TrustServiceAttestation,
         CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA,
+        &document.body.signer,
         &document.body,
         &document.signature,
     )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidPublicDiscoverySignature);
-    }
-    Ok(())
+    .map_err(|error| signature_error(error, CredentialError::InvalidPublicDiscoverySignature))
 }
 
 pub fn ensure_signed_public_discovery_transparency_active(
@@ -379,7 +400,7 @@ fn verify_signed_public_issuer_discovery_body(
     if let Some(jwks_uri) = body.jwks_uri.as_ref() {
         validate_endpoint_prefix(&issuer, "jwks_uri", jwks_uri)?;
     }
-    validate_non_empty_sha256(&body.metadata_sha256, "metadata_sha256")?;
+    validate_sha256_hex(&body.metadata_sha256, "metadata_sha256")?;
     validate_discovery_sorted_unique_strings(
         &body.credential_configuration_ids,
         "credential_configuration_ids",
@@ -413,7 +434,7 @@ fn verify_signed_public_verifier_discovery_body(
     validate_endpoint_prefix(&verifier, "metadata_url", &body.metadata_url)?;
     validate_endpoint_prefix(&verifier, "jwks_uri", &body.jwks_uri)?;
     validate_endpoint_prefix(&verifier, "request_uri_prefix", &body.request_uri_prefix)?;
-    validate_non_empty_sha256(&body.metadata_sha256, "metadata_sha256")?;
+    validate_sha256_hex(&body.metadata_sha256, "metadata_sha256")?;
     body.import_guardrails.validate()?;
     Ok(())
 }
@@ -452,7 +473,7 @@ fn verify_signed_public_discovery_transparency_body(
             ));
         }
         validate_endpoint_prefix(&publisher, "metadata_url", &entry.metadata_url)?;
-        validate_non_empty_sha256(&entry.document_sha256, "document_sha256")?;
+        validate_sha256_hex(&entry.document_body_digest, "document_body_digest")?;
         validate_discovery_window(entry.published_at, entry.expires_at)?;
         if !seen.insert((entry.kind, entry.discovery_id.clone())) {
             return Err(CredentialError::InvalidPublicDiscoveryDocument(format!(
@@ -488,10 +509,15 @@ fn validate_discovery_window(published_at: u64, expires_at: u64) -> Result<(), C
     Ok(())
 }
 
-fn validate_non_empty_sha256(value: &str, field: &str) -> Result<(), CredentialError> {
-    if value.trim().is_empty() {
+/// A SHA-256 digest: exactly 64 lowercase hex characters.
+fn validate_sha256_hex(value: &str, field: &str) -> Result<(), CredentialError> {
+    let well_formed = value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !well_formed {
         return Err(CredentialError::InvalidPublicDiscoveryDocument(format!(
-            "{field} must be non-empty"
+            "{field} must be 64 lowercase hex characters"
         )));
     }
     Ok(())

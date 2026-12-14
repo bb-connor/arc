@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::receipt::lineage::SignedBodyRef;
 
 pub(super) fn validate_evidence_classes(
     credential: &FinancialCredentialEnvelope,
@@ -96,10 +97,21 @@ pub(super) fn validate_financial_subject(
     Ok(())
 }
 
+/// Validate a credential's source evidence against the verifier's own pins.
+///
+/// `source` and `member` are the source keys the verifier selected from
+/// trusted configuration; the disclosure is authenticated under them by
+/// `chio-credit`, and each completeness attestation must name `source` as its
+/// source signer. Each attestation verifies under the key `keys` enrolls for
+/// its schema's role with the attestation's signer id, which must be the
+/// checkpoint authority the body names.
 pub(super) fn validate_financial_evidence(
     credential: &FinancialCredentialEnvelope,
     credential_issued_at: u64,
     credential_expires_at: u64,
+    keys: &dyn RoleKeyResolver,
+    source: &PublicKey,
+    member: Option<&PublicKey>,
 ) -> Result<(), CredentialError> {
     let evidence = &credential.evidence;
     validate_time("evidence.window.startsAt", evidence.window.starts_at)?;
@@ -113,7 +125,25 @@ pub(super) fn validate_financial_evidence(
     ) {
         return Err(CredentialError::FinancialSourceResolverUnavailable);
     }
-    let disclosure_digests = validate_financial_source_disclosure(&evidence.source_disclosure)?;
+    let trust = chio_credit::financial_credentials::FinancialSourceTrustV1::new(
+        source.clone(),
+        member.cloned(),
+    )
+    .map_err(|error| invalid_financial_error(error.to_string()))?;
+    let source_signer = source.id();
+    let validated_disclosure =
+        chio_credit::financial_credentials::validate_financial_source_disclosure(
+            credential.family,
+            credential.credential_subject.id(),
+            &trust,
+            &evidence.source_disclosure,
+        )
+        .map_err(|error| invalid_financial_error(error.to_string()))?;
+    let disclosure_digests = validated_disclosure
+        .source_artifact_digests()
+        .iter()
+        .copied()
+        .collect::<BTreeSet<SignedBodyRef>>();
     if evidence.source_completeness_attestations.is_empty()
         || evidence.source_completeness_attestations.len() > MAX_FINANCIAL_BOUNDARY_PROOFS
     {
@@ -132,20 +162,13 @@ pub(super) fn validate_financial_evidence(
             || body.subject != credential.credential_subject.id()
             || body.window != evidence.window
             || body.disclosure_digest != disclosure_digest
-            || body.checkpoint_authority_key != attestation.signer_key
+            || body.source_signer_key != source_signer
+            || body.checkpoint_authority_key != attestation.signer
         {
             return invalid_financial(
                 "financial source completeness attestation binding is invalid",
             );
         }
-        let validated_disclosure =
-            chio_credit::financial_credentials::validate_financial_source_disclosure(
-                credential.family,
-                credential.credential_subject.id(),
-                &body.source_signer_key,
-                &evidence.source_disclosure,
-            )
-            .map_err(|error| invalid_financial_error(error.to_string()))?;
         for (field, value) in [
             ("checkpointAuthorityEpoch", body.checkpoint_authority_epoch),
             ("storeGeneration", body.store_generation),
@@ -189,11 +212,17 @@ pub(super) fn validate_financial_evidence(
             "sourceAttestation.disclosureDigest",
             &body.disclosure_digest,
         )?;
-        validate_digest_set(
-            "sourceAttestation.sourceArtifactDigests",
-            &body.source_artifact_digests,
-            MAX_FINANCIAL_SOURCE_ARTIFACTS,
-        )?;
+        if body.source_artifact_digests.is_empty()
+            || body.source_artifact_digests.len() > MAX_FINANCIAL_SOURCE_ARTIFACTS
+            || body
+                .source_artifact_digests
+                .windows(2)
+                .any(|pair| matches!(pair, [prior, next] if prior >= next))
+        {
+            return invalid_financial(
+                "sourceAttestation.sourceArtifactDigests must be sorted, unique and bounded",
+            );
+        }
         let index_size = body
             .committed_leaves
             .first()
@@ -229,11 +258,11 @@ pub(super) fn validate_financial_evidence(
             }
             previous_index = Some(committed.leaf.index);
             previous_query_key = Some(committed.leaf.query_key.clone());
-            attested_artifacts.insert(committed.leaf.source_artifact_digest.clone());
+            attested_artifacts.insert(committed.leaf.source_artifact_digest);
             range_leaves.push(canonical_json_bytes(&committed.leaf)?);
         }
         let range_tree = chio_core::MerkleTree::from_leaves(&range_leaves)?;
-        if range_tree.root().to_hex() != body.range_root
+        if range_tree.root() != chio_core::Hash::from_hex(&body.range_root)?
             || validated_disclosure.source_evidence_class() != body.source_evidence_class
             || validated_disclosure.source_evidence_class() != credential.source_evidence_class
         {
@@ -287,12 +316,12 @@ pub(super) fn validate_financial_evidence(
         let declared_artifacts = body
             .source_artifact_digests
             .iter()
-            .cloned()
+            .copied()
             .collect::<BTreeSet<_>>();
         let expected_member_artifacts = validated_disclosure
             .expected_members()
             .iter()
-            .map(|member| member.source_artifact_digest.clone())
+            .map(|member| member.source_artifact_digest)
             .collect::<BTreeSet<_>>();
         if body.source_artifact_digests != validated_disclosure.source_artifact_digests()
             || attested_artifacts != expected_member_artifacts
@@ -315,152 +344,15 @@ pub(super) fn validate_financial_evidence(
                 "financial evidence contains duplicate source completeness attestations",
             );
         }
-        if !attestation.verify_signature(&attestation.signer_key)? {
-            return Err(CredentialError::InvalidCredentialSignature);
-        }
+        attestation
+            .clone()
+            .verify(keys)
+            .map_err(|error| signature_error(error, CredentialError::InvalidCredentialSignature))?;
     }
     if covered_digests != disclosure_digests {
         return invalid_financial(
             "financial source completeness attestation does not cover its disclosure",
         );
-    }
-    validate_bundled_source_signers(evidence)?;
-    Ok(())
-}
-
-fn validate_financial_source_disclosure(
-    disclosure: &FinancialSourceDisclosureV1,
-) -> Result<BTreeSet<String>, CredentialError> {
-    match disclosure {
-        FinancialSourceDisclosureV1::Bundled { artifacts } => {
-            if artifacts.is_empty() || artifacts.len() > MAX_FINANCIAL_SOURCE_ARTIFACTS {
-                return invalid_financial("financial source bundle count is invalid");
-            }
-            let mut total_bytes = 0_usize;
-            let mut previous = None;
-            let mut digests = BTreeSet::new();
-            for artifact in artifacts {
-                validate_text("sourceArtifact.artifactSchema", &artifact.artifact_schema)?;
-                validate_digest("sourceArtifact.artifactDigest", &artifact.artifact_digest)?;
-                let bytes = artifact.canonical_artifact.as_bytes();
-                total_bytes = total_bytes
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| invalid_financial_error("financial source bundle overflows"))?;
-                if bytes.is_empty()
-                    || bytes.len() > MAX_FINANCIAL_SOURCE_ARTIFACT_BYTES
-                    || total_bytes > MAX_FINANCIAL_SOURCE_BUNDLE_BYTES
-                {
-                    return invalid_financial("financial source bundle size is invalid");
-                }
-                let value: serde_json::Value = chio_core::canonical::UntrustedJsonText::from_wire(
-                    bytes,
-                    MAX_FINANCIAL_SOURCE_ARTIFACT_BYTES,
-                )?
-                .decode_canonical()?;
-                if domain_digest_bytes(FINANCIAL_SOURCE_ARTIFACT_DIGEST_DOMAIN, bytes)
-                    != artifact.artifact_digest
-                    || value
-                        .get("body")
-                        .and_then(|body| body.get("schema"))
-                        .and_then(serde_json::Value::as_str)
-                        != Some(artifact.artifact_schema.as_str())
-                {
-                    return invalid_financial("financial source artifact binding is invalid");
-                }
-                if previous.is_some_and(|prior: &String| prior >= &artifact.artifact_digest)
-                    || !digests.insert(artifact.artifact_digest.clone())
-                {
-                    return invalid_financial(
-                        "financial source artifacts must be sorted and unique",
-                    );
-                }
-                previous = Some(&artifact.artifact_digest);
-            }
-            Ok(digests)
-        }
-        FinancialSourceDisclosureV1::Resolver { .. } => {
-            Err(CredentialError::FinancialSourceResolverUnavailable)
-        }
-    }
-}
-
-fn validate_bundled_source_signers(
-    evidence: &FinancialCredentialEvidenceV1,
-) -> Result<(), CredentialError> {
-    let FinancialSourceDisclosureV1::Bundled { artifacts } = &evidence.source_disclosure else {
-        return Ok(());
-    };
-    for artifact in artifacts {
-        let value: serde_json::Value = chio_core::canonical::UntrustedJsonText::from_wire(
-            artifact.canonical_artifact.as_bytes(),
-            MAX_FINANCIAL_SOURCE_ARTIFACT_BYTES,
-        )?
-        .decode_canonical()?;
-        let signer = value
-            .get("signerKey")
-            .ok_or_else(|| invalid_financial_error("bundled source signer is missing"))?;
-        let matching_proof = evidence
-            .source_completeness_attestations
-            .iter()
-            .find(|proof| {
-                proof
-                    .body
-                    .source_artifact_digests
-                    .contains(&artifact.artifact_digest)
-            });
-        let Some(proof) = matching_proof else {
-            return invalid_financial("bundled source artifact has no proof");
-        };
-        let expected_signer = serde_json::to_value(&proof.body.source_signer_key)
-            .map_err(|error| invalid_financial_error(error.to_string()))?;
-        if signer != &expected_signer {
-            return invalid_financial(
-                "bundled source signer does not match its source completeness attestation",
-            );
-        }
-        let signature_valid = match artifact.artifact_schema.as_str() {
-            chio_credit::CREDIT_SCORECARD_SCHEMA => {
-                {
-                let signed = serde_json::from_value::<chio_credit::SignedCreditScorecardReport>(value)
-                    .map_err(|error| invalid_financial_error(error.to_string()))?;
-                signed.verify_signature(&signed.signer_key)?
-            }
-            }
-            chio_credit::EXPOSURE_LEDGER_SCHEMA => {
-                {
-                let signed = serde_json::from_value::<chio_credit::SignedExposureLedgerReport>(value)
-                    .map_err(|error| invalid_financial_error(error.to_string()))?;
-                signed.verify_signature(&signed.signer_key)?
-            }
-            }
-            chio_credit::underwriting::UNDERWRITING_DECISION_ARTIFACT_SCHEMA => {
-                {
-                let signed = serde_json::from_value::<chio_credit::underwriting::SignedUnderwritingDecision>(
-                    value,
-                )
-                .map_err(|error| invalid_financial_error(error.to_string()))?;
-                signed.verify_signature(&signed.signer_key)?
-            }
-            }
-            chio_credit::CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA => {
-                {
-                let signed = serde_json::from_value::<chio_credit::SignedCreditLossLifecycle>(value)
-                    .map_err(|error| invalid_financial_error(error.to_string()))?;
-                signed.verify_signature(&signed.signer_key)?
-            }
-            }
-            FINANCIAL_SOURCE_MEMBER_SCHEMA_V1 => {
-                {
-                let signed = serde_json::from_value::<SignedFinancialSourceMemberV1>(value)
-                    .map_err(|error| invalid_financial_error(error.to_string()))?;
-                signed.verify_signature(&signed.signer_key)?
-            }
-            }
-            _ => return invalid_financial("bundled source artifact schema is unsupported"),
-        };
-        if !signature_valid {
-            return Err(CredentialError::InvalidCredentialSignature);
-        }
     }
     Ok(())
 }
@@ -594,14 +486,10 @@ const fn evidence_class_rank(
 
 fn domain_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<String, CredentialError> {
     let canonical = canonical_json_bytes(value)?;
-    Ok(domain_digest_bytes(domain, &canonical))
-}
-
-fn domain_digest_bytes(domain: &[u8], canonical: &[u8]) -> String {
     let mut preimage = Vec::with_capacity(domain.len() + canonical.len());
     preimage.extend_from_slice(domain);
-    preimage.extend_from_slice(canonical);
-    sha256_hex(&preimage)
+    preimage.extend_from_slice(&canonical);
+    Ok(sha256_hex(&preimage))
 }
 
 fn validate_money_groups(groups: &[ExposureHistoryPositionV1]) -> Result<(), CredentialError> {
@@ -661,25 +549,6 @@ fn validate_money(
         return invalid_financial("financial amount currency must be uppercase ISO 4217");
     }
     validate_time("financialAmount.units", amount.units)?;
-    Ok(())
-}
-
-fn validate_digest_set(
-    field: &str,
-    values: &[String],
-    maximum: usize,
-) -> Result<(), CredentialError> {
-    if values.is_empty() || values.len() > maximum {
-        return invalid_financial(format!("{field} count is invalid"));
-    }
-    let mut previous = None;
-    for value in values {
-        validate_digest(field, value)?;
-        if previous.is_some_and(|prior: &String| prior >= value) {
-            return invalid_financial(format!("{field} must be sorted and unique"));
-        }
-        previous = Some(value);
-    }
     Ok(())
 }
 

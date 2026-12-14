@@ -4,7 +4,6 @@ use chio_core::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
     MerkleTree,
 };
-use chio_test_support::duplicate_keys::assert_refused;
 use chio_credit::underwriting::{
     SignedUnderwritingDecision, UnderwritingBudgetAction, UnderwritingBudgetRecommendation,
     UnderwritingDecisionArtifact, UnderwritingDecisionLifecycleState, UnderwritingDecisionOutcome,
@@ -14,6 +13,7 @@ use chio_credit::underwriting::{
     UnderwritingRiskTaxonomy, UNDERWRITING_DECISION_ARTIFACT_SCHEMA,
     UNDERWRITING_DECISION_REPORT_SCHEMA, UNDERWRITING_POLICY_INPUT_SCHEMA,
 };
+use chio_test_support::duplicate_keys::assert_refused;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -278,11 +278,14 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
     ));
     let bytes = serde_json::to_vec(&credential)?;
     let decoded = decode_financial_credential(&bytes);
-    assert!(matches!(
-        &decoded,
-        Err(CredentialError::InvalidFinancialCredential(reason))
-            if reason.contains("committed leaves contain a gap")
-    ), "unexpected decode result: {decoded:?}");
+    assert!(
+        matches!(
+            &decoded,
+            Err(CredentialError::InvalidFinancialCredential(reason))
+                if reason.contains("committed leaves contain a gap")
+        ),
+        "unexpected decode result: {decoded:?}"
+    );
     Ok(())
 }
 

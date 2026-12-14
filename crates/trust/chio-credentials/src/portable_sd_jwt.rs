@@ -13,66 +13,65 @@ pub const CHIO_PASSPORT_SD_JWT_VC_TYPE_METADATA_PATH: &str = "/.well-known/chio-
 pub const OID4VCI_JWKS_PATH: &str = "/.well-known/jwks.json";
 const SD_JWT_VC_TYP: &str = "dc+sd-jwt";
 const SD_JWT_VC_HASH_ALG: &str = "sha-256";
-const CHIO_PASSPORT_SD_JWT_KEY_ID: &str = "chio-passport-sd-jwt-key-1";
 
+/// JWK key type of an ML-DSA public key (draft-ietf-cose-dilithium).
+const AKP_KTY: &str = "AKP";
+/// JOSE algorithm name of every Chio JWS and JWK.
+pub const JOSE_ALG_ML_DSA_87: &str = "ML-DSA-87";
+/// Unpadded base64url length of one ML-DSA-87 public key: 3456 characters.
+const PUBLIC_KEY_B64URL_LEN: usize = (chio_core::crypto::PUBLIC_KEY_LEN * 4).div_ceil(3);
+
+/// An ML-DSA-87 public key as an `AKP` JWK.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct PortableEd25519Jwk {
+#[serde(deny_unknown_fields)]
+pub struct PortableAkpJwk {
     pub kty: String,
-    pub crv: String,
-    pub x: String,
+    pub alg: String,
+    #[serde(rename = "pub")]
+    pub public: String,
 }
 
-impl PortableEd25519Jwk {
-    pub fn from_public_key(public_key: &PublicKey) -> Result<Self, CredentialError> {
-        Ok(Self {
-            kty: "OKP".to_string(),
-            crv: "Ed25519".to_string(),
-            x: URL_SAFE_NO_PAD.encode(public_key.ed25519_bytes()?),
-        })
+impl PortableAkpJwk {
+    #[must_use]
+    pub fn for_public_key(public_key: &PublicKey) -> Self {
+        Self {
+            kty: AKP_KTY.to_string(),
+            alg: JOSE_ALG_ML_DSA_87.to_string(),
+            public: URL_SAFE_NO_PAD.encode(public_key.as_bytes()),
+        }
     }
 
     pub fn to_public_key(&self) -> Result<PublicKey, CredentialError> {
-        if self.kty != "OKP" {
-            return Err(CredentialError::InvalidOid4vciCredentialResponse(
-                "portable JWK kty must be `OKP`".to_string(),
-            ));
-        }
-        if self.crv != "Ed25519" {
-            return Err(CredentialError::InvalidOid4vciCredentialResponse(
-                "portable JWK crv must be `Ed25519`".to_string(),
-            ));
-        }
-        if self.x.len() != 43 {
-            return Err(CredentialError::InvalidOid4vciCredentialResponse(
-                "portable JWK x must contain 43 base64url characters".to_string(),
-            ));
-        }
-        let bytes = URL_SAFE_NO_PAD.decode(self.x.as_bytes()).map_err(|error| {
-            CredentialError::InvalidOid4vciCredentialResponse(format!(
-                "portable JWK x is not valid base64url: {error}"
-            ))
-        })?;
-        if bytes.len() != 32 {
+        if self.kty != AKP_KTY || self.alg != JOSE_ALG_ML_DSA_87 {
             return Err(CredentialError::InvalidOid4vciCredentialResponse(format!(
-                "portable JWK x must decode to 32 bytes, got {}",
-                bytes.len()
+                "portable JWK must be kty `{AKP_KTY}` with alg `{JOSE_ALG_ML_DSA_87}`"
             )));
         }
-        let mut array = [0u8; 32];
-        array.copy_from_slice(&bytes);
-        PublicKey::from_bytes(&array).map_err(|error| {
+        if self.public.len() != PUBLIC_KEY_B64URL_LEN {
+            return Err(CredentialError::InvalidOid4vciCredentialResponse(format!(
+                "portable JWK pub must contain {PUBLIC_KEY_B64URL_LEN} base64url characters"
+            )));
+        }
+        let bytes = URL_SAFE_NO_PAD
+            .decode(self.public.as_bytes())
+            .map_err(|error| {
+                CredentialError::InvalidOid4vciCredentialResponse(format!(
+                    "portable JWK pub is not valid base64url: {error}"
+                ))
+            })?;
+        PublicKey::from_bytes(&bytes).map_err(|error| {
             CredentialError::InvalidOid4vciCredentialResponse(format!(
-                "portable JWK x is not a valid Ed25519 public key: {error}"
+                "portable JWK pub is not an ML-DSA-87 public key: {error}"
             ))
         })
     }
 
+    /// RFC 7638 thumbprint over the required members `alg`, `kty`, `pub`.
     pub fn thumbprint(&self) -> Result<String, CredentialError> {
         let thumbprint_value = json!({
-            "crv": self.crv,
+            "alg": self.alg,
             "kty": self.kty,
-            "x": self.x,
+            "pub": self.public,
         });
         let bytes = canonical_json_bytes(&thumbprint_value)?;
         Ok(URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&bytes)))
@@ -82,36 +81,34 @@ impl PortableEd25519Jwk {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PortableJwkSet {
-    pub keys: Vec<PortableEd25519JwkSetEntry>,
+    pub keys: Vec<PortableJwkSetEntry>,
 }
 
+/// One published JWS key. `kid` is the key's Chio key id.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct PortableEd25519JwkSetEntry {
+pub struct PortableJwkSetEntry {
     #[serde(flatten)]
-    pub jwk: PortableEd25519Jwk,
+    pub jwk: PortableAkpJwk,
     #[serde(rename = "use")]
     pub use_: String,
-    pub kid: String,
-    pub alg: String,
+    pub kid: KeyId,
 }
 
-pub fn build_portable_jwks(
-    identity: &str,
-    public_keys: &[PublicKey],
-) -> Result<PortableJwkSet, CredentialError> {
-    let identity = normalize_credential_issuer(identity)?;
-    let mut keys = Vec::new();
-    for public_key in public_keys {
-        let jwk = PortableEd25519Jwk::from_public_key(public_key)?;
-        keys.push(PortableEd25519JwkSetEntry {
-            kid: format!("{identity}#{}", jwk.thumbprint()?),
-            jwk,
-            use_: "sig".to_string(),
-            alg: "EdDSA".to_string(),
-        });
+/// Publish `public_keys`, the signer's `ExemptJws` keys, as a JWKS whose
+/// `kid` values are their key ids.
+#[must_use]
+pub fn build_portable_jwks(public_keys: &[PublicKey]) -> PortableJwkSet {
+    PortableJwkSet {
+        keys: public_keys
+            .iter()
+            .map(|public_key| PortableJwkSetEntry {
+                jwk: PortableAkpJwk::for_public_key(public_key),
+                use_: "sig".to_string(),
+                kid: public_key.id(),
+            })
+            .collect(),
     }
-    Ok(PortableJwkSet { keys })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -155,7 +152,8 @@ pub struct ChioPassportSdJwtVcEnvelope {
     pub passport_id: String,
     pub subject_did: String,
     pub issuer: String,
-    pub issuer_jwk: PortableEd25519Jwk,
+    /// The key id of the issuer's `ExemptJws` key, the JWS header `kid`.
+    pub issuer_kid: KeyId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -194,7 +192,7 @@ pub struct ChioPassportSdJwtVcVerification {
     pub subject_did: String,
     pub issuer: String,
     pub subject_thumbprint: String,
-    pub holder_jwk: PortableEd25519Jwk,
+    pub holder_jwk: PortableAkpJwk,
     pub credential_count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disclosure_claims: Vec<String>,
@@ -209,22 +207,11 @@ pub struct ChioPassportSdJwtVcUnverified {
     pub passport_id: String,
     pub subject_did: String,
     pub subject_thumbprint: String,
-    pub holder_jwk: PortableEd25519Jwk,
+    pub holder_jwk: PortableAkpJwk,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disclosure_claims: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passport_status: Option<Oid4vciChioPassportStatusReference>,
-}
-
-pub fn build_portable_issuer_jwks(
-    credential_issuer: &str,
-    public_key: &PublicKey,
-) -> Result<PortableJwkSet, CredentialError> {
-    let mut jwks = build_portable_jwks(credential_issuer, std::slice::from_ref(public_key))?;
-    if let Some(entry) = jwks.keys.first_mut() {
-        entry.kid = format!("{credential_issuer}#{CHIO_PASSPORT_SD_JWT_KEY_ID}");
-    }
-    Ok(jwks)
 }
 
 pub fn build_chio_passport_sd_jwt_type_metadata(
@@ -250,11 +237,14 @@ pub fn build_chio_passport_sd_jwt_type_metadata(
     })
 }
 
+/// Project a passport after verifying it; `keys` resolves its credential
+/// issuers.
 pub fn build_chio_passport_portable_projection(
     passport: &AgentPassport,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<ChioPassportPortableProjection, CredentialError> {
-    let verification = verify_agent_passport(passport, now)?;
+    let verification = verify_agent_passport(passport, keys, now)?;
     let issuer_dids = verification.issuers;
     Ok(ChioPassportPortableProjection {
         passport_id: verification.passport_id,
@@ -266,23 +256,22 @@ pub fn build_chio_passport_portable_projection(
     })
 }
 
+/// Issue the SD-JWT VC projection of `passport`. `issuer` signs under the
+/// `ExemptJws` role. `holder_key` is the holder's own JWS key, bound as
+/// `cnf.jwk`; it is never the holder's native Chio key.
 pub fn issue_chio_passport_sd_jwt_vc(
     passport: &AgentPassport,
     credential_issuer: &str,
-    issuer_keypair: &Keypair,
+    issuer: &RoleSigner,
+    holder_key: &PublicKey,
+    keys: &dyn RoleKeyResolver,
     now: u64,
     passport_status: Option<Oid4vciChioPassportStatusReference>,
 ) -> Result<ChioPassportSdJwtVcEnvelope, CredentialError> {
     let credential_issuer = normalize_credential_issuer(credential_issuer)?;
-    let projection = build_chio_passport_portable_projection(passport, now)?;
-    let subject_did = DidChio::from_str(&projection.subject_did).map_err(CredentialError::Did)?;
-    let holder_jwk = PortableEd25519Jwk::from_public_key(subject_did.public_key())?;
+    let projection = build_chio_passport_portable_projection(passport, keys, now)?;
+    let holder_jwk = PortableAkpJwk::for_public_key(holder_key);
     let holder_thumbprint = holder_jwk.thumbprint()?;
-    let header = json!({
-        "alg": "EdDSA",
-        "typ": SD_JWT_VC_TYP,
-        "kid": format!("{credential_issuer}#{CHIO_PASSPORT_SD_JWT_KEY_ID}")
-    });
 
     let mut payload = Map::new();
     payload.insert("iss".to_string(), Value::String(credential_issuer.clone()));
@@ -364,23 +353,7 @@ pub fn issue_chio_passport_sd_jwt_vc(
         ),
     );
 
-    let header_b64 =
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).map_err(|error| {
-            CredentialError::InvalidOid4vciCredentialResponse(error.to_string())
-        })?);
-    let payload_b64 = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&Value::Object(payload)).map_err(|error| {
-            CredentialError::InvalidOid4vciCredentialResponse(error.to_string())
-        })?,
-    );
-    let signing_input = format!("{header_b64}.{payload_b64}");
-    let signature_b64 =
-        URL_SAFE_NO_PAD.encode(
-            issuer_keypair
-                .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, signing_input.as_bytes())
-                .to_bytes(),
-        );
-    let compact_jwt = format!("{signing_input}.{signature_b64}");
+    let compact_jwt = sign_jwt_value(SD_JWT_VC_TYP, &Value::Object(payload), issuer)?;
     let compact = format!(
         "{}~{}~{}~{}~",
         compact_jwt, disclosures[0].encoded, disclosures[1].encoded, disclosures[2].encoded
@@ -391,13 +364,15 @@ pub fn issue_chio_passport_sd_jwt_vc(
         passport_id: projection.passport_id,
         subject_did: projection.subject_did,
         issuer: credential_issuer,
-        issuer_jwk: PortableEd25519Jwk::from_public_key(&issuer_keypair.public_key())?,
+        issuer_kid: issuer.public_key()?.id(),
     })
 }
 
+/// Verify an SD-JWT VC under the issuer key `issuer_keys` pins for the JWS
+/// header `kid`. No key the credential or its envelope carries is used.
 pub fn verify_chio_passport_sd_jwt_vc(
     compact: &str,
-    issuer_public_key: &PublicKey,
+    issuer_keys: &KeySet,
     now: u64,
 ) -> Result<ChioPassportSdJwtVcVerification, CredentialError> {
     if compact.len() > 16 * 1024 * 1024 {
@@ -416,25 +391,18 @@ pub fn verify_chio_passport_sd_jwt_vc(
         "portable credential",
         CredentialError::InvalidOid4vciCredentialResponse,
     )?;
-    if header.get("alg").and_then(Value::as_str) != Some("EdDSA")
-        || header.get("typ").and_then(Value::as_str) != Some(SD_JWT_VC_TYP)
-    {
+    if header.get("typ").and_then(Value::as_str) != Some(SD_JWT_VC_TYP) {
         return Err(CredentialError::InvalidOid4vciCredentialResponse(
-            "portable credential JWT header must declare EdDSA and dc+sd-jwt".to_string(),
+            "portable credential JWT header typ must be dc+sd-jwt".to_string(),
         ));
     }
-    if chio_core::crypto::verify_exempt(
-        issuer_public_key,
-        chio_core::crypto::ExemptFormat::JwsSigningInput,
-        signing_input.as_bytes(),
+    verify_jws_signature(
+        &header,
+        &signing_input,
         &signature,
-    )
-    .is_err()
-    {
-        return Err(CredentialError::InvalidOid4vciCredentialResponse(
-            "portable credential signature verification failed".to_string(),
-        ));
-    }
+        issuer_keys,
+        CredentialError::InvalidOid4vciCredentialResponse,
+    )?;
 
     let payload_object = payload.as_object().ok_or_else(|| {
         CredentialError::InvalidOid4vciCredentialResponse(
@@ -526,7 +494,7 @@ pub fn verify_chio_passport_sd_jwt_vc(
                 "portable credential must include `cnf.jwk`".to_string(),
             )
         })?;
-    let holder_jwk: PortableEd25519Jwk =
+    let holder_jwk: PortableAkpJwk =
         serde_json::from_value(holder_jwk_value.clone()).map_err(|error| {
             CredentialError::InvalidOid4vciCredentialResponse(format!(
                 "portable credential cnf.jwk is invalid: {error}"
@@ -608,7 +576,7 @@ struct SdJwtDisclosureEntry {
 
 fn disclosure_entry(key: &str, value: Value) -> SdJwtDisclosureEntry {
     let encoded = {
-        let mut salt = [0u8; 16];
+        let mut salt = [0u8; 32];
         OsRng.fill_bytes(&mut salt);
         let payload = json!([URL_SAFE_NO_PAD.encode(salt), key, value,]);
         let bytes = match serde_json::to_vec(&payload) {
@@ -661,20 +629,26 @@ fn parse_sd_jwt_disclosure(disclosure: &str) -> Result<(String, String, Value), 
     Ok((salt, key, array[2].clone()))
 }
 
-
 #[cfg(test)]
 mod key_algorithm_tests {
     use super::*;
 
     #[test]
-    fn portable_jwk_rejects_non_ed25519_without_panicking() -> Result<(), CredentialError> {
-        let key = PublicKey::from_hex(
-            "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-        )?;
-        assert!(matches!(PortableEd25519Jwk::from_public_key(&key),
-            Err(CredentialError::Core(chio_core::Error::InvalidPublicKey(_)))));
-        let ed25519 = Keypair::from_seed(&[7; 32]).public_key();
-        assert_eq!(PortableEd25519Jwk::from_public_key(&ed25519)?.to_public_key()?, ed25519);
+    fn portable_akp_jwk_round_trips_and_refuses_other_key_types() -> Result<(), CredentialError> {
+        let key = chio_core::Keypair::from_seed(&[7; 32]).public_key();
+        let jwk = PortableAkpJwk::for_public_key(&key);
+        assert_eq!(jwk.public.len(), 3456);
+        assert_eq!(jwk.to_public_key()?, key);
+        let okp = PortableAkpJwk {
+            kty: "OKP".to_string(),
+            ..jwk.clone()
+        };
+        assert!(okp.to_public_key().is_err());
+        let short = PortableAkpJwk {
+            public: jwk.public[..43].to_string(),
+            ..jwk
+        };
+        assert!(short.to_public_key().is_err());
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 
 fn validate_non_empty(value: &str, field: &str) -> Result<(), String> {
     if value.trim().is_empty() {
@@ -132,6 +132,7 @@ pub enum PortableReputationFindingCode {
     DuplicateIssuer,
     ProbationaryRejected,
     BlockingNegativeEvent,
+    DuplicateArtifact,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -329,10 +330,13 @@ pub struct PortableNegativeEventIssueRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PortableReputationWeightingProfile {
     pub profile_id: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_issuer_operator_ids: Vec<String>,
+    /// Signer key ids whose artifacts are admitted; empty admits every
+    /// signer the resolver enrolls.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub allowed_issuers: BTreeSet<KeyId>,
+    /// Weight per signer key id; a signer without an entry weighs 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub issuer_weights: BTreeMap<String, f64>,
+    pub issuer_weights: BTreeMap<KeyId, f64>,
     pub max_summary_age_secs: u64,
     pub max_event_age_secs: u64,
     pub reject_probationary: bool,
@@ -360,13 +364,7 @@ impl PortableReputationWeightingProfile {
                 "negativeEventWeight must be within [0.0, 1.0]".to_string(),
             ));
         }
-        for issuer in &self.allowed_issuer_operator_ids {
-            validate_non_empty(issuer, "allowedIssuerOperatorIds")
-                .map_err(CredentialError::InvalidPortableReputation)?;
-        }
-        for (issuer, weight) in &self.issuer_weights {
-            validate_non_empty(issuer, "issuerWeights.key")
-                .map_err(CredentialError::InvalidPortableReputation)?;
+        for weight in self.issuer_weights.values() {
             if !weight.is_finite() || *weight < 0.0 {
                 return Err(CredentialError::InvalidPortableReputation(
                     "issuerWeights values must be finite and non-negative".to_string(),
@@ -397,6 +395,9 @@ pub struct PortableReputationFinding {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer_operator_id: Option<String>,
+    /// The signer key id, present once the signature verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<KeyId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_id: Option<String>,
 }
@@ -526,8 +527,15 @@ pub fn build_portable_negative_event_artifact(
     Ok(artifact)
 }
 
+/// Evaluate imported portable reputation. Each summary and negative event
+/// verifies under the key `keys` enrolls for the `TrustServiceAttestation`
+/// role with the envelope's signer id. The allow list, the weights and the
+/// one-summary-per-issuer rule are keyed by that verified signer id, never by
+/// the `issuerOperatorId` the signer writes; an artifact seen twice (same
+/// `SignedBodyRef`) counts once.
 pub fn evaluate_portable_reputation(
     request: &PortableReputationEvaluationRequest,
+    keys: &dyn RoleKeyResolver,
     evaluated_at: u64,
 ) -> Result<PortableReputationEvaluation, CredentialError> {
     validate_non_empty(&request.subject_key, "subjectKey")
@@ -543,23 +551,37 @@ pub fn evaluate_portable_reputation(
     let mut weight_total = 0.0f64;
     let mut negative_event_penalty = 0.0f64;
     let mut blocked = false;
-    let mut accepted_issuers = BTreeSet::new();
+    let mut accepted_issuers: BTreeSet<KeyId> = BTreeSet::new();
+    let mut seen_artifacts: BTreeSet<SignedBodyRef> = BTreeSet::new();
 
     for summary in &request.summaries {
         let issuer = Some(summary.body.issuer_operator_id.clone());
         let reference = Some(summary.body.summary_id.clone());
-        match summary.verify_signature(&summary.signer_key) {
-            Ok(true) => {}
-            _ => {
+        let verified = match summary.clone().verify(keys) {
+            Ok(verified) => verified,
+            Err(error) => {
                 rejected_summary_count += 1;
                 findings.push(PortableReputationFinding {
                     code: PortableReputationFindingCode::SummaryUnverifiable,
-                    message: "portable reputation summary signature is invalid".to_string(),
+                    message: format!("portable reputation summary did not verify: {error}"),
                     issuer_operator_id: issuer,
+                    signer: None,
                     reference_id: reference,
                 });
                 continue;
             }
+        };
+        let signer = *verified.signer();
+        if !seen_artifacts.insert(verified.body_ref()) {
+            rejected_summary_count += 1;
+            findings.push(PortableReputationFinding {
+                code: PortableReputationFindingCode::DuplicateArtifact,
+                message: "portable reputation summary appears more than once".to_string(),
+                issuer_operator_id: issuer,
+                signer: Some(signer),
+                reference_id: reference,
+            });
+            continue;
         }
         if let Err(error) = summary.body.validate() {
             rejected_summary_count += 1;
@@ -567,6 +589,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::SummaryUnverifiable,
                 message: error.to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -578,6 +601,7 @@ pub fn evaluate_portable_reputation(
                 message: "portable reputation summary subject does not match evaluation subject"
                     .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -588,6 +612,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::SummaryUnverifiable,
                 message: "portable reputation summary is issued in the future".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -602,6 +627,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::SummaryExpired,
                 message: "portable reputation summary has expired".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -615,21 +641,20 @@ pub fn evaluate_portable_reputation(
                 message: "portable reputation summary is older than the local freshness window"
                     .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
         }
-        if !request.weighting_profile.allowed_issuer_operator_ids.is_empty()
-            && !request
-                .weighting_profile
-                .allowed_issuer_operator_ids
-                .contains(&summary.body.issuer_operator_id)
+        if !request.weighting_profile.allowed_issuers.is_empty()
+            && !request.weighting_profile.allowed_issuers.contains(&signer)
         {
             rejected_summary_count += 1;
             findings.push(PortableReputationFinding {
                 code: PortableReputationFindingCode::IssuerNotAllowed,
                 message: "portable reputation summary issuer is not allowed by the local weighting profile".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -638,19 +663,23 @@ pub fn evaluate_portable_reputation(
             rejected_summary_count += 1;
             findings.push(PortableReputationFinding {
                 code: PortableReputationFindingCode::ProbationaryRejected,
-                message: "portable reputation summary is probationary under the local weighting profile".to_string(),
+                message:
+                    "portable reputation summary is probationary under the local weighting profile"
+                        .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
         }
-        if !accepted_issuers.insert(summary.body.issuer_operator_id.clone()) {
+        if !accepted_issuers.insert(signer) {
             rejected_summary_count += 1;
             findings.push(PortableReputationFinding {
                 code: PortableReputationFindingCode::DuplicateIssuer,
                 message:
                     "portable reputation summary set contains multiple accepted summaries from the same issuer".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -658,7 +687,7 @@ pub fn evaluate_portable_reputation(
         let issuer_weight = request
             .weighting_profile
             .issuer_weights
-            .get(&summary.body.issuer_operator_id)
+            .get(&signer)
             .copied()
             .unwrap_or(1.0);
         weighted_score_total += summary.body.effective_score * issuer_weight;
@@ -669,18 +698,31 @@ pub fn evaluate_portable_reputation(
     for event in &request.negative_events {
         let issuer = Some(event.body.issuer_operator_id.clone());
         let reference = Some(event.body.event_id.clone());
-        match event.verify_signature(&event.signer_key) {
-            Ok(true) => {}
-            _ => {
+        let verified = match event.clone().verify(keys) {
+            Ok(verified) => verified,
+            Err(error) => {
                 rejected_negative_event_count += 1;
                 findings.push(PortableReputationFinding {
                     code: PortableReputationFindingCode::NegativeEventUnverifiable,
-                    message: "portable negative event signature is invalid".to_string(),
+                    message: format!("portable negative event did not verify: {error}"),
                     issuer_operator_id: issuer,
+                    signer: None,
                     reference_id: reference,
                 });
                 continue;
             }
+        };
+        let signer = *verified.signer();
+        if !seen_artifacts.insert(verified.body_ref()) {
+            rejected_negative_event_count += 1;
+            findings.push(PortableReputationFinding {
+                code: PortableReputationFindingCode::DuplicateArtifact,
+                message: "portable negative event appears more than once".to_string(),
+                issuer_operator_id: issuer,
+                signer: Some(signer),
+                reference_id: reference,
+            });
+            continue;
         }
         if let Err(error) = event.body.validate() {
             rejected_negative_event_count += 1;
@@ -688,6 +730,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::NegativeEventUnverifiable,
                 message: error.to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -699,6 +742,7 @@ pub fn evaluate_portable_reputation(
                 message: "portable negative event subject does not match evaluation subject"
                     .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -709,6 +753,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::NegativeEventUnverifiable,
                 message: "portable negative event is published in the future".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -723,6 +768,7 @@ pub fn evaluate_portable_reputation(
                 code: PortableReputationFindingCode::NegativeEventExpired,
                 message: "portable negative event has expired".to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -736,21 +782,22 @@ pub fn evaluate_portable_reputation(
                 message: "portable negative event is older than the local freshness window"
                     .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
         }
-        if !request.weighting_profile.allowed_issuer_operator_ids.is_empty()
-            && !request
-                .weighting_profile
-                .allowed_issuer_operator_ids
-                .contains(&event.body.issuer_operator_id)
+        if !request.weighting_profile.allowed_issuers.is_empty()
+            && !request.weighting_profile.allowed_issuers.contains(&signer)
         {
             rejected_negative_event_count += 1;
             findings.push(PortableReputationFinding {
                 code: PortableReputationFindingCode::IssuerNotAllowed,
-                message: "portable negative event issuer is not allowed by the local weighting profile".to_string(),
+                message:
+                    "portable negative event issuer is not allowed by the local weighting profile"
+                        .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
             continue;
@@ -758,12 +805,11 @@ pub fn evaluate_portable_reputation(
         let issuer_weight = request
             .weighting_profile
             .issuer_weights
-            .get(&event.body.issuer_operator_id)
+            .get(&signer)
             .copied()
             .unwrap_or(1.0);
-        negative_event_penalty += event.body.severity
-            * request.weighting_profile.negative_event_weight
-            * issuer_weight;
+        negative_event_penalty +=
+            event.body.severity * request.weighting_profile.negative_event_weight * issuer_weight;
         accepted_negative_event_count += 1;
         if request
             .weighting_profile
@@ -776,6 +822,7 @@ pub fn evaluate_portable_reputation(
                 message: "portable negative event kind is locally configured as blocking"
                     .to_string(),
                 issuer_operator_id: issuer,
+                signer: Some(signer),
                 reference_id: reference,
             });
         }
@@ -969,7 +1016,9 @@ mod portable_reputation_tests {
         );
         assert_close(evaluation.negative_event_penalty, 0.15);
         assert_close(
-            evaluation.effective_score.expect("expected effective score"),
+            evaluation
+                .effective_score
+                .expect("expected effective score"),
             0.65,
         );
         assert!(!evaluation.blocked);
@@ -1029,9 +1078,10 @@ mod portable_reputation_tests {
         assert_eq!(evaluation.accepted_summary_count, 0);
         assert_eq!(evaluation.rejected_summary_count, 2);
         assert_eq!(evaluation.effective_score, None);
-        assert!(evaluation.findings.iter().all(|finding| {
-            finding.code == PortableReputationFindingCode::IssuerNotAllowed
-        }));
+        assert!(evaluation
+            .findings
+            .iter()
+            .all(|finding| { finding.code == PortableReputationFindingCode::IssuerNotAllowed }));
     }
 
     #[test]
@@ -1068,7 +1118,9 @@ mod portable_reputation_tests {
         let decoded: SignedPortableReputationSummary =
             serde_json::from_str(&encoded).expect("deserialize summary");
         assert!(
-            decoded.verify_signature(&decoded.signer_key).expect("verify summary"),
+            decoded
+                .verify_signature(&decoded.signer_key)
+                .expect("verify summary"),
             "summary roundtrip invalidated signature: {encoded}"
         );
     }
