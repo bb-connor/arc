@@ -347,13 +347,15 @@ pub(super) fn consumed(
     token_id: &str,
     parameter_hash: &str,
 ) -> Result<bool, ApprovalStoreError> {
-    let expected: u64 = tx
+    let expected: i64 = tx
         .query_row(
             "SELECT count(*) FROM chio_hitl_consumed_tokens WHERE token_id = ?1",
             [token_id],
             |row| row.get(0),
         )
         .map_err(|e| ApprovalStoreError::Backend(format!("read consumption: {e}")))?;
+    let expected = u64::try_from(expected)
+        .map_err(|_| ApprovalStoreError::Backend("read consumption: negative count".into()))?;
     let mut statement = tx
         .prepare(&format!("{RESOLUTIONS} WHERE r.token_id = ?1"))
         .map_err(|e| ApprovalStoreError::Backend(format!("prepare consumption: {e}")))?;

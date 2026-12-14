@@ -67,11 +67,12 @@ comparisons use exact currency strings. Basis-point fields have the bounds
 specified by their owning validator. Required string helpers reject blank
 values; unique string lists also reject padding and duplicates.
 
-`SignedAutonomous*` and `SignedCapitalPool*` are aliases for
-`SignedExportEnvelope<T>`. The validators consume artifact bodies and do not
-verify envelope signatures, perform canonical ingress decoding, or authenticate
-referenced ids. Callers must apply the protocol's canonical signing and trusted
-key verification at their own ingress boundary.
+The nine pricing, capital-pool and execution bodies are unsigned. Their ids are
+registered as `unsigned-body`, so every signing and verifying entry point
+refuses them. The validators consume artifact bodies and do not perform
+canonical ingress decoding or authenticate referenced ids. An unsigned body
+supplies no signer evidence; callers verify any nested signed artifact
+independently.
 
 An authority interval is checked for ordering, but decision validation does not
 compare it against current time. Daily decision and rate-change limits are

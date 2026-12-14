@@ -7,6 +7,7 @@ use crate::kernel::credential_reservation::DispatchCredentialReservation;
 
 pub(super) struct NativeCaptureCheckpointContext<'a> {
     pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub tenant: crate::kernel::receipt_identity::ReceiptTenant<'a>,
     pub admitted: &'a chio_kernel_core::VerifiedCapability,
     pub request: &'a ToolCallRequest,
     pub security_context: Option<&'a SecurityInvocationContext>,
@@ -57,6 +58,7 @@ impl ChioKernel {
                 runtime_admission_metadata: context.metadata.cloned(),
                 validated_governed_admission: context.validated_governed_admission,
                 original_signing: (context.snapshot, context.admitted),
+                tenant: context.tenant,
                 budget_lease_acquired: context.budget_lease_acquired,
             },
             credentials,

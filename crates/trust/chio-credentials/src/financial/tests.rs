@@ -2,9 +2,9 @@ use super::*;
 
 use chio_core::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
-    MerkleTree,
+    Keypair, MerkleTree,
 };
-use chio_test_support::duplicate_keys::assert_refused;
+use chio_credit::financial_credentials::FinancialSourceTrustV1;
 use chio_credit::underwriting::{
     SignedUnderwritingDecision, UnderwritingBudgetAction, UnderwritingBudgetRecommendation,
     UnderwritingDecisionArtifact, UnderwritingDecisionLifecycleState, UnderwritingDecisionOutcome,
@@ -14,8 +14,17 @@ use chio_credit::underwriting::{
     UnderwritingRiskTaxonomy, UNDERWRITING_DECISION_ARTIFACT_SCHEMA,
     UNDERWRITING_DECISION_REPORT_SCHEMA, UNDERWRITING_POLICY_INPUT_SCHEMA,
 };
+use chio_test_support::duplicate_keys::assert_refused;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(key.clone()))
+}
+
+fn did(key: &Keypair) -> String {
+    DidChio::for_public_key(&key.public_key()).to_string()
+}
 
 fn signed_envelope(
     issuer: &Keypair,
@@ -26,7 +35,7 @@ fn signed_envelope(
     expires_at: u64,
 ) -> TestResult<FinancialCredentialEnvelope> {
     let family = subject.family();
-    let issuer_did = DidChio::from_public_key(issuer.public_key())?;
+    let issuer_did = DidChio::for_public_key(&issuer.public_key());
     let issuance_date = rfc3339_from_unix(issued_at)?;
     let mut envelope = FinancialCredentialEnvelope {
         schema: family.schema().to_string(),
@@ -50,21 +59,16 @@ fn signed_envelope(
             created: issuance_date,
             proof_purpose: PROOF_PURPOSE.to_string(),
             verification_method: issuer_did.verification_method_id(),
-            proof_value: String::new(),
+            proof_value: Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])?,
         },
     };
     envelope.credential_id = envelope.recompute_credential_id()?;
-    let signature = issuer.sign_wrapped(
-        envelope.family().schema(),
-        &chio_core::canonical::CanonicalBytes::from_serializable(&envelope.signing_body())?,
-    )?;
-    chio_core::crypto::verify_wrapped(
-        &issuer.public_key(),
+    let (outcome, _) = chio_core::crypto::sign_wrapped(
+        &role_signer(AuthorityRole::Subject, issuer),
         envelope.family().schema(),
         &envelope.signing_body(),
-        &signature,
     )?;
-    envelope.proof.proof_value = signature.to_hex();
+    envelope.proof.proof_value = outcome.signature;
     Ok(envelope)
 }
 
@@ -141,7 +145,7 @@ fn signed_underwriting_decision(
                 rationale: "test".to_string(),
             },
         },
-        source,
+        &role_signer(AuthorityRole::Capability, source),
     )?)
 }
 
@@ -151,7 +155,7 @@ fn signed_reliability_credential_is_explicitly_rejected() -> TestResult {
     let holder = Keypair::from_seed(&[42; 32]);
     let subject = FinancialCredentialSubjectV1::SettlementReliability(
         SettlementReliabilityCredentialSubjectV1 {
-            id: DidChio::from_public_key(holder.public_key())?.to_string(),
+            id: did(&holder),
             on_time_count: 1,
             obligation_count: 1,
             on_time_ratio_bps: 10_000,
@@ -180,8 +184,13 @@ fn signed_reliability_credential_is_explicitly_rejected() -> TestResult {
         decode_financial_credential(&bytes),
         Err(CredentialError::FinancialReliabilityProofSubstrateUnavailable)
     ));
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Subject,
+        issuer.public_key(),
+    )])?;
+    let source = Keypair::from_seed(&[40; 32]);
     assert!(matches!(
-        inspect_financial_credential_signature(&credential, 200),
+        inspect_financial_credential_signature(&credential, &keys, &source.public_key(), None, 200),
         Err(CredentialError::FinancialReliabilityProofSubstrateUnavailable)
     ));
     Ok(())
@@ -193,13 +202,14 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
     let holder = Keypair::from_seed(&[44; 32]);
     let issuer = Keypair::from_seed(&[45; 32]);
     let authority = Keypair::from_seed(&[46; 32]);
-    let decision = signed_underwriting_decision(&source, &holder.public_key().to_hex(), 200)?;
+    let decision = signed_underwriting_decision(&source, &did(&holder), 200)?;
     let request = chio_credit::financial_credentials::prepare_premium_history_financial_source(
         std::slice::from_ref(&decision),
         FinancialCredentialWindowV1 {
             starts_at: 100,
             ends_at: 201,
         },
+        &FinancialSourceTrustV1::new(source.public_key(), None)?,
     )?;
     let expected = request
         .expected_members
@@ -208,7 +218,7 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
     let leaf = FinancialSourceCommittedLeafV1 {
         index: 0,
         query_key: expected.query_key.clone(),
-        source_artifact_digest: expected.source_artifact_digest.clone(),
+        source_artifact_digest: expected.source_artifact_digest,
     };
     let tree = MerkleTree::from_leaves(&[canonical_json_bytes(&leaf)?])?;
     let root = tree.root().to_hex();
@@ -222,9 +232,9 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
             source_id: "premium-source".to_string(),
             source_family: FinancialCredentialFamilyV1::PremiumHistory,
             subject: request.subject.clone(),
-            source_signer_key: source.public_key().clone(),
+            source_signer_key: source.public_key().id(),
             checkpoint_authority_epoch: 1,
-            checkpoint_authority_key: authority.public_key().clone(),
+            checkpoint_authority_key: authority.public_key().id(),
             store_generation: 1,
             checkpoint_sequence: 1,
             checkpoint_digest: "11".repeat(32),
@@ -249,7 +259,7 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
             expires_at: 300,
             source_evidence_class: ProvenanceEvidenceClass::Asserted,
         },
-        &authority,
+        &role_signer(AuthorityRole::Subject, &authority),
     )?;
     let credential = signed_envelope(
         &issuer,
@@ -271,18 +281,41 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
         250,
     )?;
 
-    assert!(matches!(
-        inspect_financial_credential_signature(&credential, 200),
-        Err(CredentialError::InvalidFinancialCredential(reason))
-            if reason.contains("committed leaves contain a gap")
-    ));
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, issuer.public_key()),
+        (AuthorityRole::Subject, authority.public_key()),
+    ])?;
+    // Decoding checks the shape only; the evidence binds under the
+    // verifier's source pins, where the gap is refused.
     let bytes = serde_json::to_vec(&credential)?;
-    let decoded = decode_financial_credential(&bytes);
+    assert_eq!(decode_financial_credential(&bytes)?, credential);
+    let inspected =
+        inspect_financial_credential_signature(&credential, &keys, &source.public_key(), None, 200);
+    assert!(
+        matches!(
+            &inspected,
+            Err(CredentialError::InvalidFinancialCredential(reason))
+                if reason.contains("committed leaves contain a gap")
+        ),
+        "unexpected inspection result: {inspected:?}"
+    );
+    // The issuer signature is refused when its key is not pinned as Subject.
+    let wrong_role = chio_core::crypto::DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, authority.public_key()),
+    ])?;
     assert!(matches!(
-        &decoded,
-        Err(CredentialError::InvalidFinancialCredential(reason))
-            if reason.contains("committed leaves contain a gap")
-    ), "unexpected decode result: {decoded:?}");
+        inspect_financial_credential_signature(
+            &credential,
+            &wrong_role,
+            &source.public_key(),
+            None,
+            200
+        ),
+        Err(CredentialError::Core(chio_core::Error::UnresolvedSigner {
+            role: AuthorityRole::Subject
+        }))
+    ));
     Ok(())
 }
 
@@ -293,7 +326,7 @@ fn raw_financial_credentials_refuse_a_repeated_subject_family_or_claims() -> Tes
     let credential = signed_envelope(
         &issuer,
         FinancialCredentialSubjectV1::PremiumHistory(PremiumHistoryCredentialSubjectV1 {
-            id: DidChio::from_public_key(holder.public_key())?.to_string(),
+            id: did(&holder),
             quoted_count: 1,
             quoted_amounts: vec![MonetaryAmount {
                 units: 7,

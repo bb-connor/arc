@@ -281,7 +281,7 @@ pub(super) fn verify_remote_import_boundary(
     });
     let trust = json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": [fixture_keypair().public_key().to_hex()],
+        "kernels": [{"receipt": fixture_keypair().public_key().to_hex()}],
         "exchange_keys": [],
         "root_policy_keys": [],
     });
@@ -390,7 +390,8 @@ pub(super) fn verify_remote_import_boundary(
     );
 
     let mut wrong_trust = request.clone();
-    wrong_trust["trust"]["kernel_keys"] = json!([Keypair::generate().public_key().to_hex()]);
+    wrong_trust["trust"]["kernels"] =
+        json!([{"receipt": Keypair::generate().public_key().to_hex()}]);
     let response = client
         .post(&endpoint)
         .bearer_auth(token)

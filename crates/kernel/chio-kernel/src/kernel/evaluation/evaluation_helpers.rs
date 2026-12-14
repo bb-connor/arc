@@ -4,6 +4,7 @@ use crate::budget_store::BudgetReverseHoldDecision;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::dispatch::PreDispatchMonetaryUnwindFailure;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::kernel::responses::{PreflightNonceSource, ReservedHoldStamp, ResponseAuthority};
 use chio_kernel_core::VerifiedCapability;
 
@@ -79,6 +80,10 @@ impl ChioKernel {
     }
 
     /// Non-durable preflight reservation has no operation-owned nonce participant.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(super) fn reject_preflight_reservation_for_durable_nonce(
         &self,
         request: &ToolCallRequest,
@@ -87,6 +92,7 @@ impl ChioKernel {
         now: u64,
         metadata: Option<&serde_json::Value>,
         original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        tenant: ReceiptTenant<'_>,
     ) -> Result<Option<ToolCallResponse>, KernelError> {
         if disposition != PreflightHoldDisposition::ReserveForCaller
             || !admission.is_some_and(DurableToolAdmission::requires_execution_nonce)
@@ -115,7 +121,8 @@ impl ChioKernel {
         )? {
             return Ok(Some(response));
         }
-        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let authority =
+            ResponseAuthority::authenticated(original_signing.0, tenant, original_signing.1);
         self.build_deny_response_with_metadata(
             authority,
             request,
@@ -145,6 +152,7 @@ pub(super) struct PreDispatchCleanupDeny<'a> {
     pub(super) runtime_admission_metadata: Option<serde_json::Value>,
     pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
+    pub(super) tenant: ReceiptTenant<'a>,
     /// Whether THIS evaluation acquired a sibling-sum child-budget holder lease
     /// (the `admit_capability_budget` return). Only then may cleanup release
     /// one: the reference-counted release frees the shared edge only when the
@@ -155,6 +163,7 @@ pub(super) struct PreDispatchCleanupDeny<'a> {
 
 pub(super) struct ExecutionNonceReservingResponse<'a> {
     pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
+    pub(super) tenant: ReceiptTenant<'a>,
     pub(super) durable_admission: Option<&'a DurableToolAdmission>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) timestamp: u64,
@@ -465,8 +474,10 @@ impl ChioKernel {
         budget_lease_acquired: bool,
         validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        tenant: ReceiptTenant<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let authority =
+            ResponseAuthority::authenticated(original_signing.0, tenant, original_signing.1);
         let _threshold = self.require_cleanup_threshold(durable_operation)?;
         let (runtime_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
@@ -614,6 +625,7 @@ impl ChioKernel {
     ) -> Result<ToolCallResponse, KernelError> {
         let authority = ResponseAuthority::authenticated(
             cleanup.original_signing.0,
+            cleanup.tenant,
             cleanup.original_signing.1,
         );
         let runtime_admission_metadata = self.merge_dispatch_credential_disposition_metadata(
@@ -926,8 +938,10 @@ impl ChioKernel {
         budget_lease_acquired: bool,
         validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        tenant: ReceiptTenant<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
-        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let authority =
+            ResponseAuthority::authenticated(original_signing.0, tenant, original_signing.1);
         let operation = durable_admission
             .as_deref()
             .map(DurableToolAdmission::operation);
@@ -1121,6 +1135,7 @@ impl ChioKernel {
     ) -> Result<ToolCallResponse, KernelError> {
         let ExecutionNonceReservingResponse {
             original_signing,
+            tenant,
             durable_admission,
             request,
             timestamp,
@@ -1132,7 +1147,8 @@ impl ChioKernel {
             nonce,
             validated_governed_admission,
         } = reserving;
-        let authority = ResponseAuthority::authenticated(original_signing.0, original_signing.1);
+        let authority =
+            ResponseAuthority::authenticated(original_signing.0, tenant, original_signing.1);
         let (runtime_admission_metadata, runtime_release_confirmed) = if let Some(admission) =
             durable_admission
         {

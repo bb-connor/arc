@@ -58,7 +58,7 @@
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "identifier": { "type": "string", "minLength": 1, "maxLength": 2048 },
     "positiveInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "publicKey": { "type": "string", "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$", "maxLength": 16384 },
+    "publicKey": { "type": "string", "minLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$", "maxLength": 3460 },
     "resourceKey": {
       "type": "object",
       "additionalProperties": false,

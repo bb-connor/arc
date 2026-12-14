@@ -39,11 +39,15 @@
     "grant_currency": { "type": "string", "minLength": 1 },
     "oracle_public_key": {
       "type": "string",
-      "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:.+:[0-9a-f]{3904}:(ed25519|p256|p384)\\+mldsa65)$"
+      "minLength": 3460,
+      "maxLength": 3460,
+      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
     },
     "signature": {
       "type": "string",
-      "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:.+:[0-9a-f]{6618}:(ed25519|p256|p384)\\+mldsa65)$"
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
     }
   }
 }

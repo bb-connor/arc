@@ -14,7 +14,7 @@ fn reverse_bilateral_flows_cancel_before_matching() -> TestResult {
     )?;
     let output = compute_netting_round(
         &request,
-        &trust(&participant_authority, &obligation_authority),
+        &trust(&participant_authority, &obligation_authority)?,
     )?;
 
     assert_eq!(output.intents.len(), 1);
@@ -39,7 +39,7 @@ fn balanced_cycle_emits_no_settlement_intent() -> TestResult {
     )?;
     let output = compute_netting_round(
         &request,
-        &trust(&participant_authority, &obligation_authority),
+        &trust(&participant_authority, &obligation_authority)?,
     )?;
 
     assert!(output.intents.is_empty());
@@ -62,7 +62,7 @@ fn aggregate_that_cannot_fit_the_wire_amount_rejects() -> TestResult {
 
     assert!(compute_netting_round(
         &request,
-        &trust(&participant_authority, &obligation_authority)
+        &trust(&participant_authority, &obligation_authority)?
     )
     .is_err());
     Ok(())
@@ -82,7 +82,7 @@ fn duplicate_mixed_currency_and_incomplete_inputs_reject() -> TestResult {
     )?;
     assert!(compute_netting_round(
         &duplicate,
-        &trust(&participant_authority, &obligation_authority)
+        &trust(&participant_authority, &obligation_authority)?
     )
     .is_err());
 
@@ -96,7 +96,7 @@ fn duplicate_mixed_currency_and_incomplete_inputs_reject() -> TestResult {
     )?;
     assert!(compute_netting_round(
         &mixed,
-        &trust(&participant_authority, &obligation_authority)
+        &trust(&participant_authority, &obligation_authority)?
     )
     .is_err());
 
@@ -109,11 +109,11 @@ fn duplicate_mixed_currency_and_incomplete_inputs_reject() -> TestResult {
     incomplete.input_manifest.body.next_cursor = Some("cursor-2".to_owned());
     incomplete.input_manifest = SignedClearingInputManifestV1::sign(
         incomplete.input_manifest.body.clone(),
-        &obligation_authority,
+        &subject(&obligation_authority),
     )?;
     assert!(compute_netting_round(
         &incomplete,
-        &trust(&participant_authority, &obligation_authority)
+        &trust(&participant_authority, &obligation_authority)?
     )
     .is_err());
 
@@ -123,7 +123,7 @@ fn duplicate_mixed_currency_and_incomplete_inputs_reject() -> TestResult {
     let oversized = signed_request(oversized, &participant_authority, &obligation_authority)?;
     assert!(compute_netting_round(
         &oversized,
-        &trust(&participant_authority, &obligation_authority)
+        &trust(&participant_authority, &obligation_authority)?
     )
     .is_err());
     Ok(())

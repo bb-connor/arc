@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS findings (
     ),
     artifact_sha256 TEXT NOT NULL
         CHECK (typeof(artifact_sha256) = 'text' AND length(artifact_sha256) = 64 AND instr(artifact_sha256, char(0)) = 0 AND octet_length(artifact_sha256) <= 256 AND artifact_sha256 NOT GLOB '*[^0-9a-f]*'),
+    artifact_ref TEXT NOT NULL
+        CHECK (typeof(artifact_ref) = 'text' AND length(artifact_ref) = 64 AND instr(artifact_ref, char(0)) = 0 AND octet_length(artifact_ref) <= 256 AND artifact_ref NOT GLOB '*[^0-9a-f]*'),
     topic TEXT NOT NULL CHECK (typeof(topic) = 'text' AND length(topic) BETWEEN 1 AND 120 AND instr(topic, char(0)) = 0 AND octet_length(topic) <= 480),
     context_sha256 TEXT NOT NULL
         CHECK (typeof(context_sha256) = 'text' AND length(context_sha256) = 64 AND instr(context_sha256, char(0)) = 0 AND octet_length(context_sha256) <= 256 AND context_sha256 NOT GLOB '*[^0-9a-f]*'),

@@ -224,9 +224,15 @@ mod tests {
     use chio_test_support::prelude::*;
 
     fn sample_receipt() -> Web3SettlementExecutionReceiptArtifact {
-        serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_WEB3_SETTLEMENT_RECEIPT_EXAMPLE.json"
-        ))
+        let trust = crate::evm::tests::ReceiptTrustFixture::new();
+        crate::build_failure_receipt(
+            trust.trust(),
+            &crate::evm::tests::sample_dispatch(),
+            "exec-ccip".to_string(),
+            "settlement-ccip".to_string(),
+            format!("0x{}", "ab".repeat(32)),
+            "destination chain did not settle".to_string(),
+        )
         .test_unwrap()
     }
 

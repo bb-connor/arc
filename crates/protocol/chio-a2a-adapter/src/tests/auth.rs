@@ -763,7 +763,6 @@ async fn adapter_mtls_security_without_configured_identity_fails_closed() {
 
 #[tokio::test]
 async fn adapter_jsonrpc_mtls_security_uses_client_certificate_for_discovery_and_invoke() {
-    ensure_rustls_crypto_provider();
     let Some(server) = FakeMtlsA2aServer::spawn_jsonrpc() else {
         return;
     };

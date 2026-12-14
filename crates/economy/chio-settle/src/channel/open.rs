@@ -1,5 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use chio_core::economic_continuity::VerifiedEconomicStateView;
 use chio_core::web3::trust_profile::Web3FinalityMode;
 use serde::{Deserialize, Serialize};
@@ -112,13 +112,11 @@ pub struct ChannelOpenIntentBodyV1 {
     pub schema: String,
     pub open_intent_id: String,
     pub payer_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
-    pub payer_key: PublicKey,
+    pub payer_key_id: KeyId,
     pub payer_key_epoch: u64,
     pub payer_refund_address: String,
     pub payee_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
-    pub payee_key: PublicKey,
+    pub payee_key_id: KeyId,
     pub payee_key_epoch: u64,
     pub payee_beneficiary_address: String,
     pub settlement_authority_scope_id: String,
@@ -143,6 +141,8 @@ pub struct ChannelOpenIntentBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelOpenIntentBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_OPEN_INTENT_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelOpenIntentBodyV1 {
@@ -241,12 +241,10 @@ impl SignedChannelOpenIntentV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelOpenTrustV1 {
     pub payer_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
-    pub payer_key: PublicKey,
+    pub payer_key_id: KeyId,
     pub payer_key_epoch: u64,
     pub payee_id: String,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
-    pub payee_key: PublicKey,
+    pub payee_key_id: KeyId,
     pub payee_key_epoch: u64,
     pub settlement_authority_scope_id: String,
     pub original_web3_dispatch_digest: String,
@@ -291,10 +289,10 @@ impl ChannelOpenTrustV1 {
 
     pub(super) fn matches_intent(&self, intent: &ChannelOpenIntentBodyV1) -> bool {
         intent.payer_id == self.payer_id
-            && intent.payer_key == self.payer_key
+            && intent.payer_key_id == self.payer_key_id
             && intent.payer_key_epoch == self.payer_key_epoch
             && intent.payee_id == self.payee_id
-            && intent.payee_key == self.payee_key
+            && intent.payee_key_id == self.payee_key_id
             && intent.payee_key_epoch == self.payee_key_epoch
             && intent.settlement_authority_scope_id == self.settlement_authority_scope_id
             && intent.original_web3_dispatch_digest == self.original_web3_dispatch_digest
@@ -308,15 +306,16 @@ pub fn verify_channel_open_intent(
     funding_authority: &ChannelFundingAuthorityV1,
     policy: &ChannelDisputePolicyV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelOpenIntentV1, ChannelError> {
     intent.body.validate()?;
     trust.validate()?;
     policy.validate()?;
-    verify_channel_funding_evidence(funding, funding_authority)?;
+    verify_channel_funding_evidence(funding, funding_authority, keys)?;
     let body = &intent.body;
     let tier = policy.tier_for(body.bound.units)?;
-    body.payer_signature_binding(&intent.payer_signature, trust)?;
-    body.payee_signature_binding(&intent.payee_signature, trust)?;
+    body.payer_signature_binding(&intent.payer_signature, trust, keys)?;
+    body.payee_signature_binding(&intent.payee_signature, trust, keys)?;
     body.asset_binding
         .verify_round_trip(&body.bound, &body.bound_token_base_units)?;
     let minimum_cutoff = body
@@ -330,13 +329,13 @@ pub fn verify_channel_open_intent(
         .checked_sub(policy.fixed_finality_broadcast_margin_secs)
         .ok_or(ChannelError::ArithmeticOverflow)?;
     if body.payer_id != trust.payer_id
-        || body.payer_key != trust.payer_key
+        || body.payer_key_id != trust.payer_key_id
         || body.payer_key_epoch != trust.payer_key_epoch
         || body.payee_id != trust.payee_id
-        || body.payee_key != trust.payee_key
+        || body.payee_key_id != trust.payee_key_id
         || body.payee_key_epoch != trust.payee_key_epoch
         || body.payer_id == body.payee_id
-        || body.payer_key == body.payee_key
+        || body.payer_key_id == body.payee_key_id
         || body.settlement_authority_scope_id != trust.settlement_authority_scope_id
         || body.asset_binding.settlement_policy_digest != policy.digest()?
         || body.asset_binding != funding.body.asset_binding
@@ -382,12 +381,14 @@ impl ChannelOpenIntentBodyV1 {
         &self,
         signature: &ChannelSignatureV1,
         trust: &ChannelOpenTrustV1,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), ChannelError> {
         signature.verify(
             self,
             &trust.payer_id,
             trust.payer_key_epoch,
-            &trust.payer_key,
+            &trust.payer_key_id,
+            keys,
         )
     }
 
@@ -395,12 +396,14 @@ impl ChannelOpenIntentBodyV1 {
         &self,
         signature: &ChannelSignatureV1,
         trust: &ChannelOpenTrustV1,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), ChannelError> {
         signature.verify(
             self,
             &trust.payee_id,
             trust.payee_key_epoch,
-            &trust.payee_key,
+            &trust.payee_key_id,
+            keys,
         )
     }
 }
@@ -430,6 +433,8 @@ pub struct ChannelFundingAcknowledgementBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelFundingAcknowledgementBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::ChannelFunding;
 }
 
 impl ChannelFundingAcknowledgementBodyV1 {
@@ -479,6 +484,7 @@ pub fn verify_channel_funding_acknowledgement(
     acknowledgement: &SignedChannelFundingAcknowledgementV1,
     intent: &SignedChannelOpenIntentV1,
     authority: &ChannelFundingAuthorityV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), ChannelError> {
     acknowledgement.body.validate()?;
     authority.validate()?;
@@ -486,7 +492,8 @@ pub fn verify_channel_funding_acknowledgement(
         &acknowledgement.body,
         &authority.authority_id,
         authority.authority_key_epoch,
-        &authority.authority_key,
+        &authority.authority_key_id,
+        keys,
     )?;
     if acknowledgement.body.open_intent_digest != intent.digest()?
         || acknowledgement.body.escrow_reference != intent.body.escrow_reference
@@ -511,6 +518,8 @@ pub struct ChannelOpenBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelOpenBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_OPEN_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelOpenBodyV1 {
@@ -597,22 +606,25 @@ pub fn verify_channel_open_consent(
     acknowledgement: &SignedChannelFundingAcknowledgementV1,
     authority: &ChannelFundingAuthorityV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelOpenConsentV1, ChannelError> {
     let intent = verified_intent.artifact();
     open.body.validate()?;
     trust.validate()?;
-    verify_channel_funding_acknowledgement(acknowledgement, intent, authority)?;
+    verify_channel_funding_acknowledgement(acknowledgement, intent, authority, keys)?;
     open.payer_signature.verify(
         &open.body,
         &trust.payer_id,
         trust.payer_key_epoch,
-        &trust.payer_key,
+        &trust.payer_key_id,
+        keys,
     )?;
     open.payee_signature.verify(
         &open.body,
         &trust.payee_id,
         trust.payee_key_epoch,
-        &trust.payee_key,
+        &trust.payee_key_id,
+        keys,
     )?;
     let intent_digest = intent.digest()?;
     let acknowledgement_digest = acknowledgement.digest()?;

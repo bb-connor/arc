@@ -105,14 +105,14 @@ pub fn compose_channel_dispatch_transition(
         || ready_effect.idempotency_key != expected_idempotency_key
         || ready_effect.state != EconomicEffectStateV1::Ready
         || ready_effect.terminal.is_some()
-        || ready_effect.frost.is_some()
+        || ready_effect.quorum.is_some()
         || ready_head.head_version != 1
         || ready_head.resource_version != 1
         || ready_head.lifecycle_fence != 1
         || ready_head.lifecycle_state != "ready"
         || ready_head.operation_id.as_deref() != Some(body.operation_id.as_str())
         || ready_head.effect_idempotency_key.as_deref() != Some(expected_idempotency_key.as_str())
-        || ready_head.frost.is_some()
+        || ready_head.quorum.is_some()
         || ready_head.terminal_result.is_some()
         || ready_head.trusted_clock_high_water != admitted.observed_at_unix_ms()
         || ready_head.trusted_clock_high_water > current.view().observed_at

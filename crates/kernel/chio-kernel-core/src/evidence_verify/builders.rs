@@ -120,7 +120,7 @@ pub fn build_checkpoint_with_chain_frontier_at(
         tree_size: tree.leaf_count(),
         merkle_root,
         issued_at: issued_at.as_secs(),
-        kernel_key: signer_key.clone(),
+        signer: signer_key.id(),
         previous_checkpoint_sha256: previous_checkpoint
             .map(|checkpoint| checkpoint_body_sha256(&checkpoint.body))
             .transpose()?,

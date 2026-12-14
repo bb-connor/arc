@@ -15,6 +15,8 @@
 #include "../src/curl_sse.hpp"
 #include "../src/transport_util.hpp"
 
+extern "C" int abi2_c_checks(void);
+
 namespace {
 
 static_assert(!std::is_invocable_v<decltype(&chio::sign_dpop_proof),
@@ -154,30 +156,12 @@ std::string read_file(const std::string& relative_path) {
                      std::istreambuf_iterator<char>());
 }
 
-std::pair<std::string, std::string> allow_receipt_fixture() {
-  const auto receipt_vectors = read_file("tests/bindings/vectors/receipt/v1.json");
-  auto parsed = chio::detail::parse_json(receipt_vectors);
-  require(parsed.has_value(), "expected receipt vectors to parse");
-  const auto* cases = parsed->get("cases");
-  require(cases != nullptr && cases->is_array(), "expected receipt vector cases");
-  for (const auto& test_case : cases->as_array()) {
-    if (test_case.string_field("id") != "allow_receipt") {
-      continue;
-    }
-    const auto* receipt = test_case.get("receipt");
-    require(receipt != nullptr && receipt->is_object(), "expected allow receipt object");
-    auto signer = receipt->string_field("kernel_key");
-    require(!signer.empty(), "expected allow receipt kernel key");
-    return {receipt->dump(), std::move(signer)};
-  }
-  throw std::runtime_error("missing allow_receipt fixture");
-}
-
 void test_invariants_from_shared_vectors() {
-  require(chio::invariants::ffi_abi_version() == 1, "expected ABI version 1");
+  require(chio::invariants::ffi_abi_version() == 2, "expected ABI version 2");
+  require(abi2_c_checks() == 1, "C ABI 2 refusal checks");
   const auto build_info = chio::invariants::ffi_build_info();
   require(build_info.ok(), build_info.error().message);
-  require_contains(build_info.value(), "\"abi_version\":1", "ffi build info");
+  require_contains(build_info.value(), "\"abi_version\":2", "ffi build info");
 
   const auto canonical_vectors = read_file("tests/bindings/vectors/canonical/v1.json");
   require_contains(canonical_vectors, "object_key_sorting", "canonical vectors");
@@ -208,67 +192,24 @@ void test_invariants_from_shared_vectors() {
              "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
              "sha256 hello");
 
-  const auto seed = std::string("0101010101010101010101010101010101010101010101010101010101010101");
-  const auto public_key = chio::invariants::public_key_from_seed_ed25519(seed);
-  require(public_key.ok(), public_key.error().message);
-  const auto wrapped = chio::invariants::sign_wrapped_json_ed25519("chio.receipt.v1", "{\"b\":1,\"a\":2}", seed);
-  require(wrapped.ok(), wrapped.error().message);
-  const auto wrapped_value = chio::detail::parse_json(wrapped.value());
-  require(wrapped_value && wrapped_value->is_object(), "expected wrapped signature object");
-  require_eq(wrapped_value->string_field("schema_id"), "chio.receipt.v1", "wrapped schema id");
-  require_eq(wrapped_value->string_field("canonical_json"), "{\"a\":2,\"b\":1}", "wrapped canonical json");
-  require_eq(wrapped_value->string_field("public_key_hex"), public_key.value(), "wrapped public key");
-  const auto verified = chio::invariants::verify_wrapped_json(
-      "chio.receipt.v1", "{\"a\":2,\"b\":1}", public_key.value(),
-      wrapped_value->string_field("signature_hex"));
-  require(verified.ok(), verified.error().message);
-  require(verified.value(), "expected wrapped signature to verify");
-  const auto substituted = chio::invariants::verify_wrapped_json(
-      "chio.capability.v1", "{\"a\":2,\"b\":1}", public_key.value(),
-      wrapped_value->string_field("signature_hex"));
-  require(!substituted.ok(), "schema id substitution must fail");
-  require(substituted.error().code == chio::ErrorCode::SignatureRejected,
-          "schema id substitution must be signature_rejected");
-  const auto unregistered =
-      chio::invariants::sign_wrapped_json_ed25519("chio.unregistered-fixture.v1", "{}", seed);
-  require(!unregistered.ok(), "unregistered schema id must fail");
-  require(unregistered.error().code == chio::ErrorCode::UnregisteredSchemaId,
-          "unregistered schema id must be unregistered_schema_id");
-
-  const auto wrapper_vectors = chio::detail::parse_json(read_file("tests/bindings/vectors/signing/wrapper/v1.json"));
-  require(wrapper_vectors && wrapper_vectors->is_object(), "expected wrapper vectors");
-  const auto* signature_cases = wrapper_vectors->get("signature_cases");
-  require(signature_cases && signature_cases->is_array(), "expected wrapper signature cases");
-  std::set<std::string> skipped_algorithms;
-  for (const auto& vector_case : signature_cases->as_array()) {
-    const auto algorithm = vector_case.string_field("algorithm");
-    if (algorithm != "ed25519") {
-      skipped_algorithms.insert(algorithm);
-      continue;
-    }
-    const auto result = chio::invariants::verify_wrapped_json(
-        vector_case.string_field("verify_schema_id"), vector_case.string_field("canonical_body"),
-        vector_case.string_field("public_key"), vector_case.string_field("signature"));
-    const bool expected = vector_case.get("expected_verify") && vector_case.get("expected_verify")->as_bool();
-    require((result.ok() && result.value()) == expected, "wrapper vector " + vector_case.string_field("id"));
-  }
-  require(skipped_algorithms == std::set<std::string>{"p256", "p384"},
-          "skipped wrapper algorithms must be exactly p256 and p384");
-
-  const auto receipt_vectors = read_file("tests/bindings/vectors/receipt/v1.json");
-  require_contains(receipt_vectors, "allow_receipt", "receipt vectors");
-  const auto allow_receipt = allow_receipt_fixture();
-  const auto trusted_receipt =
-      chio::invariants::verify_receipt_json_with_trusted_signers(
-          allow_receipt.first,
-          std::vector<std::string>{allow_receipt.second});
-  require(trusted_receipt.ok(), trusted_receipt.error().message);
-  require_contains(trusted_receipt.value(),
-                   "\"signer_trusted\":true",
-                   "trusted receipt verification");
-  require_contains(trusted_receipt.value(),
-                   "\"authorized\":true",
-                   "trusted receipt verification");
+  const chio::invariants::TrustInputs empty{"[]", "[]"};
+  const auto invalid = chio::invariants::verify_json(
+      "chio.receipt.v1", "{}", "receipt", "bad", empty, "bad");
+  require(!invalid && invalid.error().code == chio::ErrorCode::InvalidKeyId &&
+          invalid.error().ffi_error_code == 38, "strict signer id");
+  const std::string id(64, '0');
+  const auto missing = chio::invariants::verify_json(
+      "chio.receipt.v1", "{}", "receipt", id, {"[]", "[[\"receipt\",\"" + id + "\"]]"}, "bad");
+  require(!missing && missing.error().code == chio::ErrorCode::UnresolvedSigner &&
+          missing.error().message == "unresolved signer", "missing pin bytes must be redacted");
+  const auto nul = chio::invariants::verify_json(
+      "chio.receipt.v1", "{}", std::string("receipt\0suffix", 14), "bad", empty, "bad");
+  require(!nul && nul.error().ffi_status == 3, "embedded NUL must refuse");
+  const chio::invariants::TrustInputs malformed{"{", "[]"};
+  const auto receipt = chio::ReceiptVerifier(malformed).verify("{}");
+  require(!receipt && receipt.error().code == chio::ErrorCode::Json, "invalid receipt key table");
+  const auto manifest = chio::invariants::verify_signed_manifest_json("{}", "server", malformed);
+  require(!manifest && manifest.error().code == chio::ErrorCode::Json, "invalid manifest key table");
 }
 
 void test_private_json_helpers_are_strict() {
@@ -488,52 +429,40 @@ void test_dpop_proof() {
   params.tool_server = "hosted-mcp";
   params.tool_name = "read_file";
   params.action_args_json = "{\"path\":\"/tmp/demo\"}";
-  params.agent_seed_hex = "0909090909090909090909090909090909090909090909090909090909090909";
   params.nonce = "test-nonce";
   params.issued_at = 1700000000;
 
   const chio::DpopReplayAuthority authority{
       "018f9878-7047-7abc-8c98-120dc65700ea", "configured-dpop", std::string(64, 'a'), 300, 30};
   const auto proof = chio::sign_dpop_proof(params, authority);
-  require(proof.ok(), proof.error().message);
-  require_contains(proof.value().body_json, "\"schema\":\"chio.dpop_proof.v1\"", "dpop body");
-  require_contains(proof.value().body_json, "\"nonce\":\"test-nonce\"", "dpop body");
-  require(!proof.value().signature_hex.empty(), "expected DPoP signature");
-  require_contains(proof.value().to_json(), "\"signature\":", "dpop json");
+  require(!proof && proof.error().code == chio::ErrorCode::SigningFailed,
+          "DPoP needs a typed signer");
 
   const auto built = chio::DpopProofBuilder(authority)
                          .capability_id("cap-123")
                          .tool_server("hosted-mcp")
                          .tool_name("read_file")
                          .action_args_json("{\"path\":\"/tmp/demo\"}")
-                         .key_provider(std::make_shared<chio::StaticSeedKeyProvider>(
-                             "0909090909090909090909090909090909090909090909090909090909090909"))
                          .clock(std::make_shared<FixedClock>())
                          .nonce_generator(std::make_shared<FixedNonceGenerator>())
                          .build();
-  require(built.ok(), built.error().message);
-  require_contains(built.value().body_json, "\"nonce\":\"fixed-nonce\"", "dpop builder");
-  require_contains(built.value().body_json, "\"replay_authority\":{", "dpop builder authority");
-  require_contains(built.value().body_json, "\"dpop_authority_id\":\"configured-dpop\"", "dpop builder authority");
+  require(!built && built.error().code == chio::ErrorCode::SigningFailed,
+          "builder cannot bypass typed signing");
   const auto invalid = chio::DpopProofBuilder(chio::DpopReplayAuthority{})
                            .capability_id("cap-123")
                            .tool_server("hosted-mcp")
                            .tool_name("read_file")
                            .action_args_json("{}")
-                           .key_provider(std::make_shared<chio::StaticSeedKeyProvider>(params.agent_seed_hex))
                            .build();
-  require(!invalid.ok(), "DPoP builder rejects an empty replay authority");
+  require(invalid.error().code == chio::ErrorCode::Protocol, "DPoP builder rejects an empty replay authority");
 }
 
 void test_authority_dpop_proof() {
-  const auto vector = chio::detail::parse_json(read_file("tests/bindings/fixtures/dpop-authority-v1.json"));
-  require(vector && vector->is_object(), "expected durable DPoP vector");
   chio::DpopSignParams params;
   params.capability_id = "capability";
   params.tool_server = "server";
   params.tool_name = "tool";
   params.action_args_json = "{}";
-  params.agent_seed_hex = vector->string_field("agent_seed_hex");
   params.nonce = "nonce";
   params.issued_at = 1800000000;
   chio::DpopReplayAuthority authority;
@@ -541,54 +470,46 @@ void test_authority_dpop_proof() {
   authority.dpop_authority_id = "configured-dpop";
   authority.expectation_id = std::string(64, 'a');
   const auto proof = chio::sign_dpop_proof(params, authority);
-  require(proof.ok(), proof.error().message);
-  require_eq(proof.value().body_json, vector->string_field("canonical_body"), "durable DPoP canonical body");
-  const auto* expected = vector->get("proof");
-  require(expected && expected->is_object(), "expected durable signed proof");
-  require_eq(proof.value().signature_hex, expected->string_field("signature"), "cross-language durable DPoP signature");
-  const auto canonical_proof = chio::invariants::canonicalize_json(proof.value().to_json());
-  require(canonical_proof.ok(), canonical_proof.error().message);
-  const auto proof_digest = chio::invariants::sha256_hex_utf8(canonical_proof.value());
-  require(proof_digest.ok(), proof_digest.error().message);
-  require_eq(proof_digest.value(), vector->string_field("proof_sha256"), "cross-language durable DPoP digest");
-  require(!chio::sign_dpop_proof(params, chio::DpopReplayAuthority{}).ok(), "empty replay authority must fail");
+  require(!proof && proof.error().code == chio::ErrorCode::SigningFailed,
+          "valid authority must reach signer refusal");
+  require(chio::sign_dpop_proof(params, chio::DpopReplayAuthority{}).error().code == chio::ErrorCode::Protocol, "empty replay authority must fail");
   for (const auto* name : {u8"\ufeffauthority", u8"authority\ufeff", u8"authority\u2000name"}) {
     auto exact = authority;
     exact.dpop_authority_id = name;
-    require(chio::sign_dpop_proof(params, exact).ok(), "non-padding names must remain valid");
+    require(chio::sign_dpop_proof(params, exact).error().code == chio::ErrorCode::SigningFailed, "non-padding names must remain valid");
   }
   for (const auto& name : {std::string(" padded"), std::string(u8"\u3000padded"), std::string("bad\x01name"), std::string(513, 'x')}) {
     auto invalid = authority;
     invalid.dpop_authority_id = name;
-    require(!chio::sign_dpop_proof(params, invalid).ok(), "invalid authority name must fail");
+    require(chio::sign_dpop_proof(params, invalid).error().code == chio::ErrorCode::Protocol, "invalid authority name must fail");
   }
   for (const auto* uuid : {"00000000-0000-0000-0000-000000000000",
                            "018F9878-7047-7ABC-8C98-120DC65700EA", "invalid"}) {
     auto invalid = authority;
     invalid.destination_store_uuid = uuid;
-    require(!chio::sign_dpop_proof(params, invalid).ok(), "invalid destination UUID must fail");
+    require(chio::sign_dpop_proof(params, invalid).error().code == chio::ErrorCode::Protocol, "invalid destination UUID must fail");
   }
   for (const auto& expectation : {std::string(), std::string(64, 'A'), std::string(63, 'a')}) {
     auto invalid = authority;
     invalid.expectation_id = expectation;
-    require(!chio::sign_dpop_proof(params, invalid).ok(), "invalid expectation digest must fail");
+    require(chio::sign_dpop_proof(params, invalid).error().code == chio::ErrorCode::Protocol, "invalid expectation digest must fail");
   }
   for (const auto ttl : {0ULL, 3601ULL}) {
     auto invalid = authority;
     invalid.proof_ttl_secs = ttl;
-    require(!chio::sign_dpop_proof(params, invalid).ok(), "invalid durable TTL must fail");
+    require(chio::sign_dpop_proof(params, invalid).error().code == chio::ErrorCode::Protocol, "invalid durable TTL must fail");
   }
   auto invalid = authority;
   invalid.max_clock_skew_secs = 301;
-  require(!chio::sign_dpop_proof(params, invalid).ok(), "unbounded clock skew must fail");
+  require(chio::sign_dpop_proof(params, invalid).error().code == chio::ErrorCode::Protocol, "unbounded clock skew must fail");
   auto oversized = params;
   oversized.nonce = std::string(4097, 'x');
-  require(!chio::sign_dpop_proof(oversized, authority).ok(), "oversized nonce must fail");
+  require(chio::sign_dpop_proof(oversized, authority).error().code == chio::ErrorCode::Protocol, "oversized nonce must fail");
   oversized = params;
   oversized.capability_id = std::string(4097, 'x');
-  require(!chio::sign_dpop_proof(oversized, authority).ok(), "oversized capability ID must fail");
+  require(chio::sign_dpop_proof(oversized, authority).error().code == chio::ErrorCode::Protocol, "oversized capability ID must fail");
   params.issued_at = 9007199254740ULL;
-  require(!chio::sign_dpop_proof(params, authority).ok(), "unbounded durable horizon must fail");
+  require(chio::sign_dpop_proof(params, authority).error().code == chio::ErrorCode::Protocol, "unbounded durable horizon must fail");
 }
 
 void test_client_session_with_fake_transport() {
@@ -1236,6 +1157,7 @@ void test_manifest_validation_error_code_names() {
 
 void test_feature_helpers_and_middleware() {
   chio::CapabilityVerifier verifier(
+      {"[]", "[]"},
       std::make_shared<FixedClock>(),
       UINT32_MAX,
       [](const std::string& capability_id) {

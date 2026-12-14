@@ -90,6 +90,10 @@ impl ChioKernel {
 
     /// Blocking bridge evaluation with exact live-registry metadata and a
     /// security context bound to the session that authenticated the caller.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub fn evaluate_tool_call_blocking_with_manifest_security_and_authenticated_session_context(
         &self,
         original: super::OriginalEvaluationAuthority<'_>,
@@ -236,7 +240,7 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_sync_with_session_and_security_context(
+    pub(in crate::kernel) fn evaluate_tool_call_sync_with_session_and_security_context(
         &self,
         authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,
@@ -256,7 +260,11 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_sync_with_session_guard_attempt(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
+    pub(in crate::kernel) fn evaluate_tool_call_sync_with_session_guard_attempt(
         &self,
         authority: super::EvaluationAuthority<'_>,
         request: &ToolCallRequest,

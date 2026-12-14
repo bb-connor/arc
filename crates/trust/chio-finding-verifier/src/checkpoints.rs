@@ -203,7 +203,7 @@ fn verify_checkpoint_membership_inner(
         let Some(pinned_signer) = pinned_logs.get(log_id.as_str()) else {
             return Err(CheckpointMembershipError::LogNotPinned(seq));
         };
-        if checkpoint.body.kernel_key.id() != pinned_signer.key {
+        if checkpoint.body.signer != pinned_signer.key {
             return Err(CheckpointMembershipError::SignerNotPinned(seq));
         }
         if !policy_covers(pinned_signer, checkpoint.body.issued_at) {

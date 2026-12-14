@@ -80,7 +80,7 @@ chio-replay-corpus = { workspace = true }
 chio-reputation = { workspace = true }
 chio-runtime = { workspace = true }
 chio-swarm-authority = { workspace = true }
-chio-selective-disclosure = { workspace = true, features = ["bbs"] }
+chio-selective-disclosure = { workspace = true }
 chio-security-types = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-flow = { workspace = true }
@@ -89,6 +89,7 @@ chio-secure-ipc = { workspace = true }
 chio-store-sqlite = { workspace = true }
 chio-tee-frame = { workspace = true }
 chio-tool-call-fabric = { workspace = true }
+chio-tls = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-workflow = { workspace = true }

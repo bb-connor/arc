@@ -1,6 +1,7 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::federation::frost::{
-    FrostActionPreimageV1, FrostChannelCloseActionV1, CHIO_FROST_CHANNEL_CLOSE_ACTION_SCHEMA,
+use chio_core::crypto::RoleKeyResolver;
+use chio_federation::quorum_cert::{
+    QuorumActionPreimageV1, QuorumChannelCloseActionV1, CHIO_QUORUM_CHANNEL_CLOSE_ACTION_SCHEMA,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,8 @@ pub struct ChannelCloseBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelCloseBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_CLOSE_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelCloseBodyV1 {
@@ -244,6 +247,7 @@ pub fn verify_channel_close(
     final_state: &VerifiedChannelStateV1,
     snapshot: &VerifiedChannelLifecycleSnapshotV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelCloseV1, ChannelError> {
     let lifecycle = snapshot.lifecycle();
     let escrow = snapshot.escrow();
@@ -262,14 +266,16 @@ pub fn verify_channel_close(
         body,
         &trust.payee_id,
         trust.payee_key_epoch,
-        &trust.payee_key,
+        &trust.payee_key_id,
+        keys,
     )?;
     if let Some(signature) = &close.payer_signature {
         signature.verify(
             body,
             &trust.payer_id,
             trust.payer_key_epoch,
-            &trust.payer_key,
+            &trust.payer_key_id,
+            keys,
         )?;
     }
     let cutoff_unix_ms = body
@@ -579,17 +585,17 @@ fn effective_close_from_authority(
     })
 }
 
-pub fn channel_close_frost_action(
+pub fn channel_close_quorum_action(
     close: &VerifiedEffectiveChannelCloseV1,
     publisher_fence: u64,
-) -> Result<FrostActionPreimageV1, ChannelError> {
+) -> Result<QuorumActionPreimageV1, ChannelError> {
     validate_positive("close_publisher_fence", publisher_fence)?;
     let body = &close.close().artifact().body;
     let state = close.effective_state().body();
     let lifecycle = close.snapshot().lifecycle();
     let escrow = close.snapshot().escrow();
-    let action = FrostActionPreimageV1::ChannelClose(FrostChannelCloseActionV1 {
-        schema: CHIO_FROST_CHANNEL_CLOSE_ACTION_SCHEMA.to_owned(),
+    let action = QuorumActionPreimageV1::ChannelClose(QuorumChannelCloseActionV1 {
+        schema: CHIO_QUORUM_CHANNEL_CLOSE_ACTION_SCHEMA.to_owned(),
         close_body_digest: body.digest()?,
         effective_close_digest: close.effective_close_digest().to_owned(),
         channel_id: body.channel_id.clone(),

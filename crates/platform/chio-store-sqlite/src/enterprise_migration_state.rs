@@ -41,8 +41,8 @@ CREATE TABLE IF NOT EXISTS enterprise_migration_transitions (
     authorization_digest BLOB NOT NULL CHECK (length(authorization_digest) = 32 AND authorization_digest <> zeroblob(32)),
     intent_digest BLOB NOT NULL CHECK (length(intent_digest) = 32 AND intent_digest <> zeroblob(32)),
     trusted_at_unix_ms INTEGER NOT NULL CHECK (trusted_at_unix_ms > 0),
-    signer_public_key TEXT NOT NULL CHECK (length(signer_public_key) > 0 AND instr(signer_public_key, char(0)) = 0 AND length(signer_public_key) <= 8192 AND octet_length(signer_public_key) <= 32768),
-    signature TEXT NOT NULL CHECK (length(signature) > 0 AND instr(signature, char(0)) = 0 AND length(signature) <= 16384 AND octet_length(signature) <= 65536),
+    signer_public_key TEXT NOT NULL CHECK (typeof(signer_public_key) = 'text' AND length(signer_public_key) = 3460 AND instr(signer_public_key, char(0)) = 0 AND octet_length(signer_public_key) = 3460 AND substr(signer_public_key, 1, 4) = 'pk1.' AND substr(signer_public_key, 5) NOT GLOB '*[^A-Za-z0-9_-]*'),
+    signature TEXT NOT NULL CHECK (typeof(signature) = 'text' AND length(signature) = 6175 AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175 AND substr(signature, 1, 5) = 'sig1.' AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'),
     transition_digest BLOB NOT NULL CHECK (length(transition_digest) = 32 AND transition_digest <> zeroblob(32)),
     PRIMARY KEY (deployment_id, scope_kind, scope_id, control),
     CHECK (

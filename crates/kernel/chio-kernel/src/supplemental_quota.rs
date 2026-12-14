@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 use chio_core::capability::features::CapabilityNegotiation;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::KeyId;
 
 use crate::{canonical_json_bytes, sha256_hex};
 
@@ -37,7 +37,7 @@ pub struct SupplementalQuotaVerificationContext {
     pub request_namespace_digest: String,
     /// Deterministic durable admission-operation identifier for this request.
     pub operation_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub request_id: String,
     pub normalized_destination: String,
     /// Lowercase SHA-256 hex over canonical JSON for the complete normalized,
@@ -93,7 +93,7 @@ impl SupplementalQuotaVerifierBinding {
 pub struct SupplementalQuotaVerificationRecord {
     pub profile: String,
     pub broker_capability_id: String,
-    pub issuer: PublicKey,
+    pub issuer: KeyId,
     pub request_constraint_digest: String,
     pub max_invocations: u32,
     pub authorization_artifact_digest: String,
@@ -104,7 +104,7 @@ pub struct SupplementalQuotaVerificationRecord {
     pub capability_digest: String,
     pub request_namespace_digest: String,
     pub operation_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub request_id: String,
     pub normalized_destination: String,
     pub arguments_hash: String,
@@ -311,7 +311,7 @@ struct SupplementalRequestBinding<'a> {
     capability_digest: &'a str,
     request_namespace_digest: &'a str,
     operation_id: &'a str,
-    subject: &'a PublicKey,
+    subject: &'a KeyId,
     request_id: &'a str,
     normalized_destination: &'a str,
     arguments_hash: &'a str,
@@ -324,7 +324,7 @@ struct SupplementalRequestBinding<'a> {
 #[derive(Serialize)]
 struct BrokerQuotaOwnerBinding<'a> {
     broker_capability_id: &'a str,
-    issuer: &'a PublicKey,
+    issuer: &'a KeyId,
     normalized_destination: &'a str,
     request_constraint_digest: &'a str,
 }
@@ -373,7 +373,7 @@ pub fn supplemental_request_binding_hash(
 /// Derive the broker quota owner without accepting a caller-provided key.
 pub(crate) fn derive_broker_quota_owner_id(
     broker_capability_id: &str,
-    issuer: &PublicKey,
+    issuer: &KeyId,
     normalized_destination: &str,
     request_constraint_digest: &str,
 ) -> Result<String, SupplementalQuotaError> {
