@@ -1,7 +1,7 @@
 use chio_core::capability::governance::{GovernedApprovalToken, GovernedTransactionIntent};
 use chio_core::capability::token::CapabilityToken;
 use chio_core::{canonical_json_bytes, sha256};
-use chio_security_types::ports::{AdmissionArtifactRef, Digest32};
+use chio_security_types::ports::Digest32;
 use chio_security_types::ResponsePlanAuthorizationBody;
 use serde::Serialize;
 
