@@ -1,4 +1,4 @@
-937ec4467729cd6079313e91dc82afa299a3afd92d0a5951cead9930d2d39943  spec/schemas/MANIFEST.sha256
+a0242d2310f95002218c2437d31ad52378a44cf758e4aaff66dd630aab7f032a  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -966,7 +966,7 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 4646a51a6d23c27f0ba3951923e029ab9568bfa87f1b373ad2b1334be0ca7f62  spec/schemas/chio-workflow/v1/preflight-plan.schema.json
 3374b9d40520b66cae420da1f9c8bb07fed6bfbd62ae918615e2f88b6e1b7700  spec/schemas/chio-workflow/v1/preflight-report.schema.json
 2172113dde955a9c38667e14fc8c7a22f11761201088befe36d6fddd61ef62be  spec/schemas/crypto-encodings.v1.schema.json
-fbb770c373b9131b308cc12b6ca546da169ec7c65394e2f70fa7427c1784249c  spec/schemas/financial-credential-defs.v1.schema.json
-d73935014aa104f305f1d199d95e25a460bb2762aaacb6270d911e1a52a18b52  spec/schemas/fiscal-defs.v1.schema.json
+a20841423f80f61417c486d987e6e1b0eecf5cc5ff8ab8189a1e6cc92c10a12b  spec/schemas/financial-credential-defs.v1.schema.json
+8b3fa8e89238fa9a04cbace9b1a0ddd6c78597717bdb4af43007e3aefc0f869a  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
 85b65cc8f4beb363c9923baa7603feb742b9d696ce17b8e593ad0b9a68c27417  spec/schemas/registry.json
