@@ -21,6 +21,7 @@ mod fixture_b;
 mod receipt_coverage;
 mod server;
 mod source_verifier;
+pub mod structural_check;
 #[cfg(test)]
 mod tests;
 

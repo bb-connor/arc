@@ -822,10 +822,17 @@ pub(crate) fn proof_room_fixture_route_report_bytes(
                 embedded_disclosure_lineage_bundle(evidence_graph_bytes, artifacts).map_err(
                     |error| proof_room_fixture_invalid(fixture_id, "disclosure-lineage", error),
                 )?;
+            // Structural only: labelled so it never reads verified
+            // (w2-trust.md:236-237).
             proof_room_fixture_verified_report_bytes(
                 fixture_id,
                 passport,
-                chio_disclosure_lineage::verify_disclosure_lineage_bundle(&disclosure_bundle),
+                chio_disclosure_lineage::verify_disclosure_lineage_bundle(&disclosure_bundle)
+                    .map_err(|error| error.to_string())
+                    .and_then(|report| {
+                        crate::structural_check::structural_family_report(&report)
+                            .map_err(|error| error.to_string())
+                    }),
             )
         }
         ProofRoomFixtureReportRoute::Swarm => {

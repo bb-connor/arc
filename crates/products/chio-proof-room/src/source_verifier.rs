@@ -52,7 +52,7 @@ pub(crate) fn source_report_has_family_reports(report: &serde_json::Value) -> bo
 
 pub(crate) fn source_report_requires_family_verification(report: &serde_json::Value) -> bool {
     source_report_has_family_reports(report)
-        || source_report_verified_claims(report)
+        || source_report_checked_claims(report)
             .iter()
             .any(|claim| !claim.starts_with(CLAIM_PREFIX_TRANSACTION))
 }
@@ -123,15 +123,20 @@ pub(crate) fn normalized_source_verifier_report(report: &serde_json::Value) -> s
 }
 
 fn normalize_claim_order(object: &mut serde_json::Map<String, serde_json::Value>) {
-    if let Some(verified_claims) = object
-        .get_mut("verified_claims")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        verified_claims.sort_by(|left, right| {
-            left.as_str()
-                .unwrap_or_default()
-                .cmp(right.as_str().unwrap_or_default())
-        });
+    for field in [
+        "verified_claims",
+        crate::structural_check::STRUCTURALLY_CHECKED_CLAIMS,
+    ] {
+        if let Some(claims) = object
+            .get_mut(field)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            claims.sort_by(|left, right| {
+                left.as_str()
+                    .unwrap_or_default()
+                    .cmp(right.as_str().unwrap_or_default())
+            });
+        }
     }
     sort_claim_object_array(object, "claimResults");
     sort_claim_object_array(object, "checker_provenance");
@@ -519,12 +524,17 @@ pub(crate) fn push_source_local_family_report(
                 &context.artifacts,
             )
             .map_err(|error| format!("proof-room.disclosure-lineage-invalid: {error}"))?;
-            push_source_local_family_result(
-                family_reports,
-                required_claims,
-                route,
-                chio_disclosure_lineage::verify_disclosure_lineage_bundle(&bundle),
-            )
+            // Structural only: labelled so it never reads verified
+            // (w2-trust.md:236-237).
+            let report = chio_disclosure_lineage::verify_disclosure_lineage_bundle(&bundle)
+                .map_err(|error| {
+                    ProofRoomError::verification("proof-room.source-verifier.failed", error)
+                })?;
+            let report =
+                crate::structural_check::structural_family_report(&report).map_err(|error| {
+                    ProofRoomError::verification("proof-room.source-verifier.failed", error)
+                })?;
+            push_verified_source_family_report(family_reports, required_claims, route, report)
         }
         ProofRoomFixtureReportRoute::Swarm => {
             let bundle =
@@ -963,7 +973,17 @@ pub(crate) fn merge_source_family_verifier_reports(
         .cloned()
         .map(serde_json::Value::String)
         .collect::<Vec<_>>();
-    let claim_results = source_claim_results(&verified_claims);
+    let structurally_checked_claims = source_family_structurally_checked_claims(&family_reports)
+        .into_iter()
+        .filter(|claim| !verified_claim_ids.contains(claim))
+        .collect::<Vec<_>>();
+    let mut claim_results = source_claim_results(&verified_claims);
+    claim_results.extend(structurally_checked_claims.iter().map(|claim_id| {
+        crate::structural_check::structurally_checked_claim_result(
+            claim_id,
+            source_checker_for_claim(claim_id),
+        )
+    }));
     let (trusted_root_signer_keys, trusted_checkpoint_signer_keys) =
         if verify_transaction_passport_signature {
             (
@@ -987,16 +1007,12 @@ pub(crate) fn merge_source_family_verifier_reports(
         .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
 
     // Fail closed: derive the merged verdict from the family reports rather
-    // than hardcoding "verified". Correctness must not rely solely on every
-    // family verifier returning Err on failure; an Ok-but-rejected family
-    // report must downgrade the merge. Mirrors xtask launch_acceptance
-    // overall_verdict (derive, do not assume).
-    let all_families_verified = family_reports.iter().all(source_family_report_is_verified);
-    let (verdict, accepted, state) = if all_families_verified {
-        ("verified", true, "verified")
-    } else {
-        ("rejected", false, "rejected")
-    };
+    // than hardcoding "verified". An Ok-but-rejected family report downgrades
+    // the merge, and a structural-only family never yields "verified".
+    let (verdict, accepted, state) = crate::structural_check::merged_verdict(
+        &family_reports,
+        !structurally_checked_claims.is_empty(),
+    );
 
     Ok(serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
@@ -1015,29 +1031,11 @@ pub(crate) fn merge_source_family_verifier_reports(
         "verifier_policy_path": context.passport.verifier_policy_path.clone(),
         "transparencyState": transparency_state,
         "verified_claims": verified_claims,
+        crate::structural_check::STRUCTURALLY_CHECKED_CLAIMS: structurally_checked_claims,
         "claimResults": claim_results,
         "family_reports": family_reports,
         "checker_provenance": source_claim_checker_provenance(&verified_claims),
     }))
-}
-
-/// A family report counts as verified only when its own verdict is "verified"
-/// and any accepted/state fields it carries are affirmative. Some family
-/// reports (for example standalone risk) omit accepted/state, so those are
-/// treated as satisfied when absent but must be positive when present. Fail
-/// closed: anything short of an affirmative family verdict is not verified.
-fn source_family_report_is_verified(report: &serde_json::Value) -> bool {
-    let verdict_verified =
-        report.get("verdict").and_then(serde_json::Value::as_str) == Some("verified");
-    let accepted_ok = match report.get("accepted") {
-        Some(value) => value.as_bool() == Some(true),
-        None => true,
-    };
-    let state_ok = match report.get("state") {
-        Some(value) => value.as_str() == Some("verified"),
-        None => true,
-    };
-    verdict_verified && accepted_ok && state_ok
 }
 
 pub(crate) fn verify_source_root_claim_set_artifacts(
@@ -1045,7 +1043,9 @@ pub(crate) fn verify_source_root_claim_set_artifacts(
     family_reports: &[serde_json::Value],
     verify_transaction_passport_signature: bool,
 ) -> Result<(), ProofRoomError> {
-    let externally_verified_claims = source_family_verified_claims(family_reports);
+    // Every claim a family checked, verified or structurally, is bound to
+    // the claim set; the merged verdict says which.
+    let externally_verified_claims = source_family_checked_claims(family_reports);
     if verify_transaction_passport_signature {
         let trusted_root_signer_keys = crate::transaction_trusted_root_keys_from_env()
             .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
@@ -1086,6 +1086,31 @@ pub(crate) fn verify_source_root_claim_set_artifacts(
     }
     .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
     Ok(())
+}
+
+pub(crate) fn source_family_structurally_checked_claims(
+    family_reports: &[serde_json::Value],
+) -> Vec<String> {
+    let mut seen_claims = BTreeSet::new();
+    let mut claims = Vec::new();
+    for report in family_reports {
+        for claim in crate::structural_check::structurally_checked_claims(report) {
+            if seen_claims.insert(claim) {
+                claims.push(claim.to_string());
+            }
+        }
+    }
+    claims
+}
+
+fn source_family_checked_claims(family_reports: &[serde_json::Value]) -> Vec<String> {
+    let mut claims = source_family_verified_claims(family_reports);
+    for claim in source_family_structurally_checked_claims(family_reports) {
+        if !claims.contains(&claim) {
+            claims.push(claim);
+        }
+    }
+    claims
 }
 
 pub(crate) fn source_family_verified_claims(family_reports: &[serde_json::Value]) -> Vec<String> {
@@ -1162,7 +1187,7 @@ pub(crate) fn ensure_source_required_claims_verified(
     claim_prefix: &str,
     label: &str,
 ) -> Result<(), ProofRoomError> {
-    let verified_claims = source_report_verified_claims(report);
+    let verified_claims = source_report_checked_claims(report);
     for required_claim in required_claims {
         if required_claim.starts_with(claim_prefix)
             && !verified_claims.iter().any(|claim| claim == required_claim)
@@ -1193,7 +1218,7 @@ pub(crate) fn source_report_verifies_required_claim(
     report: &serde_json::Value,
     required_claim: &str,
 ) -> bool {
-    source_report_verified_claims(report)
+    source_report_checked_claims(report)
         .iter()
         .any(|claim| claim == required_claim)
         || source_transaction_report_verifies_claim(report, required_claim)
@@ -1212,6 +1237,17 @@ fn source_transaction_report_verifies_claim(
             .get("verdict")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|verdict| verdict == "verified")
+}
+
+/// The claims a report checked: verified, then structurally checked.
+pub(crate) fn source_report_checked_claims(report: &serde_json::Value) -> Vec<String> {
+    let mut claims = source_report_verified_claims(report);
+    for claim in crate::structural_check::structurally_checked_claims(report) {
+        if !claims.iter().any(|known| known == claim) {
+            claims.push(claim.to_string());
+        }
+    }
+    claims
 }
 
 pub(crate) fn source_report_verified_claims(report: &serde_json::Value) -> Vec<String> {

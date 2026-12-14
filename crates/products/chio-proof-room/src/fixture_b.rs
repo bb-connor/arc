@@ -1170,7 +1170,12 @@ pub(crate) fn proof_room_available_fixture_report_for_fixture(
     installed_fixture_root: Option<&Path>,
 ) -> ProofRoomAvailableFixtureReport {
     let report = proof_room_available_fixture_report(&fixture.id, installed_fixture_root);
-    if fixture.kind != "proof-room" || report.verdict != "verified" {
+    if fixture.kind != "proof-room"
+        || !matches!(
+            report.verdict.as_str(),
+            "verified" | structural_check::STRUCTURAL_CHECK_VERDICT
+        )
+    {
         return report;
     }
     match verify_available_proof_room_fixture_bundle(fixture, installed_fixture_root) {

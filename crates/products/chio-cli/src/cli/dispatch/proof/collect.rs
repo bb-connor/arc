@@ -1,4 +1,5 @@
 use super::*;
+use chio_proof_room::structural_check;
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
 
 #[cfg(test)]
@@ -376,7 +377,7 @@ fn write_collected_proof_room_bundle(
     let evidence_graph = read_collected_evidence_graph(bundle)?;
     let receipt_coverage = collected_receipt_coverage(bundle, &evidence_graph)?;
     let claims = collected_manifest_claims(verifier_report, verdict, &receipt_coverage);
-    let rendered_claims = collected_rendered_claims(&claims, verdict)?;
+    let rendered_claims = collected_rendered_claims(&claims)?;
     let ui_report = serde_json::json!({
         "schema": PROOF_ROOM_VERIFIER_REPORT_SCHEMA,
         "id": format!("proof-room-verifier-report-{passport_id}"),
@@ -770,6 +771,13 @@ fn collected_manifest_claims(
     verdict: &str,
     receipt_coverage: &[serde_json::Value],
 ) -> Vec<serde_json::Value> {
+    // A structural-only family leaves the overall verdict at
+    // structural_check_passed; only its own claims are structurally checked.
+    let verdict = if verdict == structural_check::STRUCTURAL_CHECK_VERDICT {
+        "verified"
+    } else {
+        verdict
+    };
     let mut claims = vec![
         serde_json::json!({
             "claim_id": "claim.transaction.passport_root_verified",
@@ -859,13 +867,49 @@ fn collected_manifest_claims(
             "source_refs": ["verifier/report.json"]
         }));
     }
+    let listed_claims = claims
+        .iter()
+        .filter_map(|claim| claim.get("claim_id").and_then(serde_json::Value::as_str))
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>();
+    for claim_id in report_structurally_checked_claims(verifier_report) {
+        if listed_claims.contains(&claim_id) {
+            continue;
+        }
+        claims.push(serde_json::json!({
+            "claim_id": claim_id,
+            "required_artifacts": ["verifier/report.json"],
+            "checker": checker_for_claim(&claim_id),
+            "result": structural_check::STRUCTURALLY_CHECKED_STATUS,
+            "proof_level": "structural-check",
+            "caveat": "This claim was checked structurally only; no signature or proof backs it.",
+            "source_refs": ["verifier/report.json"]
+        }));
+    }
 
+    claims
+}
+
+/// The claims the report or its family reports checked structurally only.
+fn report_structurally_checked_claims(report: &serde_json::Value) -> BTreeSet<String> {
+    let mut claims = structural_check::structurally_checked_claims(report)
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>();
+    for family_report in report
+        .get("family_reports")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        claims.extend(
+            structural_check::structurally_checked_claims(family_report).map(str::to_string),
+        );
+    }
     claims
 }
 
 fn collected_rendered_claims(
     claims: &[serde_json::Value],
-    verdict: &str,
 ) -> Result<Vec<serde_json::Value>, CliError> {
     claims
         .iter()
@@ -884,6 +928,14 @@ fn collected_rendered_claims(
                 .ok_or_else(|| {
                     CliError::cli_other_error(format!(
                         "proof collect claim missing required artifact: {claim_id}"
+                    ))
+                })?;
+            let verdict = claim
+                .get("result")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    CliError::cli_other_error(format!(
+                        "proof collect claim missing result: {claim_id}"
                     ))
                 })?;
             Ok(serde_json::json!({

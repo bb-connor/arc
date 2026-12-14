@@ -135,7 +135,7 @@ pub(crate) fn write_doctor_report(
     let manifest = verified.manifest();
     let report = ProofRoomDoctorReport {
         schema: "chio.proof-room.quickstart-doctor-report.v1",
-        verdict: "verified",
+        verdict: verified.verdict(),
         bundle: &bundle.to_string_lossy(),
         bundle_id: &manifest.bundle_id,
         fixture_id: &manifest.fixture_id,
@@ -428,12 +428,12 @@ pub(crate) fn verify_manifest_claims(
         .map(|artifact| artifact.path.as_str())
         .collect::<BTreeSet<_>>();
     for claim in claims {
-        let source_verified = source_report_verifies_claim(source_report, &claim.claim_id);
+        let source_result = source_report_claim_result(source_report, &claim.claim_id);
         let bundle_allowed = ALLOWED_BUNDLE_CLAIMS.contains(&claim.claim_id.as_str());
-        if !bundle_allowed && !source_verified {
+        if !bundle_allowed && source_result.is_none() {
             return Err((format!("proof-room.claim.unregistered: {}", claim.claim_id)).into());
         }
-        if source_verified && claim.result != "verified" {
+        if source_result.is_some_and(|result| claim.result != result) {
             return Err((format!(
                 "proof-room.claim.source-result-mismatch: {}",
                 claim.claim_id
@@ -514,28 +514,37 @@ pub(crate) fn has_claim(claims: &[ProofRoomClaim], claim_id: &str) -> bool {
     claims.iter().any(|claim| claim.claim_id == claim_id)
 }
 
-pub(crate) fn source_report_verifies_claim(
+/// The manifest result the source report backs for `claim_id`: `verified`
+/// for a verified claim, `structurally_checked` for a claim a structural-only
+/// family checked, and `None` when the report does not back it.
+pub(crate) fn source_report_claim_result(
     source_report: &serde_json::Value,
     claim_id: &str,
-) -> bool {
-    if source_report
+) -> Option<&'static str> {
+    let verdict = source_report
         .get("verdict")
-        .and_then(serde_json::Value::as_str)
-        != Some("verified")
-    {
-        return false;
+        .and_then(serde_json::Value::as_str);
+    if verdict != Some("verified") && verdict != Some(structural_check::STRUCTURAL_CHECK_VERDICT) {
+        return None;
     }
     if claim_id == CLAIM_TRANSACTION_PASSPORT_ROOT_VERIFIED {
-        return source_report
+        return (source_report
             .get("schema")
             .and_then(serde_json::Value::as_str)
-            == Some("chio.transaction.verifier-report.v1");
+            == Some("chio.transaction.verifier-report.v1"))
+        .then_some("verified");
     }
-    source_report
+    if source_report
         .get("verified_claims")
         .or_else(|| source_report.get("verifiedClaims"))
         .and_then(serde_json::Value::as_array)
         .is_some_and(|claims| claims.iter().any(|claim| claim.as_str() == Some(claim_id)))
+    {
+        return Some("verified");
+    }
+    structural_check::structurally_checked_claims(source_report)
+        .any(|claim| claim == claim_id)
+        .then_some(structural_check::STRUCTURALLY_CHECKED_STATUS)
 }
 
 pub(crate) fn verify_first_run_authority_evidence(

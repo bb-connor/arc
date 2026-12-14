@@ -1,4 +1,4 @@
-c1ccd008f876661791dc41b6511ef906b690379dc5b7cbf228ca0bc58c444932  spec/schemas/MANIFEST.sha256
+022c6fbc94188eedcc23ac15e79c8df76c88b41f555c3c0c207638e8399e2431  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -283,7 +283,7 @@ b97d2f4070c0cc3171ce8d9e89c137000978999a0c83d5a1d6fb16630b4d9144  spec/schemas/c
 85f8f7752075ef138f7485630e6bbd8e5b8794a17fb42af9d88e0543525538a7  spec/schemas/chio-pheromone/v1/workflow-context.schema.json
 b754fbec776f9d0810de19159f8d9b67a3f5f729e031a23c71c8c4a4a857e3b1  spec/schemas/chio-process/v1/request.schema.json
 22c2724016d151444a007ab2e7617d6f8b7feabfb7b24bf8308a8915d6f0c284  spec/schemas/chio-process/v1/response.schema.json
-c963f63a2ce007fe9d480958b8cb35436af23f847e66bf0472d7201f07a43185  spec/schemas/chio-proof-room/v1/bundle.schema.json
+ed77c3cf41956b3f71bf40c992e8ebf20865aea7af5c251a5a8fe4b7b38e4ed3  spec/schemas/chio-proof-room/v1/bundle.schema.json
 f23f59daa2bcdaf6dc29a4bd26b179642f16f91a146b1a50bd8295abd2a5f9cc  spec/schemas/chio-proof-room/v1/docker-quickstart-evidence.schema.json
 7b5c5574348ea55ff01d176ec48671fd4081879d5ed57e349706e6a9ae6f4897  spec/schemas/chio-proof-room/v1/first-run-capability-proof.schema.json
 ca0849418e2f1a0a6baf382bf7598c4397e2fe7cff71e10f72eb4c7e5ad35ebc  spec/schemas/chio-proof-room/v1/first-run-command-log.schema.json
@@ -293,7 +293,7 @@ b89f05f05175e8f815c4e022e9bc727a4b58fafeefdcd37d3808348b9e3e6bc1  spec/schemas/c
 ccc82cbc188ce4ab63d6ef982e1c22bdf8f8aaf4f8812c8934c22b4a981e87f3  spec/schemas/chio-proof-room/v1/fixture-root-catalog.schema.json
 89eb4752b99d51ed14a25c4ff0a7e80eb18a3f1c673cd808090de67180eb4ad4  spec/schemas/chio-proof-room/v1/receipt-evidence.schema.json
 4e5672593edbf7ae205d4116fc940ad0f926c1d4f2b22b9b0942070e7e079d63  spec/schemas/chio-proof-room/v1/release-truth.schema.json
-9c8dde4f870c0c52d4411cc20ab997e64a1a1d92981808b9c296520a5eae4fb1  spec/schemas/chio-proof-room/v1/verifier-report.schema.json
+115692b89763ab0ec39c18b9f03147c738cb509a6bb962ad8c5ce1020f8db560  spec/schemas/chio-proof-room/v1/verifier-report.schema.json
 b5c77c9e31e998faa58e0de494ce3a3d3394a8ec62c5c1ee0adcad4e733b5f74  spec/schemas/chio-replay-report/v1.schema.json
 9a1295406e7ebc6cc5ac82bc78b7afac004314b97c99504b708fdc1ada5bb9cd  spec/schemas/chio-risk/v1/adjudication-jurisdiction-receipt.schema.json
 b2df23a5463e72c971a9093f2f24f32fd5ba43855aaa92edd36332a2797265da  spec/schemas/chio-risk/v1/collateral-position-report.schema.json
