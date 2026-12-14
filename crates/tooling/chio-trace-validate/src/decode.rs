@@ -1,33 +1,25 @@
+use crate::{Observation, TraceError};
 use chio_core_types::canonical::{canonical_json_bytes, UntrustedJsonText};
-use chio_core_types::crypto::PublicKey;
-
-use crate::{SignedObservation, TraceError};
 
 pub(crate) const MAX_TRACE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TRACE_EVENTS: usize = 500;
 
 #[derive(Debug, Clone)]
 pub struct ValidatedTrace {
-    pub(crate) observations: Vec<SignedObservation>,
+    pub(crate) observations: Vec<Observation>,
     pub(crate) log_sha256: String,
 }
 
 impl ValidatedTrace {
     #[must_use]
-    pub fn observations(&self) -> &[SignedObservation] {
+    pub fn observations(&self) -> &[Observation] {
         &self.observations
     }
 }
 
-pub fn decode_observations(
-    input: &[u8],
-    trusted_observer_keys: &[PublicKey],
-) -> Result<ValidatedTrace, TraceError> {
-    if trusted_observer_keys.is_empty() {
-        return Err(TraceError::InvalidInput(
-            "at least one trusted observer key is required".to_string(),
-        ));
-    }
+/// Decode a canonical, unsigned observation log. A decoded trace is
+/// structurally consistent; it is never evidence of who produced it.
+pub fn decode_observations(input: &[u8]) -> Result<ValidatedTrace, TraceError> {
     if input.is_empty() {
         return Err(TraceError::InvalidInput(
             "observation log is empty".to_string(),
@@ -61,7 +53,7 @@ pub fn decode_observations(
                 "observation line {line_number} is empty"
             )));
         }
-        let observation: SignedObservation = UntrustedJsonText::from_wire(line, MAX_TRACE_BYTES)
+        let observation: Observation = UntrustedJsonText::from_wire(line, MAX_TRACE_BYTES)
             .and_then(|input| input.decode_signed())
             .map_err(|error| {
                 TraceError::InvalidInput(format!(
@@ -83,7 +75,7 @@ pub fn decode_observations(
                 observation.body.sequence
             )));
         }
-        observation.verify(trusted_observer_keys).map_err(|error| {
+        observation.body.validate().map_err(|error| {
             TraceError::InvalidInput(format!("observation line {line_number}: {error}"))
         })?;
         if observation.body.source_sequence <= previous_source_sequence {
@@ -176,7 +168,7 @@ pub fn decode_observations(
     })
 }
 
-pub fn encode_observations(observations: &[SignedObservation]) -> Result<Vec<u8>, TraceError> {
+pub fn encode_observations(observations: &[Observation]) -> Result<Vec<u8>, TraceError> {
     let mut output = Vec::new();
     for observation in observations {
         output.extend_from_slice(&canonical_json_bytes(observation)?);
