@@ -1,5 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use chio_core::economic_continuity::EconomicQuorumBindingV1;
 #[cfg(test)]
 use chio_core::economic_continuity::{
@@ -108,6 +108,8 @@ pub struct ChannelReleaseAuthorizationBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelReleaseAuthorizationBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHIO_CHANNEL_RELEASE_AUTHORIZATION_V1_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::ChannelReleasePublisher;
 }
 
 impl ChannelReleaseAuthorizationBodyV1 {
@@ -171,7 +173,7 @@ impl SignedChannelReleaseAuthorizationV1 {
 pub struct ChannelReleasePublisherTrustV1 {
     pub publisher_id: String,
     pub publisher_key_epoch: u64,
-    pub publisher_key: PublicKey,
+    pub publisher_key_id: KeyId,
 }
 
 impl ChannelReleasePublisherTrustV1 {
@@ -459,6 +461,7 @@ pub fn verify_signed_channel_release_authorization(
     authority: &VerifiedChannelReleaseAuthorizationV1,
     trust: &ChannelReleasePublisherTrustV1,
     trusted_time_unix_ms: u64,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedSignedChannelReleaseAuthorizationV1, ChannelError> {
     trust.validate()?;
     artifact.body.validate()?;
@@ -474,7 +477,8 @@ pub fn verify_signed_channel_release_authorization(
         &artifact.body,
         &trust.publisher_id,
         trust.publisher_key_epoch,
-        &trust.publisher_key,
+        &trust.publisher_key_id,
+        keys,
     )?;
     let digest = artifact.digest()?;
     Ok(VerifiedSignedChannelReleaseAuthorizationV1 {

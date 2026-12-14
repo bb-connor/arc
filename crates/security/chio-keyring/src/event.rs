@@ -761,7 +761,7 @@ impl SignedKeyLogEvent {
     }
 }
 
-fn domain_hash(domain: &[u8], bytes: &[u8]) -> Result<Hash> {
+pub(crate) fn domain_hash(domain: &[u8], bytes: &[u8]) -> Result<Hash> {
     let capacity = domain
         .len()
         .checked_add(bytes.len())

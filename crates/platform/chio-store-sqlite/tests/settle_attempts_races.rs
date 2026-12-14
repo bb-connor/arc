@@ -21,6 +21,9 @@ use chio_store_sqlite::dead_letters::SqliteDeadLetterStore;
 use chio_store_sqlite::SqliteReceiptStore;
 use chio_test_support::prelude::*;
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
+
 /// Rounds per actor pair. Small enough to stay far inside the busy timeout on
 /// a loaded runner, large enough that the actors genuinely overlap.
 const ROUNDS: u64 = 25;
@@ -47,8 +50,13 @@ fn concurrent_identical_dead_letters_land_one_row() {
     // receipt-store writer and therefore an independent SQLite connection. A
     // shared WriterHandle would serialize both inserts before they reached the
     // database and make this contention test true by construction.
-    let receipts_a = SqliteReceiptStore::open(&db_path).test_unwrap();
-    let receipts_b = SqliteReceiptStore::open(&db_path).test_unwrap();
+    let kernel = chio_core::crypto::Keypair::from_seed(&[7; 32]);
+    let receipts_a =
+        SqliteReceiptStore::open(&db_path, receipt_trust::receipt_trust(&kernel).test_unwrap())
+            .test_unwrap();
+    let receipts_b =
+        SqliteReceiptStore::open(&db_path, receipt_trust::receipt_trust(&kernel).test_unwrap())
+            .test_unwrap();
     let store_a = Arc::new(SqliteDeadLetterStore::open_alongside(&receipts_a).test_unwrap());
     let store_b = Arc::new(SqliteDeadLetterStore::open_alongside(&receipts_b).test_unwrap());
 

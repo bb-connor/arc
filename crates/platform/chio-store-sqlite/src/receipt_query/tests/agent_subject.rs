@@ -2,13 +2,11 @@ use chio_core::receipt::decision::Decision;
 use chio_kernel::receipt_query::ReceiptQuery;
 use chio_kernel::ReceiptStore;
 
-use crate::receipt_store::SqliteReceiptStore;
-
-use super::support::{make_receipt, temp_sqlite_path};
+use super::support::{issuer, issuer_signer, make_receipt, open_store, temp_sqlite_path};
 #[test]
 fn test_query_agent_subject_filter() {
     let (_path_dir, path) = temp_sqlite_path("rq-agent-subject");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     use chio_core::capability::{
         scope::{ChioScope, Operation, ToolGrant},
@@ -18,13 +16,13 @@ fn test_query_agent_subject_filter() {
 
     let kp_agent1 = Keypair::generate();
     let kp_agent2 = Keypair::generate();
-    let kp_issuer = Keypair::generate();
+    let kp_issuer = issuer();
 
     let make_token_local = |id: &str, subject_kp: &Keypair, issuer_kp: &Keypair| {
         let body = CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -44,7 +42,7 @@ fn test_query_agent_subject_filter() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, issuer_kp).expect("sign failed")
+        CapabilityToken::sign(body, &issuer_signer()).expect("sign failed")
     };
 
     let token1 = make_token_local("cap-agent1", &kp_agent1, &kp_issuer);
@@ -88,7 +86,7 @@ fn test_query_agent_subject_filter() {
         ))
         .unwrap();
 
-    let agent1_key = kp_agent1.public_key().to_hex();
+    let agent1_key = kp_agent1.public_key().id().to_hex();
     let result = store
         .query_receipts(&ReceiptQuery {
             agent_subject: Some(agent1_key),
@@ -114,7 +112,7 @@ fn test_query_agent_subject_filter() {
 #[test]
 fn test_query_agent_subject_none_returns_all() {
     let (_path_dir, path) = temp_sqlite_path("rq-agent-none");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     use chio_core::capability::{
         scope::{ChioScope, Operation, ToolGrant},
@@ -124,13 +122,13 @@ fn test_query_agent_subject_none_returns_all() {
 
     let kp_agent1 = Keypair::generate();
     let kp_agent2 = Keypair::generate();
-    let kp_issuer = Keypair::generate();
+    let kp_issuer = issuer();
 
     let make_token_local = |id: &str, subject_kp: &Keypair, issuer_kp: &Keypair| {
         let body = CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -150,7 +148,7 @@ fn test_query_agent_subject_none_returns_all() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, issuer_kp).expect("sign failed")
+        CapabilityToken::sign(body, &issuer_signer()).expect("sign failed")
     };
 
     let token1 = make_token_local("cap-none-1", &kp_agent1, &kp_issuer);
@@ -216,7 +214,7 @@ fn test_query_agent_subject_none_returns_all() {
 #[test]
 fn test_query_agent_subject_no_match() {
     let (_path_dir, path) = temp_sqlite_path("rq-agent-no-match");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     store
         .append_chio_receipt(&make_receipt(
@@ -249,7 +247,7 @@ fn test_query_agent_subject_no_match() {
 #[test]
 fn test_query_agent_subject_with_outcome_filter() {
     let (_path_dir, path) = temp_sqlite_path("rq-agent-outcome");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     use chio_core::capability::{
         scope::{ChioScope, Operation, ToolGrant},
@@ -258,12 +256,12 @@ fn test_query_agent_subject_with_outcome_filter() {
     use chio_core::crypto::Keypair;
 
     let kp_agent = Keypair::generate();
-    let kp_issuer = Keypair::generate();
+    let kp_issuer = issuer();
 
     let body = CapabilityTokenBody {
         id: "cap-outcome-1".to_string(),
-        issuer: kp_issuer.public_key(),
-        subject: kp_agent.public_key(),
+        issuer: kp_issuer.public_key().id(),
+        subject: kp_agent.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
@@ -283,7 +281,7 @@ fn test_query_agent_subject_with_outcome_filter() {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp_issuer).expect("sign failed");
+    let token = CapabilityToken::sign(body, &issuer_signer()).expect("sign failed");
     store.record_capability_snapshot(&token, None).unwrap();
 
     // 1 allow + 1 deny for the same agent capability
@@ -313,7 +311,7 @@ fn test_query_agent_subject_with_outcome_filter() {
         ))
         .unwrap();
 
-    let agent_key = kp_agent.public_key().to_hex();
+    let agent_key = kp_agent.public_key().id().to_hex();
     let result = store
         .query_receipts(&ReceiptQuery {
             agent_subject: Some(agent_key),
@@ -339,7 +337,7 @@ fn test_query_agent_subject_with_outcome_filter() {
 #[test]
 fn test_query_agent_subject_cursor_pagination() {
     let (_path_dir, path) = temp_sqlite_path("rq-agent-cursor");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     use chio_core::capability::{
         scope::{ChioScope, Operation, ToolGrant},
@@ -348,12 +346,12 @@ fn test_query_agent_subject_cursor_pagination() {
     use chio_core::crypto::Keypair;
 
     let kp_agent = Keypair::generate();
-    let kp_issuer = Keypair::generate();
+    let kp_issuer = issuer();
 
     let body = CapabilityTokenBody {
         id: "cap-page-1".to_string(),
-        issuer: kp_issuer.public_key(),
-        subject: kp_agent.public_key(),
+        issuer: kp_issuer.public_key().id(),
+        subject: kp_agent.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
@@ -373,7 +371,7 @@ fn test_query_agent_subject_cursor_pagination() {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &kp_issuer).expect("sign failed");
+    let token = CapabilityToken::sign(body, &issuer_signer()).expect("sign failed");
     store.record_capability_snapshot(&token, None).unwrap();
 
     // Insert 7 receipts for cap-page-1
@@ -391,7 +389,7 @@ fn test_query_agent_subject_cursor_pagination() {
             .unwrap();
     }
 
-    let agent_key = kp_agent.public_key().to_hex();
+    let agent_key = kp_agent.public_key().id().to_hex();
 
     // Paginate with page size 3, collect all seqs
     let mut all_seqs = Vec::new();

@@ -28,7 +28,7 @@ fn start(store: Arc<SqliteReceiptStore>) -> ReceiptQuerySnapshots {
 #[test]
 fn authenticated_export_preserves_mixed_archived_proofs_and_claim_sequences() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_evidence_store(directory.path().join("live.db")));
     for (id, tenant) in [("old-a", "a"), ("old-b", "b")] {
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
@@ -52,7 +52,7 @@ fn authenticated_export_preserves_mixed_archived_proofs_and_claim_sequences() {
         1,
         3,
         &canonical.into_iter().map(|(_, b)| b).collect::<Vec<_>>(),
-        &evidence_receipt_keypair(),
+        evidence_checkpoint_signer(),
     )
     .unwrap();
     store.store_checkpoint(&checkpoint).unwrap();
@@ -116,7 +116,7 @@ fn authenticated_export_preserves_mixed_archived_proofs_and_claim_sequences() {
 fn authenticated_export_refuses_changed_selected_leaf_and_invalidates_snapshot() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
+    let store = Arc::new(open_evidence_store(&path));
     let receipt = receipt_with_ts_and_tenant("selected", "cap", 100, Some("a"));
     store.append_chio_receipt_returning_seq(&receipt).unwrap();
     let snapshots = start(store);
@@ -158,12 +158,9 @@ fn authenticated_export_refuses_changed_selected_leaf_and_invalidates_snapshot()
 #[test]
 fn archived_late_subject_export_uses_authenticated_attribution_across_pages() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_evidence_store(directory.path().join("live.db")));
     store
-        .enable_background_checkpoints(crate::BackgroundCheckpointSigner {
-            keypair: Arc::new(evidence_receipt_keypair()),
-            max_batch: 20,
-        })
+        .enable_background_checkpoints(evidence_background_signer(20))
         .unwrap();
     for index in 0..420 {
         store
@@ -182,14 +179,13 @@ fn archived_late_subject_export_uses_authenticated_attribution_across_pages() {
             .unwrap(),
         420
     );
-    let issuer = Keypair::from_seed(&[13; 32]);
     let subject = Keypair::from_seed(&[14; 32]);
     store
-        .record_capability_snapshot(&capability_with_id("cap", &subject, &issuer, None), None)
+        .record_capability_snapshot(&capability_with_id("cap", &subject, None), None)
         .unwrap();
     let snapshots = start(store);
     let mut query = EvidenceExportQuery::tenant_scoped("a");
-    query.agent_subject = Some(subject.public_key().to_hex());
+    query.agent_subject = Some(subject.public_key().id().to_hex());
     let before = crate::receipt_store::retained_read::unrecorded_lineage_reads_for_test();
     let (bundle, _, _) = snapshots
         .build_evidence_export_bundle_with_transparency(&query)
@@ -208,7 +204,7 @@ fn archived_late_subject_export_uses_authenticated_attribution_across_pages() {
 fn authenticated_export_refuses_a_changed_selected_child_payload() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
+    let store = Arc::new(open_evidence_store(&path));
     store
         .append_child_receipt(&child_receipt_with_ts_and_key(
             "selected-child",
@@ -248,12 +244,11 @@ fn authenticated_export_refuses_a_changed_selected_child_payload() {
 fn current_unsigned_lineage_must_match_the_subject_captured_by_selection() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-    let issuer = Keypair::from_seed(&[13; 32]);
+    let store = Arc::new(open_evidence_store(&path));
     let original_subject = Keypair::from_seed(&[14; 32]);
     store
         .record_capability_snapshot(
-            &capability_with_id("cap", &original_subject, &issuer, None),
+            &capability_with_id("cap", &original_subject, None),
             None,
         )
         .unwrap();
@@ -266,7 +261,7 @@ fn current_unsigned_lineage_must_match_the_subject_captured_by_selection() {
         ))
         .unwrap();
     let snapshots = start(Arc::clone(&store));
-    let replacement = capability_with_id("cap", &Keypair::from_seed(&[15; 32]), &issuer, None);
+    let replacement = capability_with_id("cap", &Keypair::from_seed(&[15; 32]), None);
     let connection = Connection::open(path).unwrap();
     connection
         .set_db_config(
@@ -276,7 +271,7 @@ fn current_unsigned_lineage_must_match_the_subject_captured_by_selection() {
         .unwrap();
     assert_eq!(connection.execute("UPDATE capability_lineage SET subject_key = ?1, signed_capability_json = ?2 WHERE capability_id = 'cap'", params![replacement.subject.to_hex(), serde_json::to_string(&replacement).unwrap()]).unwrap(), 1);
     let mut query = EvidenceExportQuery::tenant_scoped("a");
-    query.agent_subject = Some(original_subject.public_key().to_hex());
+    query.agent_subject = Some(original_subject.public_key().id().to_hex());
     let error = snapshots
         .build_evidence_export_bundle_with_transparency(&query)
         .unwrap_err();
@@ -295,12 +290,11 @@ fn current_unsigned_lineage_must_match_the_subject_captured_by_selection() {
 fn subject_only_signed_lineage_tamper_invalidates_before_row_validation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-    let issuer = Keypair::from_seed(&[13; 32]);
+    let store = Arc::new(open_evidence_store(&path));
     let original_subject = Keypair::from_seed(&[14; 32]);
     store
         .record_capability_snapshot(
-            &capability_with_id("cap", &original_subject, &issuer, None),
+            &capability_with_id("cap", &original_subject, None),
             None,
         )
         .unwrap();
@@ -313,7 +307,7 @@ fn subject_only_signed_lineage_tamper_invalidates_before_row_validation() {
         ))
         .unwrap();
     let snapshots = start(Arc::clone(&store));
-    let replacement = capability_with_id("cap", &Keypair::from_seed(&[15; 32]), &issuer, None);
+    let replacement = capability_with_id("cap", &Keypair::from_seed(&[15; 32]), None);
     let connection = Connection::open(path).unwrap();
     assert_eq!(
         connection
@@ -325,7 +319,7 @@ fn subject_only_signed_lineage_tamper_invalidates_before_row_validation() {
         1
     );
     let mut query = EvidenceExportQuery::tenant_scoped("a");
-    query.agent_subject = Some(original_subject.public_key().to_hex());
+    query.agent_subject = Some(original_subject.public_key().id().to_hex());
     let error = snapshots
         .build_evidence_export_bundle_with_transparency(&query)
         .unwrap_err();
@@ -344,11 +338,10 @@ fn subject_only_signed_lineage_tamper_invalidates_before_row_validation() {
 fn deleted_current_lineage_refuses_known_captured_unsigned_attribution() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-    let issuer = Keypair::from_seed(&[13; 32]);
+    let store = Arc::new(open_evidence_store(&path));
     let subject = Keypair::from_seed(&[14; 32]);
     store
-        .record_capability_snapshot(&capability_with_id("cap", &subject, &issuer, None), None)
+        .record_capability_snapshot(&capability_with_id("cap", &subject, None), None)
         .unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
@@ -360,7 +353,7 @@ fn deleted_current_lineage_refuses_known_captured_unsigned_attribution() {
         .unwrap();
     let snapshots = start(store);
     let mut query = EvidenceExportQuery::tenant_scoped("a");
-    query.agent_subject = Some(subject.public_key().to_hex());
+    query.agent_subject = Some(subject.public_key().id().to_hex());
     let (baseline, _, _) = snapshots
         .build_evidence_export_bundle_with_transparency(&query)
         .unwrap();
@@ -399,7 +392,7 @@ fn deleted_current_lineage_refuses_known_captured_unsigned_attribution() {
 #[test]
 fn originally_unknown_unsigned_attribution_keeps_empty_lineage_export_semantics() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_evidence_store(directory.path().join("live.db")));
     store
         .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
             "selected",
@@ -428,7 +421,7 @@ enum UnexportableLineage {
 fn assert_lineage_refusal_keeps_other_tenant_readable(kind: UnexportableLineage) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
+    let store = Arc::new(open_evidence_store(&path));
     let connection = Connection::open(&path).unwrap();
     {
         let count = match kind {
@@ -436,10 +429,9 @@ fn assert_lineage_refusal_keeps_other_tenant_readable(kind: UnexportableLineage)
             UnexportableLineage::Cycle => 2,
             _ => 1,
         };
-        let issuer = Keypair::from_seed(&[13; 32]);
         let subject = Keypair::from_seed(&[14; 32]);
         for index in 0..count {
-            let capability = capability_with_id(&format!("cap-{index}"), &subject, &issuer, None);
+            let capability = capability_with_id(&format!("cap-{index}"), &subject, None);
             let parent = match kind {
                 UnexportableLineage::MissingParent => Some("missing-federated-parent".to_string()),
                 UnexportableLineage::Cycle => Some(format!("cap-{}", (index + 1) % count)),
@@ -562,11 +554,10 @@ fn signed_lineage_store(
 ) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-    let issuer = Keypair::from_seed(&[13; 32]);
+    let store = Arc::new(open_evidence_store(&path));
     let subject = Keypair::from_seed(&[14; 32]);
     store
-        .record_capability_snapshot(&capability_with_id("cap", &subject, &issuer, None), None)
+        .record_capability_snapshot(&capability_with_id("cap", &subject, None), None)
         .unwrap();
     for index in 0..receipts {
         store
@@ -598,12 +589,11 @@ fn signed_lineage_pair_store() -> (
 ) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-    let issuer = Keypair::from_seed(&[13; 32]);
+    let store = Arc::new(open_evidence_store(&path));
     for (capability, seed, timestamp) in [("cap-1", 21_u8, 100_u64), ("cap-2", 22, 200)] {
         store
             .record_capability_snapshot(
-                &capability_with_id(capability, &Keypair::from_seed(&[seed; 32]), &issuer, None),
+                &capability_with_id(capability, &Keypair::from_seed(&[seed; 32]), None),
                 None,
             )
             .unwrap();
@@ -711,7 +701,7 @@ fn earlier_lineage_refusal_with_honest_later_attribution_fails_the_snapshot() {
 fn signed_subject_change_invalidates_with_multiple_selected_receipts() {
     let (_directory, path, store, _subject) = signed_lineage_store(2);
     let snapshots = start(store);
-    let changed = Keypair::from_seed(&[17; 32]).public_key().to_hex();
+    let changed = Keypair::from_seed(&[17; 32]).public_key().id().to_hex();
     edit_lineage(
         &path,
         &format!(
@@ -753,7 +743,7 @@ fn undecodable_lineage_grants_of_unsigned_receipts_fail_the_snapshot() {
 fn signed_lineage_issuer_change_of_unsigned_receipts_fails_the_snapshot() {
     let (_directory, path, store, _subject) = signed_lineage_store(1);
     let snapshots = start(store);
-    let changed = Keypair::from_seed(&[16; 32]).public_key().to_hex();
+    let changed = Keypair::from_seed(&[16; 32]).public_key().id().to_hex();
     edit_lineage(
         &path,
         &format!(
@@ -807,11 +797,10 @@ fn utf16_store_exports_honest_attribution_and_invalidates_a_changed_subject() {
                 "PRAGMA encoding='{encoding}'; CREATE TABLE encoding_anchor (value TEXT); DROP TABLE encoding_anchor;"
             ))
             .unwrap();
-        let store = Arc::new(SqliteReceiptStore::open(&path).unwrap());
-        let issuer = Keypair::from_seed(&[13; 32]);
+        let store = Arc::new(open_evidence_store(&path));
         let subject = Keypair::from_seed(&[14; 32]);
         store
-            .record_capability_snapshot(&capability_with_id("cap", &subject, &issuer, None), None)
+            .record_capability_snapshot(&capability_with_id("cap", &subject, None), None)
             .unwrap();
         store
             .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
@@ -834,7 +823,7 @@ fn utf16_store_exports_honest_attribution_and_invalidates_a_changed_subject() {
             .unwrap();
         assert_eq!(bundle.capability_lineage.len(), 1);
         assert_eq!(snapshots.status().state, ReceiptQuerySnapshotState::Ready);
-        let changed = Keypair::from_seed(&[17; 32]).public_key().to_hex();
+        let changed = Keypair::from_seed(&[17; 32]).public_key().id().to_hex();
         edit_lineage(&path, &format!("UPDATE capability_lineage SET subject_key = '{changed}' WHERE capability_id = 'cap'"));
         assert_export_invalidates(&snapshots, &EvidenceExportQuery::tenant_scoped("a"));
         snapshots.shutdown();

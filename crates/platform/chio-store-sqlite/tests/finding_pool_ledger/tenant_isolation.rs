@@ -123,7 +123,7 @@ fn signed_allocation_and_enrolled_subject_do_not_prove_durable_funding() {
         (&purchase, None, FindingDenialCode::BindingMismatch),
     ] {
         assert!(matches!(
-            verifier.verify_funding(presented, &operation, tenant),
+            verifier.verify_funding(presented, &operation, tenant, &subject),
             Err(error) if error.code() == denial
         ));
     }

@@ -37,7 +37,12 @@ fn current_version_cannot_silently_regenerate_a_missing_observation_column() -> 
     assert!(matches!(crate::test_schema::apply(
         &mut connection,
         crate::serving_owner::SERVING_NAMESPACES,
-        initialize_admission_operation_schema,
+        |schema| {
+            initialize_admission_operation_schema(
+                schema,
+                &chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities,
+            )
+        },
         |error| invariant(error.to_string())
     ), Err(AdmissionOperationStoreError::Invariant(message))
         if message == "admission operation schema differs from the canonical definition"));

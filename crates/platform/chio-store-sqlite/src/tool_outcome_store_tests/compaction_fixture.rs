@@ -1,9 +1,10 @@
 //! Actual kernel dispatch and signed terminal projection on the joint store.
 use super::*;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::{capability::token::CapabilityToken, Keypair};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallChunk, ToolCallRequest,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge, ToolCallChunk, ToolCallRequest,
     ToolCallStream, ToolServerConnection, ToolServerStreamResult, Verdict,
 };
 use chio_security_types::clock::{Clock, FixedClock};
@@ -91,10 +92,35 @@ fn completed_return_inner(
         Some(seconds) => Arc::new(FixedClock::new(seconds)),
         None => chio_test_support::clock::clock(),
     };
+    let capability_signer = || {
+        RoleSigner::new(
+            AuthorityRole::Capability,
+            Arc::new(Keypair::from_seed(&[42; 32])),
+        )
+    };
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(
+                AuthorityRole::Receipt,
+                Arc::new(Keypair::from_seed(&[44; 32])),
+            ),
+            dispatch: RoleSigner::new(
+                AuthorityRole::Dispatch,
+                Arc::new(Keypair::from_seed(&[45; 32])),
+            ),
+            capability: capability_signer(),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: Keypair::from_seed(&[42; 32]),
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"compaction-qualified-fixture"),
             allow_sampling: false,
@@ -111,7 +137,7 @@ fn completed_return_inner(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         clock,
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.operations.clone()),
         Arc::new(fixture.outcomes.clone()),
@@ -145,14 +171,14 @@ fn completed_return_inner(
     if fixed_time.is_some() {
         let mut body = capability.body();
         body.id = format!("{name}-capability");
-        capability = CapabilityToken::sign(body, &Keypair::from_seed(&[42; 32]))?;
+        capability = CapabilityToken::sign(body, &capability_signer())?;
     }
     let request = ToolCallRequest {
         request_id: name.into(),
         capability,
         tool_name: "complete".into(),
         server_id: "compaction-fixture-server".into(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: value,
         dpop_proof: None,
         execution_nonce: None,
