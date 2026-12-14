@@ -56,7 +56,7 @@ mod issuer_pins;
 mod offers;
 mod release;
 
-pub(crate) use dispatch_fixture::{sample_dispatch, ReceiptTrustFixture};
+pub(crate) use dispatch_fixture::{anchor_proof_for, sample_dispatch, AnchorContent, ReceiptTrustFixture};
 use offers::{bond_offer_for, escrow_offer_for, ReleaseKeys};
 
 fn sample_config() -> SettlementChainConfig {
