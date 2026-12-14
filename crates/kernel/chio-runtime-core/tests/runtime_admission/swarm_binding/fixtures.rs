@@ -10,7 +10,7 @@ pub(super) fn resign(swarm: &mut SwarmAuthorityBundle) -> TestResult {
         }
     }
     for token in &mut swarm.continuation_tokens {
-        token.graph_sha256 = canonical_test_hash(&swarm.task_graph)?;
+        token.graph_sha256 = swarm_task_graph_ref(&swarm.task_graph)?;
         if let Some(chain_id) = token.witness_chain_ref.as_deref() {
             let chain = swarm
                 .witness_chains

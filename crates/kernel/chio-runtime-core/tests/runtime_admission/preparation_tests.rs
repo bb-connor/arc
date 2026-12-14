@@ -1090,12 +1090,13 @@ fn unsigned_admission_report_cannot_authorize_or_be_signed(
     )
     .is_none());
     let signer = Keypair::generate();
+    // Any well-formed signature: the envelope shape itself is refused.
     let supplied = serde_json::json!({
         "body": serde_json::to_value(&report)?,
         "signer": signer.public_key().id(),
         "signature": signer.sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-            json.as_bytes(),
+            b"e30.e30",
         )?,
     });
     assert!(serde_json::from_value::<runtime_api::RuntimeAdmissionReport>(supplied).is_err());

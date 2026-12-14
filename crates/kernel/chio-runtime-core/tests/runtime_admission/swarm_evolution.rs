@@ -91,7 +91,7 @@ fn resign_graph(bundle: &mut SwarmAuthorityBundle) -> TestResult {
     bundle.task_graph.signature =
         sign_swarm_task_graph(&bundle.task_graph, &swarm_witness_signer())?;
     for token in &mut bundle.continuation_tokens {
-        token.graph_sha256 = canonical_test_hash(&bundle.task_graph)?;
+        token.graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
         if let Some(id) = &token.witness_chain_ref {
             let chain = bundle
                 .witness_chains

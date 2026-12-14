@@ -25,11 +25,12 @@ pub(super) use chio_kernel::{RuntimeAdmissionContext, ToolCallRequest};
 pub(super) use chio_swarm_authority::{
     sign_swarm_continuation_token, sign_swarm_delegation_witness_hop, sign_swarm_join_receipt,
     sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt, sign_swarm_task_graph,
-    sign_swarm_terminal_graph_receipt, verify_swarm_authority_bundle, SwarmAuthorityBundle,
-    SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool, SwarmContinuationMode,
-    SwarmContinuationToken, SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge,
-    SwarmGraphJoin, SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
-    SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
+    sign_swarm_terminal_graph_receipt, swarm_task_graph_ref, verify_swarm_authority_bundle,
+    SwarmAuthorityBundle, SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool,
+    SwarmContinuationMode, SwarmContinuationToken, SwarmDelegationWitnessChain,
+    SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin, SwarmGraphNode,
+    SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch, SwarmRoutePlanReceipt,
+    SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
     CHIO_SWARM_BUDGET_POOL_SCHEMA, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA,
     CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA, CHIO_SWARM_JOIN_RECEIPT_SCHEMA,
     CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA,
@@ -694,7 +695,7 @@ pub(super) fn runtime_swarm_bundle(
         route_plan_refs: vec!["route-child-a".to_string(), "route-child-b".to_string()],
     };
     task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
-    let graph_sha256 = canonical_test_hash(&task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let mut continuation_a = runtime_swarm_continuation(
         "continuation-child-a",
         "task-child-a",
@@ -716,10 +717,10 @@ pub(super) fn runtime_swarm_bundle(
     task_graph.nodes[1].continuation_token_ref = Some(continuation_a.token_id.clone());
     task_graph.nodes[2].continuation_token_ref = Some(continuation_b.token_id.clone());
     task_graph.signature = sign_swarm_task_graph(&task_graph, &swarm_witness_signer())?;
-    continuation_a.graph_sha256 = canonical_test_hash(&task_graph)?;
+    continuation_a.graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     continuation_a.signature =
         sign_swarm_continuation_token(&continuation_a, &swarm_witness_signer())?;
-    continuation_b.graph_sha256 = canonical_test_hash(&task_graph)?;
+    continuation_b.graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     continuation_b.signature =
         sign_swarm_continuation_token(&continuation_b, &swarm_witness_signer())?;
 

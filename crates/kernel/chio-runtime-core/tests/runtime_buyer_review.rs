@@ -32,7 +32,9 @@ use chio_runtime_core::{
     CHIO_RUNTIME_PROOF_REGENERATION_INPUT_SCHEMA, CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA,
     CHIO_RUNTIME_STEP_EVIDENCE_SCHEMA, CHIO_RUNTIME_WORKFLOW_RUN_REPORT_SCHEMA,
 };
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::{Mutex, OnceLock};
 
 #[test]
 fn buyer_attestation_packet_preserves_verified_lineage_boundary_without_accepting_unresolved_dsse(
@@ -257,7 +259,7 @@ fn strict_dsse_fixture_receipt_with_id(
     signer: &Keypair,
     receipt_action: Option<ToolCallAction>,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
-    ChioReceipt::sign(
+    sign_fixture_receipt(
         ChioReceiptBody {
             id: receipt_id.to_string(),
             timestamp: 1_800_000_010,
@@ -289,7 +291,27 @@ fn strict_dsse_fixture_receipt_with_id(
         },
         signer,
     )
-    .map_err(Into::into)
+}
+
+/// ML-DSA signatures are hedged, so signing one body twice yields two
+/// different receipts. Sign each fixture body once so every hash in a
+/// fixture binds the same receipt bytes.
+fn sign_fixture_receipt(
+    body: ChioReceiptBody,
+    signer: &Keypair,
+) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+    static SIGNED: OnceLock<Mutex<BTreeMap<Vec<u8>, ChioReceipt>>> = OnceLock::new();
+    let key = chio_core_types::crypto::canonical_json_bytes(&body)?;
+    let mut signed = SIGNED
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| io::Error::other("receipt fixture cache is poisoned"))?;
+    if let Some(receipt) = signed.get(&key) {
+        return Ok(receipt.clone());
+    }
+    let receipt = ChioReceipt::sign(body, signer)?;
+    signed.insert(key, receipt.clone());
+    Ok(receipt)
 }
 
 fn buyer_fixture() -> Result<BuyerFixture, Box<dyn std::error::Error>> {
