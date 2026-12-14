@@ -1282,12 +1282,13 @@ fn prepared_hook_uses_configured_runtime_policy_to_deny() -> Result<(), Box<dyn 
     let request = treaty_runtime_request(args, bundle_hash, treaty_runtime_context(&fixture))?;
 
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
     let mut policy_body = policy(runtime_peer_weights_sha256(&weights)?);
     policy_body.rules[0].action_class_id = fixture.bilateral_invocation.action_class_id.clone();
-    let signed_policy = SignedExportEnvelope::sign(policy_body, &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(policy_body, &operator_signer(&verifier))?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
     let hook = ChioRuntimeAdmissionHook::new(profile(), store, uninstalled_binding()?)
         .with_runtime_trust_input(signed_trust, trusted_keys(&verifier))

@@ -414,6 +414,9 @@ pub struct BuyerAttestationReviewSource {
 pub struct BuyerAttestationReviewTrustContext<'a> {
     pub verifier_trust_bundle: &'a serde_json::Value,
     pub verification_context: &'a serde_json::Value,
+    /// The buyer's independently configured Receipt keys. Packaged receipts
+    /// verify only under these pins, never under a key the package carries.
+    pub trusted_receipt_keys: &'a chio_kernel::receipt_store::TrustedKernelKeys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -52,6 +52,23 @@ mod validation;
 #[cfg(feature = "work")]
 pub mod work;
 
+/// Verify an OperatorConfig export under one independently configured key.
+/// The signer is selected by the caller from local configuration before this
+/// call; the envelope never supplies the key.
+pub(crate) fn verify_operator_config_export<T>(
+    envelope: &SignedExportEnvelope<T>,
+    pinned: &PublicKey,
+) -> chio_core_types::Result<chio_core_types::receipt::lineage::VerifiedExport<T>>
+where
+    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
+{
+    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        pinned.clone(),
+    )])?;
+    envelope.clone().verify(&keys)
+}
+
 pub use admission::RuntimeAdmissionInput;
 pub(crate) use admission::{
     prepare_runtime_admission_from_bundle, trust_floor_identity,
