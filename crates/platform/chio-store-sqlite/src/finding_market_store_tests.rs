@@ -247,6 +247,7 @@ fn admission_body(
         },
         community_fund_destination: "0xcccccccccccccccccccccccccccccccccccccccc".to_string(),
         status_feed_operator_ref: "status-feed/venue-wedge".to_string(),
+        reservation_authority: key_policy(18, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: 1_700_000_000,

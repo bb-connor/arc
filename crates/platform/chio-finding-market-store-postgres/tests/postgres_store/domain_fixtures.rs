@@ -15,7 +15,6 @@ pub(super) struct Fixtures {
     pub(super) aggregate: Vec<u8>,
     pub(super) expired: Vec<u8>,
     pub(super) unmirrored: Vec<u8>,
-    pub(super) archive: Vec<u8>,
 }
 
 struct FindingPins(Vec<HostedDomainPin>);
@@ -96,20 +95,11 @@ pub(super) fn prepare(
         &[],
         &["challenge-unmirrored-submitted"],
     )?;
-    let archive = publish(
-        serde_json::json!({"findingId": "archive-finding-a"}),
-        &[
-            "archive-finding-a-published",
-            "archive-finding-a-republished",
-        ],
-        &["archive-finding-a-after-gc"],
-    )?;
     Ok(Fixtures {
         authority: Arc::new(FindingPins(pins)),
         aggregate,
         expired,
         unmirrored,
-        archive,
     })
 }
 

@@ -381,7 +381,6 @@ fn caveats_cannot_be_signed_under_the_current_contract() -> TestResult {
             caveats: vec![Caveat {
                 kind: CaveatKind::RestrictTool,
                 predicate: "inspect".into(),
-                sig: None,
             }],
             scope_attenuations: Vec::new(),
             attenuation_proof: AttenuationProof {

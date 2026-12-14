@@ -68,6 +68,7 @@ threats:
       - crates/trust/chio-weights/src/bundle.rs
       - crates/kernel/chio-kernel/src/weights_binding.rs
       - crates/kernel/chio-kernel/tests/weights_binding.rs
+      - crates/core/chio-adversarial-suite/cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-002.json
       - crates/guards/chio-policy/src/weights.rs
       - crates/products/chio-cli/src/commands/bind.rs
       - crates/tooling/chio-conformance/tests/threats/weights_hash_spoof.rs
@@ -134,10 +135,9 @@ threats:
       - crates/core/chio-adversarial-suite/cases/future_dated/future-dated-005.json
       - crates/core/chio-adversarial-suite/cases/partial_signature/partial-signature-001.json
       - crates/core/chio-adversarial-suite/cases/partial_signature/partial-signature-002.json
-      - crates/core/chio-adversarial-suite/cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-001.json
-      - crates/core/chio-adversarial-suite/cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-002.json
-      - crates/core/chio-adversarial-suite/cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-003.json
-      - crates/core/chio-adversarial-suite/cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-005.json
+      - crates/core/chio-adversarial-suite/cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-001.json
+      - crates/core/chio-adversarial-suite/cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-003.json
+      - crates/core/chio-adversarial-suite/cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-005.json
 
   - id: native_channel_replay
     coverage_state: covered
@@ -174,7 +174,7 @@ threats:
     closed_by: M05.P5.T3
     backing_evidence:
       - crates/tooling/chio-conformance/tests/threats/tool_server_escape.rs
-      - crates/core/chio-adversarial-suite/cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-004.json
+      - crates/core/chio-adversarial-suite/cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-004.json
       - crates/guards/chio-wasm-guards/tests/escape/signed_but_malicious.rs
 
   - id: mobile_attestation_replay

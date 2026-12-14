@@ -11,20 +11,28 @@
 //! this file.
 
 pub use chio_tee_frame::{
-    canonicalize, parse, signing_body, signing_payload, validate, validate_signed,
-    verify_tenant_sig, Frame, FrameError, FrameInputs, Otel, Provenance, SchemaError, Upstream,
-    UpstreamSystem, Verdict, FRAME_VERSION, SCHEMA_ID, SCHEMA_VERSION, TEE_CAPTURE_FRAME_SCHEMA,
+    canonicalize, parse, sign_frame_body, signing_body, validate, verify_tenant_sig, FrameError,
+    FrameInputs, Otel, Provenance, SchemaError, UnsignedFrame, UnverifiedFrame, Upstream,
+    UpstreamSystem, Verdict, VerifiedFrame, FRAME_VERSION, MAX_FRAME_BYTES, SCHEMA_ID,
+    SCHEMA_VERSION, TEE_CAPTURE_FRAME_SCHEMA,
 };
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use std::sync::Arc;
+
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
+
     use super::*;
 
     #[test]
     fn bridge_re_exports_round_trip() {
-        let frame = Frame {
-            schema_version: SCHEMA_VERSION.to_string(),
+        let signer = RoleSigner::new(
+            AuthorityRole::CaptureFrame,
+            Arc::new(Keypair::from_seed(&[9u8; 32])),
+        );
+        let inputs = FrameInputs {
             event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
             ts: "2026-04-25T18:02:11.418Z".to_string(),
             tee_id: "tee-bridge".to_string(),
@@ -47,12 +55,19 @@ mod tests {
             verdict: Verdict::Allow,
             deny_reason: None,
             would_have_blocked: false,
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
         };
+        let frame = sign_frame_body(UnsignedFrame::build(inputs).unwrap(), &signer).unwrap();
         validate(&frame).expect("validate via bridge");
         let bytes = canonicalize(&frame).expect("canonicalize via bridge");
         let parsed = parse(&bytes).expect("parse via bridge");
         assert_eq!(parsed, frame);
+        let tenant = signer.public_key().unwrap().id();
+        let keys = DisjointRoleKeys::from_pins([(
+            AuthorityRole::CaptureFrame,
+            signer.public_key().unwrap(),
+        )])
+        .unwrap();
+        verify_tenant_sig(parsed, tenant, &keys).expect("verify via bridge");
     }
 
     #[test]

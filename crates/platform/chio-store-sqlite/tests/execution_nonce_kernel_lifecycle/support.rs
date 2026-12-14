@@ -81,6 +81,9 @@ pub struct Fixture {
     pub caller_executor_key: Option<Keypair>,
     /// Real durable fixed-price local-credit rail, never external currency.
     pub local_payment_rail: bool,
+    /// Host custody of retained tool originals, kept across in-process
+    /// reopens. It is process-local, so an attached child starts empty.
+    origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
 }
 
 pub struct Runtime {
@@ -130,6 +133,7 @@ impl Fixture {
             caller_executor: None,
             caller_executor_key: None,
             local_payment_rail: false,
+            origins: chio_kernel::test_support::RetainedTestOrigins::new(),
         };
         SqliteAuthorityStore::provision(
             fixture.database(),
@@ -169,7 +173,40 @@ impl Fixture {
             caller_executor: None,
             caller_executor_key: None,
             local_payment_rail: false,
+            origins: chio_kernel::test_support::RetainedTestOrigins::new(),
         })
+    }
+
+    /// The fixture's host custody, for a test that installs its own durable
+    /// admission store on an open runtime.
+    pub fn origins(&self) -> Arc<chio_kernel::test_support::RetainedTestOrigins> {
+        self.origins.clone()
+    }
+
+    /// Open the receipt store under this fixture's pinned Receipt and
+    /// Checkpoint keys.
+    fn open_receipts(&self) -> TestResult<SqliteReceiptStore> {
+        let pins = || {
+            chio_core::crypto::DisjointRoleKeys::from_pins([
+                (
+                    chio_core::crypto::AuthorityRole::Receipt,
+                    self.receipt.public_key(),
+                ),
+                (
+                    chio_core::crypto::AuthorityRole::Checkpoint,
+                    self.checkpoint.public_key(),
+                ),
+            ])
+        };
+        let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(
+            [self.receipt.public_key()],
+            &pins()?,
+        )?;
+        Ok(SqliteReceiptStore::open(
+            self.directory.path().join("receipts.db"),
+            chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        )?
+        .with_checkpoint_signer_keys(Arc::new(pins()?)))
     }
 
     pub fn database(&self) -> PathBuf {
@@ -255,7 +292,7 @@ impl Fixture {
         let slots = config.authorities.clone();
         let snapshot = Self::snapshot(&config)?;
         let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
-        let receipts = SqliteReceiptStore::open(self.directory.path().join("receipts.db"))?;
+        let receipts = self.open_receipts()?;
         // Match production startup: opening spawns the writer, but does not
         // publish readiness until it has verified its durable head.
         receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
@@ -264,6 +301,8 @@ impl Fixture {
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            self.origins.clone(),
+            self.origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_revocation_store_handle(Arc::new(authority.revocation_store()));

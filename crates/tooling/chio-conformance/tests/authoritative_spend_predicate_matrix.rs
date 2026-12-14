@@ -220,8 +220,8 @@ fn structural_invariant_advisory_receipt_rejects_allow_decision_at_sign() {
         metadata: None,
         trust_level: TrustLevel::Advisory,
         tenant_id: None,
-        kernel_key: signer.public_key(),
-        bbs_projection_version: None,
+        signer: signer.public_key().id(),
+        subject: None,
     };
     assert!(
         ChioReceipt::sign(body, &signer).is_err(),

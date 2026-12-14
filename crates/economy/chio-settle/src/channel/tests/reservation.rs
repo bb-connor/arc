@@ -881,7 +881,7 @@ fn cancellation_composer_rejects_source_head_and_service_substitution() -> Resul
 #[test]
 fn channel_transition_replay_round_trips_all_transition_kinds() -> Result<(), ChannelError> {
     let fixture = terminal_advance_fixture()?;
-    let pre_anchor = prepared_reservation_fixture()?;
+    let pre_anchor = prepared_reservation_fixture_from(&fixture)?;
     let pre_anchor_prepared = verified_prepared_reservation(&pre_anchor)?;
     assert_eq!(
         pre_anchor.proposal.artifact(),

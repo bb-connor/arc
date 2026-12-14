@@ -1797,7 +1797,8 @@ impl ChioKernel {
         request: &ToolCallRequest,
         has_monetary_grant: bool,
     ) -> Result<(ToolServerOutput, Option<ToolInvocationCost>), KernelError> {
-        self.validate_required_execution_nonce(request, &request.capability)?;
+        let snapshot = self.authority_snapshot();
+        self.validate_required_execution_nonce(&snapshot, request, &request.capability)?;
         let request_has_monetary_grant = resolve_required_matching_grants(
             &request.capability,
             &request.tool_name,
@@ -1813,7 +1814,7 @@ impl ChioKernel {
         if has_monetary_grant || request_has_monetary_grant {
             return Err(KernelError::DirectDispatchUnavailable);
         }
-        self.reserve_presented_execution_nonce(request, &request.capability)?;
+        self.reserve_presented_execution_nonce(&snapshot, request, &request.capability)?;
         self.dispatch_within_budget(request, has_monetary_grant)
             .await
     }

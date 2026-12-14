@@ -25,15 +25,11 @@ impl ThresholdApprovalRequirementResolver for FixedThresholdRequirement {
 
 pub(super) type CoreKeypair = Keypair;
 
-fn voter(key: &CoreKeypair) -> RoleSigner {
+pub(super) fn voter(key: &CoreKeypair) -> RoleSigner {
     RoleSigner::new(AuthorityRole::Subject, StdArc::new(key.clone()))
 }
 
-pub(super) fn hitl_make_request() -> ToolCallRequest {
-    hitl_request_for(&CoreKeypair::generate())
-}
-
-fn hitl_request_for(subject_kp: &CoreKeypair) -> ToolCallRequest {
+pub(super) fn hitl_request_for(subject_kp: &CoreKeypair) -> ToolCallRequest {
     let cap_builder_kernel = make_kernel(make_config());
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&cap_builder_kernel, subject_kp, scope, 300);

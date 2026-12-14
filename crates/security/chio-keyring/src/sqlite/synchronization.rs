@@ -19,7 +19,7 @@ impl SqliteKeyLogStore {
     /// Read the page, signing epoch and stage together. A local connection mutex
     /// does not exclude the operator process writing through another connection.
     pub fn synchronization_snapshot(&self, base: Option<&KeyLogPin>) -> Result<KeyLogSyncSnapshot> {
-        let (events, stored_checkpoints, activation_commits, now) = {
+        let (events, stored_checkpoints, activation_commits, seals, now) = {
             let mut connection = self.connection()?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -30,8 +30,9 @@ impl SqliteKeyLogStore {
                 .map(chio_security_types::clock::UnixMillis::get)?;
             let checkpoints = load_checkpoints_from(&transaction)?;
             let activation_commits = load_activation_commits_from(&transaction)?;
+            let seals = SealTable::Store.load(&transaction)?;
             transaction.commit()?;
-            (events, checkpoints, activation_commits, now)
+            (events, checkpoints, activation_commits, seals, now)
         };
         // Release the SQLite snapshot before full-history signature verification,
         // replay and page encoding. The loaders still hash captured records.
@@ -53,8 +54,14 @@ impl SqliteKeyLogStore {
             .into_iter()
             .map(|stored| stored.checkpoint)
             .collect::<Vec<_>>();
-        let response =
-            self.response_from_snapshot(base, &events, &checkpoints, &activation_commits, now)?;
+        let response = self.response_from_snapshot(
+            base,
+            &events,
+            &checkpoints,
+            &activation_commits,
+            &seals,
+            now,
+        )?;
         Ok(KeyLogSyncSnapshot {
             response,
             head,
@@ -68,6 +75,7 @@ impl SqliteKeyLogStore {
         events: &[SignedKeyLogEvent],
         checkpoints: &[SignedKeyLogCheckpoint],
         activation_commits: &[SignedKeyActivationCommit],
+        seals: &[SealEvidence],
         now: u64,
     ) -> Result<KeyLogSyncResponse> {
         if events.is_empty() || events.len() != checkpoints.len() {
@@ -85,7 +93,7 @@ impl SqliteKeyLogStore {
             activation_commits,
             &self.policy,
         )?;
-        KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        self.replay_sealed(events, checkpoints, seals, &history)?;
         crate::sync::synchronization_page(base, events, checkpoints, activation_commits)
     }
 }

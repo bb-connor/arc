@@ -197,6 +197,7 @@ fn serving_kernel(
     peer: FederationPeer,
     authority: &SqliteAuthorityStore,
     receipts: Arc<SqliteReceiptStore>,
+    origins: Arc<RetainedTestOrigins>,
 ) -> Result<ChioKernel, Box<dyn Error>> {
     let authorities = config.authorities.clone();
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?
@@ -215,6 +216,8 @@ fn serving_kernel(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     Ok(kernel)
@@ -272,6 +275,7 @@ fn sqlite_retained_federation_context_survives_owner_restart_without_redispatch(
     let original_receipt = config.authorities.freeze(AuthorityRole::Receipt)?;
     assert_eq!(original_receipt.key_id(), keys.receipt.id());
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let invocations = Arc::new(AtomicU64::new(0));
 
     let (request, operation_id, raw_before, receipt_before, before) = {
@@ -286,7 +290,8 @@ fn sqlite_retained_federation_context_survives_owner_restart_without_redispatch(
             config,
             peer.clone(),
             &authority,
-            Arc::new(SqliteReceiptStore::open(&receipts)?),
+            Arc::new(SqliteReceiptStore::open(&receipts, receipt_trust(keys.receipt.clone())?)?),
+            origins.clone(),
         )?;
         kernel.set_runtime_admission_hook(Arc::new(TreatyDsseAdmissionHook::new(
             keys.origin_dsse.clone(),
@@ -359,7 +364,11 @@ fn sqlite_retained_federation_context_survives_owner_restart_without_redispatch(
         restart_config,
         peer,
         &authority,
-        Arc::new(SqliteReceiptStore::open_existing(&receipts)?),
+        Arc::new(SqliteReceiptStore::open_existing(
+            &receipts,
+            receipt_trust(keys.receipt.clone())?,
+        )?),
+        origins.clone(),
     )?;
     kernel.register_tool_server(Box::new(MutationServer {
         invocations: invocations.clone(),

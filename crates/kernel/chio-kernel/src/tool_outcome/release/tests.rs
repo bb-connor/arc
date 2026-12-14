@@ -17,7 +17,7 @@ use crate::tool_outcome::tests::{
     prepared_operation, projection_context, projection_context_under, provider_attempt, resolve,
     returned, successor_fence,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core_types::economic_continuity::{
     verify_economic_effect_cancellation_advance, verify_economic_state_batch_advance,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -369,15 +369,16 @@ fn economic_cancellation(
     }
 
     fn signed_view(
-        keypair: &Keypair,
+        signer: &RoleSigner,
+        pins: &EconomicStateAnchorPins,
         sequence: u64,
         checkpoint_digest: String,
         head: EconomicResourceHeadV1,
     ) -> Result<EconomicStateAnchorViewV1, Box<dyn std::error::Error>> {
         let mut view = EconomicStateAnchorViewV1 {
             schema: CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA.to_owned(),
-            anchor_id: "anchor-1".to_owned(),
-            namespace: "economy-prod".to_owned(),
+            anchor_id: pins.anchor_id().to_owned(),
+            namespace: pins.namespace().to_owned(),
             checkpoint_sequence: sequence,
             checkpoint_digest,
             heads_root: String::new(),
@@ -387,11 +388,11 @@ fn economic_cancellation(
             request_replays: Vec::new(),
             absent_request_keys: Vec::new(),
             observed_at: 900 + sequence,
-            signer_key_id: "anchor-key-1".to_owned(),
-            signer_key_epoch: 1,
+            signer_key_id: pins.signer_key_id(),
+            signer_key_epoch: pins.signer_key_epoch(),
             anchor_signature: String::new(),
         };
-        view.seal(keypair)?;
+        view.seal(signer, pins)?;
         Ok(view)
     }
 
@@ -421,7 +422,7 @@ fn economic_cancellation(
             state,
             operation_id: Some(slot.operation_id.clone()),
             effect_idempotency_key: Some(slot.idempotency_key.clone()),
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: 900 + version,
             predecessor_digest,
@@ -434,18 +435,22 @@ fn economic_cancellation(
         |attempt| (attempt.transport_id.clone(), attempt.transport_key_epoch),
     );
     let keypair = Keypair::from_seed(&[0x51; 32]);
-    let pins = EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: keypair.public_key(),
-    };
+    // Local policy enrolls the anchor key under EconomicAnchor before any view exists.
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, keypair.public_key())])?;
+    let pins = EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        keypair.public_key().id(),
+        1,
+        &keys,
+    )?;
+    let signer = RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(keypair));
     let mut slot = EconomicEffectSlotV1 {
         schema: CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA.to_owned(),
         slot_id: String::new(),
-        anchor_id: pins.anchor_id.clone(),
-        namespace: pins.namespace.clone(),
+        anchor_id: pins.anchor_id().to_owned(),
+        namespace: pins.namespace().to_owned(),
         resource_key: EconomicResourceKeyV1 {
             resource_family: "tool_dispatch".to_owned(),
             scope_id: "local-system".to_owned(),
@@ -489,7 +494,7 @@ fn economic_cancellation(
             .as_str()
             .to_owned(),
         resource_head_digest: admission_digest("economic-resource").as_str().to_owned(),
-        frost: None,
+        quorum: None,
         idempotency_key: admission_digest("economic-idempotency").as_str().to_owned(),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -499,7 +504,8 @@ fn economic_cancellation(
     let ready_digest = ready_head.digest()?;
     let current = verify_economic_state_view(
         signed_view(
-            &keypair,
+            &signer,
+            &pins,
             1,
             admission_digest("checkpoint-1").as_str().to_owned(),
             ready_head,
@@ -521,8 +527,8 @@ fn economic_cancellation(
         schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
         batch_id: String::new(),
         checkpoint_digest: String::new(),
-        anchor_id: pins.anchor_id.clone(),
-        namespace: pins.namespace.clone(),
+        anchor_id: pins.anchor_id().to_owned(),
+        namespace: pins.namespace().to_owned(),
         checkpoint_sequence: 2,
         previous_checkpoint_digest: Some(current.view().checkpoint_digest.clone()),
         expected_heads_root: String::new(),
@@ -538,11 +544,11 @@ fn economic_cancellation(
         request_replays: Vec::new(),
         operation_id: Some(slot.operation_id.clone()),
         issued_at: 902,
-        signer_key_id: pins.signer_key_id.clone(),
-        signer_key_epoch: pins.signer_key_epoch,
+        signer_key_id: pins.signer_key_id(),
+        signer_key_epoch: pins.signer_key_epoch(),
         anchor_signature: String::new(),
     };
-    batch.seal(&keypair)?;
+    batch.seal(&signer, &pins)?;
     let verifier = Direct(kind);
     let advance = verify_economic_state_batch_advance(&current, batch, &pins, &verifier)?;
     Ok(verify_economic_effect_cancellation_advance(

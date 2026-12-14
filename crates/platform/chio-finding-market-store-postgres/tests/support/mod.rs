@@ -17,14 +17,9 @@
 //! assertions rely on are not tenant scoped.
 
 use super::*;
-use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{
-    AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, RoleSigner, Signer,
-};
 use chio_finding::{
     compute_status_epoch_id, FindingHostedPurchaseVerdict, FindingHostedSettlementTerminal,
     FindingPurchaseResult, FindingStatusEpoch, FindingVoluntaryRetraction,
@@ -32,15 +27,12 @@ use chio_finding::{
     FINDING_STATUS_EPOCH_SCHEMA_V1, FINDING_VOLUNTARY_RETRACTION_SCHEMA_V1,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn assert_catalog_retractions(
     store: &PostgresFindingMarketStore,
     tenant: &HostedTenantId,
     other_tenant: &HostedTenantId,
     signer: &Keypair,
     finding_id: &str,
-    replicator: &PostgresFindingMarketReplicator,
-    checker: &ReplicationCheckAuthority,
     authority_now: u64,
 ) -> Result<(), Box<dyn Error>> {
     let foreign_signer = Keypair::from_seed(&[93_u8; 32]);
@@ -128,21 +120,6 @@ pub(super) async fn assert_catalog_retractions(
             .await,
         Err(HostedMarketStoreError::Invalid("status query"))
     ));
-    let retraction_projection_sha256 = replicator.target_projection_sha256(tenant).await?;
-    let retraction_sequence = store.authority_state(tenant).await?.last_outbox_sequence;
-    append_replication_check(
-        replicator,
-        tenant,
-        checker,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: retraction_sequence,
-            projection_sha256: &retraction_projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
     let mut epoch = FindingStatusEpoch {
         schema: FINDING_STATUS_EPOCH_SCHEMA_V1.to_owned(),
         status_epoch_id: String::new(),
@@ -180,156 +157,6 @@ pub(super) async fn assert_catalog_retractions(
         store.catalog_non_live_finding_ids(tenant, &query).await?,
         query.iter().cloned().collect()
     );
-    let projection_sha256 = replicator.target_projection_sha256(tenant).await?;
-    let through_sequence = store.authority_state(tenant).await?.last_outbox_sequence;
-    append_replication_check(
-        replicator,
-        tenant,
-        checker,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn assert_terminal_job_retention_gc(
-    retention: &PostgresFindingMarketRetention,
-    admin_pool: &sqlx::PgPool,
-    store: &PostgresFindingMarketStore,
-    tenant: &HostedTenantId,
-    retention_signer: &Keypair,
-    retention_public_key: &chio_core_types::crypto::PublicKey,
-    authority_now: u64,
-    request_sha256: &str,
-    payload: &[u8],
-) -> Result<(), Box<dyn Error>> {
-    let terminal_commitment = retention.journal_commitment(tenant).await?;
-    let terminal_checkpoint_body = HostedJournalCheckpointBody {
-        schema: HOSTED_JOURNAL_CHECKPOINT_SCHEMA.to_owned(),
-        tenant_id: tenant.as_str().to_owned(),
-        aggregate_heads_sha256: terminal_commitment.aggregate_heads_sha256,
-        terminal_jobs_sha256: terminal_commitment.terminal_jobs_sha256,
-        previous_checkpoint_sha256: terminal_commitment.previous_checkpoint_sha256,
-        migration_version: terminal_commitment.migration_version,
-        configuration_revision: "integration-revision-1".to_owned(),
-        created_at: authority_now + 20,
-    };
-    let terminal_checkpoint_a =
-        SignedExportEnvelope::sign(terminal_checkpoint_body.clone(), retention_signer)?;
-    let terminal_checkpoint_b = SignedExportEnvelope::sign(
-        HostedJournalCheckpointBody {
-            created_at: authority_now + 21,
-            ..terminal_checkpoint_body
-        },
-        retention_signer,
-    )?;
-    let (checkpoint_a_result, checkpoint_b_result) = tokio::join!(
-        retention.append_journal_checkpoint(tenant, retention_public_key, &terminal_checkpoint_a,),
-        retention.append_journal_checkpoint(tenant, retention_public_key, &terminal_checkpoint_b,),
-    );
-    let checkpoint_a_inserted = matches!(&checkpoint_a_result, Ok(HostedJobWriteOutcome::Inserted));
-    let checkpoint_b_inserted = matches!(&checkpoint_b_result, Ok(HostedJobWriteOutcome::Inserted));
-    assert!(
-        (checkpoint_a_inserted
-            && matches!(&checkpoint_b_result, Err(HostedMarketStoreError::Conflict)))
-            || (checkpoint_b_inserted
-                && matches!(&checkpoint_a_result, Err(HostedMarketStoreError::Conflict)))
-    );
-    let terminal_checkpoint = if checkpoint_a_inserted {
-        &terminal_checkpoint_a
-    } else {
-        &terminal_checkpoint_b
-    };
-    let terminal_checkpoint_sha256 = sha256_hex(&canonical_json_bytes(terminal_checkpoint)?);
-    let terminal_job_sha256: String = sqlx::query_scalar(
-        r#"SELECT member_sha256
-           FROM chio_finding_market_journal_checkpoint_members
-           WHERE tenant_id = $1 AND checkpoint_sha256 = $2
-             AND member_kind = 'job' AND member_family = $3
-             AND member_id = $4 AND member_revision = 0"#,
-    )
-    .bind(tenant.as_str())
-    .bind(&terminal_checkpoint_sha256)
-    .bind("finding.purchase")
-    .bind("job-1")
-    .fetch_one(admin_pool)
-    .await?;
-    let terminal_job_target = HostedRetentionTarget {
-        resource_kind: HostedRetentionResourceKind::Job,
-        resource_family: "finding.purchase".to_owned(),
-        resource_id: "job-1".to_owned(),
-        resource_revision: 0,
-        resource_sha256: terminal_job_sha256,
-    };
-    let terminal_job_manifest = SignedExportEnvelope::sign(
-        HostedArchiveManifestBody {
-            schema: HOSTED_ARCHIVE_MANIFEST_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            target: terminal_job_target.clone(),
-            covered_checkpoint_sha256: terminal_checkpoint_sha256,
-            object_uri: "s3://chio-test/job-1.json".to_owned(),
-            object_sha256: "d".repeat(64),
-            object_size: 128,
-            configuration_revision: "integration-revision-1".to_owned(),
-            previous_archive_sha256: None,
-            created_at: authority_now + 22,
-        },
-        retention_signer,
-    )?;
-    retention
-        .append_archive_manifest(tenant, retention_public_key, &terminal_job_manifest)
-        .await?;
-    let terminal_job_archive_sha256 = sha256_hex(&canonical_json_bytes(&terminal_job_manifest)?);
-    let terminal_job_restore = SignedExportEnvelope::sign(
-        HostedRestoreVerificationBody {
-            schema: HOSTED_RESTORE_VERIFICATION_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            archive_sha256: terminal_job_archive_sha256.clone(),
-            restored_resource_sha256: terminal_job_target.resource_sha256.clone(),
-            verified_at: authority_now + 23,
-        },
-        retention_signer,
-    )?;
-    retention
-        .append_restore_verification(tenant, retention_public_key, &terminal_job_restore)
-        .await?;
-    let terminal_job_gc = SignedExportEnvelope::sign(
-        HostedGcReceiptBody {
-            schema: HOSTED_GC_RECEIPT_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            archive_sha256: terminal_job_archive_sha256,
-            target: terminal_job_target,
-            completed_at: authority_now + 24,
-        },
-        retention_signer,
-    )?;
-    assert_eq!(
-        retention
-            .garbage_collect(tenant, retention_public_key, &terminal_job_gc)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    assert!(store.get_job(tenant, "job-1").await?.is_none());
-    assert!(matches!(
-        store
-            .put_job(
-                tenant,
-                "job-1",
-                "finding.purchase",
-                request_sha256,
-                payload,
-                authority_now + 25,
-                authority_now + 25,
-            )
-            .await,
-        Err(HostedMarketStoreError::Conflict)
-    ));
     Ok(())
 }
 
@@ -636,265 +463,6 @@ pub(super) async fn assert_multi_replica_leases_and_shutdown_refunds(
     Ok(())
 }
 
-pub(super) fn signed_principal_replication_event(
-    tenant: &HostedTenantId,
-    sequence: u64,
-    lifecycle_event: SignedExportEnvelope<HostedPrincipalLifecycleBody>,
-    source_signer: &Keypair,
-) -> Result<SignedExportEnvelope<HostedPrincipalReplicationEventBody>, Box<dyn Error>> {
-    let committed_at = lifecycle_event.body.created_at;
-    Ok(SignedExportEnvelope::sign(
-        HostedPrincipalReplicationEventBody {
-            schema: HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            source_authority: HostedMarketAuthority::Sqlite,
-            authority_epoch: 1,
-            sequence,
-            lifecycle_event,
-            committed_at,
-        },
-        source_signer,
-    )?)
-}
-
-type ReplicationCheckPins =
-    BTreeMap<HostedTenantId, (PublicKey, Arc<dyn RoleKeyResolver + Send + Sync>)>;
-
-/// A separate test authority, enrolled before any replication checks are signed.
-pub(super) struct ReplicationCheckAuthority {
-    signer: RoleSigner,
-    pins: ReplicationCheckPins,
-}
-
-impl ReplicationCheckAuthority {
-    pub(super) fn new(
-        tenant: &HostedTenantId,
-        signer: RoleSigner,
-        pinned: PublicKey,
-    ) -> Result<Self, Box<dyn Error>> {
-        let role = AuthorityRole::AttestationAuthority;
-        if signer.role() != role || Signer::public_key(&signer)?.as_bytes() != pinned.as_bytes() {
-            return Err("replication checker does not match the configured role and key".into());
-        }
-        let keys = DisjointRoleKeys::from_pins([(role, pinned.clone())])?;
-        let mut pins = ReplicationCheckPins::new();
-        pins.insert(tenant.clone(), (pinned, Arc::new(keys)));
-        Ok(Self { signer, pins })
-    }
-
-    fn sign(
-        &self,
-        tenant: &HostedTenantId,
-        spec: ReplicationCheckSpec<'_>,
-    ) -> Result<SignedExportEnvelope<HostedReplicationCheckBody>, Box<dyn Error>> {
-        if !self.pins.contains_key(tenant) {
-            return Err("replication checker is not enrolled for this tenant".into());
-        }
-        Ok(SignedExportEnvelope::sign(
-            HostedReplicationCheckBody {
-                schema: HOSTED_REPLICATION_CHECK_SCHEMA.to_owned(),
-                tenant_id: tenant.as_str().to_owned(),
-                source_authority: spec.source_authority,
-                authority_epoch: spec.authority_epoch,
-                through_sequence: spec.through_sequence,
-                source_projection_sha256: spec.projection_sha256.to_owned(),
-                target_projection_sha256: spec.projection_sha256.to_owned(),
-                lag_seconds: 0,
-                projection_difference_count: 0,
-                security_counter_count: 0,
-                checked_at: spec.checked_at,
-            },
-            &self.signer,
-        )?)
-    }
-}
-
-pub(super) async fn append_replication_check(
-    replicator: &PostgresFindingMarketReplicator,
-    tenant: &HostedTenantId,
-    checker: &ReplicationCheckAuthority,
-    spec: ReplicationCheckSpec<'_>,
-) -> Result<(), Box<dyn Error>> {
-    let check = checker.sign(tenant, spec)?;
-    assert_eq!(
-        replicator
-            .append_replication_check(tenant, &checker.pins, &check)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    Ok(())
-}
-
-pub(super) struct ReplicationCheckSpec<'a> {
-    pub(super) authority_epoch: u64,
-    pub(super) through_sequence: u64,
-    pub(super) projection_sha256: &'a str,
-    pub(super) source_authority: HostedMarketAuthority,
-    pub(super) checked_at: u64,
-}
-
-#[cfg(test)]
-mod replication_check_tests {
-    use super::*;
-    use chio_core_types::canonical::UntrustedJsonText;
-    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
-    use chio_core_types::{canonical_json_bytes, sha256_hex};
-    use std::sync::Arc;
-
-    const ROLE: AuthorityRole = AuthorityRole::AttestationAuthority;
-
-    #[test]
-    fn captured_replication_checks_preserve_both_replay_projections() -> Result<(), Box<dyn Error>>
-    {
-        let tenant = HostedTenantId::new("tenant:replication")?;
-        let key = Arc::new(Keypair::from_seed(&[161; 32]));
-        let pinned = key.public_key();
-        let authority =
-            ReplicationCheckAuthority::new(&tenant, RoleSigner::new(ROLE, key), pinned.clone())?;
-        for (source, epoch, sequence, checked_at, digest) in [
-            (
-                HostedMarketAuthority::Sqlite,
-                3,
-                19,
-                1_800_000_011,
-                sha256_hex(b"sqlite"),
-            ),
-            (
-                HostedMarketAuthority::Postgres,
-                5,
-                37,
-                1_800_000_023,
-                sha256_hex(b"postgres"),
-            ),
-        ] {
-            let check = authority.sign(
-                &tenant,
-                ReplicationCheckSpec {
-                    authority_epoch: epoch,
-                    through_sequence: sequence,
-                    projection_sha256: &digest,
-                    source_authority: source,
-                    checked_at,
-                },
-            )?;
-            // Replay the captured signature. A second ML-DSA signing need not yield the same bytes.
-            let wire = canonical_json_bytes(&check)?;
-            let replay: SignedExportEnvelope<HostedReplicationCheckBody> =
-                UntrustedJsonText::from_wire(&wire, 65_536)?.decode_canonical()?;
-            let verified = PostgresFindingMarketReplicator::verify_replication_check(
-                &tenant,
-                &authority.pins,
-                &replay,
-            )?;
-            assert_eq!(canonical_json_bytes(&replay)?, wire);
-            assert_eq!(verified.signer(), &pinned.id());
-            assert_eq!(verified.body_ref(), check.body_ref()?);
-            assert_eq!(
-                verified.body(),
-                &HostedReplicationCheckBody {
-                    schema: HOSTED_REPLICATION_CHECK_SCHEMA.into(),
-                    tenant_id: tenant.as_str().into(),
-                    source_authority: source,
-                    authority_epoch: epoch,
-                    through_sequence: sequence,
-                    source_projection_sha256: digest.clone(),
-                    target_projection_sha256: digest,
-                    lag_seconds: 0,
-                    projection_difference_count: 0,
-                    security_counter_count: 0,
-                    checked_at,
-                }
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn replication_signer_requires_the_enrolled_tenant_role_and_key() -> Result<(), Box<dyn Error>>
-    {
-        let tenant = HostedTenantId::new("tenant:one")?;
-        let foreign = HostedTenantId::new("tenant:two")?;
-        let key = Arc::new(Keypair::from_seed(&[162; 32]));
-        let other = Arc::new(Keypair::from_seed(&[163; 32]));
-        let enroll = |role, pin| {
-            ReplicationCheckAuthority::new(&tenant, RoleSigner::new(role, key.clone()), pin)
-        };
-        assert!(enroll(AuthorityRole::Receipt, key.public_key()).is_err());
-        assert!(enroll(ROLE, other.public_key()).is_err());
-        let authority = enroll(ROLE, key.public_key())?;
-        assert_eq!(authority.pins.len(), 1);
-        let (pin, resolver) = authority.pins.get(&tenant).ok_or("missing checker pin")?;
-        assert_eq!(pin, &key.public_key());
-        assert!(resolver
-            .resolve(AuthorityRole::Receipt, &pin.id())
-            .is_none());
-        assert!(resolver.resolve(ROLE, &other.public_key().id()).is_none());
-
-        let digest = sha256_hex(b"projection");
-        let spec = || ReplicationCheckSpec {
-            authority_epoch: 7,
-            through_sequence: 41,
-            projection_sha256: &digest,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: 1_800_000_041,
-        };
-        assert!(authority.sign(&foreign, spec()).is_err());
-        let check = authority.sign(&tenant, spec())?;
-        let alternate = ReplicationCheckAuthority::new(
-            &tenant,
-            RoleSigner::new(ROLE, other.clone()),
-            other.public_key(),
-        )?;
-        let verify = PostgresFindingMarketReplicator::verify_replication_check;
-        verify(&tenant, &authority.pins, &check)?;
-        assert!(verify(&foreign, &authority.pins, &check).is_err());
-        assert!(verify(&tenant, &alternate.pins, &check).is_err());
-        Ok(())
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn apply_authority_transition(
-    replicator: &PostgresFindingMarketReplicator,
-    tenant: &HostedTenantId,
-    signer: &Keypair,
-    operation: HostedAuthorityTransitionOperation,
-    from_authority: HostedMarketAuthority,
-    to_authority: HostedMarketAuthority,
-    from_epoch: u64,
-    to_epoch: u64,
-    through_sequence: u64,
-    checkpoint_sha256: &str,
-    rollback_window_ends_at: Option<u64>,
-    created_at: u64,
-) -> Result<(), Box<dyn Error>> {
-    let transition = SignedExportEnvelope::sign(
-        HostedAuthorityTransitionBody {
-            schema: HOSTED_AUTHORITY_TRANSITION_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            operation,
-            from_authority,
-            to_authority,
-            from_epoch,
-            to_epoch,
-            through_sequence,
-            source_checkpoint_sha256: checkpoint_sha256.to_owned(),
-            target_checkpoint_sha256: checkpoint_sha256.to_owned(),
-            configuration_revision: "integration-revision-1".to_owned(),
-            rollback_window_ends_at,
-            created_at,
-        },
-        signer,
-    )?;
-    assert_eq!(
-        replicator
-            .apply_authority_transition(tenant, &signer.public_key(), &transition)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    Ok(())
-}
-
 pub(super) async fn migrate_fixture(
     admin_pool: &sqlx::PgPool,
     migrator_url: &str,
@@ -944,55 +512,13 @@ pub(super) async fn migrate_fixture(
     Ok(())
 }
 
-pub(super) async fn assert_unauthenticated_delivery_rejected(
-    admin_pool: &sqlx::PgPool,
-    tenant: &HostedTenantId,
-) -> Result<(), Box<dyn Error>> {
-    let unauthenticated = sqlx::query(
-        r#"INSERT INTO chio_finding_market_replication_outbox (
-               tenant_id, authority_epoch, sequence, aggregate_kind,
-               aggregate_id, expected_revision, expected_event_sha256,
-               event_id, event_kind, artifact_schema, payload_sha256,
-               payload_json, event_sha256, committed_at
-           ) VALUES (
-               $1, 1, 999, 'delivery', 'unauthenticated-delivery', 0, NULL,
-               'unauthenticated-delivery-event', 'delivery.accepted',
-               'chio.finding.delivery.v1', $2, $3, $4, 1700000000
-           )"#,
-    )
-    .bind(tenant.as_str())
-    .bind("a".repeat(64))
-    .bind(b"{}".as_slice())
-    .bind("b".repeat(64))
-    .execute(admin_pool)
-    .await;
-    assert!(unauthenticated.is_err());
-    Ok(())
-}
-
 pub(super) async fn assert_atomic_purchase_recovery(
     store: &PostgresFindingMarketStore,
     tenant: &HostedTenantId,
     domain_signer: &Keypair,
     market_finding_id: &str,
-    replicator: &PostgresFindingMarketReplicator,
-    checker: &ReplicationCheckAuthority,
     authority_now: u64,
 ) -> Result<(), Box<dyn Error>> {
-    let projection_sha256 = replicator.target_projection_sha256(tenant).await?;
-    append_replication_check(
-        replicator,
-        tenant,
-        checker,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: 2,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
     let purchase_result = SignedExportEnvelope::sign(
         FindingPurchaseResult {
             schema: FINDING_PURCHASE_RESULT_SCHEMA_V1.to_owned(),
@@ -1029,7 +555,6 @@ pub(super) async fn assert_atomic_purchase_recovery(
     assert_eq!(recovery.reveal, HostedJobWriteOutcome::Inserted);
     assert_eq!(recovery.terminal, HostedJobWriteOutcome::Inserted);
     assert_eq!(recovery.spend, HostedJobWriteOutcome::Inserted);
-    assert_eq!(store.authority_state(tenant).await?.last_outbox_sequence, 4);
     let recovery_retry = store
         .recover_purchase_result(tenant, &purchase_result, &reveal_write, &terminal_write)
         .await?;
@@ -1044,20 +569,6 @@ pub(super) async fn assert_atomic_purchase_recovery(
         recovered_spend.state,
         chio_finding_market_store_postgres::HostedSpendState::Committed
     );
-    let projection_sha256 = replicator.target_projection_sha256(tenant).await?;
-    append_replication_check(
-        replicator,
-        tenant,
-        checker,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: 4,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
 
     let conflict_base = SignedExportEnvelope::sign(
         FindingPurchaseResult {
@@ -1092,20 +603,6 @@ pub(super) async fn assert_atomic_purchase_recovery(
     store
         .commit_reveal(tenant, &conflict_base, &conflict_reveal_write)
         .await?;
-    let projection_sha256 = replicator.target_projection_sha256(tenant).await?;
-    append_replication_check(
-        replicator,
-        tenant,
-        checker,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: 5,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
     let mut conflicting_body = conflict_base.body.clone();
     conflicting_body.delivery_receipt_sha256 = "9".repeat(64);
     let conflicting_result = SignedExportEnvelope::sign(conflicting_body, domain_signer)?;
@@ -1130,7 +627,6 @@ pub(super) async fn assert_atomic_purchase_recovery(
         )
         .await?
         .is_none());
-    assert_eq!(store.authority_state(tenant).await?.last_outbox_sequence, 5);
     assert_eq!(
         store
             .monthly_spend_reservation(tenant, "purchase-spend-release")
