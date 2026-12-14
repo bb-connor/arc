@@ -38,6 +38,8 @@ mod state;
 mod storage_identity_tests;
 mod store;
 mod sync;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod time;
 mod verification;
 mod verifier;
