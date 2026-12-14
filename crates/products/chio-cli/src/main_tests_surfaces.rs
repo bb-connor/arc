@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use super::cli_entrypoint_support::{fixture_path, parse_cli, render_error_json};
+use super::cli_entrypoint_support::{parse_cli, render_error_json};
 use super::*;
 
 #[test]
@@ -378,52 +378,6 @@ fn chio_native_runtime_surface_parses() {
 }
 
 #[test]
-fn chio_native_pheromone_surface_parses() {
-    let cli = parse_cli([
-        "chio",
-        "pheromone",
-        "query",
-        "--store",
-        "pheromone.sqlite3",
-        "--subject-class",
-        "support.ticket",
-        "--namespace",
-        "support",
-        "--reputation-epoch",
-        "42",
-        "--peer-weights",
-        "peer-weights.json",
-        "--report",
-        "pheromone-query.json",
-    ])
-    .unwrap();
-
-    match cli.command {
-        Commands::Pheromone {
-            command:
-                ChioPheromoneCommands::Query {
-                    store,
-                    subject_class,
-                    namespace,
-                    reputation_epoch,
-                    peer_weights,
-                    now_unix_ms,
-                    report,
-                },
-        } => {
-            assert_eq!(store, std::path::PathBuf::from("pheromone.sqlite3"));
-            assert_eq!(subject_class, "support.ticket");
-            assert_eq!(namespace, "support");
-            assert_eq!(reputation_epoch, 42);
-            assert_eq!(peer_weights, std::path::PathBuf::from("peer-weights.json"));
-            assert!(now_unix_ms.is_none());
-            assert_eq!(report, std::path::PathBuf::from("pheromone-query.json"));
-        }
-        _ => panic!("expected chio pheromone surface"),
-    }
-}
-
-#[test]
 fn chio_native_surfaces_remain_native_command_variants() {
     let runtime = parse_cli([
         "chio",
@@ -439,27 +393,6 @@ fn chio_native_surfaces_remain_native_command_variants() {
     .unwrap()
     .command;
     assert!(matches!(runtime, Commands::Runtime { .. }));
-
-    let pheromone = parse_cli([
-        "chio",
-        "pheromone",
-        "query",
-        "--store",
-        "pheromone.sqlite3",
-        "--subject-class",
-        "support.ticket",
-        "--namespace",
-        "support",
-        "--reputation-epoch",
-        "42",
-        "--peer-weights",
-        "peer-weights.json",
-        "--report",
-        "pheromone-query.json",
-    ])
-    .unwrap()
-    .command;
-    assert!(matches!(pheromone, Commands::Pheromone { .. }));
 
     let federation = parse_cli([
         "chio",
@@ -571,10 +504,6 @@ fn chio_runtime_signing_dispatch_uses_chio_handlers() {
     let runtime_dispatch = include_str!("cli/dispatch/runtime.rs");
 
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_trust_input("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_policy("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_peer_weights_hash("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_peer_weights("));
-    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_pheromone_query_report("));
 }
 
 #[test]
@@ -582,9 +511,6 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
     let runtime_dispatch = include_str!("cli/dispatch/runtime.rs");
 
     assert!(runtime_dispatch.contains("command: ChioRuntimeCommands"));
-    assert!(runtime_dispatch.contains("ChioRuntimePolicyCommands::"));
-    assert!(runtime_dispatch.contains("ChioRuntimePeerWeightsCommands::"));
-    assert!(runtime_dispatch.contains("ChioRuntimePheromoneCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOrchestrateCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOpsCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOpsRetentionCommands::"));
@@ -594,139 +520,16 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
 fn retired_standalone_runtime_commands_refuse() {
     for arguments in [
         vec!["chio", "runtime", "admit"],
-        vec!["chio", "runtime", "pheromone", "evaluate"],
+        vec!["chio", "runtime", "pheromone", "sign-query-report"],
+        vec!["chio", "runtime", "policy", "sign"],
+        vec!["chio", "runtime", "peer-weights", "sign"],
+        vec!["chio", "runtime", "peer-weights", "hash"],
     ] {
         let error = match parse_cli(arguments) {
             Err(error) => error,
             Ok(_) => panic!("retired command must refuse"),
         };
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
-    }
-}
-
-#[test]
-fn chio_pheromone_core_relay_dispatch_uses_chio_handlers() {
-    let pheromone_dispatch = include_str!("cli/dispatch/pheromone.rs");
-
-    let chio_handlers = [
-        "cmd_chio_pheromone_relay_lint(",
-        "cmd_chio_pheromone_relay_serve(",
-        "cmd_chio_pheromone_relay_enqueue(",
-        "cmd_chio_pheromone_relay_tick(",
-        "cmd_chio_pheromone_relay_catchup(",
-        "cmd_chio_pheromone_relay_status(",
-        "cmd_chio_pheromone_relay_observe(",
-        "cmd_chio_pheromone_relay_metrics(",
-        "cmd_chio_pheromone_relay_trend(",
-    ];
-
-    for handler in chio_handlers {
-        assert!(pheromone_dispatch.contains(handler), "{handler}");
-    }
-}
-
-#[test]
-fn public_chio_pheromone_verified_workflow_errors_use_chio_boundary() -> Result<(), Box<dyn Error>>
-{
-    let tempdir = tempfile::tempdir()?;
-    let proof_package = tempdir.path().join("proof-package.json");
-    let store = tempdir.path().join("pheromone.sqlite");
-    let report = tempdir.path().join("receive-report.json");
-    std::fs::write(&proof_package, "{}")?;
-
-    let error = cmd_chio_pheromone_receive(
-        &fixture_path("pheromone/gossip-batch.json"),
-        &fixture_path("pheromone/transit-policy.json"),
-        &proof_package,
-        &fixture_path("verifier-trust-bundle.json"),
-        &fixture_path("verification-context.json"),
-        &store,
-        Some(1_766_000_000_500),
-        &report,
-    )
-    .expect_err("invalid public Chio proof package must fail before receiving");
-    let rendered = render_error_json(&error)?;
-    let rendered_text = rendered.to_string();
-    assert!(
-        rendered_text.contains("Chio proof package"),
-        "public pheromone error should describe the Chio proof boundary: {rendered_text}"
-    );
-
-    let runtime_dispatch = include_str!("cli/chio/dispatch/pheromone/runtime.rs");
-    let relay_dispatch = include_str!("cli/chio/dispatch/pheromone/relay.rs");
-    for source in [runtime_dispatch, relay_dispatch] {
-        assert!(!source.contains("Chio proof package"));
-        assert!(!source.contains("Chio verifier trust bundle"));
-        assert!(!source.contains("Chio verification context"));
-        assert!(!source.contains("Chio package parse"));
-        assert!(!source.contains("Chio trust bundle parse"));
-        assert!(!source.contains("Chio context parse"));
-        assert!(!source.contains("Chio workflow resolver"));
-    }
-
-    Ok(())
-}
-
-#[test]
-fn chio_pheromone_dispatch_uses_chio_command_types() {
-    let pheromone_dispatch = include_str!("cli/dispatch/pheromone.rs");
-
-    assert!(pheromone_dispatch.contains("command: ChioPheromoneCommands"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertDeliveryCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceRetentionCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceArchiveCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceArchivePackageCommands::"));
-    assert!(pheromone_dispatch
-        .contains("ChioPheromoneRelayAlertAssuranceArchiveRestoreDrillCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceCloseoutCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayAlertAssurancePhysicalDrillCommands::"));
-    assert!(
-        pheromone_dispatch.contains("ChioPheromoneRelayAlertAssuranceRetentionHandoffCommands::")
-    );
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelayDirectoryCommands::"));
-    assert!(pheromone_dispatch.contains("ChioPheromoneRelaySupervisorCommands::"));
-}
-
-#[test]
-fn chio_pheromone_remaining_relay_dispatch_uses_chio_handlers() {
-    let pheromone_dispatch = include_str!("cli/dispatch/pheromone.rs");
-
-    let chio_handlers = [
-        "cmd_chio_pheromone_relay_alert_evaluate(",
-        "cmd_chio_pheromone_relay_alert_handoff(",
-        "cmd_chio_pheromone_relay_alert_normalize(",
-        "cmd_chio_pheromone_relay_alert_review(",
-        "cmd_chio_pheromone_relay_alert_delivery_import(",
-        "cmd_chio_pheromone_relay_alert_delivery_acknowledge(",
-        "cmd_chio_pheromone_relay_alert_delivery_drift(",
-        "cmd_chio_pheromone_relay_alert_delivery_drift_window(",
-        "cmd_chio_pheromone_relay_alert_assurance_package(",
-        "cmd_chio_pheromone_relay_alert_assurance_export(",
-        "cmd_chio_pheromone_relay_alert_assurance_verify(",
-        "cmd_chio_pheromone_relay_alert_assurance_replay(",
-        "cmd_chio_pheromone_relay_alert_assurance_retention_plan(",
-        "cmd_chio_pheromone_relay_alert_assurance_recovery_drill(",
-        "cmd_chio_pheromone_relay_alert_assurance_archive_plan(",
-        "cmd_chio_pheromone_relay_alert_assurance_archive_package_create(",
-        "cmd_chio_pheromone_relay_alert_assurance_archive_package_verify(",
-        "cmd_chio_pheromone_relay_alert_assurance_archive_package_extract(",
-        "cmd_chio_pheromone_relay_alert_assurance_archive_restore_drill_review(",
-        "cmd_chio_pheromone_relay_alert_assurance_closeout_review(",
-        "cmd_chio_pheromone_relay_alert_assurance_physical_drill_review(",
-        "cmd_chio_pheromone_relay_alert_assurance_retention_handoff_review(",
-        "cmd_chio_pheromone_relay_alert_assurance_retention_external_review(",
-        "cmd_chio_pheromone_relay_directory_inspect(",
-        "cmd_chio_pheromone_relay_directory_promote(",
-        "cmd_chio_pheromone_relay_directory_reject(",
-        "cmd_chio_pheromone_relay_supervisor_lint(",
-    ];
-
-    for handler in chio_handlers {
-        assert!(pheromone_dispatch.contains(handler), "{handler}");
     }
 }
 

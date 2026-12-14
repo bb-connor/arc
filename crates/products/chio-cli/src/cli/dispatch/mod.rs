@@ -12,7 +12,6 @@ mod lineage_cmd;
 #[path = "market.rs"]
 mod market_cmd;
 mod output;
-mod pheromone;
 mod pki;
 mod policy_analysis;
 mod proof;
@@ -31,7 +30,6 @@ pub(crate) use self::attest::dispatch_chio_attest_command;
 pub(crate) use self::federation::dispatch_chio_federation_command;
 pub(crate) use self::lineage_cmd::dispatch_lineage;
 pub(crate) use self::market_cmd::{cmd_market_info, cmd_market_install, cmd_market_list};
-pub(crate) use self::pheromone::dispatch_chio_pheromone_command;
 pub(crate) use self::runtime::dispatch_chio_runtime_command;
 use api_mcp::{dispatch_api, dispatch_mcp};
 use certify_cert::{dispatch_cert, dispatch_certify};
@@ -365,7 +363,6 @@ pub(crate) fn run() {
                 crate::mcp_cli::cmd_provision_reference_runtime(&args)
             }
         },
-        Commands::Pheromone { command } => dispatch_chio_pheromone_command(command),
         Commands::Finding { command } => {
             dispatch_finding(command, json_output, control_url, control_token)
         }

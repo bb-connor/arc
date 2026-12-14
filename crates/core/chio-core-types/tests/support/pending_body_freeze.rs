@@ -29,10 +29,6 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "SlotAnchor role row; signed by WS3's slot anchor",
     ),
     (
-        "chio.federation.transport.peer-auth.v1",
-        "deleted with iroh (lead ruling, 2026-12-12); in IDS_DELETED_PENDING_REMOVAL until wave 4 removes it",
-    ),
-    (
         "chio.release-manifest.v1",
         "ReleaseBuilder role row; signed by WS6's release builder",
     ),

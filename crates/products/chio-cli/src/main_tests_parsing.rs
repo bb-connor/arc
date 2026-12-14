@@ -17,24 +17,12 @@ fn json_shorthand_flag_enables_json_output() {
 fn public_chio_command_type_boundaries_are_native() {
     let cli_types = include_str!("cli/types.rs");
     assert!(cli_types.contains("command: ChioRuntimeCommands"));
-    assert!(cli_types.contains("command: ChioPheromoneCommands"));
+    assert!(!cli_types.contains("ChioPheromoneCommands"));
     assert!(cli_types.contains("command: ChioFederationCommands"));
     assert!(cli_types.contains("command: ChioAttestCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePolicyCommands")
-    );
-    assert!(include_str!("cli/chio/types/runtime.rs")
-        .contains("command: ChioRuntimePeerWeightsCommands"));
-    assert!(
-        include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimePheromoneCommands")
-    );
     assert!(include_str!("cli/chio/types/runtime.rs")
         .contains("command: ChioRuntimeOrchestrateCommands"));
     assert!(include_str!("cli/chio/types/runtime.rs").contains("command: ChioRuntimeOpsCommands"));
-    assert!(include_str!("cli/chio/types/pheromone/root.rs")
-        .contains("command: ChioPheromoneRelayCommands"));
-    assert!(include_str!("cli/chio/types/pheromone/relay.rs")
-        .contains("command: ChioPheromoneRelayAlertCommands"));
     assert!(
         include_str!("cli/chio/types/authority.rs").contains("command: ChioTrustBundleCommands")
     );
@@ -370,110 +358,6 @@ fn chio_native_command_surfaces_parse_representative_operations() {
         ],
         vec![
             "chio",
-            "pheromone",
-            "receive",
-            "--batch",
-            "gossip-batch.json",
-            "--transit-policy",
-            "transit-policy.json",
-            "--proof-package",
-            "buyer-auditor-proof-package.json",
-            "--trust-bundle",
-            "verifier-trust-bundle.json",
-            "--context",
-            "verification-context.json",
-            "--store",
-            "pheromone.sqlite3",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "receive-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "query",
-            "--store",
-            "pheromone.sqlite3",
-            "--subject-class",
-            "support.prompt_injection",
-            "--namespace",
-            "dev.chio.support",
-            "--reputation-epoch",
-            "42",
-            "--peer-weights",
-            "peer-weights.json",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "query-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "enqueue",
-            "--store",
-            "relay.sqlite3",
-            "--batch",
-            "gossip-batch.json",
-            "--transit-policy",
-            "transit-policy.json",
-            "--trust-bundle",
-            "verifier-trust-bundle.json",
-            "--peer-directory",
-            "peer-directory.json",
-            "--now-unix-ms",
-            "1766000000500",
-            "--report",
-            "enqueue-report.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "observe",
-            "--store",
-            "relay.sqlite3",
-            "--peer-directory-state",
-            "peer-directory-state.json",
-            "--profile",
-            "production",
-            "--trusted-issuers",
-            "trusted-issuers.json",
-            "--report-dir",
-            "relay-reports",
-            "--limit",
-            "25",
-            "--report",
-            "relay-observability.json",
-        ],
-        vec![
-            "chio",
-            "pheromone",
-            "relay",
-            "metrics",
-            "--store",
-            "relay.sqlite3",
-            "--format",
-            "prometheus",
-            "--output",
-            "relay-metrics.prom",
-        ],
-        vec![
-            "chio",
-            "runtime",
-            "policy",
-            "sign",
-            "--body",
-            "runtime-policy-body.json",
-            "--signing-seed-file",
-            "verifier.seed",
-            "--out",
-            "runtime-policy.json",
-        ],
-        vec![
-            "chio",
             "runtime",
             "run-loopback",
             "--scenario",
@@ -558,27 +442,6 @@ fn chio_native_command_surfaces_parse_representative_operations() {
 
 #[test]
 fn chio_native_command_surfaces_preserve_required_arguments() {
-    let relay_enqueue = parse_cli([
-        "chio",
-        "pheromone",
-        "relay",
-        "enqueue",
-        "--store",
-        "relay.sqlite3",
-        "--peer-directory",
-        "peer-directory.json",
-        "--report",
-        "enqueue-report.json",
-    ]);
-    let relay_enqueue_error = match relay_enqueue {
-        Ok(_) => panic!("relay enqueue must require --batch"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        relay_enqueue_error.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
-    );
-
     let buyer_verify = parse_cli([
         "chio",
         "attest",
@@ -733,4 +596,27 @@ fn pki_issue_leaf_parses_names_usage_and_default_validity() {
         }
         _ => panic!("expected chio pki issue-leaf"),
     }
+}
+
+#[test]
+fn retired_pheromone_commands_are_unknown() {
+    for subcommand in ["receive", "query", "relay"] {
+        let error = match parse_cli(["chio", "pheromone", subcommand]) {
+            Ok(_) => panic!("chio pheromone {subcommand} must be an unknown command"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+    parse_cli([
+        "chio",
+        "runtime",
+        "sign-trust-input",
+        "--body",
+        "runtime-trust-input.json",
+        "--signing-seed-file",
+        "verifier.seed",
+        "--out",
+        "runtime-trust-input.signed.json",
+    ])
+    .unwrap_or_else(|error| panic!("retained runtime command must parse: {error}"));
 }

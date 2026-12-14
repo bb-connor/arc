@@ -23,40 +23,6 @@ impl<S: RuntimeAdmissionStore + Send + Sync> ChioRuntimeAdmissionHook<S> {
                     &trust.signer_key,
                 )?);
         }
-        if let Some(policy) = &self.runtime_pheromone_policy {
-            let weights = self
-                .runtime_peer_weights
-                .as_ref()
-                .ok_or_else(|| invalid("missing verified runtime weights"))?;
-            let report = self
-                .pheromone_query_report
-                .as_ref()
-                .ok_or_else(|| invalid("missing verified runtime query report"))?;
-            let advisory =
-                crate::serde_io::runtime_pheromone_advisory_from_query_report_value(&report.body.0)
-                    .map_err(|_| invalid("invalid verified runtime query report"))?;
-            // Policy permits age == max_age. Convert that inclusive boundary to
-            // an exclusive millisecond deadline with checked arithmetic.
-            let report_until = advisory
-                .evaluated_at_unix_ms
-                .checked_add(policy.body.max_query_report_age_ms)
-                .and_then(|last_valid| last_valid.checked_add(1))
-                .ok_or_else(|| invalid("runtime query report deadline overflow"))?;
-            until = until
-                .min(policy.body.expires_at_unix_ms)
-                .min(weights.body.expires_at_unix_ms)
-                .min(report_until)
-                .min(self.selected_key_deadline(
-                    &policy.body.verifier_id,
-                    &policy.body.key_id,
-                    &policy.signer_key,
-                )?)
-                .min(self.selected_key_deadline(
-                    &weights.body.verifier_id,
-                    &weights.body.key_id,
-                    &weights.signer_key,
-                )?);
-        }
         RuntimeDispatchValidity::new(now_unix_ms, until)
             .map_err(|error| invalid(&error.to_string()))
     }

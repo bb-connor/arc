@@ -77,7 +77,6 @@ SELF_KEY_SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/kernel/chio-kernel/src/kernel/admission_coordinator/terminal.rs", "validate_completed_durable_receipt"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel/src/kernel/effect_obligation/recovery.rs", "flush_locked"): ("GUARDED", 1),
     ("crates/kernel/chio-runtime-core/src/admission.rs", "validate_runtime_trust_input"): ("GUARDED", 1),
-    ("crates/kernel/chio-runtime-core/src/pheromone_policy.rs", "evaluate_runtime_pheromone_policy"): ("GUARDED", 2),
     ("crates/platform/chio-commerce-order/src/escrow.rs", "require_pinned_signature"): ("PINNED", 1),
     ("crates/platform/chio-control-plane/src/attestation/model.rs", "verify_and_appraise"): ("GUARDED", 1),
     ("crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator/governance_pins.rs", "require_pinned_governance"): ("GUARDED", 5),
@@ -145,14 +144,12 @@ SELF_KEY_SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/trust/chio-credentials/src/financial/authority/trust/artifacts.rs", "verify_activation_decision_signature"): ("GUARDED", 1),
     ("crates/trust/chio-credentials/src/financial/authority/trust/artifacts.rs", "verify_financial_cross_issuer_migration"): ("GUARDED", 1),
     ("crates/trust/chio-credentials/src/financial/authority/trust/artifacts.rs", "verify_financial_cross_issuer_trust_pack"): ("GUARDED", 1),
-    ("crates/trust/chio-federation-transport-iroh/src/identity.rs", "verify_bundle_inner"): ("PINNED", 1),
     ("crates/trust/chio-finding-challenge/src/standing.rs", "authenticate_bid_and_reservation"): ("GUARDED", 2),
     ("crates/trust/chio-finding-verifier/src/checkpoints.rs", "has_strict_checkpoint_signature"): ("GUARDED", 1),
     ("crates/trust/chio-finding-verifier/src/receipts.rs", "verify_receipt_strict"): ("GUARDED", 1),
     ("crates/trust/chio-governance/src/authorization.rs", "verify_destructive_authorization"): ("GUARDED", 1),
     ("crates/trust/chio-governance/src/authorization.rs", "verify_step_governance_boundary"): ("GUARDED", 1),
     ("crates/trust/chio-governance/src/lease.rs", "verify_capability_lease"): ("GUARDED", 1),
-    ("crates/trust/chio-pheromone-runtime/src/lib.rs", "runtime_policy_from_json"): ("GUARDED", 1),
 }
 EMBEDDED_KEY_CALLERS: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/core/chio-core-types/src/capability/attenuation.rs", "delegate"): ("INTEGRITY-ONLY", 1),

@@ -36,17 +36,14 @@ pub(super) use chio_swarm_authority::{
     CHIO_SWARM_TASK_GRAPH_SCHEMA, CHIO_SWARM_TERMINAL_GRAPH_RECEIPT_SCHEMA,
 };
 pub(super) use runtime_api::{
-    compute_ladder_intersection, runtime_admission_bundle_sha256, runtime_peer_weights_sha256,
-    tool_args_sha256, BilateralInvocation, ChioRuntimeAdmissionHook, CrossKernelContinuation,
-    ReceiptLineageBundle, ReceiptLineageStatement, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
-    RuntimeAdmissionStore, RuntimePeerWeight, RuntimePeerWeights, RuntimePheromoneAdvisory,
-    RuntimePheromonePolicy, RuntimePheromonePolicyRule, RuntimeRequestBinding,
-    RuntimeTrustFloorEntry, RuntimeTrustedVerifierKey, RuntimeVerifierTrustBundle,
-    SignedRuntimePheromoneQueryReport, SqliteRuntimeOrchestrationStore, TreatyScope,
-    CHIO_BILATERAL_INVOCATION_SCHEMA, CHIO_CROSS_KERNEL_CONTINUATION_SCHEMA,
+    compute_ladder_intersection, runtime_admission_bundle_sha256, tool_args_sha256,
+    BilateralInvocation, ChioRuntimeAdmissionHook, CrossKernelContinuation, ReceiptLineageBundle,
+    ReceiptLineageStatement, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
+    RuntimeAdmissionStore, RuntimeRequestBinding, RuntimeTrustFloorEntry,
+    RuntimeTrustedVerifierKey, RuntimeVerifierTrustBundle, SqliteRuntimeOrchestrationStore,
+    TreatyScope, CHIO_BILATERAL_INVOCATION_SCHEMA, CHIO_CROSS_KERNEL_CONTINUATION_SCHEMA,
     CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA, CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
     CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA, CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA,
-    CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA, CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA,
     CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
 };
 pub(super) use std::io;
@@ -135,7 +132,7 @@ pub(super) fn bundle() -> RuntimeAdmissionBundle {
         workflow_id: "wf-live-1".to_string(),
         workflow_grant_id: "grant-live-1".to_string(),
         step_index: 1,
-        destructive: true,
+        destructive: false,
         lease_id: Some("lease-live-1".to_string()),
         governance_receipt_id: Some("gov-live-1".to_string()),
         trust_bundle_sha256: "b".repeat(64),
@@ -173,112 +170,15 @@ pub(super) fn trust_body(
     }
 }
 
-pub(super) fn advisory(strength: f64) -> RuntimePheromoneAdvisory {
-    RuntimePheromoneAdvisory {
-        source_report_sha256: "1".repeat(64),
-        accepted: true,
-        subject_class: "workflow.destructive_step".to_string(),
-        subject_class_namespace: "chio.runtime".to_string(),
-        total_strength: strength,
-        distinct_origin_pairs: 1,
-        reputation_epoch: 7,
-        evaluated_at_unix_ms: 1_800_000_001_000,
-        observe_only: true,
-    }
-}
-
-pub(super) fn policy(peer_weights_sha256: String) -> RuntimePheromonePolicy {
-    RuntimePheromonePolicy {
-        schema: CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.to_string(),
-        policy_id: "policy-runtime-risk".to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        policy_version: 1,
-        mode: "enforce".to_string(),
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        allowed_reputation_epochs: vec![7],
-        max_query_report_age_ms: 60_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: "b".repeat(64),
-        peer_weights_sha256,
-        rules: vec![RuntimePheromonePolicyRule {
-            rule_id: "deny-high-runtime-risk".to_string(),
-            subject_class: "workflow.destructive_step".to_string(),
-            subject_class_namespace: "chio.runtime".to_string(),
-            action_class_id: "*".to_string(),
-            direction: "deny_if_at_or_above".to_string(),
-            threshold_total_strength: 0.75,
-            effect: "deny".to_string(),
-        }],
-    }
-}
-
-pub(super) fn peer_weights() -> RuntimePeerWeights {
-    RuntimePeerWeights {
-        schema: CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.to_string(),
-        verifier_id: "did:chio:buyer-verifier".to_string(),
-        key_id: "verifier-key-1".to_string(),
-        reputation_epoch: 7,
-        issued_at_unix_ms: 1_800_000_000_000,
-        expires_at_unix_ms: 1_800_003_600_000,
-        weights: vec![RuntimePeerWeight {
-            peer_kernel_id: "kernel.vendor-b".to_string(),
-            weight: 1.0,
-        }],
-    }
-}
-
-pub(super) type SignedPolicyInputs = (
+pub(super) type SignedTrustInputs = (
     SignedExportEnvelope<RuntimeVerifierTrustBundle>,
     Vec<RuntimeTrustedVerifierKey>,
-    SignedRuntimePheromoneQueryReport,
-    SignedExportEnvelope<RuntimePheromonePolicy>,
-    SignedExportEnvelope<RuntimePeerWeights>,
 );
 
-pub(super) fn query_report_body(advisory: RuntimePheromoneAdvisory) -> serde_json::Value {
-    serde_json::json!({
-        "schema": "chio.pheromone.query-report.v1",
-        "accepted": advisory.accepted,
-        "concentration": {
-            "subjectClass": advisory.subject_class,
-            "subjectClassNamespace": advisory.subject_class_namespace,
-            "totalStrength": advisory.total_strength,
-            "distinctOriginPairs": advisory.distinct_origin_pairs,
-            "reputationEpoch": advisory.reputation_epoch,
-            "evaluatedAtUnixMs": advisory.evaluated_at_unix_ms
-        }
-    })
-}
-
-pub(super) fn signed_query_report(
-    advisory: RuntimePheromoneAdvisory,
-    verifier: &Keypair,
-) -> Result<SignedRuntimePheromoneQueryReport, Box<dyn std::error::Error>> {
-    Ok(SignedExportEnvelope::sign(
-        runtime_api::RuntimePheromoneQueryReport(query_report_body(advisory)),
-        verifier,
-    )?)
-}
-
-pub(super) fn signed_policy_inputs(
-    strength: f64,
-) -> Result<SignedPolicyInputs, Box<dyn std::error::Error>> {
+pub(super) fn signed_trust_inputs() -> Result<SignedTrustInputs, Box<dyn std::error::Error>> {
     let verifier = Keypair::generate();
     let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
-    let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
-    let signed_query_report = signed_query_report(advisory(strength), &verifier)?;
-    Ok((
-        signed_trust,
-        trusted_keys(&verifier),
-        signed_query_report,
-        signed_policy,
-        signed_weights,
-    ))
+    Ok((signed_trust, trusted_keys(&verifier)))
 }
 
 #[derive(Clone)]
