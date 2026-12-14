@@ -31,8 +31,8 @@ runs configured verifiers unless schema-only mode was selected.
 Rust codegen calls `chio-spec-codegen` in process. TypeScript uses its installed
 `json2ts`, Python invokes its pinned generator through `uv`, and Go delegates
 to the SDK regeneration script. The tool lock records generator expectations.
-Fixture dispatch is split across pheromone and runtime facet modules because
-those handlers run different validation and orchestration sequences.
+Fixture dispatch resolves runtime facets from `ci-gates/runtime.toml` and runs
+each facet's typed validation and orchestration handler.
 
 ## Data and control flow
 

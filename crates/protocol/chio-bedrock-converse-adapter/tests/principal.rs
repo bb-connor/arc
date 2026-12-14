@@ -89,7 +89,7 @@ fn base_config() -> BedrockAdapterConfig {
         "bedrock-1",
         "Bedrock Converse",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "arn:aws:iam::000000000000:role/placeholder",
         "000000000000",
     )

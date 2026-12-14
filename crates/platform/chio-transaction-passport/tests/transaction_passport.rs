@@ -1,14 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{Keypair, Signature};
+use chio_core_types::SIGNATURE_LEN;
 use chio_test_support::prelude::*;
 use serde_json::{json, Value};
 use sha2::Digest;
-
-#[path = "transaction_passport/runtime_security_support.rs"]
-mod runtime_security_support;
-use runtime_security_support::*;
 
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(bytes))
@@ -140,61 +137,22 @@ fn transaction_verifier_report_schema_requires_machine_result_fields() {
     );
 }
 
-fn signed_json_bytes(value: Value, keypair: &Keypair) -> Vec<u8> {
-    let schema_id = value["schema"]
-        .as_str()
-        .test_expect("signed artifact names its schema")
-        .to_string();
-    signed_json_bytes_under(value, keypair, &schema_id)
+/// Placeholder `sig1.` signature for passports whose signature the test does
+/// not verify. It never verifies under any key.
+fn placeholder_signature() -> Signature {
+    Signature::from_bytes(&[0u8; SIGNATURE_LEN]).test_expect("placeholder signature has the ML-DSA-87 length")
 }
 
-fn signed_json_bytes_under(mut value: Value, keypair: &Keypair, schema_id: &str) -> Vec<u8> {
-    value
-        .as_object_mut()
-        .test_expect("signed artifact is an object")
-        .remove("signature");
-    let signature = keypair
-        .sign_wrapped(
-            schema_id,
-            &chio_core_types::CanonicalBytes::from_serializable(&value)
-                .test_expect("signed artifact canonicalizes"),
-        )
-        .test_expect("signed artifact signs");
-    value["signature"] = Value::String(signature.to_hex());
-    serde_json::to_vec(&value).test_expect("signed artifact serializes")
+fn did_chio(keypair: &Keypair) -> String {
+    format!("did:chio:{}", keypair.public_key().id().to_hex())
 }
-
-fn replace_signed_artifact_key(
-    artifacts: &mut BTreeMap<String, Vec<u8>>,
-    artifact_path: &str,
-    key_field: &str,
-    keypair: &Keypair,
-) {
-    let mut artifact: Value = serde_json::from_slice(
-        artifacts
-            .get(artifact_path)
-            .test_expect("governed action artifact exists"),
-    )
-    .test_expect("governed action artifact parses");
-    artifact[key_field] = Value::String(keypair.public_key().to_hex());
-    artifacts.insert(
-        artifact_path.to_string(),
-        signed_json_bytes(artifact, keypair),
-    );
-}
-
-const MINIMAL_RECEIPT_SIGNATURE_INVALID: &str =
-    "invalid evidence graph artifact: minimal governed action evidence invalid: receipt signature invalid";
 
 fn valid_minimal_passport() -> chio_transaction_passport::TransactionPassport {
     chio_transaction_passport::TransactionPassport {
         schema: "chio.transaction-passport.v1".to_string(),
         id: "passport-minimal-valid".to_string(),
         issued_at: "2026-06-10T00:00:00Z".to_string(),
-        issuer: format!(
-            "did:chio:{}",
-            Keypair::from_seed(&[7u8; 32]).public_key().to_hex()
-        ),
+        issuer: did_chio(&Keypair::from_seed(&[7u8; 32])),
         evidence_graph_sha256: "0".repeat(64),
         evidence_graph_path: "evidence-graph.json".to_string(),
         not_before: None,
@@ -204,7 +162,7 @@ fn valid_minimal_passport() -> chio_transaction_passport::TransactionPassport {
         verifier_policy_sha256: "1".repeat(64),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: "00".repeat(64),
+        signature: placeholder_signature(),
     }
 }
 
@@ -215,7 +173,7 @@ fn signed_minimal_passport(
     chio_transaction_passport::TransactionPassportError,
 > {
     let mut passport = valid_minimal_passport();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    passport.issuer = did_chio(keypair);
     passport.signature = chio_transaction_passport::sign_transaction_passport(&passport, keypair)?;
     Ok(passport)
 }
@@ -308,118 +266,47 @@ fn verifier_policy_with_rich_gates(gates: Value) -> Vec<u8> {
     serde_json::to_vec(&policy).test_expect("rich verifier policy serializes")
 }
 
-#[derive(Clone, Copy)]
-enum GovernedActionDigestBinding {
-    DeclaredDigest,
-    ArtifactWrapperDigest,
+const GOVERNED_ACTION_ROOT_SEED: [u8; 32] = [54u8; 32];
+
+/// First-run trust roots signed by the pinned ProofBundleIssuer root (seed
+/// 54). Role-table-ruled section 8: the minimal governed action keeps only
+/// this signed node.
+fn first_run_trust_roots() -> chio_transaction_passport::FirstRunTrustRoots {
+    let signer = Keypair::from_seed(&GOVERNED_ACTION_ROOT_SEED);
+    let other_root = Keypair::from_seed(&[55u8; 32]);
+    let dsse_signer = Keypair::from_seed(&[56u8; 32]);
+    let mut roots = vec![
+        chio_transaction_passport::FirstRunTrustRootEntry {
+            label: "first-run-root".to_string(),
+            key_id: signer.public_key().id(),
+        },
+        chio_transaction_passport::FirstRunTrustRootEntry {
+            label: "first-run-secondary-root".to_string(),
+            key_id: other_root.public_key().id(),
+        },
+    ];
+    roots.sort_by(|left, right| left.key_id.cmp(&right.key_id));
+    let mut trust_roots = chio_transaction_passport::FirstRunTrustRoots {
+        schema: chio_transaction_passport::FIRST_RUN_TRUST_ROOTS_SCHEMA_ID.to_string(),
+        id: "trust-roots-first-run".to_string(),
+        trust_domain: "chio-proof-room:first-run".to_string(),
+        signer: signer.public_key().id(),
+        roots,
+        dsse_signer_ids: vec![dsse_signer.public_key().id()],
+        signature: placeholder_signature(),
+    };
+    chio_transaction_passport::sign_first_run_trust_roots(&mut trust_roots, &signer)
+        .test_expect("first-run trust roots sign");
+    trust_roots
+}
+
+fn first_run_trust_roots_bytes() -> Vec<u8> {
+    serde_json::to_vec(&first_run_trust_roots()).test_expect("trust roots serialize")
 }
 
 fn governed_action_artifacts() -> BTreeMap<String, Vec<u8>> {
-    governed_action_artifacts_with_digest_binding(GovernedActionDigestBinding::DeclaredDigest)
-}
-
-fn governed_action_artifacts_bound_to_wrapper_digest() -> BTreeMap<String, Vec<u8>> {
-    governed_action_artifacts_with_digest_binding(
-        GovernedActionDigestBinding::ArtifactWrapperDigest,
-    )
-}
-
-fn governed_action_artifacts_with_digest_binding(
-    digest_binding: GovernedActionDigestBinding,
-) -> BTreeMap<String, Vec<u8>> {
-    let capability_key = Keypair::from_seed(&[51u8; 32]);
-    let guard_key = Keypair::from_seed(&[52u8; 32]);
-    let receipt_key = Keypair::from_seed(&[53u8; 32]);
-    let trust_root_key = Keypair::from_seed(&[54u8; 32]);
-    let capability_issuer = format!("did:chio:{}", capability_key.public_key().to_hex());
-    let trust_root_authority = format!("did:chio:{}", trust_root_key.public_key().to_hex());
-    let policy_bytes = br#"{"schema":"chio.policy.bundle.v1","id":"policy","version":"2026-06-10","rules":[{"id":"allow-demo-echo","effect":"allow","scope":"tool:demo.echo"}]}"#.to_vec();
-    let policy_digest = sha256_hex(&policy_bytes);
-    let request_declared_digest = "a".repeat(64);
-    let request_bytes = serde_json::to_vec(&json!({
-        "schema": "chio.request.digest.v1",
-        "id": "request-digest",
-        "method": "demo.echo",
-        "sha256": request_declared_digest
-    }))
-    .test_expect("request digest artifact serializes");
-    let response_declared_digest = "b".repeat(64);
-    let response_bytes = serde_json::to_vec(&json!({
-        "schema": "chio.response.digest.v1",
-        "id": "response-digest",
-        "method": "demo.echo",
-        "sha256": response_declared_digest
-    }))
-    .test_expect("response digest artifact serializes");
-    let request_digest = match digest_binding {
-        GovernedActionDigestBinding::DeclaredDigest => request_declared_digest,
-        GovernedActionDigestBinding::ArtifactWrapperDigest => sha256_hex(&request_bytes),
-    };
-    let response_digest = match digest_binding {
-        GovernedActionDigestBinding::DeclaredDigest => response_declared_digest,
-        GovernedActionDigestBinding::ArtifactWrapperDigest => sha256_hex(&response_bytes),
-    };
-    let capability_bytes = signed_json_bytes(
-        json!({
-            "schema": "chio.capability.proof.v1",
-            "id": "capability-proof",
-            "capability_id": "cap-tool-read-demo",
-            "subject": "agent:first-run",
-            "scope": "tool:demo.echo",
-            "expires_at": "2026-06-10T00:05:00Z",
-            "issuer": capability_issuer
-        }),
-        &capability_key,
-    );
-    let guard_decision_bytes = signed_json_bytes(
-        json!({
-            "schema": "chio.guard.decision.v1",
-            "id": "guard-decision",
-            "capability_id": "cap-tool-read-demo",
-            "policy_sha256": policy_digest,
-            "decision": "allow",
-            "request_sha256": request_digest,
-            "response_sha256": response_digest,
-            "guard_key": guard_key.public_key().to_hex()
-        }),
-        &guard_key,
-    );
-    let receipt_bytes = signed_json_bytes(
-        json!({
-            "schema": "chio.proof-room.receipt-evidence.v1",
-            "receipt_id": "receipt-minimal-allow",
-            "capability_id": "cap-tool-read-demo",
-            "guard_decision_id": "guard-decision",
-            "policy_digest": policy_digest,
-            "request_digest": request_digest,
-            "response_digest": response_digest,
-            "terminal_status": "allowed_executed",
-            "kernel_key": receipt_key.public_key().to_hex()
-        }),
-        &receipt_key,
-    );
-    let trust_root_bytes = signed_json_bytes(
-        json!({
-            "schema": "chio.trust.root.v1",
-            "id": "trust-root",
-            "root_id": "trust-root-first-run",
-            "authority": trust_root_authority,
-            "roots": [
-                {"subject": capability_issuer},
-                {"subject": guard_key.public_key().to_hex()},
-                {"subject": receipt_key.public_key().to_hex()}
-            ]
-        }),
-        &trust_root_key,
-    );
     BTreeMap::from([
-        ("capability-proof.json".to_string(), capability_bytes),
-        ("guard-decision.json".to_string(), guard_decision_bytes),
-        ("kernel-receipt.json".to_string(), receipt_bytes),
-        ("policy.json".to_string(), policy_bytes),
-        ("request-digest.json".to_string(), request_bytes),
-        ("response-digest.json".to_string(), response_bytes),
-        ("trust-root.json".to_string(), trust_root_bytes),
+        ("trust-root.json".to_string(), first_run_trust_roots_bytes()),
         (
             "verifier-policy.json".to_string(),
             valid_verifier_policy_bytes().to_vec(),
@@ -432,7 +319,7 @@ fn governed_action_artifacts_with_digest_binding(
 }
 
 fn governed_action_trusted_root_keys() -> Vec<chio_core_types::PublicKey> {
-    vec![Keypair::from_seed(&[54u8; 32]).public_key()]
+    vec![Keypair::from_seed(&GOVERNED_ACTION_ROOT_SEED).public_key()]
 }
 
 fn governed_action_evidence_graph_bytes(artifacts: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
@@ -459,50 +346,8 @@ fn governed_action_evidence_graph_bytes_with_verifier_policy_path(
         "issued_at": "2026-06-10T00:00:00Z",
         "nodes": [
             {
-                "id": digest("capability-proof.json"),
-                "schema": "chio.capability.proof.v1",
-                "path": "capability-proof.json",
-                "sha256": digest("capability-proof.json"),
-                "role": "capability"
-            },
-            {
-                "id": digest("guard-decision.json"),
-                "schema": "chio.guard.decision.v1",
-                "path": "guard-decision.json",
-                "sha256": digest("guard-decision.json"),
-                "role": "guard-decision"
-            },
-            {
-                "id": digest("kernel-receipt.json"),
-                "schema": "chio.proof-room.receipt-evidence.v1",
-                "path": "kernel-receipt.json",
-                "sha256": digest("kernel-receipt.json"),
-                "role": "receipt"
-            },
-            {
-                "id": digest("policy.json"),
-                "schema": "chio.policy.bundle.v1",
-                "path": "policy.json",
-                "sha256": digest("policy.json"),
-                "role": "policy"
-            },
-            {
-                "id": digest("request-digest.json"),
-                "schema": "chio.request.digest.v1",
-                "path": "request-digest.json",
-                "sha256": digest("request-digest.json"),
-                "role": "request"
-            },
-            {
-                "id": digest("response-digest.json"),
-                "schema": "chio.response.digest.v1",
-                "path": "response-digest.json",
-                "sha256": digest("response-digest.json"),
-                "role": "response"
-            },
-            {
                 "id": digest("trust-root.json"),
-                "schema": "chio.trust.root.v1",
+                "schema": chio_transaction_passport::FIRST_RUN_TRUST_ROOTS_SCHEMA_ID,
                 "path": "trust-root.json",
                 "sha256": digest("trust-root.json"),
                 "role": "trust-root"
@@ -524,50 +369,8 @@ fn governed_action_evidence_graph_bytes_with_verifier_policy_path(
         ],
         "edges": [
             {
-                "from": digest("capability-proof.json"),
-                "to": digest("kernel-receipt.json"),
-                "predicate": "authorizes",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest("guard-decision.json"),
-                "to": digest("kernel-receipt.json"),
-                "predicate": "authorizes",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest("policy.json"),
-                "to": digest("guard-decision.json"),
-                "predicate": "binds",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest("request-digest.json"),
-                "to": digest("kernel-receipt.json"),
-                "predicate": "binds",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest("response-digest.json"),
-                "to": digest("kernel-receipt.json"),
-                "predicate": "binds",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest("trust-root.json"),
-                "to": digest("capability-proof.json"),
-                "predicate": "authorizes",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
                 "from": digest("claim-set.json"),
                 "to": digest(verifier_policy_path),
-                "predicate": "binds",
-                "evidence_class": "digest-bound-reference"
-            },
-            {
-                "from": digest(verifier_policy_path),
-                "to": digest("kernel-receipt.json"),
                 "predicate": "binds",
                 "evidence_class": "digest-bound-reference"
             }
@@ -607,7 +410,7 @@ fn standalone_passport_for_artifact_bytes(
 ) -> chio_transaction_passport::TransactionPassport {
     let keypair = Keypair::from_seed(&[54u8; 32]);
     let mut passport = passport_for_artifact_bytes(evidence_graph_bytes, verifier_policy_bytes);
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    passport.issuer = did_chio(&keypair);
     passport.signature = chio_transaction_passport::sign_transaction_passport(&passport, &keypair)
         .test_expect("standalone transaction passport signs with pinned root");
     passport
@@ -629,14 +432,14 @@ fn transaction_passport_rejects_expired_validity_window() {
         "issued_at": "2026-06-10T00:00:00Z",
         "not_before": "2026-06-10T00:00:00Z",
         "expires_at": "2026-06-11T00:00:00Z",
-        "issuer": format!("did:chio:{}", Keypair::from_seed(&[7u8; 32]).public_key().to_hex()),
+        "issuer": did_chio(&Keypair::from_seed(&[7u8; 32])),
         "evidence_graph_sha256": "0".repeat(64),
         "evidence_graph_path": "evidence-graph.json",
         "claim_set_sha256": sha256_hex(valid_claim_set_bytes()),
         "claim_set_path": "claim-set.json",
         "verifier_policy_sha256": "1".repeat(64),
         "verifier_policy_path": "verifier-policy.json",
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature().to_text()
     }))
     .test_expect("passport with optional validity window parses");
 
@@ -680,12 +483,12 @@ fn transaction_passport_rejects_root_without_claim_set_binding() {
         "schema": "chio.transaction-passport.v1",
         "id": "passport-minimal-valid",
         "issued_at": "2026-06-10T00:00:00Z",
-        "issuer": format!("did:chio:{}", Keypair::from_seed(&[7u8; 32]).public_key().to_hex()),
+        "issuer": did_chio(&Keypair::from_seed(&[7u8; 32])),
         "evidence_graph_sha256": "0".repeat(64),
         "evidence_graph_path": "evidence-graph.json",
         "verifier_policy_sha256": "1".repeat(64),
         "verifier_policy_path": "verifier-policy.json",
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature().to_text()
     });
 
     let error = match serde_json::from_value::<chio_transaction_passport::TransactionPassport>(
@@ -747,6 +550,163 @@ fn transaction_passport_rejects_untrusted_signed_root() -> Result<(), Box<dyn st
         .to_string()
         .contains("transaction passport signer is not trusted"));
     Ok(())
+}
+
+fn trust_roots_error(bytes: &[u8]) -> String {
+    chio_transaction_passport::verify_first_run_trust_roots(
+        bytes,
+        &governed_action_trusted_root_keys(),
+    )
+    .test_expect_err("trust roots must fail closed")
+    .to_string()
+}
+
+#[test]
+fn trust_roots_verify_under_the_pinned_issuer() {
+    let verified = chio_transaction_passport::verify_first_run_trust_roots(
+        &first_run_trust_roots_bytes(),
+        &governed_action_trusted_root_keys(),
+    )
+    .test_expect("signed trust roots verify under the pinned root");
+    assert_eq!(verified, first_run_trust_roots_with_signature(&verified));
+}
+
+fn first_run_trust_roots_with_signature(
+    verified: &chio_transaction_passport::FirstRunTrustRoots,
+) -> chio_transaction_passport::FirstRunTrustRoots {
+    let mut expected = first_run_trust_roots();
+    expected.signature = verified.signature.clone();
+    expected
+}
+
+#[test]
+fn trust_roots_refuse_unknown_member_and_unsorted_roots() {
+    for retired in ["authority", "key_digest", "root_id"] {
+        let mut value: Value = serde_json::from_slice(&first_run_trust_roots_bytes())
+            .test_expect("trust roots parse");
+        value[retired] = json!("retired-member");
+        let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+        let error = chio_transaction_passport::verify_first_run_trust_roots(
+            &bytes,
+            &governed_action_trusted_root_keys(),
+        )
+        .test_expect_err("a retired trust roots member must be refused");
+        assert!(
+            matches!(
+                error,
+                chio_transaction_passport::TransactionPassportError::Input(_)
+            ),
+            "{retired}: {error}"
+        );
+    }
+
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    value["roots"]
+        .as_array_mut()
+        .test_expect("trust roots list roots")
+        .reverse();
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(
+        error.contains("trust roots must be strictly ascending by key_id"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trust_roots_refuse_signer_outside_roots() {
+    let outsider = Keypair::from_seed(&[57u8; 32]);
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    value["signer"] = json!(outsider.public_key().id().to_hex());
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(
+        error.contains("trust roots signer is not one of the roots"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trust_roots_refuse_unpinned_signer() {
+    let error = chio_transaction_passport::verify_first_run_trust_roots(
+        &first_run_trust_roots_bytes(),
+        &[Keypair::from_seed(&[55u8; 32]).public_key()],
+    )
+    .test_expect_err("trust roots signed outside the pinned set must be refused")
+    .to_string();
+    assert!(
+        error.contains("trust roots signer is not trusted"),
+        "{error}"
+    );
+
+    let error = chio_transaction_passport::verify_first_run_trust_roots(
+        &first_run_trust_roots_bytes(),
+        &[],
+    )
+    .test_expect_err("trust roots without pinned roots must be refused")
+    .to_string();
+    assert!(
+        error.contains("trusted transaction root keys missing"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trust_roots_refuse_forged_signature() {
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    value["signature"] = json!(placeholder_signature().to_text());
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(error.contains("trust roots signature invalid"), "{error}");
+
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    value["trust_domain"] = json!("chio-proof-room:other");
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(error.contains("trust roots signature invalid"), "{error}");
+}
+
+#[test]
+fn standalone_minimal_passport_rejects_legacy_trust_root_schema() {
+    let artifacts = governed_action_artifacts();
+    let mut evidence_graph: Value =
+        serde_json::from_slice(&governed_action_evidence_graph_bytes(&artifacts))
+            .test_expect("governed action evidence graph parses");
+    for node in evidence_graph["nodes"]
+        .as_array_mut()
+        .test_expect("governed action evidence graph has nodes")
+    {
+        if node["path"] == "trust-root.json" {
+            node["schema"] = json!("chio.trust.root.v1");
+        }
+    }
+    let evidence_graph_bytes =
+        serde_json::to_vec(&evidence_graph).test_expect("evidence graph serializes");
+    let verifier_policy_bytes = valid_verifier_policy_bytes();
+    let passport =
+        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
+
+    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
+        &passport,
+        "transaction-passport.json".to_string(),
+        &evidence_graph_bytes,
+        verifier_policy_bytes,
+        &artifacts,
+        &governed_action_trusted_root_keys(),
+    )
+    .test_expect_err("the retired chio.trust.root.v1 node must not satisfy the trust root");
+
+    assert!(
+        error.to_string().contains("unsupported evidence graph node schema")
+            || error
+                .to_string()
+                .contains("trust root schema is not chio.proof.first-run.trust-roots.v1"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -826,7 +786,7 @@ fn transaction_passport_rejects_unsafe_artifact_paths() {
 
 #[test]
 fn transaction_passport_rejects_duplicate_evidence_graph_node_ids() {
-    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-duplicate-node","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.transaction.verifier-policy.v1","path":"verifier-policy.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"verifier-policy"},{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.proof-room.receipt-evidence.v1","path":"receipt.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"receipt"}],"edges":[]}"#;
+    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-duplicate-node","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.transaction.verifier-policy.v1","path":"verifier-policy.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"verifier-policy"},{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.receipt.v1","path":"receipt.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"receipt"}],"edges":[]}"#;
 
     let error = passport_error_for_evidence_graph(evidence_graph_bytes);
 
@@ -848,7 +808,7 @@ fn transaction_passport_rejects_unresolved_evidence_graph_edge_refs() {
 
 #[test]
 fn transaction_passport_rejects_cyclic_evidence_graph() {
-    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-cycle","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.transaction.verifier-policy.v1","path":"verifier-policy.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"verifier-policy"},{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.proof-room.receipt-evidence.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}],"edges":[{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"binds","evidence_class":"digest-bound-reference"},{"from":"2222222222222222222222222222222222222222222222222222222222222222","to":"1111111111111111111111111111111111111111111111111111111111111111","predicate":"binds","evidence_class":"digest-bound-reference"}]}"#;
+    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-cycle","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.transaction.verifier-policy.v1","path":"verifier-policy.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"verifier-policy"},{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.receipt.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}],"edges":[{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"binds","evidence_class":"digest-bound-reference"},{"from":"2222222222222222222222222222222222222222222222222222222222222222","to":"1111111111111111111111111111111111111111111111111111111111111111","predicate":"binds","evidence_class":"digest-bound-reference"}]}"#;
 
     let error = passport_error_for_evidence_graph(evidence_graph_bytes);
 
@@ -859,7 +819,7 @@ fn transaction_passport_rejects_cyclic_evidence_graph() {
 fn transaction_evidence_graph_rejects_advisory_authority_predicates() {
     for predicate in ["authorizes", "executes", "leases", "attenuates", "settles"] {
         let evidence_graph_bytes = format!(
-            r#"{{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-advisory-{predicate}","issued_at":"2026-06-10T00:00:00Z","nodes":[{{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.capability.proof.v1","path":"capability.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"capability"}},{{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.proof-room.receipt-evidence.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}}],"edges":[{{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"{predicate}","evidence_class":"advisory-observation"}}]}}"#
+            r#"{{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-advisory-{predicate}","issued_at":"2026-06-10T00:00:00Z","nodes":[{{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.transaction.claim-set.v1","path":"claim-set.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"claim-set"}},{{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.receipt.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}}],"edges":[{{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"{predicate}","evidence_class":"advisory-observation"}}]}}"#
         );
 
         let error = chio_transaction_passport::validate_transaction_evidence_graph(
@@ -878,7 +838,7 @@ fn transaction_evidence_graph_rejects_advisory_authority_predicates() {
 
 #[test]
 fn transaction_evidence_graph_rejects_advisory_authority_endpoint() {
-    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-advisory-node","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.external.observation.v1","path":"advisory.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"advisory-observation"},{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.proof-room.receipt-evidence.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}],"edges":[{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"authorizes","evidence_class":"digest-bound-reference"}]}"#;
+    let evidence_graph_bytes = br#"{"schema":"chio.transaction.evidence-graph.v1","id":"evidence-graph-advisory-node","issued_at":"2026-06-10T00:00:00Z","nodes":[{"id":"1111111111111111111111111111111111111111111111111111111111111111","schema":"chio.external.observation.v1","path":"advisory.json","sha256":"1111111111111111111111111111111111111111111111111111111111111111","role":"advisory-observation"},{"id":"2222222222222222222222222222222222222222222222222222222222222222","schema":"chio.receipt.v1","path":"receipt.json","sha256":"2222222222222222222222222222222222222222222222222222222222222222","role":"receipt"}],"edges":[{"from":"1111111111111111111111111111111111111111111111111111111111111111","to":"2222222222222222222222222222222222222222222222222222222222222222","predicate":"authorizes","evidence_class":"digest-bound-reference"}]}"#;
 
     let error =
         chio_transaction_passport::validate_transaction_evidence_graph(evidence_graph_bytes)
@@ -933,7 +893,7 @@ fn standalone_minimal_passport_rejects_missing_governed_action_evidence() {
 
     assert!(error
         .to_string()
-        .contains("minimal governed action evidence missing: receipt"));
+        .contains("minimal governed action evidence missing: trust root"));
 }
 
 #[test]
@@ -1058,84 +1018,9 @@ fn standalone_minimal_passport_preserves_nonbinary_claim_result_statuses() {
     );
 }
 
-#[test]
-fn standalone_minimal_passport_accepts_verifier_policy_as_policy_digest_anchor() {
-    let guard_key = Keypair::from_seed(&[52u8; 32]);
-    let receipt_key = Keypair::from_seed(&[53u8; 32]);
-    let mut artifacts = governed_action_artifacts();
-    let old_policy_digest = sha256_hex(
-        artifacts
-            .get("policy.json")
-            .test_expect("legacy policy artifact exists"),
-    );
-    let verifier_policy_digest = sha256_hex(valid_verifier_policy_bytes());
-    artifacts.insert(
-        "guard-decision.json".to_string(),
-        signed_json_bytes(
-            json!({
-                "schema": "chio.guard.decision.v1",
-                "id": "guard-decision",
-                "capability_id": "cap-tool-read-demo",
-                "policy_sha256": verifier_policy_digest,
-                "decision": "allow",
-                "request_sha256": "a".repeat(64),
-                "response_sha256": "b".repeat(64),
-                "guard_key": guard_key.public_key().to_hex()
-            }),
-            &guard_key,
-        ),
-    );
-    artifacts.insert(
-        "kernel-receipt.json".to_string(),
-        signed_json_bytes(
-            json!({
-                "schema": "chio.proof-room.receipt-evidence.v1",
-                "receipt_id": "receipt-minimal-allow",
-                "capability_id": "cap-tool-read-demo",
-                "guard_decision_id": "guard-decision",
-                "policy_digest": verifier_policy_digest,
-                "request_digest": "a".repeat(64),
-                "response_digest": "b".repeat(64),
-                "terminal_status": "allowed_executed",
-                "kernel_key": receipt_key.public_key().to_hex()
-            }),
-            &receipt_key,
-        ),
-    );
-    let mut evidence_graph: Value =
-        serde_json::from_slice(&governed_action_evidence_graph_bytes(&artifacts))
-            .test_expect("governed action evidence graph parses");
-    evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("governed action evidence graph has nodes")
-        .retain(|node| node["path"] != "policy.json");
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("governed action evidence graph has edges");
-    for edge in edges {
-        if edge["from"] == old_policy_digest {
-            edge["from"] = Value::String(verifier_policy_digest.clone());
-        }
-    }
-    artifacts.remove("policy.json");
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("evidence graph serializes");
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let report = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect("verifier policy can anchor governed policy digests");
-
-    assert!(report.accepted);
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): verifier policy as guard policy digest anchor.
 
 #[test]
 fn standalone_minimal_passport_emits_all_registered_transaction_claims() {
@@ -1361,7 +1246,7 @@ fn standalone_minimal_passport_rejects_tampered_passport_signature() {
     let verifier_policy_bytes = valid_verifier_policy_bytes();
     let mut passport =
         standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-    passport.signature = "00".repeat(64);
+    passport.signature = placeholder_signature();
 
     let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
         &passport,
@@ -1378,35 +1263,9 @@ fn standalone_minimal_passport_rejects_tampered_passport_signature() {
         .contains("transaction passport signature invalid"));
 }
 
-#[test]
-fn standalone_minimal_passport_rejects_request_response_wrapper_digest_binding() {
-    let artifacts = governed_action_artifacts_bound_to_wrapper_digest();
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("request and response bindings must use declared payload digests");
-
-    assert!(
-        error
-            .to_string()
-            .contains("receipt request digest mismatch"),
-        "{error}"
-    );
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::EvidenceGraphBindingDigestMismatch(_)
-    ));
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): request and response wrapper digest binding.
 
 #[test]
 fn standalone_minimal_passport_rejects_unpinned_trust_root_signer() {
@@ -1431,158 +1290,21 @@ fn standalone_minimal_passport_rejects_unpinned_trust_root_signer() {
         .contains("trusted transaction root keys missing"));
 }
 
-#[test]
-fn standalone_minimal_passport_rejects_forged_governed_action_signatures() {
-    for (artifact_path, expected_error) in [
-        (
-            "capability-proof.json",
-            "capability proof signature invalid",
-        ),
-        ("trust-root.json", "trust root signature invalid"),
-        ("guard-decision.json", "guard decision signature invalid"),
-        ("kernel-receipt.json", "receipt signature invalid"),
-    ] {
-        let mut artifacts = governed_action_artifacts();
-        let mut artifact: serde_json::Value = serde_json::from_slice(
-            artifacts
-                .get(artifact_path)
-                .test_expect("governed action artifact exists"),
-        )
-        .test_expect("governed action artifact parses");
-        artifact["signature"] = serde_json::Value::String("sig-forged".to_string());
-        artifacts.insert(
-            artifact_path.to_string(),
-            serde_json::to_vec(&artifact).test_expect("governed action artifact serializes"),
-        );
-        let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-        let verifier_policy_bytes = valid_verifier_policy_bytes();
-        let passport =
-            standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): forged capability, guard and receipt signatures (the trust-roots case is covered by trust_roots_refuse_forged_signature).
 
-        let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-            &passport,
-            "transaction-passport.json".to_string(),
-            &evidence_graph_bytes,
-            verifier_policy_bytes,
-            &artifacts,
-            &governed_action_trusted_root_keys(),
-        )
-        .test_expect_err("standalone minimal passport must reject forged signatures");
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): chio.receipt.v1 signature reused as a minimal receipt.
 
-        assert!(
-            error.to_string().contains(expected_error),
-            "{artifact_path} should fail with {expected_error}, got {error}"
-        );
-    }
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): minimal receipt schema member mismatch.
 
-#[test]
-fn standalone_minimal_passport_rejects_chio_receipt_signature_as_minimal_receipt() {
-    let mut artifacts = governed_action_artifacts();
-    let receipt: Value = serde_json::from_slice(
-        artifacts
-            .get("kernel-receipt.json")
-            .test_expect("minimal receipt exists"),
-    )
-    .test_expect("minimal receipt parses");
-    artifacts.insert(
-        "kernel-receipt.json".to_string(),
-        signed_json_bytes_under(
-            receipt,
-            &Keypair::from_seed(&[53u8; 32]),
-            chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA,
-        ),
-    );
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("a chio.receipt.v1 signature must not verify as a minimal receipt");
-
-    assert_eq!(error.to_string(), MINIMAL_RECEIPT_SIGNATURE_INVALID);
-}
-
-#[test]
-fn standalone_minimal_passport_rejects_minimal_receipt_schema_member_mismatch() {
-    let mut artifacts = governed_action_artifacts();
-    let mut receipt: Value = serde_json::from_slice(
-        artifacts
-            .get("kernel-receipt.json")
-            .test_expect("minimal receipt exists"),
-    )
-    .test_expect("minimal receipt parses");
-    receipt["schema"] = json!(chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA);
-    artifacts.insert(
-        "kernel-receipt.json".to_string(),
-        signed_json_bytes_under(
-            receipt,
-            &Keypair::from_seed(&[53u8; 32]),
-            chio_core_types::signed_artifact::CHIO_PROOF_ROOM_RECEIPT_EVIDENCE_V1_SCHEMA,
-        ),
-    );
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("a minimal receipt must carry its own schema member");
-
-    assert_eq!(
-        error.to_string(),
-        "invalid evidence graph artifact: minimal governed action evidence invalid: \
-         receipt schema is not chio.proof-room.receipt-evidence.v1"
-    );
-}
-
-#[test]
-fn minimal_receipt_signature_is_rejected_as_chio_receipt() {
-    let artifacts = governed_action_artifacts();
-    let mut receipt: Value = serde_json::from_slice(
-        artifacts
-            .get("kernel-receipt.json")
-            .test_expect("minimal receipt exists"),
-    )
-    .test_expect("minimal receipt parses");
-    let signature = chio_core_types::crypto::Signature::from_hex(
-        receipt["signature"]
-            .as_str()
-            .test_expect("minimal receipt carries a signature"),
-    )
-    .test_expect("minimal receipt signature decodes");
-    receipt
-        .as_object_mut()
-        .test_expect("minimal receipt is an object")
-        .remove("signature");
-
-    let verdict = chio_core_types::crypto::verify_wrapped(
-        &Keypair::from_seed(&[53u8; 32]).public_key(),
-        chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA,
-        &receipt,
-        &signature,
-    );
-
-    assert!(
-        matches!(verdict, Err(chio_core_types::Error::SignatureRejected)),
-        "{verdict:?}"
-    );
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): minimal receipt signature reused as chio.receipt.v1.
 
 #[test]
 fn standalone_minimal_passport_rejects_evidence_node_id_digest_mismatch() {
@@ -1593,24 +1315,24 @@ fn standalone_minimal_passport_rejects_evidence_node_id_digest_mismatch() {
     let nodes = evidence_graph["nodes"]
         .as_array_mut()
         .test_expect("governed action evidence graph has nodes");
-    let capability_node = nodes
+    let trust_root_node = nodes
         .iter_mut()
-        .find(|node| node["path"] == "capability-proof.json")
-        .test_expect("capability node exists");
-    let original_id = capability_node["id"]
+        .find(|node| node["path"] == "trust-root.json")
+        .test_expect("trust root node exists");
+    let original_id = trust_root_node["id"]
         .as_str()
-        .test_expect("capability node id")
+        .test_expect("trust root node id")
         .to_string();
-    capability_node["id"] = Value::String("capability-proof".to_string());
+    trust_root_node["id"] = Value::String("trust-root".to_string());
     let edges = evidence_graph["edges"]
         .as_array_mut()
         .test_expect("governed action evidence graph has edges");
     for edge in edges {
         if edge["from"] == original_id {
-            edge["from"] = Value::String("capability-proof".to_string());
+            edge["from"] = Value::String("trust-root".to_string());
         }
         if edge["to"] == original_id {
-            edge["to"] = Value::String("capability-proof".to_string());
+            edge["to"] = Value::String("trust-root".to_string());
         }
     }
 
@@ -1638,50 +1360,9 @@ fn standalone_minimal_passport_rejects_evidence_node_id_digest_mismatch() {
     );
 }
 
-#[test]
-fn standalone_minimal_passport_rejects_self_declared_guard_and_kernel_keys() {
-    for (artifact_path, key_field, key_seed, expected_error) in [
-        (
-            "guard-decision.json",
-            "guard_key",
-            91_u8,
-            "guard decision signer is not authorized",
-        ),
-        (
-            "kernel-receipt.json",
-            "kernel_key",
-            92_u8,
-            "receipt signer is not authorized",
-        ),
-    ] {
-        let mut artifacts = governed_action_artifacts();
-        replace_signed_artifact_key(
-            &mut artifacts,
-            artifact_path,
-            key_field,
-            &Keypair::from_seed(&[key_seed; 32]),
-        );
-        let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-        let verifier_policy_bytes = valid_verifier_policy_bytes();
-        let passport =
-            standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-        let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-            &passport,
-            "transaction-passport.json".to_string(),
-            &evidence_graph_bytes,
-            verifier_policy_bytes,
-            &artifacts,
-            &governed_action_trusted_root_keys(),
-        )
-        .test_expect_err("standalone minimal passport must reject self-declared signer keys");
-
-        assert!(
-            error.to_string().contains(expected_error),
-            "{artifact_path} should fail with {expected_error}, got {error}"
-        );
-    }
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): self-declared guard and kernel keys.
 
 #[test]
 fn standalone_minimal_passport_rejects_advisory_authority_edge() {
@@ -1689,33 +1370,22 @@ fn standalone_minimal_passport_rejects_advisory_authority_edge() {
     let mut evidence_graph: Value =
         serde_json::from_slice(&governed_action_evidence_graph_bytes(&artifacts))
             .test_expect("governed action evidence graph parses");
-    let nodes = evidence_graph["nodes"]
-        .as_array()
-        .test_expect("governed action evidence graph has nodes");
-    let capability_node_id = nodes
-        .iter()
-        .find(|node| node["path"] == "capability-proof.json")
-        .and_then(|node| node["id"].as_str())
-        .test_expect("capability node id")
-        .to_string();
-    let receipt_node_id = nodes
-        .iter()
-        .find(|node| node["path"] == "kernel-receipt.json")
-        .and_then(|node| node["id"].as_str())
-        .test_expect("receipt node id")
-        .to_string();
-    let edges = evidence_graph["edges"]
+    let digest = |path: &str| {
+        sha256_hex(
+            artifacts
+                .get(path)
+                .test_expect("governed action artifact exists"),
+        )
+    };
+    evidence_graph["edges"]
         .as_array_mut()
-        .test_expect("governed action evidence graph has edges");
-    let authorizing_edge = edges
-        .iter_mut()
-        .find(|edge| {
-            edge["from"] == capability_node_id
-                && edge["to"] == receipt_node_id
-                && edge["predicate"] == "authorizes"
-        })
-        .test_expect("capability authorizes receipt edge exists");
-    authorizing_edge["evidence_class"] = Value::String("advisory-observation".to_string());
+        .test_expect("governed action evidence graph has edges")
+        .push(json!({
+            "from": digest("trust-root.json"),
+            "to": digest("claim-set.json"),
+            "predicate": "authorizes",
+            "evidence_class": "advisory-observation"
+        }));
 
     let evidence_graph_bytes =
         serde_json::to_vec(&evidence_graph).test_expect("evidence graph serializes");
@@ -1774,7 +1444,7 @@ fn standalone_minimal_passport_rejects_policy_disallowed_issuer() {
     let allowed_key = Keypair::from_seed(&[72u8; 32]);
     let verifier_policy_bytes = verifier_policy_with_rich_gates(json!({
         "accepted_passport_issuers": [
-            format!("did:chio:{}", allowed_key.public_key().to_hex())
+            did_chio(&allowed_key)
         ]
     }));
     artifacts.insert(
@@ -1928,100 +1598,17 @@ fn root_claim_set_rejects_policy_required_commerce_state_without_claim() {
     );
 }
 
-#[test]
-fn standalone_minimal_passport_rejects_governed_action_mismatch() {
-    let mut artifacts = governed_action_artifacts();
-    artifacts.insert(
-        "guard-decision.json".to_string(),
-        br#"{"schema":"chio.guard.decision.v1","id":"guard-decision","capability_id":"cap-tool-other","policy_sha256":"0e95e7e10531e5a1ca75856b4a74de5ae38d9443d9d6121584aa1aed93e13a8e","decision":"allow","request_sha256":"19eb2f6abf3f92c940aefc5684f140dfc9d137bd01fb9a528aeed6a6cfd2a085","response_sha256":"0c3ad6d9cbf59789e18ba025f7c2bec3925e043bb4f3f598f6cf22bb5e57aa45","signature":"sig-guard-decision"}"#.to_vec(),
-    );
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): guard decision bound to another capability.
 
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("standalone minimal passport must reject mismatched governed action evidence");
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): expired capability proof.
 
-    assert!(error
-        .to_string()
-        .contains("minimal governed action evidence invalid"));
-}
-
-#[test]
-fn standalone_minimal_passport_rejects_stale_capability_proof() {
-    let mut artifacts = governed_action_artifacts();
-    let mut capability: serde_json::Value = serde_json::from_slice(
-        artifacts
-            .get("capability-proof.json")
-            .test_expect("capability artifact exists"),
-    )
-    .test_expect("capability artifact parses");
-    capability["expires_at"] = serde_json::Value::String("2026-06-09T23:59:59Z".to_string());
-    artifacts.insert(
-        "capability-proof.json".to_string(),
-        serde_json::to_vec(&capability).test_expect("capability artifact serializes"),
-    );
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("standalone minimal passport must reject stale capability evidence");
-
-    assert!(error
-        .to_string()
-        .contains("capability proof expired before evidence graph issuance"));
-}
-
-#[test]
-fn standalone_minimal_passport_rejects_future_capability_not_before() {
-    let mut artifacts = governed_action_artifacts();
-    let mut capability: serde_json::Value = serde_json::from_slice(
-        artifacts
-            .get("capability-proof.json")
-            .test_expect("capability artifact exists"),
-    )
-    .test_expect("capability artifact parses");
-    capability["not_before"] = serde_json::Value::String("2026-06-10T00:00:01Z".to_string());
-    artifacts.insert(
-        "capability-proof.json".to_string(),
-        serde_json::to_vec(&capability).test_expect("capability artifact serializes"),
-    );
-    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    let verifier_policy_bytes = valid_verifier_policy_bytes();
-    let passport =
-        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
-
-    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
-        &passport,
-        "transaction-passport.json".to_string(),
-        &evidence_graph_bytes,
-        verifier_policy_bytes,
-        &artifacts,
-        &governed_action_trusted_root_keys(),
-    )
-    .test_expect_err("standalone minimal passport must reject future capability activation");
-
-    assert!(error
-        .to_string()
-        .contains("capability proof not valid at evidence graph issuance"));
-}
+// #2054: removed with the capability, guard, receipt and digest nodes of the
+// minimal governed action (role-table-ruled section 8: only the trust-roots
+// node stays signed): capability proof not yet valid.
 
 #[test]
 fn standalone_minimal_passport_accepts_packaged_verifier_policy_node_path() {
@@ -2050,435 +1637,14 @@ fn standalone_minimal_passport_accepts_packaged_verifier_policy_node_path() {
     .test_expect("standalone minimal passport should accept packaged verifier policy path");
 }
 
-#[test]
-fn runtime_receipt_totality_rejects_graph_receipt_without_artifact() {
-    let mut bundle = load_runtime_security_fixture("terminal-denial");
-    add_unavailable_runtime_receipt_node(&mut bundle);
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("graph-listed terminal receipt must have artifact bytes");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing runtime artifact: missing-denial-receipt.json"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_advisory_authorization_by_node_role() {
-    let mut bundle = load_runtime_security_fixture("advisory-used-as-authorization");
-    let advisory_bytes = serde_json::to_vec(&json!({
-        "schema": "chio.runtime.observation.v1",
-        "id": "external-advisory-observation"
-    }))
-    .test_expect("advisory observation serializes");
-    let advisory_digest = sha256_hex(&advisory_bytes);
-    bundle
-        .artifacts
-        .insert("advisory-observation.json".to_string(), advisory_bytes);
-    update_runtime_graph_node_digest(&mut bundle, "advisory-observation.json", &advisory_digest);
-    let advisory_node_id = runtime_graph_node_id(&bundle, "advisory-observation.json");
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("runtime graph parses");
-    let edges = graph["edges"]
-        .as_array_mut()
-        .test_expect("runtime graph has edges");
-    let advisory_edge = edges
-        .iter_mut()
-        .find(|edge| edge["from"] == advisory_node_id)
-        .test_expect("advisory edge exists");
-    advisory_edge["evidence_class"] = Value::String("digest-bound-reference".to_string());
-    rebind_runtime_graph(&mut bundle, graph);
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("advisory node role must not authorize runtime execution");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("advisory evidence cannot authorize runtime execution"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_evidence_node_id_digest_mismatch() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("runtime graph parses");
-    let nodes = graph["nodes"]
-        .as_array_mut()
-        .test_expect("runtime graph has nodes");
-    let lease_node = nodes
-        .iter_mut()
-        .find(|node| node["path"] == "execution-lease.json")
-        .test_expect("execution lease node exists");
-    let original_id = lease_node["id"]
-        .as_str()
-        .test_expect("execution lease node id")
-        .to_string();
-    lease_node["id"] = Value::String("execution-lease".to_string());
-    let edges = graph["edges"]
-        .as_array_mut()
-        .test_expect("runtime graph has edges");
-    for edge in edges {
-        if edge["from"] == original_id {
-            edge["from"] = Value::String("execution-lease".to_string());
-        }
-        if edge["to"] == original_id {
-            edge["to"] = Value::String("execution-lease".to_string());
-        }
-    }
-    rebind_runtime_graph(&mut bundle, graph);
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("runtime graph must reject non-content node id");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("evidence graph node id digest mismatch"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_advisory_runtime_authority_edge_predicates() {
-    for predicate in ["leases", "attenuates", "settles"] {
-        let mut bundle = load_runtime_security_fixture("advisory-used-as-authorization");
-        update_runtime_policy_required_claims(
-            &mut bundle,
-            vec!["claim.runtime.advisory_not_used_as_authorization"],
-        );
-        let advisory_bytes = serde_json::to_vec(&json!({
-            "schema": "chio.runtime.observation.v1",
-            "id": "external-advisory-observation"
-        }))
-        .test_expect("advisory observation serializes");
-        let advisory_digest = sha256_hex(&advisory_bytes);
-        bundle
-            .artifacts
-            .insert("advisory-observation.json".to_string(), advisory_bytes);
-        update_runtime_graph_node_digest(
-            &mut bundle,
-            "advisory-observation.json",
-            &advisory_digest,
-        );
-        let advisory_node_id = runtime_graph_node_id(&bundle, "advisory-observation.json");
-        let mut graph: Value = serde_json::from_slice(&bundle.evidence_graph_bytes)
-            .test_expect("runtime graph parses");
-        let edges = graph["edges"]
-            .as_array_mut()
-            .test_expect("runtime graph has edges");
-        let advisory_edge = edges
-            .iter_mut()
-            .find(|edge| edge["from"] == advisory_node_id)
-            .test_expect("advisory edge exists");
-        advisory_edge["predicate"] = Value::String(predicate.to_string());
-        advisory_edge["evidence_class"] = Value::String("digest-bound-reference".to_string());
-        rebind_runtime_graph(&mut bundle, graph);
-
-        let error = verify_runtime_security_fixture(&bundle)
-            .test_expect_err("advisory edge must not satisfy runtime authority");
-        let error = error.to_string();
-
-        assert!(
-            error.contains("advisory evidence cannot authorize runtime execution"),
-            "{predicate}: {error}"
-        );
-    }
-}
-
-#[test]
-fn runtime_online_checks_run_for_tool_ack_requirement() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_policy_required_claims(&mut bundle, vec!["claim.runtime.tool_server_ack_bound"]);
-    let policy_digest = bundle.passport.verifier_policy_sha256.clone();
-    update_runtime_artifact(&mut bundle, "execution-lease.json", |lease| {
-        lease["policy_digest"] = Value::String(policy_digest.clone());
-        sign_runtime_lease_with_fixture_authority(lease);
-    });
-    update_runtime_artifact(&mut bundle, "route-plan-receipt.json", |route_plan| {
-        route_plan["policyDigest"] = Value::String(policy_digest.clone());
-        sign_runtime_route_plan_with_fixture_authority(route_plan);
-    });
-    update_runtime_artifact(&mut bundle, "allow-receipt.json", |receipt| {
-        receipt["policy_digest"] = Value::String(policy_digest);
-        sign_runtime_terminal_receipt_with_fixture_kernel(receipt);
-    });
-
-    let report = verify_runtime_security_fixture(&bundle)
-        .test_expect("tool ack claim should run the online runtime verifier");
-
-    assert!(report
-        .verified_claims
-        .contains(&"claim.runtime.tool_server_ack_bound".to_string()));
-}
-
-#[test]
-fn runtime_security_rejects_execution_lease_without_route_plan_receipt() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "execution-lease.json", |lease| {
-        lease
-            .as_object_mut()
-            .test_expect("execution lease is object")
-            .remove("route_plan_receipt_ref");
-        sign_runtime_lease_with_fixture_authority(lease);
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must bind a route-plan receipt");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("execution lease route plan receipt missing"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_execution_lease_without_task_graph_binding() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    remove_runtime_graph_nodes_by_role(&mut bundle, "swarm-task-graph");
-    bundle.artifacts.remove("task-graph.json");
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must bind a task graph");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing task graph for execution lease"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_execution_lease_without_budget_pool_binding() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    remove_runtime_graph_nodes_by_role(&mut bundle, "swarm-budget-pool");
-    bundle.artifacts.remove("budget-pool.json");
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must bind a budget pool");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing budget pool for execution lease"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_overflowing_budget_allocation_total() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "budget-pool.json", |budget_pool| {
-        let allocation = budget_pool["allocations"]
-            .as_array_mut()
-            .and_then(|allocations| allocations.first_mut())
-            .test_expect("runtime fixture has a budget allocation");
-        allocation["reservedUnits"] = Value::from(u64::MAX);
-        allocation["activeUnits"] = Value::from(1_u64);
-        allocation["maxUnits"] = Value::from(u64::MAX);
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("overflowing budget allocation total must fail");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("execution lease budget allocation exceeds max units"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_execution_lease_without_join_receipt_binding() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    remove_runtime_graph_nodes_by_role(&mut bundle, "swarm-join-receipt");
-    bundle.artifacts.remove("join-receipt.json");
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must bind a join receipt");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing join receipt for execution lease"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_tampered_join_receipt_signature() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "join-receipt.json", |join_receipt| {
-        sign_runtime_join_receipt_with_fixture_authority(join_receipt);
-        join_receipt["resultDigest"] = Value::String(
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
-        );
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must verify join receipt signature");
-    let error = error.to_string();
-
-    assert!(error.contains("join receipt signature invalid"), "{error}");
-}
-
-#[test]
-fn runtime_security_rejects_untrusted_join_receipt_issuer() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    let attacker_key = Keypair::from_seed(&[91u8; 32]);
-    let attacker_identity = format!("did:chio:{}", attacker_key.public_key().to_hex());
-    update_runtime_artifact(&mut bundle, "join-receipt.json", |join_receipt| {
-        join_receipt["issuer"] = Value::String(attacker_identity);
-        join_receipt["signature"] =
-            Value::String(sign_runtime_join_receipt(join_receipt, &attacker_key));
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("side-effecting execution lease must reject untrusted join issuer");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("join receipt issuer is not trusted"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_tool_ack_without_trusted_time_proof() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    remove_runtime_graph_nodes_by_role(&mut bundle, "trusted-time-proof");
-    bundle.artifacts.remove("trusted-time-proof.json");
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("tool entry time must be bound by trusted time proof");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing trusted time proof for tool acknowledgement"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_trusted_time_after_lease_expiry() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "trusted-time-proof.json", |proof| {
-        proof["observed_at"] = Value::String("2026-06-10T00:06:00Z".to_string());
-        sign_runtime_trusted_time_with_fixture_authority(proof);
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("trusted time proof must decide post-tool-entry expiry");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("trusted time proof outside execution lease"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_revocation_freshness_subject_mismatch() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "revocation-freshness-proof.json", |proof| {
-        proof["subject_capability_digest"] = Value::String("f".repeat(64));
-        sign_runtime_revocation_freshness_with_fixture_oracle(proof);
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("revocation freshness proof must bind the queried runtime subject");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("revocation freshness subject capability mismatch"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_revocation_freshness_ancestor_mismatch() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    update_runtime_artifact(&mut bundle, "revocation-freshness-proof.json", |proof| {
-        proof["ancestor_capability_digest"] = Value::String("e".repeat(64));
-        sign_runtime_revocation_freshness_with_fixture_oracle(proof);
-    });
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("revocation freshness proof must bind the ancestor chain");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("revocation freshness ancestor capability mismatch"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_tampered_transaction_passport_signature() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    bundle.passport.signature = "00".repeat(64);
-
-    let error = verify_runtime_security_fixture(&bundle)
-        .test_expect_err("tampered transaction passport signature must fail");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("transaction passport signature invalid"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_missing_claim_set_artifact() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    bundle.artifacts.remove("claim-set.json");
-
-    let error =
-        verify_runtime_security_fixture(&bundle).test_expect_err("missing claim set must fail");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("missing evidence graph artifact: claim-set.json")
-            || error.contains("missing runtime artifact: claim-set.json"),
-        "{error}"
-    );
-}
-
-#[test]
-fn runtime_security_rejects_self_supplied_runtime_trust_root() {
-    let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
-    let attacker_key = Keypair::from_seed(&[91u8; 32]);
-    let attacker_identity = format!("did:chio:{}", attacker_key.public_key().to_hex());
-
-    update_runtime_artifact(&mut bundle, "execution-lease.json", |lease| {
-        lease["issuer"] = Value::String(attacker_identity.clone());
-        lease["signature"] = Value::String(sign_runtime_execution_lease(lease, &attacker_key));
-    });
-    update_runtime_artifact(&mut bundle, "trust-root.json", |trust_root| {
-        trust_root["authority"] = Value::String(attacker_identity);
-        trust_root["signature"] = Value::String(sign_runtime_trust_root(trust_root, &attacker_key));
-    });
-
-    let error = chio_transaction_passport::verify_runtime_security_claims_with_trust(
-        &bundle,
-        &chio_transaction_passport::RuntimeSecurityTrust {
-            trusted_passport_signer_keys: transaction_trusted_root_keys(),
-            trusted_root_signer_keys: runtime_trusted_root_keys(),
-        },
-    )
-    .test_expect_err("self-supplied runtime trust root must fail");
-
-    assert!(error
-        .to_string()
-        .contains("runtime trust root signer is not trusted"));
-}
+// #2054: the runtime-security profile and its tests were removed (role-table-ruled
+// section 8: the minimal governed action keeps only the trust-roots signed node).
 
 #[test]
 fn standalone_minimal_passport_rejects_missing_governed_action_artifacts() {
     let mut artifacts = governed_action_artifacts();
     let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
-    artifacts.remove("kernel-receipt.json");
+    artifacts.remove("trust-root.json");
     let verifier_policy_bytes = valid_verifier_policy_bytes();
     let passport =
         standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
@@ -2495,7 +1661,7 @@ fn standalone_minimal_passport_rejects_missing_governed_action_artifacts() {
 
     assert!(error
         .to_string()
-        .contains("missing evidence graph artifact: kernel-receipt.json"));
+        .contains("missing evidence graph artifact: trust-root.json"));
 }
 
 #[test]
@@ -2541,10 +1707,14 @@ fn transparency_anchored_fixture(
         verifier_policy_bytes.clone(),
     );
 
-    let subject_bytes = artifacts
-        .get("kernel-receipt.json")
-        .test_expect("receipt artifact exists")
-        .clone();
+    // The anchored subject is the graph's single receipt node. Its bytes are
+    // opaque to the anchor check, which binds only their digest and leaf.
+    let subject_bytes = serde_json::to_vec(&json!({
+        "schema": "chio.receipt.v1",
+        "id": "receipt-minimal-allow"
+    }))
+    .test_expect("receipt subject serializes");
+    artifacts.insert("kernel-receipt.json".to_string(), subject_bytes.clone());
     let subject_sha256 = sha256_hex(&subject_bytes);
     let leaf = chio_core_types::merkle::leaf_hash(&subject_bytes);
     let leaf_hex = format!("0x{}", leaf.to_hex());
@@ -2570,7 +1740,7 @@ fn transparency_anchored_fixture(
         "tree_size": 1,
         "merkle_root": leaf_hex,
         "issued_at": 1_749_000_000u64,
-        "kernel_key": root_key.public_key().to_hex(),
+        "kernel_key": root_key.public_key().to_text(),
         "chain_root": format!("0x{}", chain_root.to_hex())
     });
     let statement_signature = root_key
@@ -2580,7 +1750,7 @@ fn transparency_anchored_fixture(
                 .test_expect("canonical statement body"),
         )
         .test_expect("statement signs")
-        .to_hex();
+        .to_text();
 
     let log_id = transparency_checkpoint_log_id();
     let mut inclusion_artifact = json!({
@@ -2618,16 +1788,23 @@ fn transparency_anchored_fixture(
             .get("transparency-inclusion-proof.json")
             .test_expect("inclusion artifact exists"),
     );
-    graph["nodes"]
+    let nodes = graph["nodes"]
         .as_array_mut()
-        .test_expect("graph nodes are an array")
-        .push(json!({
-            "id": inclusion_digest,
-            "schema": inclusion_schema,
-            "path": "transparency-inclusion-proof.json",
-            "sha256": inclusion_digest,
-            "role": "transparency-inclusion-proof"
-        }));
+        .test_expect("graph nodes are an array");
+    nodes.push(json!({
+        "id": subject_sha256,
+        "schema": "chio.receipt.v1",
+        "path": "kernel-receipt.json",
+        "sha256": subject_sha256,
+        "role": "receipt"
+    }));
+    nodes.push(json!({
+        "id": inclusion_digest,
+        "schema": inclusion_schema,
+        "path": "transparency-inclusion-proof.json",
+        "sha256": inclusion_digest,
+        "role": "transparency-inclusion-proof"
+    }));
     let evidence_graph_bytes =
         serde_json::to_vec(&graph).test_expect("anchored evidence graph serializes");
     (artifacts, evidence_graph_bytes, verifier_policy_bytes)
@@ -2638,11 +1815,11 @@ fn transparency_checkpoint_keypair() -> Keypair {
 }
 
 /// Log identity the verifier derives from the checkpoint signing key, using
-/// the kernel `local-log-<sha256>` convention over the raw Ed25519 key bytes.
+/// the kernel `local-log-<KeyId>` convention.
 fn transparency_checkpoint_log_id() -> String {
     format!(
         "local-log-{}",
-        sha256_hex(&transparency_checkpoint_keypair().public_key_bytes())
+        transparency_checkpoint_keypair().public_key().id().to_hex()
     )
 }
 

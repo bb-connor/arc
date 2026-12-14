@@ -5,18 +5,6 @@ use crate::kernel::tests::drop_guard_proptest::{drop_owned_post_effect, issue_dr
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 use chio_core_types::crypto::AuthorityRole;
 
-fn local_retention_authority<'a>(
-    kernel: &'a ChioKernel,
-    snapshot: &'a Arc<KernelAuthoritySnapshot>,
-    request: &'a ToolCallRequest,
-) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
-    crate::OriginalEvaluationAuthority::for_test_evaluation(
-        kernel,
-        snapshot,
-        request,
-        ReceiptTenant::LocalSystem,
-    )
-}
 
 fn original_drop_receipt_key(
     snapshot: &KernelAuthoritySnapshot,
@@ -61,8 +49,7 @@ fn chio_runtime_admission_does_not_release_destructive_lease_after_dispatch_fail
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -128,9 +115,8 @@ fn chio_runtime_admission_retains_reservations_on_non_durable_url_elicitation(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
     let error = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("URL elicitation must surface to the caller");
 
     assert!(matches!(error, KernelError::UrlElicitationsRequired { .. }));
@@ -184,8 +170,7 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_cancellation(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -244,8 +229,7 @@ fn chio_runtime_admission_retains_reservations_on_ambiguous_incomplete(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -381,10 +365,7 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
         let kernel = std::sync::Arc::clone(&kernel);
         let snapshot = std::sync::Arc::clone(&snapshot);
         tokio::spawn(async move {
-            let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-                &kernel, &snapshot, &request, tenant,
-            )?;
-            kernel.evaluate_tool_call(original, &request).await
+            kernel.evaluate_tool_call(&request).await
         })
     };
 
@@ -470,10 +451,7 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
         let kernel = std::sync::Arc::clone(&kernel);
         let snapshot = std::sync::Arc::clone(&snapshot);
         tokio::spawn(async move {
-            let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-                &kernel, &snapshot, &request, tenant,
-            )?;
-            kernel.evaluate_tool_call(original, &request).await
+            kernel.evaluate_tool_call(&request).await
         })
     };
 
@@ -566,8 +544,7 @@ fn request_cancelled_marks_reservations_retained() -> Result<(), Box<dyn std::er
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -630,8 +607,7 @@ fn request_incomplete_marks_reservations_retained() -> Result<(), Box<dyn std::e
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -697,8 +673,7 @@ fn incomplete_stream_output_marks_reservations_retained() -> Result<(), Box<dyn 
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -767,8 +742,7 @@ fn post_invocation_block_marks_reservations_retained() -> Result<(), Box<dyn std
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -835,8 +809,7 @@ fn connector_tool_not_registered_after_side_effect_retains_admission(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -895,8 +868,7 @@ fn dispatch_not_registered_retains_full_budget_state() -> Result<(), Box<dyn std
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())?);
@@ -1010,8 +982,7 @@ fn non_durable_url_elicitation_retains_full_budget_state() -> Result<(), Box<dyn
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = local_retention_authority(&kernel, &snapshot, &request)?;
-    let result = kernel.evaluate_tool_call_blocking(original, &request);
+    let result = kernel.evaluate_tool_call_blocking(&request);
     assert!(
         matches!(result, Err(KernelError::UrlElicitationsRequired { .. })),
         "URL elicitation must surface as an error to the caller"

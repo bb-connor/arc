@@ -5,7 +5,7 @@
 
 use super::retained_read::{with_retained_connection_snapshot, RetainedSnapshot};
 use super::*;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::RoleKeyResolver;
 use rusqlite::types::ValueRef;
 
 const MAX_SESSION_RECEIPTS: usize = 100_000;
@@ -150,7 +150,10 @@ impl SessionBudget {
 /// Collect without opening a serving writer, changing schema or claiming its
 /// authority. Selection uses duplicate-aware signed membership, never an
 /// unsigned capability/session/tenant index. The entire retained corpus must
-/// authenticate against checkpoints signed by the independently supplied key.
+/// authenticate against checkpoints signed under the independently supplied
+/// `Checkpoint` keys, and every receipt under the trusted `Receipt` keys.
+/// Capability lineage consulted for attribution is validated under the
+/// supplied `Capability` issuer keys.
 ///
 /// At most 100,000 selected receipts and 128 MiB of their original stored text
 /// are returned, with a 1 MiB per-selected-receipt ceiling. Authentication work
@@ -162,13 +165,17 @@ pub fn collect_retained_session_receipts_read_only(
     path: &Path,
     session_id: &str,
     read_context: &ReceiptReadContext,
-    trusted_key: &PublicKey,
+    receipt_trust: &ReceiptTrustSource,
+    checkpoint_signer_keys: &(dyn RoleKeyResolver + Send + Sync),
+    capability_issuer_keys: &dyn RoleKeyResolver,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
     collect_with_limits(
         path,
         session_id,
         read_context,
-        trusted_key,
+        receipt_trust,
+        checkpoint_signer_keys,
+        capability_issuer_keys,
         SessionReadLimits::default(),
         |_| Ok(()),
     )
@@ -178,7 +185,9 @@ fn collect_with_limits(
     path: &Path,
     session_id: &str,
     read_context: &ReceiptReadContext,
-    trusted_key: &PublicKey,
+    receipt_trust: &ReceiptTrustSource,
+    checkpoint_signer_keys: &(dyn RoleKeyResolver + Send + Sync),
+    capability_issuer_keys: &dyn RoleKeyResolver,
     limits: SessionReadLimits,
     after_authentication: impl FnOnce(&RetainedSnapshot<'_>) -> Result<(), ReceiptStoreError>,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
@@ -188,6 +197,8 @@ fn collect_with_limits(
     let scope = ReceiptQuery::default()
         .with_read_context(read_context.clone())
         .effective_read_scope()?;
+    let trusted = receipt_trust.snapshot()?;
+    let checkpoints = CheckpointKeys::new(checkpoint_signer_keys, &trusted);
     let mut connection = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -216,10 +227,13 @@ fn collect_with_limits(
                 snapshot,
                 session_id,
                 scope.tenant.as_deref(),
-                trusted_key,
+                &checkpoints,
                 limits,
             )
         },
+        &trusted,
+        &checkpoints,
+        capability_issuer_keys,
     );
     if work.exhausted.load(Ordering::Relaxed) {
         Err(boundary(
@@ -234,18 +248,15 @@ fn collect_authenticated_snapshot(
     snapshot: &RetainedSnapshot<'_>,
     session_id: &str,
     tenant: Option<&str>,
-    trusted_key: &PublicKey,
+    checkpoint_keys: &CheckpointKeys<'_>,
     limits: SessionReadLimits,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
     let checkpoints = load_all_persisted_checkpoint_rows(snapshot.live)?;
     let mut latest = None;
     for row in checkpoints {
-        let checkpoint = parse_persisted_checkpoint_row(row)?;
-        if &checkpoint.body.kernel_key != trusted_key {
-            return Err(boundary(
-                "retained checkpoint signer is not the trusted kernel",
-            ));
-        }
+        // Verified under the trusted `Checkpoint` keys; a signer that also
+        // resolves as a `Receipt` key is refused.
+        let checkpoint = parse_persisted_checkpoint_row(row, checkpoint_keys)?;
         latest = Some(checkpoint);
     }
     let checkpoint =
@@ -289,10 +300,15 @@ fn collect_authenticated_snapshot(
             let entry_seq = sqlite_positive_u64(row.get(0)?, "session claim sequence")?;
             let seq = sqlite_positive_u64(row.get(1)?, "session source sequence")?;
             let raw = bounded_text(row.get_ref(3)?, MAX_MEMBERSHIP_BYTES)?;
-            let receipt = decode_verified_chio_receipt(raw, "session receipt", Some(entry_seq))?;
+            // Verified under the trusted `Receipt` keys.
+            let receipt = decode_verified_chio_receipt(
+                raw,
+                "session receipt",
+                Some(entry_seq),
+                snapshot.trusted,
+            )?;
             let id = bounded_text(row.get_ref(2)?, MAX_PROJECTION_BYTES)?;
             if receipt.id != id
-                || &receipt.kernel_key != trusted_key
                 || !receipt_ids.insert(receipt.id.clone())
                 || !source_sequences.insert(seq)
             {

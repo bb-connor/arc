@@ -1,4 +1,4 @@
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use chio_core::web3::trust_profile::Web3FinalityMode;
 use serde::{Deserialize, Serialize};
 
@@ -283,6 +283,8 @@ pub struct ChannelFundingEvidenceBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelFundingEvidenceBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_FUNDING_EVIDENCE_SCHEMA;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
+        chio_core::crypto::AuthorityRole::ChannelFunding;
 }
 
 impl ChannelFundingEvidenceBodyV1 {
@@ -359,7 +361,7 @@ impl SignedChannelFundingEvidenceV1 {
 pub struct ChannelFundingAuthorityV1 {
     pub authority_id: String,
     pub authority_key_epoch: u64,
-    pub authority_key: PublicKey,
+    pub authority_key_id: KeyId,
     pub trusted_time_unix_ms: u64,
     pub chain_id: String,
     pub escrow_contract: String,
@@ -402,7 +404,7 @@ impl ChannelFundingAuthorityV1 {
     pub(super) fn same_configuration(&self, other: &Self) -> bool {
         self.authority_id == other.authority_id
             && self.authority_key_epoch == other.authority_key_epoch
-            && self.authority_key == other.authority_key
+            && self.authority_key_id == other.authority_key_id
             && self.chain_id == other.chain_id
             && self.escrow_contract == other.escrow_contract
             && self.identity_registry_contract == other.identity_registry_contract
@@ -420,6 +422,7 @@ impl ChannelFundingAuthorityV1 {
 pub fn verify_channel_funding_evidence(
     evidence: &SignedChannelFundingEvidenceV1,
     authority: &ChannelFundingAuthorityV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), ChannelError> {
     authority.validate()?;
     evidence.body.validate()?;
@@ -427,7 +430,8 @@ pub fn verify_channel_funding_evidence(
         &evidence.body,
         &authority.authority_id,
         authority.authority_key_epoch,
-        &authority.authority_key,
+        &authority.authority_key_id,
+        keys,
     )?;
     let body = &evidence.body;
     if body.block_pin.observed_at_unix_ms > authority.trusted_time_unix_ms

@@ -102,7 +102,6 @@ pub(in crate::kernel) use terminal::DurableTerminalAttempt;
 pub(crate) use terminal::{DurableToolReturn, DurableToolReturnInput};
 #[path = "admission_coordinator/return_context.rs"]
 mod return_context;
-pub use return_context::OriginalCallerReconciliation;
 pub(crate) use return_context::{
     DurableDispatchCommitError, DurableToolReturnContext, DurableToolReturnContextInput,
 };

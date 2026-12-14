@@ -261,14 +261,7 @@ impl CumulativeCase {
 
     fn evaluate(&self, request: &ToolCallRequest) -> Result<ToolCallResponse, KernelError> {
         // Each presentation receives a new borrow of the same pre-dispatch evidence.
-        let original = OriginalEvaluationAuthority::for_test_cumulative_evaluation(
-            &self.kernel,
-            &self.snapshot,
-            request,
-            &self.verified,
-            &self.enrollment,
-        )?;
-        self.kernel.evaluate_tool_call_blocking(original, request)
+        self.kernel.evaluate_tool_call_blocking(request)
     }
 
     fn matching<'a>(&'a self, request: &'a ToolCallRequest) -> CaseResult<Vec<MatchingGrant<'a>>> {

@@ -10,7 +10,7 @@
 //! rollup elsewhere in the tree is never authority.
 
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 use chio_core_types::message::SignedExecutionNonce;
 use chio_core_types::receipt::authoritative_spend::{
     is_authoritative_spend_receipt, BudgetAuthorityReceiptRef,
@@ -52,13 +52,14 @@ pub(crate) enum CostFacetOutcome {
 }
 
 /// Evaluate `metered_exposure_backing`: every evidence receipt must be an
-/// authoritative mediated-spend receipt under an ADMITTED kernel key with
-/// its presented nonce, and the checked sum of reconciled spend in the
-/// exact evidence-cost currency must reach the asserted rollup. An empty
-/// admitted-key set denies everything by construction.
+/// authoritative mediated-spend receipt under an enrolled Receipt key with
+/// its presented nonce signed by the selected Dispatch authority, and the
+/// checked sum of reconciled spend in the exact evidence-cost currency must
+/// reach the asserted rollup. An empty resolver denies everything.
 pub(crate) fn evaluate_metered_exposure(
     receipts: &[&ChioReceipt],
-    admitted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
+    dispatch_authority: &KeyId,
     nonce_resolver: &dyn FindingNonceResolver,
     evidence_cost: &MonetaryAmount,
 ) -> CostFacetOutcome {
@@ -74,7 +75,9 @@ pub(crate) fn evaluate_metered_exposure(
                 reason: "execution nonce evidence not supplied",
             };
         };
-        if let Err(reason) = is_authoritative_spend_receipt(receipt, admitted_kernel_keys, nonce) {
+        if let Err(reason) =
+            is_authoritative_spend_receipt(receipt, keys, dispatch_authority, nonce)
+        {
             return CostFacetOutcome::Failed {
                 reason: format!("receipt {} not authoritative: {reason:?}", receipt.id),
             };

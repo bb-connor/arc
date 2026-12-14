@@ -256,11 +256,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "EVM settlement unit test module with anchor content-hash regression coverage; capped until split",
         max_lines=2_380,
     ),
-    "crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount.rs": allow(
-        "2026-12-31",
-        "pheromone iroh mount dispatch surface; capped to current size until split",
-        max_lines=3_375,
-    ),
     "crates/platform/chio-store-sqlite/src/receipt_store.rs": allow(
         "2027-01-31",
         "receipt store hot-path module with anchored receipt, lineage metadata, checkpoint, and retention writes plus qualified read verification; capped to current size until split",
@@ -270,11 +265,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "2027-01-31",
         "receipt retention regression suite; capped to current size until split",
         max_lines=4_416,
-    ),
-    "crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs": allow(
-        "2026-12-31",
-        "iroh pheromone lane; capped to current size until split",
-        max_lines=2_818,
     ),
     "crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs": allow(
         "2026-12-31",

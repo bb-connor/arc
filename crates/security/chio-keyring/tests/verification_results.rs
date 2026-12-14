@@ -16,7 +16,7 @@ use chio_keyring::{
 mod log_fixture;
 mod support;
 
-use log_fixture::{FixedClock, LogFixture};
+use log_fixture::{seal_evidence, FixedClock, LogFixture};
 use support::{private_tempdir, trusted_temp_path};
 
 type Verified = chio_keyring::Result<KeyStatusVerification>;
@@ -79,12 +79,10 @@ fn require_archive_verified_refuses_signature_verified() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
 fn seal_stripped_head_is_signature_verified_not_archive_verified() {
-    // B1: the head is sealed at the store, and the sync response that
-    // reaches the verifier omits the seal: the verifier's result is
-    // signature-verified, and only the sealed sync makes it archive
-    // verified.
+    // The head is sealed at the store, and the sync response that reaches
+    // the verifier omits the seal: the verifier's result is
+    // signature-verified.
     let fixture = LogFixture::new();
     let directory = private_tempdir().test_unwrap();
     let store = fixture.store_with_genesis(&trusted_temp_path(&directory, "keylog.sqlite"), 3_000);
@@ -98,6 +96,7 @@ fn seal_stripped_head_is_signature_verified_not_archive_verified() {
         .apply_sync(&store.synchronization_response(None).test_unwrap())
         .test_unwrap();
     let head = store.load_checkpoints().test_unwrap()[0].checkpoint.clone();
+    store.attach_seal(seal_evidence(&head)).test_unwrap();
     let artifact_hash = sha256(b"seal stripped artifact");
     let evidence = fixture.evidence_at(artifact_hash, 1_500, &head);
     let stripped = verifier
@@ -113,7 +112,7 @@ fn seal_stripped_head_is_signature_verified_not_archive_verified() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
+#[ignore = "w2a B1: the archive-verified result under a retained seal is a later l8b step"]
 fn backdated_anchor_to_a_sealed_position_is_not_artifact_archive_verified() {
     // B1: an anchor names a sealed position for an artifact hash the sealed
     // log does not include. The keyring proves only the key's status

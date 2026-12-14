@@ -66,7 +66,6 @@ No features are enabled by default.
 - [Architecture](ARCHITECTURE.md)
 - [Portable trust and federation](../../../spec/PROTOCOL.md#10-portable-trust-and-federation)
 - [Certification contract](../../../spec/PROTOCOL.md#12-certification-contract)
-- [Iroh transport](../chio-federation-transport-iroh/README.md)
 - [Authority issuance](../chio-federation-authority/README.md)
 
 [License](../../../LICENSE)

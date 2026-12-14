@@ -124,28 +124,6 @@
           "swarm_evidence_sha256": "ecb456acea6981e5cd71e2be9d1d21e9561c44eeebb2d7664468e4dfacca4a44",
           "treaty_evidence_sha256": "7f04f9e9e4c367eadb9b8c9b7c2b402d62f9f2699e54cf1436d64cf5d18a1a34"
         },
-        "pheromone_advisory": {
-          "accepted": true,
-          "distinctOriginPairs": 1,
-          "evaluatedAtUnixMs": 1800000001000,
-          "observeOnly": true,
-          "reputationEpoch": 7,
-          "sourceReportSha256": "d6ab5262c21fdd6a6ec636fe69c43cddccc632ce0952fb671cd068e4f9f6fcd4",
-          "subjectClass": "workflow.destructive_step",
-          "subjectClassNamespace": "chio.runtime",
-          "totalStrength": 0.1
-        },
-        "pheromone_policy_decision": {
-          "decision": "allow",
-          "enforced": true,
-          "peerWeightsSha256": "76d0e582d1073a18fe175c9841bd36f77535763d9f956dd15b707c969b07607a",
-          "policyId": "policy-runtime-risk",
-          "policySha256": "057d34bda50e239a86d871dcc68fdf37288733854638b3b43e69db488e682b4b",
-          "queryReportSha256": "d6ab5262c21fdd6a6ec636fe69c43cddccc632ce0952fb671cd068e4f9f6fcd4",
-          "reasonCode": "runtime_pheromone_policy_allow",
-          "reputationEpoch": 7,
-          "schema": "chio.runtime.pheromone-policy-decision.v1"
-        },
         "step_index": 1,
         "trust_bundle_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "verification_context_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",

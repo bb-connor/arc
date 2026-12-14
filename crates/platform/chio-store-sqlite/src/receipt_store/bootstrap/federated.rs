@@ -121,6 +121,7 @@ impl SqliteReceiptStore {
     ) -> Result<FederatedEvidenceShareSummary, ReceiptStoreError> {
         let clock = self.clock.clone();
         let import_owned = import.clone();
+        let capability_keys = self.capability_issuer_keys()?;
         self.writer_handle().run_write(move |connection| {
             let imported_at = clock.unix_millis()?.as_secs();
             let import = &import_owned;
@@ -171,7 +172,10 @@ impl SqliteReceiptStore {
                 .collect::<BTreeMap<_, _>>();
 
             for snapshot in &import.capability_lineage {
-                crate::capability_lineage::validate_snapshot_for_transport(snapshot)?;
+                crate::capability_lineage::validate_snapshot_for_transport(
+                    snapshot,
+                    &*capability_keys,
+                )?;
                 let issued_at = sqlite_i64(snapshot.issued_at, "federated lineage issued_at")?;
                 let expires_at = sqlite_i64(snapshot.expires_at, "federated lineage expires_at")?;
                 let delegation_depth = sqlite_i64(
@@ -199,7 +203,7 @@ impl SqliteReceiptStore {
                     )?;
                     let existing = statement.query_map(
                         params![snapshot.capability_id],
-                        crate::capability_lineage::snapshot_from_row,
+                        |row| crate::capability_lineage::snapshot_from_row(row, &*capability_keys),
                     )?;
                     for existing in existing {
                         crate::capability_lineage::ensure_snapshots_compatible(
@@ -317,12 +321,18 @@ impl SqliteReceiptStore {
         capability_id: &str,
     ) -> Result<Option<(FederatedEvidenceShareSummary, CapabilitySnapshot)>, ReceiptStoreError>
     {
-        Self::get_federated_share_for_capability_on_connection(&*self.connection()?, capability_id)
+        let capability_keys = self.capability_issuer_keys()?;
+        Self::get_federated_share_for_capability_on_connection(
+            &*self.connection()?,
+            capability_id,
+            &*capability_keys,
+        )
     }
 
     pub(crate) fn get_federated_share_for_capability_on_connection(
         connection: &Connection,
         capability_id: &str,
+        keys: &dyn chio_core::crypto::RoleKeyResolver,
     ) -> Result<Option<(FederatedEvidenceShareSummary, CapabilitySnapshot)>, ReceiptStoreError>
     {
         let row = connection
@@ -423,6 +433,7 @@ impl SqliteReceiptStore {
                                     crate::capability_lineage::signed_capability_from_row(row, 20)?,
                             },
                             20,
+                            keys,
                         )?,
                     ))
                 },
@@ -437,6 +448,8 @@ impl SqliteReceiptStore {
         since: Option<u64>,
         until: Option<u64>,
     ) -> Result<Vec<FederatedShareSubjectCorpus>, ReceiptStoreError> {
+        let trusted = self.trusted_kernel_keys()?;
+        let capability_keys = self.capability_issuer_keys()?;
         let since = since
             .map(|value| sqlite_i64(value, "federated corpus since"))
             .transpose()?;
@@ -546,6 +559,7 @@ impl SqliteReceiptStore {
                                 &raw_json,
                                 "federated share tool receipt",
                                 Some(seq),
+                                &trusted,
                             )
                             .map_err(|error| {
                                 rusqlite::Error::FromSqlConversionFailure(
@@ -611,6 +625,7 @@ impl SqliteReceiptStore {
                                 crate::capability_lineage::signed_capability_from_row(row, 10)?,
                         },
                         10,
+                        &*capability_keys,
                     )
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -651,8 +666,9 @@ impl SqliteReceiptStore {
         upstream_bridge: Option<(&str, &str)>,
         child: &CapabilitySnapshot,
     ) -> Result<(), ReceiptStoreError> {
-        crate::capability_lineage::validate_snapshot_for_transport(anchor)?;
-        crate::capability_lineage::validate_snapshot_for_transport(child)?;
+        let capability_keys = self.capability_issuer_keys()?;
+        crate::capability_lineage::validate_snapshot_for_transport(anchor, &*capability_keys)?;
+        crate::capability_lineage::validate_snapshot_for_transport(child, &*capability_keys)?;
         if anchor.provenance
             != chio_core::receipt::evidence::CapabilitySnapshotProvenance::SyntheticAnchor
         {
@@ -697,7 +713,11 @@ impl SqliteReceiptStore {
         self.writer_handle().run_write(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            crate::capability_lineage::persist_compatible_snapshot(&transaction, &anchor)?;
+            crate::capability_lineage::persist_compatible_snapshot(
+                &transaction,
+                &anchor,
+                &*capability_keys,
+            )?;
             if let Some((parent, share)) = upstream_bridge.as_ref() {
                 persist_immutable_federated_lineage_bridge(
                     &transaction,
@@ -706,7 +726,11 @@ impl SqliteReceiptStore {
                     Some(share),
                 )?;
             }
-            crate::capability_lineage::persist_compatible_snapshot(&transaction, &child)?;
+            crate::capability_lineage::persist_compatible_snapshot(
+                &transaction,
+                &child,
+                &*capability_keys,
+            )?;
             persist_immutable_federated_lineage_bridge(
                 &transaction,
                 &child.capability_id,
@@ -722,14 +746,20 @@ impl SqliteReceiptStore {
         &self,
         capability_id: &str,
     ) -> Result<Option<chio_core::receipt::evidence::CapabilitySnapshot>, ReceiptStoreError> {
-        Self::get_combined_lineage_on_connection(&*self.connection()?, capability_id)
+        let capability_keys = self.capability_issuer_keys()?;
+        Self::get_combined_lineage_on_connection(
+            &*self.connection()?,
+            capability_id,
+            &*capability_keys,
+        )
     }
 
     pub(crate) fn get_combined_lineage_on_connection(
         connection: &Connection,
         capability_id: &str,
+        keys: &dyn chio_core::crypto::RoleKeyResolver,
     ) -> Result<Option<chio_core::receipt::evidence::CapabilitySnapshot>, ReceiptStoreError> {
-        if let Some(snapshot) = Self::get_lineage_on_connection(connection, capability_id).map_err(
+        if let Some(snapshot) = Self::get_lineage_on_connection(connection, capability_id, keys).map_err(
             |error| match error {
                 chio_kernel::CapabilityLineageError::ReceiptStore(error) => error,
                 chio_kernel::CapabilityLineageError::Sqlite(error) => {
@@ -741,7 +771,7 @@ impl SqliteReceiptStore {
             return Ok(Some(snapshot));
         }
         Ok(
-            Self::get_federated_share_for_capability_on_connection(connection, capability_id)?
+            Self::get_federated_share_for_capability_on_connection(connection, capability_id, keys)?
                 .map(|(_, snapshot)| snapshot),
         )
     }
@@ -750,12 +780,18 @@ impl SqliteReceiptStore {
         &self,
         capability_id: &str,
     ) -> Result<Vec<chio_core::receipt::evidence::CapabilitySnapshot>, ReceiptStoreError> {
-        Self::get_combined_delegation_chain_on_connection(&*self.connection()?, capability_id)
+        let capability_keys = self.capability_issuer_keys()?;
+        Self::get_combined_delegation_chain_on_connection(
+            &*self.connection()?,
+            capability_id,
+            &*capability_keys,
+        )
     }
 
     pub(crate) fn get_combined_delegation_chain_on_connection(
         connection: &Connection,
         capability_id: &str,
+        keys: &dyn chio_core::crypto::RoleKeyResolver,
     ) -> Result<Vec<chio_core::receipt::evidence::CapabilitySnapshot>, ReceiptStoreError> {
         const MAX_CHAIN_LENGTH: usize = 32;
 
@@ -775,7 +811,7 @@ impl SqliteReceiptStore {
                 )));
             }
             let Some(snapshot) =
-                Self::get_combined_lineage_on_connection(connection, &current_capability_id)?
+                Self::get_combined_lineage_on_connection(connection, &current_capability_id, keys)?
             else {
                 if chain.is_empty() {
                     return Ok(Vec::new());

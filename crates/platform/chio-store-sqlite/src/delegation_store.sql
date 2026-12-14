@@ -40,16 +40,6 @@ CREATE TABLE work_delegation_slots (
     allocated INTEGER NOT NULL CHECK (
         typeof(allocated) = 'integer' AND allocated BETWEEN 0 AND 9007199254740991
     ),
-    selection TEXT CHECK (
-        selection IS NULL OR (
-            typeof(selection) = 'text' AND octet_length(selection) BETWEEN 1 AND 65536
-            AND instr(selection, char(0)) = 0
-        )
-    ),
-    revision INTEGER NOT NULL CHECK (
-        typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991
-    ),
-    dispatched INTEGER NOT NULL CHECK (dispatched IN (0, 1)),
     CHECK ((parent_id IS NULL) = (root_id = slot_id))
 );
 
@@ -62,34 +52,12 @@ BEGIN
     SELECT RAISE(ABORT, 'delegated allocation is never released');
 END;
 
-CREATE TABLE work_delegation_permits (
-    slot_id TEXT PRIMARY KEY REFERENCES work_delegation_slots(slot_id),
-    permit TEXT NOT NULL CHECK (
-        typeof(permit) = 'text' AND octet_length(permit) BETWEEN 1 AND 65536
-        AND instr(permit, char(0)) = 0
-    )
-);
-
-CREATE TRIGGER work_delegation_permits_immutable
-BEFORE UPDATE ON work_delegation_permits
-BEGIN
-    SELECT RAISE(ABORT, 'sealed permit is immutable');
-END;
-
-CREATE TRIGGER work_delegation_permits_no_delete
-BEFORE DELETE ON work_delegation_permits
-BEGIN
-    SELECT RAISE(ABORT, 'sealed permit is immutable');
-END;
-
 CREATE TABLE work_delegation_commands (
     command_id TEXT PRIMARY KEY CHECK (
         typeof(command_id) = 'text' AND length(command_id) BETWEEN 1 AND 256
         AND octet_length(command_id) <= 1024 AND instr(command_id, char(0)) = 0
     ),
-    action TEXT NOT NULL CHECK (
-        action IN ('create_root', 'subdivide', 'select', 'claim', 'seal')
-    ),
+    action TEXT NOT NULL CHECK (action = 'create_root'),
     request_digest TEXT NOT NULL CHECK (
         typeof(request_digest) = 'text' AND length(request_digest) = 64
         AND instr(request_digest, char(0)) = 0 AND octet_length(request_digest) <= 256 AND request_digest NOT GLOB '*[^0-9a-f]*'

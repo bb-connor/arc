@@ -8,8 +8,9 @@ use chio_core::capability::scope::{ChioScope, Constraint, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_kernel::admission_operation::{AdmissionOperationStoreError, AdmissionRecoveryError};
 use chio_kernel::recovery::{AuthenticatedRecoveryActor, RecoveryToolServerConnection};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, RevocationStore,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge, RevocationStore,
     SecurityDispatchOutcomeHandle, SecurityPreDispatchContext, SecurityPreDispatchHook,
     ToolServerConnection,
 };
@@ -20,6 +21,8 @@ use super::*;
 mod issuer_lifecycle;
 
 const KERNEL_SEED: u8 = 42;
+const RECEIPT_SEED: u8 = 82;
+const DISPATCH_SEED: u8 = 83;
 const SUBJECT_SEED: u8 = 3;
 const SERVER_ID: &str = "support-server";
 
@@ -151,10 +154,24 @@ fn kernel_with(
     fence: StoreMutationFence,
     clock: Arc<dyn Clock>,
 ) -> TestResult<ChioKernel> {
+    let signer = |role, seed| RoleSigner::new(role, Arc::new(key_pair(seed)));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt, RECEIPT_SEED),
+            dispatch: signer(AuthorityRole::Dispatch, DISPATCH_SEED),
+            capability: signer(AuthorityRole::Capability, KERNEL_SEED),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: key_pair(KERNEL_SEED),
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash,
             allow_sampling: false,
@@ -171,7 +188,7 @@ fn kernel_with(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         clock,
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
@@ -247,15 +264,15 @@ fn signed(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.into(),
-            issuer: issuer.public_key(),
-            subject: key_pair(SUBJECT_SEED).public_key(),
+            issuer: issuer.public_key().id(),
+            subject: key_pair(SUBJECT_SEED).public_key().id(),
             scope: scope(vec![recovery_grant("inspect")]),
             issued_at: window.0,
             expires_at: window.1,
             delegation_chain: vec![],
             aggregate_invocation_budget: aggregate,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )?)
 }
 

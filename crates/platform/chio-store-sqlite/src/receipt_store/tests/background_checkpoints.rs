@@ -51,7 +51,7 @@ fn checkpoint_signer_survives_supervisor_restart() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// A panic mid checkpoint-build (Merkle build, Ed25519 sign, serde) must not
+/// A panic mid checkpoint-build (Merkle build, ML-DSA sign, serde) must not
 /// kill the writer thread and must not leave `head.latest_checkpoint` pointing
 /// at a half-built checkpoint. Uses the
 /// `test_hooks::PANIC_DURING_CHECKPOINT_BUILD` fault hook, which fires after the

@@ -1,6 +1,6 @@
 [package]
 name = "chio-attest-verify"
-description = "Chio shared Sigstore verification surface (supply-chain attestation)"
+description = "Chio TEE quote verification bound to the kernel KeyId"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.93"
@@ -13,28 +13,10 @@ name = "chio_attest_verify"
 
 [dependencies]
 chio-core-types = { workspace = true }
-sigstore = { version = "0.14", default-features = false, features = [
-    "cosign",
-    "rustls-tls",
-    "sigstore-trust-root",
-    "verify",
-] }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
-regex = "1"
-tokio = { workspace = true, features = ["rt"] }
-toml = "0.8"
-futures-util = "0.3"
 x509-cert = { version = "0.2", default-features = false, features = ["pem", "std"] }
 pem = "3"
-pki-types = { version = "1.11", default-features = false, package = "rustls-pki-types" }
-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"], package = "rustls-webpki" }
-const-oid = "0.9"
-sigstore_protobuf_specs = { version = "0.5", default-features = false }
-tough = "0.22"
-url = "2"
 sev = { workspace = true, optional = true }
 coset = { workspace = true, optional = true }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"], optional = true }
@@ -52,8 +34,7 @@ kani-research = ["kani"]
 
 [dev-dependencies]
 chio-adversarial-suite = { workspace = true }
-tempfile = { workspace = true }
-rcgen = "0.13"
+toml = "0.8"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"

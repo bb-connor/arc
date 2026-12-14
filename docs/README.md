@@ -57,7 +57,7 @@ The primary live release documents. Auditors and operators start here.
 - Comptroller runbooks and proofs: [Operator Runbook](release/CHIO_COMPTROLLER_OPERATOR_RUNBOOK.md), [Partner Contracts](release/CHIO_COMPTROLLER_PARTNER_CONTRACTS.md), [Federated Proof](release/CHIO_COMPTROLLER_FEDERATED_PROOF.md), [Market Position Proof](release/CHIO_COMPTROLLER_MARKET_POSITION_PROOF.md)
 - Universal control plane: [Runbook](release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md), [Partner Proof](release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md)
 - Web3 release set: [Interop Runbook](release/CHIO_WEB3_INTEROP_RUNBOOK.md), [Operations Runbook](release/CHIO_WEB3_OPERATIONS_RUNBOOK.md), [Deployment Promotion](release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md), [Mainnet Cutover Checklist](release/CHIO_WEB3_MAINNET_CUTOVER_CHECKLIST.md), [Partner Proof](release/CHIO_WEB3_PARTNER_PROOF.md), [Readiness Audit](release/CHIO_WEB3_READINESS_AUDIT.md)
-- Service runbooks: [Anchor](release/CHIO_ANCHOR_RUNBOOK.md), [Link](release/CHIO_LINK_RUNBOOK.md), [Settle](release/CHIO_SETTLE_RUNBOOK.md), [Pheromone Relay](release/CHIO_PHEROMONE_RELAY_RUNBOOK.md)
+- Service runbooks: [Anchor](release/CHIO_ANCHOR_RUNBOOK.md), [Link](release/CHIO_LINK_RUNBOOK.md), [Settle](release/CHIO_SETTLE_RUNBOOK.md)
 
 ## Reference
 

@@ -6,12 +6,13 @@
 //! the finding it names, or pairs a class with a finding the closed
 //! compatibility matrix refuses, was never a challenge against this seller.
 
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{
-    ensure_challenge_class_compatibility, signed_envelope_sha256, verify_finding,
-    verify_signed_authority_status, verify_signed_challenge, verify_signed_profile, Finding,
-    FindingAuthorityKeyPolicy, FindingChallenge, FindingChallengeAuthorization,
-    FindingChallengeEvidence, FindingChallengeVerifierProfile, SignedFindingAuthorityStatus,
+    ensure_challenge_class_compatibility, verify_finding, verify_signed_authority_status,
+    verify_signed_challenge, verify_signed_profile, Finding, FindingAuthorityKeyPolicy,
+    FindingChallenge, FindingChallengeAuthorization, FindingChallengeEvidence,
+    FindingChallengeVerifierProfile, FindingError, SignedFindingAuthorityStatus,
 };
 use chio_finding_verifier::MAX_RAW_FINDING_BYTES;
 
@@ -31,7 +32,9 @@ pub(crate) struct EvaluationContext<'a> {
     pub(crate) challenge: &'a FindingChallenge,
     pub(crate) finding: &'a Finding,
     pub(crate) profile: &'a FindingChallengeVerifierProfile,
-    pub(crate) profile_envelope_sha256: &'a str,
+    pub(crate) profile_ref: SignedBodyRef,
+    /// Caller-configured role key enrollments.
+    pub(crate) keys: &'a dyn RoleKeyResolver,
     /// The deployment's pinned governance root, the authority that signed
     /// this profile and the only one that may withdraw a key it pins.
     pub(crate) governance_policy: FindingRetainedAuthorityPolicy<'a>,
@@ -39,11 +42,11 @@ pub(crate) struct EvaluationContext<'a> {
     pub(crate) purchase_authority: &'a FindingAuthorityKeyPolicy,
     pub(crate) failed_delivery_authority: &'a FindingAuthorityKeyPolicy,
     pub(crate) purchase_authority_status: Option<&'a SignedFindingAuthorityStatus>,
-    pub(crate) pinned_authority_status_key: &'a PublicKey,
+    pub(crate) pinned_authority_status_key: &'a KeyId,
     pub(crate) evaluated_at: u64,
     /// The buyer whose standing the submission rests on, when the submission
     /// is a buyer filing. A venue audit has no challenger and no standing.
-    pub(crate) challenger: Option<&'a PublicKey>,
+    pub(crate) challenger: Option<&'a KeyId>,
 }
 
 /// Adjudicate one challenge.
@@ -66,8 +69,13 @@ fn adjudicate(
     // The challenge is re-verified from its own bytes. The caller has done
     // this at ingress; doing it again costs one signature check and removes
     // the assumption.
-    verify_signed_challenge(input.challenge, input.pinned_audit_authority)
-        .map_err(FindingChallengeInadmissible::ChallengeRejected)?;
+    verify_signed_challenge(
+        input.challenge,
+        input.pinned_audit_authority,
+        input.pinned_challenger,
+        input.keys,
+    )
+    .map_err(FindingChallengeInadmissible::ChallengeRejected)?;
     let challenge = &input.challenge.body;
     if input.evaluated_at < challenge.filed_at {
         return Err(FindingChallengeInadmissible::EvaluationPredatesFiling);
@@ -91,7 +99,7 @@ fn adjudicate(
 
     // The profile is a precondition, not evidence: with an unverified profile
     // no role key below means anything.
-    verify_signed_profile(input.profile, input.governance_authority)
+    verify_signed_profile(input.profile, input.governance_authority, input.keys)
         .map_err(FindingChallengeInadmissible::ProfileRejected)?;
     require_distinct_challenge_role_keys(input)?;
     let governance_policy = input.pinned_governance_policy;
@@ -113,25 +121,27 @@ fn adjudicate(
     if !governance_status_establishes_profile_issuance(input, governance_policy) {
         return Err(FindingChallengeInadmissible::RetainedGovernanceStatusNotEstablished);
     }
-    let profile_envelope_sha256 = signed_envelope_sha256(input.profile)
-        .map_err(FindingChallengeInadmissible::ProfileRejected)?;
-    if profile_envelope_sha256 != input.pinned_admission_profile_envelope_sha256 {
+    let profile_ref = input.profile.body_ref().map_err(|_| {
+        FindingChallengeInadmissible::ProfileRejected(FindingError::Canonicalization)
+    })?;
+    if profile_ref != input.pinned_admission_profile_ref {
         return Err(FindingChallengeInadmissible::AdmissionProfileBindingMismatch);
     }
-    if profile_envelope_sha256 != challenge.profile_envelope_sha256 {
+    if profile_ref != challenge.profile_ref {
         return Err(FindingChallengeInadmissible::ProfileBindingMismatch);
     }
 
     // Strict raw ingress for the finding: the typed view is derived from the
-    // exact bytes whose digest the challenge binds, never handed in beside
+    // exact bytes the challenge binds by reference, never handed in beside
     // them.
-    let (finding, finding_bytes) =
-        strict_parse::<Finding>(input.raw_finding, MAX_RAW_FINDING_BYTES)
-            .map_err(FindingChallengeInadmissible::FindingIngress)?;
-    verify_finding(&finding).map_err(FindingChallengeInadmissible::FindingRejected)?;
-    if sha256_hex(&finding_bytes) != challenge.finding_artifact_sha256 {
+    let (finding, _) = strict_parse::<Finding>(input.raw_finding, MAX_RAW_FINDING_BYTES)
+        .map_err(FindingChallengeInadmissible::FindingIngress)?;
+    // The issuer must be enrolled for its role in the configured resolver.
+    let finding_artifact_ref = verify_finding(&finding, &finding.issuer, input.keys)
+        .map_err(FindingChallengeInadmissible::FindingRejected)?;
+    if finding_artifact_ref != challenge.finding_artifact_ref {
         return Err(FindingChallengeInadmissible::FindingBindingMismatch(
-            "finding_artifact_sha256",
+            "finding_artifact_ref",
         ));
     }
     if finding.finding_id != challenge.finding_id {
@@ -158,7 +168,8 @@ fn adjudicate(
         challenge,
         finding: &finding,
         profile: &input.profile.body,
-        profile_envelope_sha256: &profile_envelope_sha256,
+        profile_ref,
+        keys: input.keys,
         governance_policy: input.pinned_governance_policy,
         purchase_authority: input.pinned_purchase_authority,
         failed_delivery_authority: input.pinned_failed_delivery_authority,
@@ -171,7 +182,7 @@ fn adjudicate(
     let adjudication = match (&challenge.evidence, input.evidence) {
         (
             FindingChallengeEvidence::DigestMismatch {
-                failed_delivery_envelope_sha256,
+                failed_delivery_ref,
                 deny_receipt_ref,
                 deny_checkpoint_ref,
             },
@@ -180,7 +191,7 @@ fn adjudicate(
             &context,
             input.pinned_authority_status_key,
             input.evaluated_at,
-            failed_delivery_envelope_sha256,
+            *failed_delivery_ref,
             deny_receipt_ref,
             deny_checkpoint_ref,
             evidence,
@@ -189,21 +200,21 @@ fn adjudicate(
             FindingChallengeEvidence::EvidenceInvalid {
                 challenged_evidence_receipt_refs,
                 challenged_checkpoint_ref,
-                purchase_record_envelope_sha256,
+                purchase_record_ref,
             },
             FindingChallengeClassEvidence::EvidenceInvalid(evidence),
         ) => evaluate_evidence_invalid(
             &context,
             challenged_evidence_receipt_refs,
             challenged_checkpoint_ref,
-            purchase_record_envelope_sha256,
+            *purchase_record_ref,
             evidence,
         )?,
         (
             FindingChallengeEvidence::ReplayContradiction {
                 reproduction,
                 recipe_preimage,
-                purchase_record_envelope_sha256,
+                purchase_record_ref,
             },
             FindingChallengeClassEvidence::ReplayContradiction(evidence),
         ) => evaluate_replay_contradiction(
@@ -212,7 +223,7 @@ fn adjudicate(
             input.evaluated_at,
             reproduction,
             recipe_preimage,
-            purchase_record_envelope_sha256,
+            *purchase_record_ref,
             evidence,
         )?,
         _ => return Err(FindingChallengeInadmissible::ClassEvidenceMismatch),
@@ -292,6 +303,7 @@ fn governance_status_establishes_profile_issuance(
         || verify_signed_authority_status(
             input.governance_authority_status,
             input.pinned_authority_status_key,
+            input.keys,
         )
         .is_err()
     {

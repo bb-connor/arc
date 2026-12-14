@@ -18,7 +18,7 @@ use chio_settle::channel::{
     VerifiedSignedChannelReleaseAuthorizationV1, CHANNEL_RELEASE_BROADCAST_EFFECT_KIND,
     CHANNEL_RELEASE_ROOT_PUBLICATION_EFFECT_KIND,
 };
-use chio_settle::{PreparedAuthorizedChannelMerkleReleaseV1, SettlementChainConfig};
+use chio_settle::{PreparedAuthorizedChannelEscrowReleaseV1, SettlementChainConfig};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior,
 };
@@ -177,7 +177,7 @@ pub struct VerifiedChannelReleasePublicationV1 {
 impl VerifiedChannelReleasePublicationV1 {
     pub fn verify(
         authorization: &VerifiedSignedChannelReleaseAuthorizationV1,
-        prepared: &PreparedAuthorizedChannelMerkleReleaseV1,
+        prepared: &PreparedAuthorizedChannelEscrowReleaseV1,
         closing: &VerifiedChannelLifecycleSnapshotV1,
     ) -> Result<Self, ChannelReleasePublisherError> {
         Ok(Self {
@@ -250,17 +250,17 @@ struct ChannelReleasePublisherCandidate {
     escrow_deadline_unix_ms: u64,
     publisher_fence: u64,
     authorized_at_unix_ms: u64,
-    frost_slot_id: String,
-    frost_authorization_id: String,
-    frost_action_digest: String,
-    frost_envelope_digest: String,
-    frost_scope_id: String,
-    frost_resource_id: String,
-    frost_resource_version: u64,
-    frost_resource_fence: u64,
-    frost_roster_digest: String,
-    frost_key_epoch: u64,
-    frost_issued_at_unix_ms: u64,
+    quorum_slot_id: String,
+    quorum_authorization_id: String,
+    quorum_action_digest: String,
+    quorum_signer_set_digest: String,
+    quorum_scope_id: String,
+    quorum_resource_id: String,
+    quorum_resource_version: u64,
+    quorum_resource_fence: u64,
+    quorum_roster_digest: String,
+    quorum_key_epoch: u64,
+    quorum_issued_at_unix_ms: u64,
     publication_root: String,
     root_operation_id: String,
     root_effect_slot_id: String,
@@ -285,7 +285,7 @@ struct ChannelReleasePublisherCandidate {
 impl ChannelReleasePublisherCandidate {
     fn from_verified(
         authorization: &VerifiedSignedChannelReleaseAuthorizationV1,
-        prepared: &PreparedAuthorizedChannelMerkleReleaseV1,
+        prepared: &PreparedAuthorizedChannelEscrowReleaseV1,
         closing: &VerifiedChannelLifecycleSnapshotV1,
     ) -> Result<Self, ChannelReleasePublisherError> {
         let authority = authorization.authority();
@@ -294,7 +294,6 @@ impl ChannelReleasePublisherCandidate {
         if prepared.authorization() != binding
             || prepared.authorization_digest() != authority.authorization_digest()
             || body.authority() != binding
-            || body.publication_root() != prepared.publication_root()
         {
             return Err(invalid(
                 "prepared channel release lost its verified authorization",
@@ -322,7 +321,7 @@ impl ChannelReleasePublisherCandidate {
                 "signed channel release authorization changed the prepared release",
             ));
         }
-        let frost = binding.frost();
+        let quorum = binding.quorum();
         Ok(Self {
             channel_id: binding.channel_id().to_owned(),
             chain_id: binding.escrow_reference().chain_id.clone(),
@@ -367,17 +366,17 @@ impl ChannelReleasePublisherCandidate {
             escrow_deadline_unix_ms: binding.escrow_deadline_unix_ms(),
             publisher_fence: binding.publisher_fence(),
             authorized_at_unix_ms: binding.authorized_at_unix_ms(),
-            frost_slot_id: frost.authorization_slot_id.clone(),
-            frost_authorization_id: frost.authorization_id.clone(),
-            frost_action_digest: frost.action_digest.clone(),
-            frost_envelope_digest: frost.signed_envelope_digest.clone(),
-            frost_scope_id: binding.frost_scope_id().to_owned(),
-            frost_resource_id: binding.frost_resource_id().to_owned(),
-            frost_resource_version: binding.frost_resource_version(),
-            frost_resource_fence: binding.frost_resource_fence(),
-            frost_roster_digest: binding.frost_roster_digest().to_owned(),
-            frost_key_epoch: binding.frost_key_epoch(),
-            frost_issued_at_unix_ms: binding.frost_issued_at_unix_ms(),
+            quorum_slot_id: quorum.authorization_slot_id.clone(),
+            quorum_authorization_id: quorum.authorization_id.clone(),
+            quorum_action_digest: quorum.action_digest.clone(),
+            quorum_signer_set_digest: quorum.signer_set_digest.clone(),
+            quorum_scope_id: binding.quorum_scope_id().to_owned(),
+            quorum_resource_id: binding.quorum_resource_id().to_owned(),
+            quorum_resource_version: binding.quorum_resource_version(),
+            quorum_resource_fence: binding.quorum_resource_fence(),
+            quorum_roster_digest: binding.quorum_roster_digest().to_owned(),
+            quorum_key_epoch: binding.quorum_key_epoch(),
+            quorum_issued_at_unix_ms: binding.quorum_issued_at_unix_ms(),
             publication_root: body.publication_root().to_owned(),
             root_operation_id: root.operation_id.clone(),
             root_effect_slot_id: root.effect_slot_id.clone(),
@@ -415,12 +414,12 @@ impl ChannelReleasePublisherCandidate {
         &self,
         slot: &EconomicEffectSlotV1,
     ) -> Result<(), ChannelReleasePublisherError> {
-        let frost = slot.frost.as_ref();
+        let quorum = slot.quorum.as_ref();
         if slot.slot_id != self.release_effect_slot_id
             || slot.operation_id != self.release_operation_id
             || slot.resource_key.resource_family != "channel_escrow_reservation"
             || slot.resource_key.scope_id != self.release_effect_scope_id
-            || slot.resource_key.scope_id != self.frost_scope_id
+            || slot.resource_key.scope_id != self.quorum_scope_id
             || slot.resource_key.resource_id != self.channel_id
             || slot.effect_kind != self.release_effect_kind
             || slot.effect_kind != CHANNEL_RELEASE_BROADCAST_EFFECT_KIND
@@ -428,14 +427,14 @@ impl ChannelReleasePublisherCandidate {
             || slot.parameters_digest != self.release_call_digest
             || slot.parameters_digest != self.prepared_call_digest
             || slot.resource_head_digest != self.release_resource_head_digest
-            || slot.action_digest != self.frost_action_digest
+            || slot.action_digest != self.quorum_action_digest
             || slot.admission_handoff.state != EconomicAdmissionHandoffStateV1::MutationSubmitted
             || slot.state != EconomicEffectStateV1::DispatchCommitted
-            || frost.is_none_or(|binding| {
-                binding.authorization_slot_id != self.frost_slot_id
-                    || binding.authorization_id != self.frost_authorization_id
-                    || binding.action_digest != self.frost_action_digest
-                    || binding.signed_envelope_digest != self.frost_envelope_digest
+            || quorum.is_none_or(|binding| {
+                binding.authorization_slot_id != self.quorum_slot_id
+                    || binding.authorization_id != self.quorum_authorization_id
+                    || binding.action_digest != self.quorum_action_digest
+                    || binding.signer_set_digest != self.quorum_signer_set_digest
             })
         {
             return Err(ChannelReleasePublisherError::Fenced);
@@ -508,7 +507,7 @@ impl SqliteChannelReleasePublisherStore {
             .map_err(|error| invalid(error.to_string()))?;
         self.qualify_new_dispatch(candidate, &dispatch, fence, trusted_now_unix_ms)?;
         Err(ChannelReleasePublisherError::BroadcastDisabled(
-            "deterministic raw transaction signing, nonce leasing, recovery, and live FROST/operator key resolution are unavailable".to_owned(),
+            "deterministic raw transaction signing, nonce leasing, recovery, and live quorum/operator key resolution are unavailable".to_owned(),
         ))
     }
 

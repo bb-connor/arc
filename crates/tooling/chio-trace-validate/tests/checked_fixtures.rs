@@ -11,7 +11,7 @@ fn checked_signed_traces_match_the_deterministic_builder() -> Result<(), TraceEr
     let fixture_dir = root.join("formal/tla/trace/fixtures");
     let good = support::good_trace()?;
     let bad = support::bad_trace()?;
-    let trusted_key = format!("{}\n", good.observer_key.to_hex());
+    let trusted_key = format!("{}\n", good.observer_key.to_text());
 
     let expected = [
         (fixture_dir.join("revocation-good.ndjson"), good.ndjson),

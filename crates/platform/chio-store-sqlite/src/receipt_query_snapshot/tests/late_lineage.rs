@@ -16,7 +16,7 @@ use super::super::service::{
     ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
 };
 use super::service::{config, ready, wait_for};
-use super::support::{keypair, Fixture, Spec};
+use super::support::{capability_signer, issuer_keypair, keypair, Fixture, Spec};
 use crate::receipt_store::retained_read::unrecorded_lineage_reads_for_test;
 
 const CAPABILITY: &str = "cap-late";
@@ -28,7 +28,7 @@ fn holder() -> Keypair {
 }
 
 fn late_subject() -> String {
-    holder().public_key().to_hex()
+    holder().public_key().id().to_hex()
 }
 
 fn token() -> CapabilityToken {
@@ -36,11 +36,10 @@ fn token() -> CapabilityToken {
 }
 
 fn token_for(capability: &str, subject: &Keypair) -> CapabilityToken {
-    let issuer = keypair();
     let body = CapabilityTokenBody {
         id: capability.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer_keypair().public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
@@ -60,7 +59,7 @@ fn token_for(capability: &str, subject: &Keypair) -> CapabilityToken {
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, &issuer).unwrap()
+    CapabilityToken::sign(body, &capability_signer()).unwrap()
 }
 
 fn spec(index: u64, capability: &str, subject: Option<&str>) -> Spec {
@@ -901,7 +900,7 @@ fn refused_lineage_subject_stays_invalid(captured: bool) {
         )
         .unwrap();
     let subject = if captured {
-        Keypair::from_seed(&[0x63; 32]).public_key().to_hex()
+        Keypair::from_seed(&[0x63; 32]).public_key().id().to_hex()
     } else {
         late_subject()
     };

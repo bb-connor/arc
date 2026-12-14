@@ -120,7 +120,7 @@ pub(crate) fn finish_agent_web_bundle(mut builder: AgentWebBundleBuilder) -> Age
         chio_agent_web_interop::agent_web_passport_scope_sha256(&builder.passport)
             .test_expect("Agent Web passport scope hashes");
     bind_agent_web_envelope_manifest_digests(&mut builder.artifacts, &mut builder.graph_nodes);
-    sign_agent_web_envelopes(
+    content_address_agent_web_envelopes(
         &mut builder.artifacts,
         &mut builder.graph_nodes,
         &passport_scope_sha256,

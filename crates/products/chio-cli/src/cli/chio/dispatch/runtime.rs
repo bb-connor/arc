@@ -24,11 +24,7 @@ pub(crate) use orchestration::{
     cmd_chio_runtime_orchestrate_plan, cmd_chio_runtime_orchestrate_resume,
     cmd_chio_runtime_orchestrate_run, cmd_chio_runtime_orchestrate_status,
 };
-pub(crate) use signing::{
-    cmd_chio_runtime_peer_weights_hash, cmd_chio_runtime_sign_peer_weights,
-    cmd_chio_runtime_sign_pheromone_query_report, cmd_chio_runtime_sign_policy,
-    cmd_chio_runtime_sign_trust_input,
-};
+pub(crate) use signing::cmd_chio_runtime_sign_trust_input;
 
 #[cfg(test)]
 pub(crate) fn canonical_sha256_json<T: serde::Serialize>(
