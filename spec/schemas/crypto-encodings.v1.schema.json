@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio.world/schemas/crypto-encodings.v1.schema.json",
+  "title": "Chio key, signature, key id and DID string encodings",
+  "description": "Canonical string encodings for ML-DSA-87 public keys (pk1.) and signatures (sig1.), SLH-DSA-SHA2-256s seal keys (rpk1.) and seals (rsig1.), key ids and did:chio identifiers. Key and signature text is the label, a dot and unpadded base64url; the length is pinned with minLength and maxLength because RE2 refuses a repeat count above 1000. A key id is SHA-256 over the key-id domain, the key kind and the key bytes, in 64 lowercase hex. scripts/check-schema-encodings.py keeps every mapped site in spec/schemas equal to the definition it is mapped to.",
+  "$defs": {
+    "publicKey": {
+      "type": "string",
+      "minLength": 3460,
+      "maxLength": 3460,
+      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$"
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "didChio": {
+      "type": "string",
+      "pattern": "^did:chio:[0-9a-f]{64}$"
+    },
+    "sealPublicKey": {
+      "type": "string",
+      "minLength": 91,
+      "maxLength": 91,
+      "pattern": "^rpk1\\.[A-Za-z0-9_-]*[AQgw]$"
+    },
+    "sealSignature": {
+      "type": "string",
+      "minLength": 39729,
+      "maxLength": 39729,
+      "pattern": "^rsig1\\.[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$"
+    },
+    "didChioKeyFragment": {
+      "type": "string",
+      "pattern": "^did:chio:[0-9a-f]{64}#key-1$"
+    }
+  }
+}

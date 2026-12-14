@@ -28,11 +28,11 @@ async fn protect_transport_denies_public_plaintext_before_spec_or_store_work(
 #[tokio::test]
 async fn protect_transport_serves_over_tls() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+    let identity = chio_pki::fixtures::chio_fixture(&["localhost"])?;
     let cert = directory.path().join("cert.pem");
     let key = directory.path().join("key.pem");
-    std::fs::write(&cert, identity.cert.pem())?;
-    std::fs::write(&key, identity.key_pair.serialize_pem())?;
+    std::fs::write(&cert, format!("{}{}", identity.leaf_pem, identity.root_pem))?;
+    std::fs::write(&key, &identity.leaf_key_pem)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -45,6 +45,7 @@ async fn protect_transport_serves_over_tls() -> Result<(), Box<dyn std::error::E
         tls_cert: Some(cert),
         tls_key: Some(key),
         allow_plaintext: false,
+        tls_profile: Default::default(),
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(ProtectProxy::new(config).run_with_observer(|address| {
@@ -53,8 +54,10 @@ async fn protect_transport_serves_over_tls() -> Result<(), Box<dyn std::error::E
     let address = tokio::time::timeout(std::time::Duration::from_secs(5), receiver).await??;
     let client = reqwest::Client::builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            identity.cert.pem().as_bytes(),
+        .tls_backend_preconfigured(chio_tls::chio_client(
+            &chio_tls::ChioTrust::from_roots(vec![identity.root_der.clone()])?,
+            None,
+            &[b"http/1.1"],
         )?)
         .build()?;
     let response = client

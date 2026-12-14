@@ -151,7 +151,7 @@ fn checkpoint_equivocation_inspection_count_for_test() -> usize {
 /// of the key.
 #[must_use]
 pub fn checkpoint_log_id(checkpoint: &KernelCheckpoint) -> String {
-    format!("local-log-{}", checkpoint.body.kernel_key.id().to_hex())
+    format!("local-log-{}", checkpoint.body.signer.to_hex())
 }
 
 #[must_use]
@@ -339,7 +339,7 @@ pub fn build_checkpoint_publication(
         checkpoint_sha256: checkpoint_body_sha256(&checkpoint.body)?,
         merkle_root: checkpoint.body.merkle_root,
         published_at: checkpoint.body.issued_at,
-        kernel_key: checkpoint.body.kernel_key.clone(),
+        signer: checkpoint.body.signer,
         log_tree_size: checkpoint_log_tree_size(&checkpoint.body),
         entry_start_seq: checkpoint.body.batch_start_seq,
         entry_end_seq: checkpoint.body.batch_end_seq,
@@ -911,7 +911,7 @@ fn checkpoint_publication_from_validated(
         checkpoint_sha256: checkpoint.checkpoint_sha256.clone(),
         merkle_root: checkpoint.checkpoint.body.merkle_root,
         published_at: checkpoint.checkpoint.body.issued_at,
-        kernel_key: checkpoint.checkpoint.body.kernel_key.clone(),
+        signer: checkpoint.checkpoint.body.signer,
         log_tree_size: checkpoint.log_tree_size,
         entry_start_seq: checkpoint.checkpoint.body.batch_start_seq,
         entry_end_seq: checkpoint.checkpoint.body.batch_end_seq,
@@ -1531,7 +1531,7 @@ fn resolve_checkpoint_signer(
     checkpoint: &KernelCheckpoint,
     keys: &dyn RoleKeyResolver,
 ) -> Result<PublicKey, CheckpointError> {
-    let signer_id = checkpoint.body.kernel_key.id();
+    let signer_id = checkpoint.body.signer;
     keys.resolve(AuthorityRole::Checkpoint, &signer_id)
         .filter(|key| key.id() == signer_id)
         .ok_or(CheckpointError::UntrustedSigner)
@@ -1595,7 +1595,7 @@ pub fn verify_checkpoint_integrity<'a>(
     keys: &dyn KeyResolver,
 ) -> Result<IntegrityOnlyCheckpoint<'a>, CheckpointError> {
     validate_checkpoint_statement(checkpoint)?;
-    let signer_id = checkpoint.body.kernel_key.id();
+    let signer_id = checkpoint.body.signer;
     let key = keys
         .resolve(&signer_id)
         .filter(|key| key.id() == signer_id)

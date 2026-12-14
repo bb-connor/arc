@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::{sign_wrapped_for_identity, verify_wrapped};
+use chio_core_types::{canonical_json_bytes, PublicKey, Signature, Signer};
 use chio_security_types::ports::{
     Digest32, PortError, PortErrorKind, PortResult, RecordId, TenantId, WatermarkObservationStore,
     WatermarkSequenceStore,
@@ -213,7 +213,7 @@ pub struct WatermarkIssuerConfig {
 }
 
 pub struct WatermarkIssuerDependencies {
-    pub signer: Arc<dyn SigningBackend>,
+    pub signer: Arc<dyn Signer>,
     pub keys: Arc<dyn WatermarkKeyResolver>,
     pub registry: PrivateDecoyRegistry,
     pub contexts: Arc<dyn WatermarkSourceContextResolver>,
@@ -331,14 +331,15 @@ impl WatermarkIssuer {
             .sequences
             .reserve(&reservation)
             .map_err(map_sequence_error)?;
-        let wrapper_body = CanonicalBytes::from_serializable(&payload)
-            .map_err(|_| WatermarkIssueError::Encoding)?;
-        let signature = self
-            .dependencies
-            .signer
-            .sign_wrapped(ENVELOPE_SCHEMA, &wrapper_body)
-            .map_err(|_| WatermarkIssueError::SigningFailed)?
-            .signature;
+        let signature = sign_wrapped_for_identity(
+            self.dependencies.signer.as_ref(),
+            &trusted.public_key,
+            ENVELOPE_SCHEMA,
+            &payload,
+        )
+        .map_err(|_| WatermarkIssueError::SigningFailed)?
+        .0
+        .signature;
         SignedWatermarkEnvelope {
             schema: ENVELOPE_SCHEMA.to_string(),
             payload,

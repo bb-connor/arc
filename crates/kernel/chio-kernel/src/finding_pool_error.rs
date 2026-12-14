@@ -53,8 +53,6 @@ pub enum FindingPoolLedgerError {
     ReceiptAuthorityMissing,
     #[error("finding pool receipt outbox has receipts but no bound receipt authority")]
     UnauthoredReceiptOutbox,
-    #[error("finding pool mutation receipt authority is already configured for this kernel")]
-    ReceiptAuthorityAlreadyConfigured,
     #[error("finding pool mutation receipts require a durable ordinary receipt store")]
     DurableReceiptStoreMissing,
     #[error("finding pool ledger storage failed: {0}")]

@@ -15,8 +15,8 @@ use chio_reputation::{
     ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 
-fn did_from_public_key(public_key: chio_core::PublicKey) -> DidChio {
-    DidChio::from_public_key(public_key).expect("ed25519 key")
+fn did_for(public_key: chio_core::PublicKey) -> DidChio {
+    DidChio::for_public_key(&public_key)
 }
 
 fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
@@ -97,14 +97,17 @@ fn sample_passport(subject_seed: u8, issuer_seed: u8) -> AgentPassport {
     let subject = Keypair::from_seed(&[subject_seed; 32]);
     let issuer = Keypair::from_seed(&[issuer_seed; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&subject.public_key().to_hex()),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
+        sample_scorecard(&subject.public_key().id().to_string()),
         sample_evidence(),
         1_710_000_000,
         1_710_086_400,
     )
     .expect("credential");
-    let subject_did = did_from_public_key(subject.public_key());
+    let subject_did = did_for(subject.public_key());
     build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport")
 }
 

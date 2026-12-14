@@ -7,8 +7,8 @@ type ClaimMutation = fn(&mut SupplementalQuotaVerificationRecord);
 type NamedClaimMutation = (&'static str, ClaimMutation);
 type ExpectedClaimMutation = (SupplementalQuotaError, ClaimMutation);
 
-fn key(seed: u8) -> PublicKey {
-    Keypair::from_seed(&[seed; 32]).public_key()
+fn key(seed: u8) -> KeyId {
+    Keypair::from_seed(&[seed; 32]).public_key().id()
 }
 
 fn digest(hex_digit: char) -> String {
@@ -76,7 +76,7 @@ fn claim(
         capability_digest: context.capability_digest.clone(),
         request_namespace_digest: context.request_namespace_digest.clone(),
         operation_id: context.operation_id.clone(),
-        subject: context.subject.clone(),
+        subject: context.subject,
         request_id: context.request_id.clone(),
         normalized_destination: context.normalized_destination.clone(),
         arguments_hash: context.arguments_hash.clone(),
@@ -565,7 +565,7 @@ fn canonical_hash_vectors_are_stable() -> Result<(), Box<dyn std::error::Error>>
     let mut vector_context = context();
     vector_context.capability_id = "cap-vector".to_string();
     vector_context.subject =
-        PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?;
+        KeyId::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?;
     vector_context.request_id = "request-vector".to_string();
 
     assert_eq!(

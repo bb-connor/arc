@@ -1626,6 +1626,10 @@ fn validate_sidecars(
 }
 
 #[cfg(test)]
+#[path = "remote_projection/test_signing.rs"]
+pub(crate) mod test_signing;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 

@@ -83,11 +83,7 @@ impl ChioKernel {
         // binding represents an absent tenant.
         let persisted = binding.to_persisted();
         let tenant = persisted.authenticated_tenant_id.as_str();
-        let selection = if tenant == LOCAL_SYSTEM_TENANT_ID {
-            ReceiptTenant::LocalSystem
-        } else {
-            ReceiptTenant::Authenticated(tenant)
-        };
+        let selection = ReceiptTenant::from_bound(tenant);
         if self
             .receipt_namespace_for_tenant(snapshot, selection)?
             .digest()

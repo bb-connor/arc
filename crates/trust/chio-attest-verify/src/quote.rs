@@ -19,7 +19,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::KeyId;
 use sha2::{Digest, Sha256};
 
 /// TEE family that produced a verified quote.
@@ -97,15 +97,15 @@ impl fmt::Display for QuoteTcbStatus {
 /// or against a different receipt history.
 #[derive(Debug, Clone, Copy)]
 pub struct QuoteVerificationContext<'a> {
-    pub kernel_pk: &'a PublicKey,
+    pub kernel_key: &'a KeyId,
     pub receipt_root: &'a [u8; 32],
 }
 
 impl<'a> QuoteVerificationContext<'a> {
     #[must_use]
-    pub fn new(kernel_pk: &'a PublicKey, receipt_root: &'a [u8; 32]) -> Self {
+    pub fn new(kernel_key: &'a KeyId, receipt_root: &'a [u8; 32]) -> Self {
         Self {
-            kernel_pk,
+            kernel_key,
             receipt_root,
         }
     }
@@ -115,7 +115,7 @@ impl<'a> QuoteVerificationContext<'a> {
     /// against this value over the entire 64-byte slot.
     #[must_use]
     pub fn expected_report_data(self) -> [u8; 64] {
-        expect_report_data(self.kernel_pk, self.receipt_root)
+        expect_report_data(self.kernel_key, self.receipt_root)
     }
 }
 
@@ -146,26 +146,25 @@ impl VerifiedQuote {
     }
 }
 
+/// Domain string that opens the `report_data` digest transcript.
+const REPORT_DATA_DOMAIN: &[u8] = b"chio.tee.report-data.v1\0";
+
 /// Bind a quote to the Chio kernel signing key and receipt root.
 ///
-/// Layout: bytes `0..32` are `SHA256(kernel_signing_pk_canonical_bytes
-/// || receipt_root)`; bytes `32..64` are right-padded with `0x00` to
-/// fill the full 64-byte `report_data` slot. Verifiers MUST byte-compare
-/// the entire 64-byte slot, including the zero padding, so a quote that
-/// stuffs unrelated bytes into `32..64` is rejected.
-///
-/// `kernel_signing_pk_canonical_bytes` is the algorithm-prefixed hex
-/// rendering of the kernel public key (`Ed25519` bare hex, `p256:<hex>`,
-/// `p384:<hex>`, `hybrid:<...>`). That encoding is the canonical-JSON form
-/// locked by the wire spec, so the binding is byte-stable across the wire.
+/// Layout: bytes `0..32` are `SHA256(REPORT_DATA_DOMAIN || kernel KeyId
+/// (32 bytes) || receipt_root (32 bytes))`; bytes `32..64` are zero. The
+/// `KeyId` is the SHA-256 identity of the kernel's ML-DSA-87 key, so it
+/// binds the key as strongly as the full key bytes would. Verifiers MUST
+/// byte-compare the entire 64-byte slot, including the zero padding, so a
+/// quote that stuffs unrelated bytes into `32..64` is rejected.
 #[must_use]
-pub fn expect_report_data(kernel_pk: &PublicKey, receipt_root: &[u8; 32]) -> [u8; 64] {
+pub fn expect_report_data(kernel_key: &KeyId, receipt_root: &[u8; 32]) -> [u8; 64] {
     let mut hasher = Sha256::new();
-    kernel_pk.with_hex_bytes(|bytes| hasher.update(bytes));
+    hasher.update(REPORT_DATA_DOMAIN);
+    hasher.update(kernel_key.as_bytes());
     hasher.update(receipt_root);
 
     let digest = hasher.finalize();
-    // Right-pad with [0u8; 32] to fill the 64-byte report_data slot.
     let mut report_data = [0u8; 64];
     report_data[..32].copy_from_slice(&digest);
     report_data

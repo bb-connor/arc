@@ -7,8 +7,8 @@
   "required": [
     "schema",
     "operation",
-    "enforcementEnvelopeSha256",
-    "bondSnapshotEnvelopeSha256",
+    "enforcementBodyRef",
+    "bondSnapshotBodyRef",
     "enforcementId",
     "liabilityKey",
     "chainId",
@@ -16,16 +16,14 @@
     "vaultId",
     "blockNumber",
     "blockHash",
-    "identityRegistryRecord",
-    "operatorKeyHash",
-    "operatorKeyEpoch",
+    "operatorKeyId",
     "finalityRequirement"
   ],
   "properties": {
     "schema": { "const": "chio.finding.bond-observation-request.v1" },
     "operation": { "enum": ["observe", "observe_reconciliation"] },
-    "enforcementEnvelopeSha256": { "$ref": "#/$defs/digest" },
-    "bondSnapshotEnvelopeSha256": { "$ref": "#/$defs/digest" },
+    "enforcementBodyRef": { "$ref": "#/$defs/digest" },
+    "bondSnapshotBodyRef": { "$ref": "#/$defs/digest" },
     "enforcementId": { "$ref": "#/$defs/digest" },
     "liabilityKey": { "$ref": "#/$defs/digest" },
     "chainId": { "$ref": "#/$defs/text" },
@@ -33,13 +31,15 @@
     "vaultId": { "$ref": "#/$defs/text" },
     "blockNumber": { "$ref": "#/$defs/nonzeroIJsonU64" },
     "blockHash": { "$ref": "#/$defs/chainHash" },
-    "identityRegistryRecord": { "$ref": "#/$defs/text" },
-    "operatorKeyHash": { "$ref": "#/$defs/chainHash" },
-    "operatorKeyEpoch": { "$ref": "#/$defs/nonzeroIJsonU64" },
+    "operatorKeyId": { "$ref": "#/$defs/keyId" },
     "finalityRequirement": { "$ref": "#/$defs/finalityRequirement" }
   },
   "$defs": {
     "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

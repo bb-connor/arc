@@ -207,7 +207,7 @@ impl Pending {
             let fence = authority.mutation_fence();
             let operations = Arc::new(authority.admission_operation_store());
             let mut kernel = ChioKernel::new_with_clock(
-                kernel_config(keypair.clone()),
+                kernel_config(keypair.clone())?,
                 clock.port(PortRole::Kernel),
             );
             kernel.set_durable_admission_store(
@@ -258,7 +258,7 @@ impl Pending {
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel =
-            ChioKernel::new_with_clock(kernel_config(keypair), clock.port(PortRole::Kernel));
+            ChioKernel::new_with_clock(kernel_config(keypair)?, clock.port(PortRole::Kernel));
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),

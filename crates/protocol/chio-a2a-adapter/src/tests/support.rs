@@ -3,9 +3,9 @@ use super::*;
 pub(super) fn parse_pem_certificates(
     pem: &str,
     field_name: &str,
-) -> Result<Vec<ureq::rustls::pki_types::CertificateDer<'static>>, String> {
-    use ureq::rustls::pki_types::pem::PemObject as _;
-    ureq::rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes())
+) -> Result<Vec<chio_tls::rustls::pki_types::CertificateDer<'static>>, String> {
+    use chio_tls::rustls::pki_types::pem::PemObject as _;
+    chio_tls::rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("failed to parse {field_name}: {error}"))
 }
@@ -13,17 +13,10 @@ pub(super) fn parse_pem_certificates(
 pub(super) fn parse_pem_private_key(
     pem: &str,
     field_name: &str,
-) -> Result<ureq::rustls::pki_types::PrivateKeyDer<'static>, String> {
-    use ureq::rustls::pki_types::pem::PemObject as _;
-    ureq::rustls::pki_types::PrivateKeyDer::from_pem_slice(pem.as_bytes())
+) -> Result<chio_tls::rustls::pki_types::PrivateKeyDer<'static>, String> {
+    use chio_tls::rustls::pki_types::pem::PemObject as _;
+    chio_tls::rustls::pki_types::PrivateKeyDer::from_pem_slice(pem.as_bytes())
         .map_err(|error| format!("failed to parse {field_name}: {error}"))
-}
-
-pub(super) fn ensure_rustls_crypto_provider() {
-    static INIT: Once = Once::new();
-    INIT.call_once(|| {
-        let _ = ureq::rustls::crypto::aws_lc_rs::default_provider().install_default();
-    });
 }
 
 pub(super) fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
@@ -491,7 +484,6 @@ pub(super) struct FakeMtlsA2aServer {
 
 impl FakeMtlsA2aServer {
     pub(super) fn spawn_jsonrpc() -> Option<Self> {
-        ensure_rustls_crypto_provider();
         let materials = generate_mtls_test_materials();
         let listener = bind_fake_a2a_listener("fake mTLS A2A listener")?;
         let address = listener.local_addr().expect("listener address");
@@ -517,9 +509,9 @@ impl FakeMtlsA2aServer {
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .expect("set read timeout");
                 let connection =
-                    ureq::rustls::ServerConnection::new(Arc::clone(&server_tls_config))
+                    chio_tls::rustls::ServerConnection::new(Arc::clone(&server_tls_config))
                         .expect("create rustls server connection");
-                let mut stream = ureq::rustls::StreamOwned::new(connection, tcp_stream);
+                let mut stream = chio_tls::rustls::StreamOwned::new(connection, tcp_stream);
                 let request = match try_read_http_request(&mut stream) {
                     Ok(request) if !request.is_empty() => request,
                     Ok(_) => continue,
@@ -618,10 +610,12 @@ pub(super) fn generate_mtls_test_materials() -> MtlsTestMaterials {
     ca_params
         .distinguished_name
         .push(DnType::CommonName, "Chio Test Root CA");
-    let ca_key_pair = RcgenKeyPair::generate().expect("generate CA key");
+    let ca_key_pair = RcgenKeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).expect("generate CA key");
     let ca_cert = ca_params
         .self_signed(&ca_key_pair)
         .expect("self-sign CA certificate");
+    let root_ca_pem = ca_cert.pem();
+    let issuer = Issuer::new(ca_params, ca_key_pair);
 
     let mut server_params =
         CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])
@@ -631,9 +625,10 @@ pub(super) fn generate_mtls_test_materials() -> MtlsTestMaterials {
         .distinguished_name
         .push(DnType::CommonName, "localhost");
     server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let server_key_pair = RcgenKeyPair::generate().expect("generate server key");
+    let server_key_pair =
+        RcgenKeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).expect("generate server key");
     let server_cert = server_params
-        .signed_by(&server_key_pair, &ca_cert, &ca_key_pair)
+        .signed_by(&server_key_pair, &issuer)
         .expect("sign server certificate");
 
     let mut client_params = CertificateParams::new(Vec::<String>::new()).expect("client params");
@@ -642,12 +637,12 @@ pub(super) fn generate_mtls_test_materials() -> MtlsTestMaterials {
         .distinguished_name
         .push(DnType::CommonName, "Chio Test Client");
     client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-    let client_key_pair = RcgenKeyPair::generate().expect("generate client key");
+    let client_key_pair =
+        RcgenKeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).expect("generate client key");
     let client_cert = client_params
-        .signed_by(&client_key_pair, &ca_cert, &ca_key_pair)
+        .signed_by(&client_key_pair, &issuer)
         .expect("sign client certificate");
 
-    let root_ca_pem = ca_cert.pem();
     MtlsTestMaterials {
         root_ca_pem: root_ca_pem.clone(),
         client_cert_chain_pem: format!("{}{}", client_cert.pem(), root_ca_pem.clone()),
@@ -659,18 +654,9 @@ pub(super) fn generate_mtls_test_materials() -> MtlsTestMaterials {
 
 pub(super) fn build_test_server_tls_config(
     materials: &MtlsTestMaterials,
-) -> Arc<ureq::rustls::ServerConfig> {
-    let mut client_root_store = ureq::rustls::RootCertStore::empty();
-    for certificate in parse_pem_certificates(materials.root_ca_pem.as_str(), "mTLS test root CA")
-        .expect("parse test root CA")
-    {
-        client_root_store
-            .add(certificate)
-            .expect("add test root CA to verifier store");
-    }
-    let verifier = ureq::rustls::server::WebPkiClientVerifier::builder(Arc::new(client_root_store))
-        .build()
-        .expect("build client cert verifier");
+) -> Arc<chio_tls::rustls::ServerConfig> {
+    let client_roots = parse_pem_certificates(materials.root_ca_pem.as_str(), "mTLS test root CA")
+        .expect("parse test root CA");
     let server_cert_chain = parse_pem_certificates(
         materials.server_cert_chain_pem.as_str(),
         "mTLS test server certificate chain",
@@ -681,11 +667,15 @@ pub(super) fn build_test_server_tls_config(
         "mTLS test server private key",
     )
     .expect("parse server private key");
+    let identity = chio_tls::Identity::new(server_cert_chain, server_private_key)
+        .expect("test server identity");
     Arc::new(
-        ureq::rustls::ServerConfig::builder()
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(server_cert_chain, server_private_key)
-            .expect("build test mTLS server config"),
+        chio_tls::public_server(
+            identity,
+            chio_tls::ClientAuth::Required(client_roots),
+            &[b"http/1.1"],
+        )
+        .expect("build test mTLS server config"),
     )
 }
 

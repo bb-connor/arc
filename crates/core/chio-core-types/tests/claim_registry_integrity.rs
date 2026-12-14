@@ -188,8 +188,6 @@ fn financial_credential_required_claim_rows_are_registered() {
         "claim.fincred.premium_history.complete_window_bound",
         "claim.fincred.loss_history.complete_window_bound",
         "claim.fincred.settlement_reliability.fail_closed",
-        "claim.fincred.source_manifest.credential_set_bound",
-        "claim.fincred.presentation_challenge.signed_exact",
     ];
 
     for claim in required_claims {

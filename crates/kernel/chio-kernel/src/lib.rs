@@ -189,7 +189,7 @@ pub(crate) use chio_core::capability::{
     trust_policy::AttestationTrustPolicy,
 };
 #[cfg(not(loom))]
-pub(crate) use chio_core::crypto::{sha256_hex, Keypair};
+pub(crate) use chio_core::crypto::sha256_hex;
 #[cfg(not(loom))]
 pub(crate) use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -407,8 +407,7 @@ pub use chio_core::market::{
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::evaluation::{
-    evaluate_open_market_penalty, evaluate_open_market_penalty_with_trusted_signers,
-    OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
+    evaluate_open_market_penalty, OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest,
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::evidence::{
@@ -423,10 +422,9 @@ pub use chio_core::open_market::fee_schedule::{
 };
 #[cfg(not(loom))]
 pub use chio_core::open_market::penalty::{
-    build_open_market_penalty_artifact, build_open_market_penalty_artifact_with_trusted_signers,
-    OpenMarketAbuseClass, OpenMarketPenaltyAction, OpenMarketPenaltyArtifact,
-    OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest, OpenMarketPenaltyState,
-    SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
+    build_open_market_penalty_artifact, OpenMarketAbuseClass, OpenMarketPenaltyAction,
+    OpenMarketPenaltyArtifact, OpenMarketPenaltyEffectiveState, OpenMarketPenaltyIssueRequest,
+    OpenMarketPenaltyState, SignedOpenMarketPenalty, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA,
 };
 #[cfg(not(loom))]
 pub use chio_core::underwriting::{
@@ -654,15 +652,12 @@ pub use kernel::authorities::{
 };
 #[cfg(not(loom))]
 pub use kernel::{
-    active_response_admission_artifact_payload_digest,
-    active_response_artifact_authority_signing_body, active_response_submission_proof_digest,
+    active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
     derive_active_response_dispatch_id, prepare_response_dispatch, AcquiredNativeSecurityEgress,
-    ActiveResponseAdmissionRequest, ActiveResponseArtifactAuthorityAttestation,
-    ActiveResponseArtifactAuthorityAttestationBody,
-    ActiveResponseArtifactAuthorityAttestationError,
-    ActiveResponseArtifactAuthorityAttestationInput, ActiveResponseAuthorizationRequest,
-    ActiveResponseCommittedDispatch, ActiveResponseDispatchIdError, ActiveResponseDispatchIdInput,
-    ActiveResponseEffectEvidence, ActiveResponseExecutionApproval, ActiveResponseExecutionEvidence,
+    ActiveResponseAdmissionRequest, ActiveResponseArtifactDigestError,
+    ActiveResponseAuthorizationRequest, ActiveResponseCommittedDispatch,
+    ActiveResponseDispatchIdError, ActiveResponseDispatchIdInput, ActiveResponseEffectEvidence,
+    ActiveResponseExecutionApproval, ActiveResponseExecutionEvidence,
     ActiveResponseExecutionEvidenceParts, ActiveResponseExecutionOrigin,
     ActiveResponseExecutionOutcome, ActiveResponseExecutionRequest,
     ActiveResponseExecutorAuthority, ActiveResponseExecutorAuthorityIdentity,
@@ -697,9 +692,8 @@ pub use kernel::{
     SettlementRuntimeConfigError, StructuredErrorReport, ToolRefusal,
     VerifiedActiveResponseBindings, VerifiedFederationTreatyMaterial,
     VerifiedResponseSimulationAuthorization, ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA,
-    ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA, ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
-    CLIENT_DENIAL_CODES, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_SIZE_BYTES,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ACTIVE_RESPONSE_SUBMISSION_SCHEMA, CLIENT_DENIAL_CODES, DEFAULT_CHECKPOINT_BATCH_SIZE,
+    DEFAULT_MAX_SIZE_BYTES, DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
     DEFAULT_RECEIPT_APPEND_BUDGET_MS, DEFAULT_RECEIPT_WRITER_POLL_MS,
     DEFAULT_RECEIPT_WRITER_STALL_MS, DEFAULT_RETENTION_DAYS, EMERGENCY_STOP_DENY_REASON,
     MIN_RECEIPT_APPEND_BUDGET_MS,
