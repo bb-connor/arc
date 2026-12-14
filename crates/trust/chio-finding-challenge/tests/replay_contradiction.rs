@@ -6,9 +6,9 @@ mod support;
 use chio_core_types::canonical_json_string;
 use chio_core_types::crypto::sha256_hex;
 use chio_core_types::receipt::decision::Decision;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
-    compute_finding_id, sign_finding, verdict_for_replay_predicate, FindingChallengeVerdict,
+    compute_finding_id, sign_finding, verdict_for_replay_predicate, verify_finding,
+    FindingChallengeVerdict,
     FindingEvidenceClass, FindingGuaranteeClass, FindingReplayPredicateResult,
     FindingReplayRecipeInput, FindingReplayTerminalResult,
 };
@@ -18,6 +18,7 @@ use chio_finding_challenge::{
 };
 
 use support::{
+    sign_as, subject,
     expect_inadmissible, expect_reason, foreign_recipe_preimage, outcome_for, replay_case, world,
     world_with_classes, FindingClasses, PhaseShape, ReplayShape, TestResult, World, HEX64_ALT,
     HEX64_THIRD,
@@ -28,9 +29,9 @@ fn recommit_recipe(world: &mut World) -> TestResult {
     world.recipe_sha256 = sha256_hex(world.recipe_preimage.as_bytes());
     world.finding.replay_recipe_sha256 = Some(world.recipe_sha256.clone());
     world.finding.finding_id = compute_finding_id(&world.finding)?;
-    world.finding = sign_finding(world.finding.clone(), &world.issuer)?;
+    world.finding = sign_finding(world.finding.clone(), &subject(&world.issuer))?;
     world.raw_finding = canonical_json_string(&world.finding)?;
-    world.finding_artifact_sha256 = sha256_hex(world.raw_finding.as_bytes());
+    world.finding_artifact_ref = verify_finding(&world.finding, &world.finding.issuer, &world.keys)?;
     Ok(())
 }
 
@@ -198,7 +199,7 @@ fn a_reproduction_signed_by_a_revoked_replay_key_is_indeterminate() -> TestResul
     let mut case = replay_case(&world, &ReplayShape::default())?;
     let mut status = case.replay_authority_status.body.clone();
     status.revoked_from = Some(case.receipts[0].receipt.timestamp);
-    case.replay_authority_status = SignedExportEnvelope::sign(status, &world.authority_status)?;
+    case.replay_authority_status = sign_as(status, &world.authority_status)?;
     let reproductions = case.reproductions();
     let evidence = case.evidence(&reproductions);
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));

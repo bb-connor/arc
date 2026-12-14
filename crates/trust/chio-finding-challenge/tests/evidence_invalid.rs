@@ -3,7 +3,6 @@
 
 mod support;
 
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     FindingChallengeVerdict, FindingEvidenceClass, FindingGuaranteeClass, FindingReceiptRole,
 };
@@ -13,6 +12,7 @@ use chio_finding_challenge::{
 };
 
 use support::{
+    role_keys_without, sign_as, PRODUCTION_KERNEL_SEED,
     evidence_case, evidence_case_with_revocations, expect_inadmissible, expect_reason, outcome_for,
     world, world_with, world_with_classes, EvidenceShape, FindingClasses, ProductionShape,
     RevocationShape, TestResult, PUBLISHED_AT,
@@ -106,7 +106,7 @@ fn a_backdated_revocation_published_after_governance_withdrawal_cannot_uphold() 
     let mut late_publication = revoked[0].publication_status.body.clone();
     late_publication.observed_at = governance_revoked_from + 1;
     revoked[0].publication_status =
-        SignedExportEnvelope::sign(late_publication, &world.authority_status)?;
+        sign_as(late_publication, &world.authority_status)?;
     let case = evidence_case_with_revocations(&world, EvidenceShape::Sound, revoked)?;
     let proofs = case.revocation_proofs();
     let evidence = case.evidence(&proofs);
@@ -566,7 +566,7 @@ fn a_challenge_bound_to_another_findings_artifact_is_inadmissible() -> TestResul
 
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::FindingBindingMismatch("finding_artifact_sha256"),
+        &FindingChallengeInadmissible::FindingBindingMismatch("finding_artifact_ref"),
     )?;
     Ok(())
 }
@@ -633,5 +633,75 @@ fn an_evidence_set_smaller_than_the_contested_subset_is_inadmissible() -> TestRe
         &evaluation,
         &FindingChallengeInadmissible::EvidenceSetMismatch("challenged_receipts"),
     )?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// w4-trust card: signature invalidity needs a resolved key and logged bytes
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unresolved_key_does_not_establish_signature_invalidity() -> TestResult {
+    let mut world = world_with(
+        FindingClasses::default(),
+        ProductionShape::CheckpointedForeignSignature,
+    )?;
+    // The production receipt key is pinned by the profile but not enrolled
+    // in the deployment resolver, so its signature is unknowable, not bad.
+    world.keys = role_keys_without(PRODUCTION_KERNEL_SEED)?;
+    let case = evidence_case(&world, EvidenceShape::Sound)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+    let adjudication = evaluation
+        .adjudication()
+        .ok_or("an unresolved key still yields an adjudication")?;
+    assert_ne!(
+        adjudication.reason(),
+        FindingChallengeReason::EvidenceSignatureInvalid
+    );
+    assert_eq!(
+        adjudication.verdict(),
+        FindingChallengeVerdict::Indeterminate
+    );
+    assert!(!evaluation.authorizes_penalty());
+    Ok(())
+}
+
+#[test]
+fn resolved_signature_failure_requires_exact_logged_bytes() -> TestResult {
+    // The log commits the broken envelope: affirmative invalidity.
+    let logged = world_with(
+        FindingClasses::default(),
+        ProductionShape::CheckpointedForeignSignature,
+    )?;
+    let case = evidence_case(&logged, EvidenceShape::Sound)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&logged.input(&case.challenge, &evidence));
+    expect_reason(
+        &evaluation,
+        FindingChallengeReason::EvidenceSignatureInvalid,
+    )?;
+
+    // The same broken signature offered beside sound logged bytes proves
+    // nothing about the seller.
+    let supplied = world_with(
+        FindingClasses::default(),
+        ProductionShape::SuppliedForeignSignature,
+    )?;
+    let case = evidence_case(&supplied, EvidenceShape::Sound)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&supplied.input(&case.challenge, &evidence));
+    let adjudication = expect_reason(
+        &evaluation,
+        FindingChallengeReason::EvidenceReceiptNotEstablished,
+    )?;
+    assert_eq!(
+        adjudication.verdict(),
+        FindingChallengeVerdict::Indeterminate
+    );
     Ok(())
 }
