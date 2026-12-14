@@ -17,10 +17,11 @@ use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
 };
 use chio_kernel::admission_operation::{
-    AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
+    AdmissionAuthorityUse, AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
     AdmissionIncident, AdmissionProjectionContext, AdmissionReceiptMetadataV1,
     AdmissionReceiptSchema, AdmissionTerminalProjection, ObservationAttemptZero,
-    SignedAdmissionTerminalProjectionV1, VerifiedAdmissionReceipt, ADMISSION_RECEIPT_METADATA_KEY,
+    OriginalAdmissionAuthority, SignedAdmissionTerminalProjectionV1, VerifiedAdmissionReceipt,
+    ADMISSION_RECEIPT_METADATA_KEY,
 };
 use chio_kernel::tool_outcome::test_support::{
     prepared_evaluation, record_external_step, record_pure_step, resolve, returned_value,
@@ -29,7 +30,10 @@ use chio_kernel::tool_outcome::{
     sign_channel_terminal_outcome_commitment_for_test, ResolvedToolOutcomeV1,
     SettlementDispositionV1, ToolOutcomeTerminalEvidenceV1,
 };
-use chio_kernel::ReceiptStore;
+use chio_kernel::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+    ReceiptStore,
+};
 
 use super::*;
 
@@ -66,6 +70,41 @@ struct StagedTerminal {
     successor: ReservationBase,
 }
 
+/// The flow's original selection: its kernel key signs receipts, and a
+/// separate fixed key holds the dispatch slot the coordinator id derives from.
+fn original_snapshot(flow: &ReservationFlow) -> TestResult<Arc<KernelAuthoritySnapshot>> {
+    let slots = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt, &flow.kernel_key),
+            dispatch: role_signer(AuthorityRole::Dispatch, &dispatch_key()),
+            capability: role_signer(AuthorityRole::Capability, &Keypair::from_seed(&[38; 32])),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
+    Ok(Arc::new(KernelAuthoritySnapshot::new(
+        Arc::new(slots),
+        &std::collections::BTreeMap::new(),
+        &chio_core::crypto::KeySet::default(),
+    )?))
+}
+
+fn dispatch_key() -> Keypair {
+    Keypair::from_seed(&[37; 32])
+}
+
+fn claimant() -> TestResult<String> {
+    Ok(
+        chio_kernel::admission_operation::execution_nonce_coordinator_id(
+            &dispatch_key().public_key(),
+        )?
+        .as_str()
+        .to_owned(),
+    )
+}
+
 fn advance_operation(
     fixture: &Fixture,
     operation: AdmissionOperationV1,
@@ -95,11 +134,7 @@ fn live_dispatch_committed(
     fixture: &Fixture,
     flow: &ReservationFlow,
 ) -> TestResult<AdmissionOperationV1> {
-    let claimant = chio_kernel::admission_operation::execution_nonce_coordinator_id(
-        &flow.kernel_key.public_key(),
-    )?
-    .as_str()
-    .to_owned();
+    let claimant = claimant()?;
     let operation = stage_and_anchor_with_claimant(fixture, flow, &claimant)?;
     let lease = claim(
         fixture,
@@ -272,11 +307,7 @@ fn dispatch_advance(
         DISPATCH_ANCHOR_AT,
     )?;
     let committed = committed_view(&flow.committed, advance.batch())?;
-    let claimant = chio_kernel::admission_operation::execution_nonce_coordinator_id(
-        &flow.kernel_key.public_key(),
-    )?
-    .as_str()
-    .to_owned();
+    let claimant = claimant()?;
     let lease = claim(
         fixture,
         operation,
@@ -311,6 +342,7 @@ fn terminal_receipt(
     context: &AdmissionProjectionContext,
     flow: &ReservationFlow,
     outcome: &chio_kernel::tool_outcome::ToolOutcomeRecordV1,
+    original: &OriginalAdmissionAuthority,
 ) -> TestResult<VerifiedAdmissionReceipt> {
     let persisted = outcome.to_persisted();
     let ResolvedToolOutcomeV1::Resolved {
@@ -395,7 +427,7 @@ fn terminal_receipt(
     )?;
     Ok(VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         raw,
-        &flow.kernel_key.public_key(),
+        original,
         &Decision::Allow,
         persisted.tool_server.as_str(),
         persisted.tool_name.as_str(),
@@ -410,11 +442,7 @@ fn terminal_receipt(
 }
 
 fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<StagedTerminal> {
-    let claimant = chio_kernel::admission_operation::execution_nonce_coordinator_id(
-        &flow.kernel_key.public_key(),
-    )?
-    .as_str()
-    .to_owned();
+    let claimant = claimant()?;
     let operation = live_dispatch_committed(fixture, flow)?;
     let (_, dispatched) = dispatch_advance(fixture, flow, &operation)?;
     let (_, returned) = returned_value(
@@ -468,7 +496,14 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         &outcome,
         &evaluation,
     )?;
-    let receipt = terminal_receipt(&operation, &context, flow, &outcome)?;
+    let snapshot = original_snapshot(flow)?;
+    let original = OriginalAdmissionAuthority::for_test(
+        operation.binding(),
+        snapshot.clone(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    let receipt_signer = snapshot.authorities().receipt()?;
+    let receipt = terminal_receipt(&operation, &context, flow, &outcome, &original)?;
     let raw_receipt = receipt.receipt();
     let receipt_digest = chio_core::sha256_hex(&canonical_json_bytes(raw_receipt)?);
     let atom = ObligationAtomV1::new(ObligationAtomInputV1 {
@@ -624,7 +659,8 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         &receipt,
         &evidence,
         &context,
-        &flow.kernel_key,
+        &receipt_signer,
+        &original,
     )?;
     let terminal_outcome = verify_channel_terminal_outcome_commitment(
         &signed_outcome,
@@ -648,6 +684,7 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
             &receipt,
             &evidence,
             &verified_advance,
+            &original,
         )?;
     let persisted_outcome = outcome.to_persisted();
     let observer_work = ObservationAttemptZero::from_verified_for_test(
@@ -674,7 +711,8 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         &operation,
         &projection,
         &store.admission_projection_capabilities(),
-        &flow.kernel_key,
+        &receipt_signer,
+        &original,
     )?;
     store.stage_anchored_terminal_projection(
         &advance,
@@ -902,11 +940,7 @@ fn outcome_unknown_after_dispatch_keeps_the_reservation_live() -> TestResult {
     let _runtime = chio_test_support::clock::scope_unix_secs(1);
     let fixture = fixture()?;
     let flow = reservation_flow(&fixture.fence, "terminal-unknown")?;
-    let claimant = chio_kernel::admission_operation::execution_nonce_coordinator_id(
-        &flow.kernel_key.public_key(),
-    )?
-    .as_str()
-    .to_owned();
+    let claimant = claimant()?;
     let operation = live_dispatch_committed(&fixture, &flow)?;
     let operation = advance_operation(
         &fixture,
@@ -949,6 +983,13 @@ fn outcome_unknown_after_dispatch_keeps_the_reservation_live() -> TestResult {
         &flow.kernel_key,
         &channel_action()?.parameters,
     )?;
+    let snapshot = original_snapshot(&flow)?;
+    let original = OriginalAdmissionAuthority::for_test(
+        operation.binding(),
+        snapshot.clone(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    let receipt_signer = snapshot.authorities().receipt()?;
     let projection = AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
         context,
         incident: Box::new(incident),
@@ -961,7 +1002,8 @@ fn outcome_unknown_after_dispatch_keeps_the_reservation_live() -> TestResult {
             .authority
             .admission_operation_store()
             .admission_projection_capabilities(),
-        &flow.kernel_key,
+        &receipt_signer,
+        &original,
     )?;
     let terminal = fixture
         .authority

@@ -16,6 +16,7 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
         agent,
         kernel: original_kernel,
         calls,
+        origins,
     } = route;
     drop(original_kernel);
     let Fixture {
@@ -39,7 +40,7 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
         lock_root,
         _clock: Some(_clock),
     };
-    let mut kernel = kernel(&fixture, signer)?;
+    let mut kernel = kernel(&fixture, signer, &origins)?;
     kernel.set_operation_owned_dpop_authority(domain)?;
     kernel.register_tool_server(Box::new(Server(calls.clone())));
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
