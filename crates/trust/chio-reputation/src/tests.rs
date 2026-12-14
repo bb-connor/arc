@@ -272,8 +272,38 @@ mod tests {
 
     #[test]
     fn metric_value_clamps_inputs() {
-        assert_eq!(MetricValue::known(-1.0), MetricValue::Known(0.0));
-        assert_eq!(MetricValue::known(2.0), MetricValue::Known(1.0));
+        assert_eq!(MetricValue::known(-1.0), MetricValue::Known(Ppm::ZERO));
+        assert_eq!(MetricValue::known(2.0), MetricValue::Known(Ppm::ONE));
+        assert_eq!(MetricValue::known(f64::NAN), MetricValue::Unknown);
+        assert_eq!(MetricValue::known(f64::INFINITY), MetricValue::Unknown);
+    }
+
+    #[test]
+    fn ppm_above_one_million_is_refused() {
+        assert_eq!(Ppm::new(1_000_000), Ok(Ppm::ONE));
+        assert_eq!(Ppm::new(1_000_001), Err(PpmOutOfRange(1_000_001)));
+        assert!(serde_json::from_str::<Ppm>("1000001").is_err());
+        assert!(serde_json::from_str::<Ppm>("0.5").is_err());
+        assert!(serde_json::from_str::<Ppm>("-1").is_err());
+        assert_eq!(serde_json::from_str::<Ppm>("500000").ok(), Ppm::new(500_000).ok());
+    }
+
+    #[test]
+    fn metric_value_decodes_only_integer_ppm() {
+        let known: MetricValue =
+            serde_json::from_str(r#"{"state":"known","value_ppm":250000}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(known, MetricValue::Known(Ppm(250_000)));
+        assert!(serde_json::from_str::<MetricValue>(r#"{"state":"known","value_ppm":0.25}"#).is_err());
+        assert!(serde_json::from_str::<MetricValue>(r#"{"state":"known","value":0.25}"#).is_err());
+    }
+
+    #[test]
+    fn ppm_arithmetic_rounds_half_up_and_stays_in_range() {
+        assert_eq!(Ppm::ONE.scale(Ppm(250_000)), Ppm(250_000));
+        assert_eq!(Ppm(1).scale(Ppm(500_000)), Ppm(1));
+        assert_eq!(Ppm(1).scale(Ppm(499_999)), Ppm(0));
+        assert_eq!(Ppm(100).saturating_sub(Ppm(200)), Ppm::ZERO);
+        assert_eq!(Ppm::from_fraction(0.333_333_5), Some(Ppm(333_334)));
     }
 
     #[test]

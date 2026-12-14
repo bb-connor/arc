@@ -31,7 +31,7 @@ use chio_did::{DidChio, DidError};
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
     IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,
-    ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
+    Ppm, ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
