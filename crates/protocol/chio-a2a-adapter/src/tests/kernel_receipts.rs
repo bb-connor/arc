@@ -356,7 +356,6 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
 
 #[tokio::test]
 async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
-    ensure_rustls_crypto_provider();
     let Some(server) = FakeMtlsA2aServer::spawn_jsonrpc() else {
         return;
     };

@@ -557,3 +557,21 @@ fn chio_attest_buyer_dispatch_uses_canonical_crate_names() {
     assert!(!buyer_dispatch.contains("chio_attest_buyer_core::"));
     assert!(!buyer_dispatch.contains("chio_runtime_core::"));
 }
+
+#[test]
+fn process_default_tls_provider_is_external_after_install() -> Result<(), Box<dyn Error>> {
+    // Installing twice is a no-op, not an error. Other tests in this binary
+    // that build stock reqwest clients are unaffected: reqwest reads the
+    // default at build time and both providers work over plain HTTP.
+    chio_tls::install_process_default()?;
+    chio_tls::install_process_default()?;
+    let installed = chio_tls::rustls::crypto::CryptoProvider::get_default()
+        .ok_or("no process default provider")?;
+    let groups: Vec<chio_tls::rustls::NamedGroup> = installed
+        .kx_groups
+        .iter()
+        .map(|group| group.name())
+        .collect();
+    assert_eq!(groups, chio_tls::Profile::External.key_exchange_groups());
+    Ok(())
+}

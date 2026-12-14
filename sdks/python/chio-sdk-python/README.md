@@ -62,6 +62,8 @@ async def main() -> None:
             print(f"not authorized: {error}")
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 Caller preparation uses the kernel-mediated `POST /v1/evaluate` route,
 which requires a full signed capability token. Its reservation is not permission
 to execute. The trusted executor must use `start_mediated_execution`, verify and
