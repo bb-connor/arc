@@ -204,6 +204,25 @@ fn verify_refuses_a_tampered_receipt() -> TestResult {
 }
 
 #[test]
+fn allow_receipt_with_empty_content_hash_is_refused() -> TestResult {
+    let mut allow = body(&kernel(), "unbound-allow");
+    allow.content_hash = String::new();
+    let receipt = HttpReceipt::sign(allow, &receipt_signer(&kernel()))?;
+    assert!(receipt.is_allowed());
+    assert!(matches!(
+        verify_http_receipt(&receipt, &receipt_keys()?),
+        Err(ReceiptVerifyError::ParameterHashMismatch)
+    ));
+
+    let mut deny = body(&kernel(), "unbound-deny");
+    deny.content_hash = String::new();
+    deny.verdict = Verdict::deny("request body exceeds limit", "body-limit");
+    let receipt = HttpReceipt::sign(deny, &receipt_signer(&kernel()))?;
+    verify_http_receipt(&receipt, &receipt_keys()?)?;
+    Ok(())
+}
+
+#[test]
 fn refused_verification_is_never_http_200() {
     for reason in [
         RefusalReason::SignatureInvalid,

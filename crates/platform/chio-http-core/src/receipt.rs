@@ -514,9 +514,11 @@ pub fn verify_http_receipt<'a>(
     if compute_http_receipt_id(&body).map_err(ReceiptVerifyError::Canonical)? != receipt.id {
         return Err(ReceiptVerifyError::ReceiptIdMismatch);
     }
-    // A transport deny receipt carries no request content hash; any hash
-    // present must be lowercase SHA-256 hex.
-    if !receipt.content_hash.is_empty() && !is_lower_hex_64(&receipt.content_hash) {
+    // Only a deny may omit the request content hash (a transport deny
+    // receipt carries none); every other receipt must bind lowercase SHA-256
+    // hex.
+    let unbound_deny = receipt.content_hash.is_empty() && receipt.is_denied();
+    if !unbound_deny && !is_lower_hex_64(&receipt.content_hash) {
         return Err(ReceiptVerifyError::ParameterHashMismatch);
     }
     let body_ref = http_receipt_body_ref(receipt).map_err(ReceiptVerifyError::Canonical)?;
