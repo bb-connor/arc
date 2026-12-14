@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use chio_core_types::crypto::AuthorityRole;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
-use chio_kernel_core::ReceiptSigningError;
+use chio_kernel_core::{ReceiptSigningError, VerifiedCapability};
 use chio_log_redact::redacted;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
@@ -197,11 +197,17 @@ struct SigningInput {
     snapshot: Arc<KernelAuthoritySnapshot>,
     body: ChioReceiptBody,
     canonical_content: Vec<u8>,
+    verified: Option<VerifiedCapability>,
 }
 
 impl SigningInput {
     fn sign(self) -> Result<ChioReceipt, KernelError> {
-        sign_one(&self.snapshot, self.body, self.canonical_content)
+        sign_one(
+            &self.snapshot,
+            self.body,
+            self.canonical_content,
+            self.verified.as_ref(),
+        )
     }
 }
 
@@ -557,11 +563,13 @@ impl SigningTaskHandle {
         snapshot: Arc<KernelAuthoritySnapshot>,
         body: ChioReceiptBody,
         canonical_content: Vec<u8>,
+        verified: Option<VerifiedCapability>,
     ) -> Result<ChioReceipt, KernelError> {
         self.submit(SigningInput {
             snapshot,
             body,
             canonical_content,
+            verified,
         })
         .await
     }
@@ -678,6 +686,7 @@ impl SigningTaskHandle {
         snapshot: Arc<KernelAuthoritySnapshot>,
         body: ChioReceiptBody,
         canonical_content: Vec<u8>,
+        verified: Option<VerifiedCapability>,
     ) -> TrySignOutcome {
         // Per-request cap here too: an oversized preimage is returned unsent (the
         // Err variant means "not enqueued"). It is non-retryable, but the bounded
@@ -717,6 +726,7 @@ impl SigningTaskHandle {
                 snapshot,
                 body,
                 canonical_content,
+                verified,
             },
             reply: reply_tx,
             _aggregate_permit: permit,
@@ -885,11 +895,13 @@ async fn run_signing_task(mut receiver: mpsc::Receiver<SignRequest>) {
 }
 
 /// Sign under the snapshot's Receipt slot. The body's signer must name that
-/// slot; the subject is bound by the body assembled from verified admission.
+/// slot. A subject-bearing body must name `verified`, the capability whose
+/// verified subject the body was assembled from.
 pub(crate) fn sign_one(
     snapshot: &KernelAuthoritySnapshot,
     body: ChioReceiptBody,
     canonical_content: Vec<u8>,
+    verified: Option<&VerifiedCapability>,
 ) -> Result<ChioReceipt, KernelError> {
     let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
     // Preserve the content refusal before the local key check. The handle
@@ -907,7 +919,13 @@ pub(crate) fn sign_one(
     let signer = authorities
         .receipt()
         .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
-    chio_kernel_core::sign_receipt_with_handle(body, &signer, handle).map_err(signing_error)
+    match verified {
+        Some(verified) => chio_kernel_core::sign_receipt_for_verified_capability(
+            body, &signer, handle, verified,
+        ),
+        None => chio_kernel_core::sign_receipt_with_handle(body, &signer, handle),
+    }
+    .map_err(signing_error)
 }
 
 pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
@@ -940,9 +958,15 @@ mod admission_tests {
         sign_one, AuthorityRole, ChioReceiptBody, KernelAuthoritySnapshot, KernelError,
         SigningTaskHandle,
     };
+    use chio_core_types::capability::features::CapabilityNegotiation;
+    use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
+    use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
     use chio_core_types::crypto::{
         sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
         SigningOutcome,
+    };
+    use chio_kernel_core::{
+        verify_capability_full, FixedClock, NoopBudgetRegistry, VerifiedCapability,
     };
     use chio_core_types::receipt::{
         decision::{Decision, ToolCallAction},
@@ -1026,6 +1050,51 @@ mod admission_tests {
         })
     }
 
+    /// Fully verify a capability for `subject` issued by the snapshot's
+    /// Capability slot, as admission does before any receipt is built.
+    fn verified(
+        snapshot: &KernelAuthoritySnapshot,
+        subject: KeyId,
+    ) -> TestResult<VerifiedCapability> {
+        let authorities = snapshot.authorities();
+        let token = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: "request-capability".into(),
+                issuer: authorities
+                    .key_id(AuthorityRole::Capability)
+                    .ok_or("missing Capability slot")?,
+                subject,
+                scope: ChioScope {
+                    grants: vec![ToolGrant {
+                        server_id: "server".into(),
+                        tool_name: "read".into(),
+                        operations: vec![Operation::Invoke],
+                        constraints: Vec::new(),
+                        max_invocations: None,
+                        max_cost_per_invocation: None,
+                        max_total_cost: None,
+                        dpop_required: None,
+                    }],
+                    ..ChioScope::default()
+                },
+                issued_at: 1,
+                expires_at: 200,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            authorities.capability(),
+        )?;
+        verify_capability_full(
+            &token,
+            snapshot,
+            &FixedClock::new(100),
+            &CapabilityNegotiation::t1_default(),
+            &|_: &KeyId| None,
+            &mut NoopBudgetRegistry,
+        )
+        .map_err(|error| format!("capability verification failed {error:?}").into())
+    }
+
     fn denial() -> Decision {
         Decision::Deny {
             guard: "kernel".into(),
@@ -1038,9 +1107,10 @@ mod admission_tests {
         let (snapshot, backend) = install()?;
         let signer = backend.key.public_key().id();
         let subject = Keypair::from_seed(&[44; 32]).public_key().id();
+        let admitted = verified(&snapshot, subject)?;
         let allow = body(signer, Some(subject), Decision::Allow)?;
         assert!(matches!(
-            sign_one(&snapshot, allow.clone(), b"other".to_vec()),
+            sign_one(&snapshot, allow.clone(), b"other".to_vec(), Some(&admitted)),
             Err(KernelError::ReceiptSigningFailed(reason))
                 if reason.starts_with("receipt content_hash mismatch:")
         ));
@@ -1055,12 +1125,37 @@ mod admission_tests {
                 &snapshot,
                 body(signer, subject, decision.clone())?,
                 CONTENT.to_vec(),
+                subject.map(|_| &admitted),
             )?;
             assert_eq!(receipt.subject, subject);
             assert_eq!(receipt.decision, Some(decision));
             assert!(receipt.verify_signature(&backend.key.public_key())?);
         }
         assert_eq!(backend.calls.load(SeqCst), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_subject_is_signed_only_for_the_verified_capability_that_names_it() -> TestResult {
+        let (snapshot, backend) = install()?;
+        let signer = backend.key.public_key().id();
+        let subject = Keypair::from_seed(&[44; 32]).public_key().id();
+        let other = Keypair::from_seed(&[46; 32]).public_key().id();
+        let allow = body(signer, Some(subject), Decision::Allow)?;
+        let mut renamed = allow.clone();
+        renamed.capability_id = "other-capability".into();
+        for (receipt, admitted) in [
+            (allow.clone(), None),
+            (allow, Some(verified(&snapshot, other)?)),
+            (renamed, Some(verified(&snapshot, subject)?)),
+        ] {
+            assert!(matches!(
+                sign_one(&snapshot, receipt, CONTENT.to_vec(), admitted.as_ref()),
+                Err(KernelError::ReceiptSigningFailed(reason))
+                    if reason == "receipt body does not match verified admission"
+            ));
+        }
+        assert_eq!(backend.calls.load(SeqCst), 0);
         Ok(())
     }
 
@@ -1072,7 +1167,8 @@ mod admission_tests {
             sign_one(
                 &snapshot,
                 body(other, None, Decision::Allow)?,
-                CONTENT.to_vec()
+                CONTENT.to_vec(),
+                None,
             ),
             Err(KernelError::ReceiptSigningFailed(_))
         ));
@@ -1084,20 +1180,28 @@ mod admission_tests {
     async fn queued_and_inline_signing_sign_a_subject_bearing_allow() -> TestResult {
         let (snapshot, backend) = install()?;
         let pinned = backend.key.public_key();
-        let projection = body(
-            pinned.id(),
-            Some(Keypair::from_seed(&[44; 32]).public_key().id()),
-            Decision::Allow,
-        )?;
+        let subject = Keypair::from_seed(&[44; 32]).public_key().id();
+        let admitted = verified(&snapshot, subject)?;
+        let projection = body(pinned.id(), Some(subject), Decision::Allow)?;
         // The worker cannot run before the first yield. Fill the byte budget
         // or just the single channel slot, then force the inline fallback.
         for budget in [CONTENT.len(), CONTENT.len() * 2] {
             let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, budget);
             let queued = task
-                .try_sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
+                .try_sign(
+                    Arc::clone(&snapshot),
+                    projection.clone(),
+                    CONTENT.to_vec(),
+                    Some(admitted.clone()),
+                )
                 .map_err(|_| "first signing request was not queued")?;
             let inline = task
-                .sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
+                .sign(
+                    Arc::clone(&snapshot),
+                    projection.clone(),
+                    CONTENT.to_vec(),
+                    Some(admitted.clone()),
+                )
                 .await?;
             assert!(inline.verify_signature(&pinned)?);
             assert!(queued.await??.verify_signature(&pinned)?);
@@ -1126,11 +1230,11 @@ mod admission_tests {
         let budget = CONTENT.len() * 2;
         let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, budget);
         let queued = task
-            .try_sign(Arc::clone(&snapshot), denied("queued")?, CONTENT.to_vec())
+            .try_sign(Arc::clone(&snapshot), denied("queued")?, CONTENT.to_vec(), None)
             .map_err(|_| "first signing request was not queued")?;
         drop(queued);
         let inline = task
-            .sign(Arc::clone(&snapshot), denied("inline")?, CONTENT.to_vec())
+            .sign(Arc::clone(&snapshot), denied("inline")?, CONTENT.to_vec(), None)
             .await?;
         assert!(inline.verify_signature(&backend.key.public_key())?);
         assert_eq!(backend.calls.load(SeqCst), 1);
@@ -1138,7 +1242,7 @@ mod admission_tests {
         assert_eq!(task.aggregate_byte_budget.available_permits(), budget);
         assert_eq!(backend.calls.load(SeqCst), 2);
         assert!(matches!(
-            task.sign(snapshot, denied("closed")?, CONTENT.to_vec())
+            task.sign(snapshot, denied("closed")?, CONTENT.to_vec(), None)
                 .await,
             Err(KernelError::Internal(_))
         ));
