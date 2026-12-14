@@ -98,7 +98,10 @@ fn federation_policy_refuses_an_unwrapped_signature() {
     policy.body.signer_public_key = signer.public_key();
     let canonical = CanonicalBytes::from_serializable(&policy.body).test_unwrap();
     policy.signature = signer
-        .sign_exempt(ExemptFormat::JwsSigningInput, canonical.as_bytes())
+        .sign_exempt(
+            ExemptFormat::JwsSigningInput,
+            &jws_signing_input(&canonical),
+        )
         .test_unwrap();
     let error = verify_federation_policy(&policy).test_unwrap_err();
     assert!(error.message().contains("signature"), "{error}");
