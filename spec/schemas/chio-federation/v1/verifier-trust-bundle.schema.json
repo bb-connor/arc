@@ -354,15 +354,16 @@
       "additionalProperties": false,
       "required": [
         "body",
-        "signerKey",
+        "signer",
         "signature"
       ],
       "properties": {
         "body": {
           "$ref": "revocation-checkpoint.schema.json"
         },
-        "signerKey": {
-          "$ref": "#/$defs/hex"
+        "signer": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         },
         "signature": {
           "$ref": "#/$defs/hex"

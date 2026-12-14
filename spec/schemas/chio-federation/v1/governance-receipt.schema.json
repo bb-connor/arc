@@ -4,7 +4,7 @@
   "title": "Signed Chio Governance Receipt",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body", "signerKey", "signature"],
+  "required": ["body", "signer", "signature"],
   "properties": {
     "body": {
       "type": "object",
@@ -32,7 +32,7 @@
         "expiresAtUnixMs": { "type": "integer", "minimum": 0 }
       }
     },
-    "signerKey": { "$ref": "#/$defs/hex" },
+    "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "signature": { "$ref": "#/$defs/hex" }
   },
   "$defs": {
