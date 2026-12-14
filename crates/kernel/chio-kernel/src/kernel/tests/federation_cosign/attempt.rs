@@ -1,7 +1,7 @@
 //! One-use file-read requests for these sessionless federation tests.
 use super::*;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::evaluation::{EvaluationAuthority, OriginalEvaluationAuthority};
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
@@ -38,13 +38,7 @@ pub(super) fn local_file_call(
         "srv-local",
         serde_json::json!({"path":"/data/local.txt"}),
     );
-    let original = OriginalEvaluationAuthority::for_test_evaluation(
-        owner,
-        &snapshot,
-        &request,
-        ReceiptTenant::LocalSystem,
-    )?;
-    owner.evaluate_tool_call_blocking(original, &request)
+    owner.evaluate_tool_call_blocking(&request)
 }
 
 #[derive(Clone, Copy)]

@@ -99,19 +99,6 @@ impl PaymentOrigin {
         Ok(verified)
     }
 
-    fn paid_evaluation<'a>(
-        &'a self,
-        kernel: &'a ChioKernel,
-        request: &'a ToolCallRequest,
-    ) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
-        crate::OriginalEvaluationAuthority::for_test_budgeted_evaluation(
-            kernel,
-            &self.snapshot,
-            request,
-            &self.policy,
-            &self.enrollment,
-        )
-    }
 }
 
 struct RetainedRail {
@@ -486,15 +473,9 @@ fn review_payment_startup_isolates_an_unrecoverable_operation() -> TestResult {
         &verified,
         &origin.subject,
     )?;
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &origin.snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )?;
     store.fail_next_evaluation_begin();
     let error = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("injected evaluation begin failure was accepted")?;
     assert!(matches!(error, KernelError::AdmissionRecovery(failure)
