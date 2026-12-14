@@ -49,23 +49,32 @@ impl ReportColumn {
     }
 }
 
+/// One pinned kernel: the Receipt key that signs its receipts and export
+/// envelopes, and the Checkpoint key, if any, that signs checkpoints over
+/// those receipts. A checkpoint proves only receipts of its own kernel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedKernel {
+    pub receipt: PublicKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<PublicKey>,
+}
+
 /// A verifier-owned trust file. Unsigned; the verifying party writes it.
 ///
-/// Key bounds: `kernel_keys` holds 1 to 64 keys; `exchange_keys` and
+/// Key bounds: `kernels` holds 1 to 64 kernels; `exchange_keys` and
 /// `root_policy_keys` hold 0 to 64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerifierTrust {
     pub schema: String,
-    pub kernel_keys: Vec<PublicKey>,
+    pub kernels: Vec<PinnedKernel>,
     pub exchange_keys: Vec<PublicKey>,
     pub root_policy_keys: Vec<PublicKey>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub idp_keys: BTreeMap<Uri, Vec<Jwk>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pep_keys: BTreeMap<Identifier, PublicKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checkpoint_keys: Vec<PublicKey>,
     /// The checkpoint publication binding the verifier accepts as a trust
     /// anchor. Absent: publication claims stay transparency previews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,10 +162,13 @@ impl VerifierTrust {
             }
             .into());
         }
-        check_keys("kernel_keys", &self.kernel_keys, 1)?;
+        check_count("kernels", self.kernels.len(), 1, MAX_KEYS_PER_ROLE)?;
+        let receipts: BTreeSet<KeyId> = self.kernels.iter().map(|k| k.receipt.id()).collect();
+        if receipts.len() != self.kernels.len() {
+            return Err(RootAuthorityShapeError::Duplicate { field: "kernels" }.into());
+        }
         check_keys("exchange_keys", &self.exchange_keys, 0)?;
         check_keys("root_policy_keys", &self.root_policy_keys, 0)?;
-        check_keys("checkpoint_keys", &self.checkpoint_keys, 0)?;
         check_count("idp_keys", self.idp_keys.len(), 0, MAX_IDP_ISSUERS)?;
         for keys in self.idp_keys.values() {
             check_count("idp_keys", keys.len(), 0, MAX_KEYS_PER_ROLE)?;
@@ -172,13 +184,15 @@ impl VerifierTrust {
         }
 
         let mut seen = BTreeSet::new();
-        let roles = [
-            &self.kernel_keys,
-            &self.exchange_keys,
-            &self.root_policy_keys,
-            &self.checkpoint_keys,
-        ];
-        for key in roles.into_iter().flatten().chain(self.pep_keys.values()) {
+        let kernel_keys = self
+            .kernels
+            .iter()
+            .flat_map(|kernel| core::iter::once(&kernel.receipt).chain(&kernel.checkpoint));
+        let roles = [&self.exchange_keys, &self.root_policy_keys];
+        for key in kernel_keys
+            .chain(roles.into_iter().flatten())
+            .chain(self.pep_keys.values())
+        {
             if !seen.insert(key.id()) {
                 return Err(VerifierTrustError::KeyInTwoRoles);
             }
@@ -207,16 +221,16 @@ impl VerifierTrust {
         Ok(())
     }
 
-    /// Whether `key` may sign receipts, checkpoints and the export envelope.
-    #[must_use]
-    pub fn is_kernel_key(&self, key: &PublicKey) -> bool {
-        self.kernel_keys.contains(key)
+    /// The pinned kernels' Receipt keys.
+    pub fn receipt_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.kernels.iter().map(|kernel| &kernel.receipt)
     }
 
-    /// Whether `key` may sign a checkpoint statement.
-    #[must_use]
-    pub fn is_checkpoint_key(&self, key: &PublicKey) -> bool {
-        self.kernel_keys.contains(key) || self.checkpoint_keys.contains(key)
+    /// The pinned kernels' Checkpoint keys.
+    pub fn checkpoint_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.kernels
+            .iter()
+            .filter_map(|kernel| kernel.checkpoint.as_ref())
     }
 }
 
