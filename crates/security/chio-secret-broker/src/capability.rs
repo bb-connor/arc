@@ -31,7 +31,7 @@ pub fn verify_capability(
     capability.body.validate(production)?;
     if &capability.body.issuer != trusted_issuer || capability.body.audience != audience {
         return Err(BrokerError::AuthorizationDenied(
-            "broker capability issuer, algorithm, or audience is invalid".to_string(),
+            "broker capability issuer or audience is invalid".to_string(),
         ));
     }
     if now_unix_seconds < capability.body.not_before_unix_seconds

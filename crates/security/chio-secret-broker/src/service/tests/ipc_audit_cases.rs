@@ -1288,7 +1288,7 @@ fn audit_evidence_verifier_recomputes_every_external_trust_binding() {
                 wrong_receipt_trust,
             ),
         ),
-        "broker audit comparison signer or algorithm is invalid",
+        "broker audit comparison signer is invalid",
     );
 
     let wrong_subject = Keypair::from_seed(&[76; 32]).public_key();

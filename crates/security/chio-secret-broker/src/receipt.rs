@@ -326,7 +326,7 @@ pub fn verify_execution_receipt(
 ) -> Result<()> {
     if receipt.body.schema != BROKER_RECEIPT_SCHEMA || &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
-            "broker receipt schema, signer, or algorithm is invalid".to_string(),
+            "broker receipt schema or signer is invalid".to_string(),
         ));
     }
     receipt.body.validate().map_err(|error| {
@@ -380,7 +380,7 @@ pub fn verify_failure_receipt(
 ) -> Result<()> {
     if receipt.body.schema != BROKER_FAILURE_RECEIPT_SCHEMA || &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
-            "broker failure receipt schema, signer, or algorithm is invalid".to_string(),
+            "broker failure receipt schema or signer is invalid".to_string(),
         ));
     }
     receipt.body.validate().map_err(|error| {

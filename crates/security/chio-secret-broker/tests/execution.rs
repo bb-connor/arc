@@ -406,7 +406,7 @@ const PROOF_UNBOUND: &str = "request proof does not bind the complete request";
 const PROOF_WINDOW: &str =
     "request proof is outside the capability interval, stale, or from the future";
 const CAPABILITY_SIGNATURE: &str = "broker capability signature is invalid";
-const CAPABILITY_TRUST: &str = "broker capability issuer, algorithm, or audience is invalid";
+const CAPABILITY_TRUST: &str = "broker capability issuer or audience is invalid";
 const CAPABILITY_BOUNDS: &str =
     "broker capability identity, time, adapter, or execution bound is invalid";
 const HEADER_ORDER: &str = "caller headers must be strictly sorted without duplicates";

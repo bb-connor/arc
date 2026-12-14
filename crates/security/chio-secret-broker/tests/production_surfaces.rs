@@ -945,8 +945,7 @@ const HARDLINKED_DATABASE: &str = "broker database must have trusted ownership, 
 const DATABASE_IDENTITY_CHANGED: &str = "broker database descriptor identity changed";
 const APPROVAL_CONSUMED: &str = "governed admin approval was already consumed";
 const UNTRUSTED_COMPLETION_SIGNER: &str = "admin mutation receipt signer is not trusted";
-const FAILURE_RECEIPT_TRUST: &str =
-    "broker failure receipt schema, signer, or algorithm is invalid";
+const FAILURE_RECEIPT_TRUST: &str = "broker failure receipt schema or signer is invalid";
 const FAILURE_RECEIPT_SIGNATURE: &str = "broker failure receipt signature is invalid";
 const FAILURE_RECEIPT_STATE: &str = "broker failure receipt body is invalid: broker request is invalid: broker failure receipt stage, outcome, or dispatch state is inconsistent";
 

@@ -794,7 +794,7 @@ pub fn verify_broker_audit_comparison(
     })?;
     if &comparison.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
-            "broker audit comparison signer or algorithm is invalid".to_string(),
+            "broker audit comparison signer is invalid".to_string(),
         ));
     }
     match verify_wrapped(
