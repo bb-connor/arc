@@ -828,7 +828,7 @@ fn valid_text(value: &str, maximum: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core_types::Keypair;
+    use chio_core_types::{Keypair, Signer};
     use chio_finding_market_store_postgres::{HostedJobState, HostedTenantId};
 
     fn limits() -> FindingWorkerResourceLimits {
