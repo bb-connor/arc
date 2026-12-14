@@ -74,7 +74,7 @@ incomplete or tampered cache entries before verification.
 
 ## Dependencies
 
-`oci-distribution` supplies reference parsing and publication transport.
+`oci-client` supplies reference parsing and publication transport.
 Reqwest plus `chio-egress-contract` implement constrained HTTP retrieval.
 `chio-core-types` provides strict JSON input decoding and key ids, SHA-256 binds
 descriptors, and `chio-wasm-guards` owns guard module signature verification.

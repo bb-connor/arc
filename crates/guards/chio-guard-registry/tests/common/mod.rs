@@ -15,8 +15,8 @@ use chio_guard_registry::{
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_WORLD,
 };
 use chio_wasm_guards::{sign_module, SignedWasmModule, TrustedGuardModuleKeys};
-use oci_distribution::client::{Config, ImageLayer};
-use oci_distribution::manifest::OciImageManifest;
+use oci_client::client::{Config, ImageLayer};
+use oci_client::manifest::OciImageManifest;
 use sha2::{Digest, Sha256};
 
 /// Module name every fixture signs.

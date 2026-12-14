@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use chio_guard_registry::{
     GuardArtifactConfig, GuardPublishArtifact, GuardPublishArtifactInput, GuardRegistryError,
@@ -12,7 +12,7 @@ use chio_guard_registry::{
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, GUARD_WIT_WORLD, GUARD_WIT_WORLD_ANNOTATION,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
-use oci_distribution::manifest::OciDescriptor;
+use oci_client::manifest::OciDescriptor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -79,7 +79,7 @@ fn publish_artifact_uses_normative_three_layer_order() {
         GUARD_WIT_WORLD
     );
     assert_eq!(
-        artifact.manifest.annotations.as_ref().map(HashMap::len),
+        artifact.manifest.annotations.as_ref().map(BTreeMap::len),
         Some(1),
         "the only manifest annotation is the WIT world"
     );
@@ -135,7 +135,7 @@ fn assert_layer(descriptor: &OciDescriptor, bytes: &[u8], media_type: &str, role
     );
 }
 
-fn annotation<'a>(annotations: &'a Option<HashMap<String, String>>, key: &str) -> &'a str {
+fn annotation<'a>(annotations: &'a Option<BTreeMap<String, String>>, key: &str) -> &'a str {
     let Some(annotations) = annotations else {
         panic!("expected annotations");
     };

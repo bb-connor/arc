@@ -8,7 +8,7 @@ use crate::{
     cache::{descriptor_for_layer, validate_descriptor, validate_top_level_manifest_shape},
     input::{MAX_ARTIFACT_BYTES, MAX_JSON_BYTES},
 };
-use oci_distribution::{
+use oci_client::{
     client::{Config, ImageData, ImageLayer},
     manifest::{OciDescriptor, OciImageManifest},
 };

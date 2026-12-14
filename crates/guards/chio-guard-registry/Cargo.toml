@@ -26,7 +26,10 @@ chio-reputation = { workspace = true, optional = true }
 # The one guard module verifier: the registry admits cached modules only
 # through `chio_wasm_guards::verify_signed_module`.
 chio-wasm-guards = { workspace = true }
-oci-distribution = { version = "0.11", default-features = false, features = ["rustls-tls"] }
+# OCI types and the publish client. No TLS feature here: reqwest 0.13 gets
+# `rustls` (aws-lc-rs) from the line below, and downloads use chio-tls
+# through chio-egress-contract.
+oci-client = { version = "0.17", default-features = false }
 reqwest = { workspace = true, features = ["json", "query", "rustls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -15,9 +15,9 @@ use chio_guard_registry::{
     GuardRegistryConfig, GuardRegistryError, RegistryCredentials, Sha256Digest,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
-use oci_distribution::client::{Client, ClientConfig, ClientProtocol};
-use oci_distribution::secrets::RegistryAuth;
-use oci_distribution::Reference;
+use oci_client::client::{Client, ClientConfig, ClientProtocol};
+use oci_client::secrets::RegistryAuth;
+use oci_client::Reference;
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::GenericImage;

@@ -13,8 +13,8 @@ use chio_guard_registry::{
     GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_OCI_MANIFEST_MEDIA_TYPE,
     GUARD_WIT_LAYER_MEDIA_TYPE,
 };
-use oci_distribution::client::{Config, ImageLayer};
-use oci_distribution::manifest::OciImageManifest;
+use oci_client::client::{Config, ImageLayer};
+use oci_client::manifest::OciImageManifest;
 use sha2::{Digest, Sha256};
 
 const DIGEST: &str = "sha256:bafebd36189ad3688b7b3915ea55d461e0bfcfbdde11e54b0a123999fb6be50f";

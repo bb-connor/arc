@@ -1,12 +1,12 @@
 //! Publish support for Chio guard OCI artifacts.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use oci_distribution::client::{Config, ImageLayer, PushResponse};
-use oci_distribution::manifest::{OciImageManifest, OCI_IMAGE_MEDIA_TYPE};
-use oci_distribution::Reference;
+use oci_client::client::{Config, ImageLayer, PushResponse};
+use oci_client::manifest::{OciImageManifest, OCI_IMAGE_MEDIA_TYPE};
+use oci_client::Reference;
 use chio_core_types::crypto::KeyId;
 use chio_wasm_guards::SignedWasmModule;
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ pub struct GuardPublishRef {
 }
 
 impl GuardPublishRef {
-    /// Return the underlying `oci-distribution` reference.
+    /// Return the underlying `oci-client` reference.
     pub fn as_oci_reference(&self) -> &Reference {
         &self.reference
     }
@@ -233,7 +233,7 @@ impl GuardPublishArtifact {
             ),
         ];
 
-        let annotations = HashMap::from([(
+        let annotations = BTreeMap::from([(
             GUARD_WIT_WORLD_ANNOTATION.to_owned(),
             input.config.wit_world.clone(),
         )]);
@@ -288,7 +288,7 @@ fn layer(data: Vec<u8>, media_type: &str, role: &str) -> ImageLayer {
     ImageLayer::new(
         data,
         media_type.to_owned(),
-        Some(HashMap::from([(
+        Some(BTreeMap::from([(
             GUARD_LAYER_ROLE_ANNOTATION.to_owned(),
             role.to_owned(),
         )])),

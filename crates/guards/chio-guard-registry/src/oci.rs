@@ -10,10 +10,10 @@ use chio_egress_contract::{
     client_builder_with_contract, send_with_contract, ContractClient, ContractRequestBuilder,
     ContractResponse, HttpEgressContract,
 };
-use oci_distribution::client::{ClientConfig, ClientProtocol, Config, ImageData, ImageLayer};
-use oci_distribution::errors::OciDistributionError;
-use oci_distribution::secrets::RegistryAuth;
-use oci_distribution::{Client, ParseError, Reference};
+use oci_client::client::{ClientConfig, ClientProtocol, Config, ImageData, ImageLayer};
+use oci_client::errors::OciDistributionError;
+use oci_client::secrets::RegistryAuth;
+use oci_client::{Client, ParseError, Reference};
 use reqwest::header::{ACCEPT, USER_AGENT, WWW_AUTHENTICATE};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -415,7 +415,7 @@ impl Default for GuardRegistryConfig {
     fn default() -> Self {
         Self {
             allow_http_registries: Vec::new(),
-            max_concurrent_upload: oci_distribution::client::DEFAULT_MAX_CONCURRENT_UPLOAD,
+            max_concurrent_upload: oci_client::client::DEFAULT_MAX_CONCURRENT_UPLOAD,
         }
     }
 }
@@ -783,7 +783,7 @@ impl PulledGuardArtifact {
 
         Ok(Self {
             reference,
-            config: image.config.data,
+            config: image.config.data.to_vec(),
             wit: GuardArtifactLayer::new(wit, GUARD_WIT_LAYER_ROLE),
             module: GuardArtifactLayer::new(module, GUARD_MODULE_LAYER_ROLE),
             manifest: GuardArtifactLayer::new(manifest, GUARD_MANIFEST_LAYER_ROLE),
@@ -854,7 +854,7 @@ pub struct GuardArtifactLayer {
 impl GuardArtifactLayer {
     fn new(layer: ImageLayer, role: &'static str) -> Self {
         Self {
-            data: layer.data,
+            data: layer.data.to_vec(),
             media_type: layer.media_type,
             role,
         }

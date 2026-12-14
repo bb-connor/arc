@@ -9,7 +9,7 @@ use crate::oci::{
     GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_MEDIA_TYPE,
 };
 use crate::publish::{GuardArtifactConfig, GUARD_OCI_MANIFEST_MEDIA_TYPE};
-use oci_distribution::manifest::{OciDescriptor, OciImageManifest};
+use oci_client::manifest::{OciDescriptor, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 /// OCI image manifest cache file name.
