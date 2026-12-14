@@ -49,7 +49,7 @@ pub(super) fn extract_escrow_created_id(
     extract_event_topic(
         receipt,
         escrow_contract,
-        "EscrowCreated(bytes32,bytes32,address,address,address,uint256,uint256,address)",
+        IChioEscrow::EscrowCreated::SIGNATURE,
         1,
         "escrow_id",
     )
@@ -62,7 +62,7 @@ pub(super) fn extract_bond_locked_identity(
     let log = find_single_contract_event(
         receipt,
         bond_vault_contract,
-        "BondLocked(bytes32,bytes32,bytes32,address,address,uint256,uint256)",
+        IChioBondVault::BondLocked::SIGNATURE,
     )?;
     Ok((
         extract_topic_hex(log, 1, "vault_id")?,

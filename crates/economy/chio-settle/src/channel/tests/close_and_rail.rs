@@ -10,17 +10,25 @@ fn public_rail_amount_conversion_rejects_invalid_policy_currency_and_ijson_overf
         egress_contract: crate::settlement_devnet_rpc_egress_contract("http://127.0.0.1:8545")?,
         escrow_contract: "0x69011eD3D9792Ea93595EeBd919EE621764B19e0".to_owned(),
         bond_vault_contract: "0x621c302d6EC93b7186bEF18dF5D6436C6ea30125".to_owned(),
-        identity_registry_contract: "0x0eAFb60DD4F4b3863eb5490752238aC37A625dc6".to_owned(),
-        root_registry_contract: "0x3a167ACFC3348a8f8df11BF383aF3cA86a8A2B42".to_owned(),
+        anchor_registry_contract: "0x3a167ACFC3348a8f8df11BF383aF3cA86a8A2B42".to_owned(),
         operator_address: "0x8d6d63c22D114C18C2a0dA6Db0A8972Ed9C40343".to_owned(),
+        operator_key_id: chio_core::crypto::Keypair::from_seed(&[7u8; 32])
+            .public_key()
+            .id(),
+        release_key_store: crate::SettlementReleaseKeyStoreConfig {
+            database_path: "/var/lib/chio/release-keys.sqlite".into(),
+            marker_path: "/var/lib/chio/release-keys.marker".into(),
+        },
         settlement_token_symbol: "mUSDC".to_owned(),
         settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_owned(),
         oracle: crate::SettlementOracleConfig::default(),
         evidence_substrate: crate::SettlementEvidenceConfig::default(),
         policy: crate::SettlementPolicyConfig::default(),
         kernel_authority: crate::SettlementKernelAuthority {
-            trusted_keys: vec![chio_core::crypto::Keypair::from_seed(&[7u8; 32]).public_key()],
+            trusted_receipt_signers: [chio_core::crypto::KeyId::from_bytes([0x17; 32])].into(),
         },
+        trusted_capital_issuers: [chio_core::crypto::KeyId::from_bytes([0x19; 32])].into(),
+        trusted_bond_issuers: [chio_core::crypto::KeyId::from_bytes([0x1b; 32])].into(),
     };
     let scaled = crate::scale_chio_amount_to_token_minor_units(
         &MonetaryAmount {
@@ -49,7 +57,7 @@ fn public_rail_amount_conversion_rejects_invalid_policy_currency_and_ijson_overf
 }
 
 #[test]
-fn close_fences_reservations_and_binds_zero_release_frost_action() -> Result<(), ChannelError> {
+fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<(), ChannelError> {
     let fixture = verified_channel_fixture()?;
     let open = fixture.open;
     let trust = fixture.trust;
@@ -254,8 +262,8 @@ fn close_fences_reservations_and_binds_zero_release_frost_action() -> Result<(),
         Some(ChannelError::AuthorityVerification)
     );
     let effective = verify_effective_channel_close(&close)?;
-    let action = channel_close_frost_action(&effective, 4)?;
-    let chio_core::federation::frost::FrostActionPreimageV1::ChannelClose(action_body) = &action
+    let action = channel_close_quorum_action(&effective, 4)?;
+    let chio_federation::quorum_cert::QuorumActionPreimageV1::ChannelClose(action_body) = &action
     else {
         return Err(ChannelError::AuthorityVerification);
     };
@@ -311,12 +319,12 @@ fn close_fences_reservations_and_binds_zero_release_frost_action() -> Result<(),
     Ok(())
 }
 #[test]
-fn channel_release_authority_binds_close_frost_slot_deadlines_and_allocation(
+fn channel_release_authority_binds_close_quorum_slot_deadlines_and_allocation(
 ) -> Result<(), ChannelError> {
     let close = verified_zero_effective_close()?;
     let publisher_fence = 4;
     let trusted_time_unix_ms = close.close().artifact().body.dispute_deadline_unix_ms;
-    let facts = release_frost_facts(&close, publisher_fence, trusted_time_unix_ms)?;
+    let facts = release_quorum_facts(&close, publisher_fence, trusted_time_unix_ms)?;
     let verified = verify_channel_release_authorization_parts(
         &close,
         &facts,
@@ -367,15 +375,16 @@ fn channel_release_authority_binds_close_frost_slot_deadlines_and_allocation(
     );
     assert_eq!(body.publisher_fence(), publisher_fence);
     assert_eq!(
-        body.frost().authorization_slot_id,
+        body.quorum().authorization_slot_id,
         facts.authorization_slot_id
     );
-    assert_eq!(body.frost().action_digest, facts.action_digest);
+    assert_eq!(body.quorum().action_digest, facts.action_digest);
+    assert_eq!(body.quorum().signer_set_digest, facts.signer_set_digest);
     assert_eq!(body.authorized_at_unix_ms(), trusted_time_unix_ms);
     assert!(body.close_submission_cutoff_unix_ms() > trusted_time_unix_ms);
 
     let mut alternate_slot = facts.clone();
-    alternate_slot.authorization_slot_id = digest("alternate-channel-release-frost-slot");
+    alternate_slot.authorization_slot_id = digest("alternate-channel-release-quorum-slot");
     let alternate = verify_channel_release_authorization_parts(
         &close,
         &alternate_slot,
@@ -401,7 +410,7 @@ fn channel_release_authority_rejects_stale_or_substituted_authority() -> Result<
         .close_submission_cutoff_unix_secs
         .checked_mul(1_000)
         .ok_or(ChannelError::ArithmeticOverflow)?;
-    let facts = release_frost_facts(&close, publisher_fence, dispute_deadline)?;
+    let facts = release_quorum_facts(&close, publisher_fence, dispute_deadline)?;
 
     assert_eq!(
         verify_channel_release_authorization_parts(
@@ -455,10 +464,10 @@ fn channel_release_authority_rejects_stale_or_substituted_authority() -> Result<
 }
 
 #[test]
-fn public_channel_release_authority_requires_production_frost_verification() {
+fn public_channel_release_authority_requires_production_quorum_verification() {
     let _: fn(
         &VerifiedEffectiveChannelCloseV1,
-        &chio_federation::frost::VerifiedFrostAuthorization,
+        &chio_federation::quorum_cert::VerifiedQuorumAuthorization,
         u64,
         u64,
     ) -> Result<VerifiedChannelReleaseAuthorizationV1, ChannelError> =
@@ -470,9 +479,9 @@ fn channel_release_preparation_rejects_dispatch_operator_asset_and_amount_drift(
     let close = verified_zero_effective_close()?;
     let publisher_fence = 4;
     let trusted_time = close.close().artifact().body.dispute_deadline_unix_ms;
-    let frost = release_frost_facts(&close, publisher_fence, trusted_time)?;
+    let quorum = release_quorum_facts(&close, publisher_fence, trusted_time)?;
     let authorization =
-        verify_channel_release_authorization_parts(&close, &frost, publisher_fence, trusted_time)?;
+        verify_channel_release_authorization_parts(&close, &quorum, publisher_fence, trusted_time)?;
     let facts = release_preparation_facts(&authorization);
     verify_channel_release_preparation_parts(&authorization, &facts)?;
 
@@ -533,9 +542,9 @@ fn channel_release_preparation_uses_pinned_non_unit_asset_scaling() -> Result<()
     let close = verified_effective_close_with_charge(25)?;
     let publisher_fence = 4;
     let trusted_time = close.close().artifact().body.dispute_deadline_unix_ms;
-    let frost = release_frost_facts(&close, publisher_fence, trusted_time)?;
+    let quorum = release_quorum_facts(&close, publisher_fence, trusted_time)?;
     let authorization =
-        verify_channel_release_authorization_parts(&close, &frost, publisher_fence, trusted_time)?;
+        verify_channel_release_authorization_parts(&close, &quorum, publisher_fence, trusted_time)?;
     let facts = release_preparation_facts(&authorization);
 
     assert_eq!(facts.release_amount.units, 25);
@@ -569,18 +578,20 @@ fn channel_release_preparation_uses_pinned_non_unit_asset_scaling() -> Result<()
 }
 
 #[test]
-fn authorized_channel_merkle_preparation_requires_verified_release_authority() {
-    type PrepareAuthorizedChannelMerkleRelease = fn(
-        &crate::SettlementChainConfig,
-        &chio_core::web3::settlement::Web3SettlementDispatchArtifact,
-        &chio_core::web3::anchors::AnchorInclusionProof,
-        &crate::SettlementAnchorContentBinding,
-        &VerifiedChannelReleaseAuthorizationV1,
-    ) -> Result<
-        Option<crate::PreparedAuthorizedChannelMerkleReleaseV1>,
-        crate::SettlementError,
-    >;
-    let _: PrepareAuthorizedChannelMerkleRelease = crate::prepare_authorized_channel_merkle_release;
+fn authorized_channel_escrow_release_requires_verified_release_authority() {
+    // The function is async, so pin its argument types through a call.
+    async fn prepare(
+        config: &crate::SettlementChainConfig,
+        dispatch: &chio_core::web3::settlement::Web3SettlementDispatchArtifact,
+        authority: &VerifiedChannelReleaseAuthorizationV1,
+        offer: &chio_web3_release::VerifiedEscrowOffer,
+        release: &chio_web3_release::EscrowReleaseAuthorization,
+    ) -> Result<Option<crate::PreparedAuthorizedChannelEscrowReleaseV1>, crate::SettlementError>
+    {
+        crate::prepare_authorized_channel_escrow_release(config, dispatch, authority, offer, release)
+            .await
+    }
+    let _ = prepare;
 }
 
 fn release_mutation_binding(label: &str, effect_kind: &str) -> ChannelReleaseMutationBindingV1 {
@@ -605,9 +616,9 @@ fn verified_signed_release_authorization() -> Result<
     let close = verified_zero_effective_close()?;
     let publisher_fence = 4;
     let trusted_time = close.close().artifact().body.dispute_deadline_unix_ms;
-    let frost = release_frost_facts(&close, publisher_fence, trusted_time)?;
+    let quorum = release_quorum_facts(&close, publisher_fence, trusted_time)?;
     let authority =
-        verify_channel_release_authorization_parts(&close, &frost, publisher_fence, trusted_time)?;
+        verify_channel_release_authorization_parts(&close, &quorum, publisher_fence, trusted_time)?;
     let root = release_mutation_binding(
         "channel-release-root",
         CHANNEL_RELEASE_ROOT_PUBLICATION_EFFECT_KIND,
@@ -680,10 +691,10 @@ fn release_dispatch_slot(
             target_key_epoch: 1,
             qualification_digest: digest("channel-release-target"),
         },
-        action_digest: authority.frost().action_digest.clone(),
+        action_digest: authority.quorum().action_digest.clone(),
         parameters_digest: release.call_digest.clone(),
         resource_head_digest: release.resource_head_digest.clone(),
-        frost: Some(authority.frost().clone()),
+        quorum: Some(authority.quorum().clone()),
         idempotency_key: release.idempotency_key.clone(),
         state: EconomicEffectStateV1::DispatchCommitted,
         terminal: None,
@@ -708,10 +719,10 @@ fn release_dispatch_authority_rejects_every_signed_binding_substitution() -> Res
         "call",
         "head",
         "action",
-        "frost_slot",
-        "frost_authorization",
-        "frost_action",
-        "frost_envelope",
+        "quorum_slot",
+        "quorum_authorization",
+        "quorum_action",
+        "quorum_signer_set",
         "handoff",
         "state",
     ] {
@@ -729,33 +740,33 @@ fn release_dispatch_authority_rejects_every_signed_binding_substitution() -> Res
             "call" => substituted.parameters_digest = digest("substituted-call"),
             "head" => substituted.resource_head_digest = digest("substituted-head"),
             "action" => substituted.action_digest = digest("substituted-action"),
-            "frost_slot" => {
+            "quorum_slot" => {
                 substituted
-                    .frost
+                    .quorum
                     .as_mut()
                     .ok_or(ChannelError::AuthorityVerification)?
-                    .authorization_slot_id = digest("substituted-frost-slot");
+                    .authorization_slot_id = digest("substituted-quorum-slot");
             }
-            "frost_authorization" => {
+            "quorum_authorization" => {
                 substituted
-                    .frost
+                    .quorum
                     .as_mut()
                     .ok_or(ChannelError::AuthorityVerification)?
-                    .authorization_id = digest("substituted-frost-authorization");
+                    .authorization_id = digest("substituted-quorum-authorization");
             }
-            "frost_action" => {
+            "quorum_action" => {
                 substituted
-                    .frost
+                    .quorum
                     .as_mut()
                     .ok_or(ChannelError::AuthorityVerification)?
-                    .action_digest = digest("substituted-frost-action");
+                    .action_digest = digest("substituted-quorum-action");
             }
-            "frost_envelope" => {
+            "quorum_signer_set" => {
                 substituted
-                    .frost
+                    .quorum
                     .as_mut()
                     .ok_or(ChannelError::AuthorityVerification)?
-                    .signed_envelope_digest = digest("substituted-frost-envelope");
+                    .signer_set_digest = digest("substituted-quorum-signer-set");
             }
             "handoff" => {
                 substituted.admission_handoff.state =

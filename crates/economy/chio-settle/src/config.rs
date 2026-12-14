@@ -694,6 +694,30 @@ mod tests {
     const RECEIPT_ID: KeyId = KeyId::from_bytes([0xa7; 32]);
     const CAPITAL_ID: KeyId = KeyId::from_bytes([0xb8; 32]);
     const BOND_ID: KeyId = KeyId::from_bytes([0xc9; 32]);
+    const OPERATOR_ID: KeyId = KeyId::from_bytes([0xd1; 32]);
+    const OPERATOR_ADDRESS: &str = "0x5000000000000000000000000000000000000001";
+
+    fn sample_release_key_store() -> SettlementReleaseKeyStoreConfig {
+        SettlementReleaseKeyStoreConfig {
+            database_path: PathBuf::from("/var/lib/chio/release-keys.sqlite"),
+            marker_path: PathBuf::from("/var/lib/chio/release-keys.marker"),
+        }
+    }
+
+    fn load_devnet(
+        kernel_authority: SettlementKernelAuthority,
+        trusted_capital_issuers: BTreeSet<KeyId>,
+        trusted_bond_issuers: BTreeSet<KeyId>,
+    ) -> Result<SettlementChainConfig, SettlementError> {
+        sample_deployment().into_chain_config(
+            OPERATOR_ADDRESS.to_string(),
+            OPERATOR_ID,
+            sample_release_key_store(),
+            kernel_authority,
+            trusted_capital_issuers,
+            trusted_bond_issuers,
+        )
+    }
 
     fn sample_kernel_authority() -> SettlementKernelAuthority {
         SettlementKernelAuthority {
@@ -708,14 +732,10 @@ mod tests {
             chain_id: "eip155:31337".to_string(),
             rpc_url: "http://127.0.0.1:8545".to_string(),
             deployed_at: "2026-04-02T00:00:00Z".to_string(),
-            operator_address: "0x5000000000000000000000000000000000000001".to_string(),
-            operator_epoch: 1,
-            delegate_address: "0x5000000000000000000000000000000000000002".to_string(),
             settlement_token_symbol: "USDC".to_string(),
             settlement_token_address: "0x6000000000000000000000000000000000000001".to_string(),
             contracts: DevnetContracts {
-                identity_registry: "0x1000000000000000000000000000000000000001".to_string(),
-                root_registry: "0x1000000000000000000000000000000000000002".to_string(),
+                anchor_registry: "0x1000000000000000000000000000000000000002".to_string(),
                 escrow: "0x1000000000000000000000000000000000000003".to_string(),
                 bond_vault: "0x1000000000000000000000000000000000000004".to_string(),
                 price_resolver: "0x1000000000000000000000000000000000000005".to_string(),
@@ -734,9 +754,10 @@ mod tests {
                 .test_unwrap(),
             escrow_contract: "0x1000000000000000000000000000000000000001".to_string(),
             bond_vault_contract: "0x2000000000000000000000000000000000000001".to_string(),
-            identity_registry_contract: "0x3000000000000000000000000000000000000001".to_string(),
-            root_registry_contract: "0x4000000000000000000000000000000000000001".to_string(),
-            operator_address: "0x5000000000000000000000000000000000000001".to_string(),
+            anchor_registry_contract: "0x4000000000000000000000000000000000000001".to_string(),
+            operator_address: OPERATOR_ADDRESS.to_string(),
+            operator_key_id: OPERATOR_ID,
+            release_key_store: sample_release_key_store(),
             settlement_token_symbol: "USDC".to_string(),
             settlement_token_address: "0x6000000000000000000000000000000000000001".to_string(),
             oracle: SettlementOracleConfig::default(),
@@ -822,15 +843,14 @@ mod tests {
 
     #[test]
     fn local_devnet_refuses_empty_kernel_authority_at_load() {
-        let error = sample_deployment()
-            .into_chain_config(
-                SettlementKernelAuthority {
-                    trusted_receipt_signers: BTreeSet::new(),
-                },
-                BTreeSet::from([CAPITAL_ID]),
-                BTreeSet::from([BOND_ID]),
-            )
-            .test_unwrap_err();
+        let error = load_devnet(
+            SettlementKernelAuthority {
+                trusted_receipt_signers: BTreeSet::new(),
+            },
+            BTreeSet::from([CAPITAL_ID]),
+            BTreeSet::from([BOND_ID]),
+        )
+        .test_unwrap_err();
         assert_eq!(error.to_string(), EMPTY_KERNEL_AUTHORITY);
     }
 
@@ -1001,13 +1021,12 @@ mod tests {
                     .to_string(),
                 expected
             );
-            let error = sample_deployment()
-                .into_chain_config(
-                    config.kernel_authority,
-                    config.trusted_capital_issuers,
-                    config.trusted_bond_issuers,
-                )
-                .test_unwrap_err();
+            let error = load_devnet(
+                config.kernel_authority,
+                config.trusted_capital_issuers,
+                config.trusted_bond_issuers,
+            )
+            .test_unwrap_err();
             assert_eq!(error.to_string(), expected);
         }
     }
@@ -1044,13 +1063,18 @@ mod tests {
 
     #[test]
     fn local_devnet_maps_price_resolver_as_reference_contract() {
-        let config = sample_deployment()
-            .into_chain_config(
-                sample_kernel_authority(),
-                BTreeSet::from([CAPITAL_ID]),
-                BTreeSet::from([BOND_ID]),
-            )
-            .test_unwrap();
+        let config = load_devnet(
+            sample_kernel_authority(),
+            BTreeSet::from([CAPITAL_ID]),
+            BTreeSet::from([BOND_ID]),
+        )
+        .test_unwrap();
+        assert_eq!(config.operator_key_id, OPERATOR_ID);
+        assert_eq!(config.release_key_store, sample_release_key_store());
+        assert_eq!(
+            config.anchor_registry_contract,
+            "0x1000000000000000000000000000000000000002"
+        );
         assert_eq!(config.kernel_authority, sample_kernel_authority());
         assert_eq!(config.trusted_capital_issuers, BTreeSet::from([CAPITAL_ID]));
         assert_eq!(config.trusted_bond_issuers, BTreeSet::from([BOND_ID]));
@@ -1113,5 +1137,36 @@ mod tests {
                 "unexpected devnet egress error for {rpc_url}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn operator_must_be_a_distinct_nonzero_key_id() {
+        for operator in [KeyId::from_bytes([0; 32]), RECEIPT_ID, CAPITAL_ID, BOND_ID] {
+            let mut config = sample_chain_config();
+            config.operator_key_id = operator;
+            assert!(config.validate().is_err(), "operator {operator:?} accepted");
+            let encoded = serde_json::to_value(&config).test_unwrap();
+            assert!(serde_json::from_value::<SettlementChainConfig>(encoded).is_err());
+        }
+    }
+
+    #[test]
+    fn release_key_store_paths_must_be_present_and_distinct() {
+        let mut config = sample_chain_config();
+        config.release_key_store.marker_path = config.release_key_store.database_path.clone();
+        assert!(config.validate().is_err());
+        config.release_key_store.marker_path = PathBuf::new();
+        assert!(config.validate().is_err());
+        let error = sample_deployment()
+            .into_chain_config(
+                OPERATOR_ADDRESS.to_string(),
+                OPERATOR_ID,
+                config.release_key_store,
+                sample_kernel_authority(),
+                BTreeSet::from([CAPITAL_ID]),
+                BTreeSet::from([BOND_ID]),
+            )
+            .test_unwrap_err();
+        assert!(error.to_string().contains("release_key_store"));
     }
 }

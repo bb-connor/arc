@@ -42,10 +42,6 @@ use anchor_publisher_tests::{plan_reconciliation_with_anchor, plan_with_anchor};
 
 const BOND_VAULT_CONTRACT: &str = "0x621c302d6EC93b7186bEF18dF5D6436C6ea30125";
 const CHAIN_ID: &str = "eip155:8453";
-// The pre-cutover EVM fixture is only for the parked planner tests. Pinning
-// and rechecking an observation never consults its registry projection.
-const LEGACY_EVM_OPERATOR_HASH: &str =
-    "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975";
 const BUYER_DESTINATION: &str = "0x1000000000000000000000000000000000000006";
 const COMMUNITY_FUND_DESTINATION: &str = "0x1000000000000000000000000000000000000007";
 const OBSERVED_AT: u64 = 1_750_090_000;
@@ -177,9 +173,13 @@ fn sample_config() -> SettlementChainConfig {
         rpc_url,
         escrow_contract: "0x69011eD3D9792Ea93595EeBd919EE621764B19e0".to_string(),
         bond_vault_contract: BOND_VAULT_CONTRACT.to_string(),
-        identity_registry_contract: "0x0eAFb60DD4F4b3863eb5490752238aC37A625dc6".to_string(),
-        root_registry_contract: "0x1000000000000000000000000000000000000001".to_owned(),
+        anchor_registry_contract: "0x1000000000000000000000000000000000000001".to_owned(),
         operator_address: "0x1111111111111111111111111111111111111111".to_owned(),
+        operator_key_id: operator_pins().subject,
+        release_key_store: crate::SettlementReleaseKeyStoreConfig {
+            database_path: "/var/lib/chio/release-keys.sqlite".into(),
+            marker_path: "/var/lib/chio/release-keys.marker".into(),
+        },
         settlement_token_symbol: "mUSDC".to_string(),
         settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string(),
         oracle: SettlementOracleConfig::default(),
@@ -535,15 +535,15 @@ fn vault_snapshot() -> EvmBondSnapshot {
     EvmBondSnapshot {
         vault_id: vault_id(),
         principal_address: "0x1000000000000000000000000000000000000005".to_string(),
-        operator_key_hash: LEGACY_EVM_OPERATOR_HASH.to_string(),
+        operator_key_id: operator_pins().subject,
         expires_at: 1_800_000_000,
         observed_at: 1_799_999_000,
         locked_minor_units: 5_000_000,
         reserve_requirement_minor_units: 1_000_000,
         reserve_requirement_ratio_bps: 2_000,
         slashed_minor_units: 0,
-        released: false,
-        expired: false,
+        settled: false,
+        withdrawn: false,
     }
 }
 
@@ -609,11 +609,11 @@ fn stored_matching(planned: &PlannedFindingImpairment) -> StoredImpairmentTransa
 
 fn mutated_input(
     planned: &PlannedFindingImpairment,
-    mutate: impl FnOnce(&mut IChioBondVault::impairBondDetailedCall),
+    mutate: impl FnOnce(&mut IChioBondVault::settleBondCall),
 ) -> String {
     let bytes = hex::decode(planned.call().data.trim_start_matches("0x"))
         .test_expect("prepared call data is hex");
-    let mut call = IChioBondVault::impairBondDetailedCall::abi_decode(&bytes)
+    let mut call = IChioBondVault::settleBondCall::abi_decode(&bytes)
         .test_expect("prepared call data decodes");
     mutate(&mut call);
     format!("0x{}", hex::encode(call.abi_encode()))
@@ -1513,7 +1513,6 @@ fn plan_finding_impairment_freezes_the_authorized_call() {
         intent.slash_amount_minor_units
     );
     assert_eq!(planned.prepared().evidence_hash, intent.evidence_hash);
-    assert_eq!(planned.prepared().merkle_root, intent.merkle_root);
 }
 
 #[test]
@@ -1540,7 +1539,7 @@ fn plan_rejects_a_vault_snapshot_from_another_vault() {
 #[test]
 fn plan_rejects_operator_key_drift_between_the_snapshot_and_the_chain() {
     let mut drifted = vault_snapshot();
-    drifted.operator_key_hash = chain_hash(0x22);
+    drifted.operator_key_id = KeyId::from_bytes([0x22; 32]);
     let verified = verified();
 
     let error = plan_with_anchor(
@@ -1752,9 +1751,6 @@ fn evidence_already_used_with_mismatched_decoded_input_quarantines() {
                 parse_chain_hash(&chain_hash(0x46), "evidence").test_expect("evidence parses");
         }),
         mutated_input(&planned, |call| {
-            call.root = parse_chain_hash(&chain_hash(0x47), "root").test_expect("root parses");
-        }),
-        mutated_input(&planned, |call| {
             call.slashAmount = U256::from(2_400_000_u64)
         }),
         mutated_input(&planned, |call| {
@@ -1800,7 +1796,6 @@ fn other_vault_rejections_fail_without_claiming_a_slash() {
         FindingVaultRejection::BondNotLive,
         FindingVaultRejection::InvalidEvidence,
         FindingVaultRejection::InvalidSlashDistribution,
-        FindingVaultRejection::OperatorNotQualified,
         FindingVaultRejection::VaultPaused,
         FindingVaultRejection::TransferFailed,
     ];
