@@ -578,7 +578,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/FdEntryBase"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharediyhkqeutqjsom"
+    ///      "$ref": "#/$defs/Sharedwimumufxuiakm"
     ///    }
     ///  ]
     ///}
@@ -3280,7 +3280,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/Sharedipgkaesqfshdk"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedijacunjqkoiqe"
+    ///      "$ref": "#/$defs/Sharedpzwqqqpepimfs"
     ///    }
     ///  ],
     ///  "required": [
@@ -7118,13 +7118,13 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedkzhgyjwbsvqiq"
+    ///      "$ref": "#/$defs/Sharedduvjvbumademx"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedqdgxjcdczkbfa"
+    ///      "$ref": "#/$defs/Sharedsazxtvlppdpel"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedbrcjdxcoddlck"
+    ///      "$ref": "#/$defs/Sharedbeziemtfmmxoc"
     ///    }
     ///  ]
     ///}
@@ -7133,18 +7133,23 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged)]
     pub enum CompletionOutcome {
-        Sharedkzhgyjwbsvqiq(Sharedkzhgyjwbsvqiq),
-        Sharedqdgxjcdczkbfa(Sharedqdgxjcdczkbfa),
-        Sharedbrcjdxcoddlck(Sharedbrcjdxcoddlck),
+        Sharedduvjvbumademx(Sharedduvjvbumademx),
+        Sharedsazxtvlppdpel(Sharedsazxtvlppdpel),
+        Sharedbeziemtfmmxoc(Sharedbeziemtfmmxoc),
     }
     impl ::std::convert::From<&Self> for CompletionOutcome {
         fn from(value: &CompletionOutcome) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedbrcjdxcoddlck> for CompletionOutcome {
-        fn from(value: Sharedbrcjdxcoddlck) -> Self {
-            Self::Sharedbrcjdxcoddlck(value)
+    impl ::std::convert::From<Sharedsazxtvlppdpel> for CompletionOutcome {
+        fn from(value: Sharedsazxtvlppdpel) -> Self {
+            Self::Sharedsazxtvlppdpel(value)
+        }
+    }
+    impl ::std::convert::From<Sharedbeziemtfmmxoc> for CompletionOutcome {
+        fn from(value: Sharedbeziemtfmmxoc) -> Self {
+            Self::Sharedbeziemtfmmxoc(value)
         }
     }
     ///`ConfinedReturnEvidenceV1`
@@ -8393,7 +8398,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/FileIdentity"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharednocrtjnliomme"
+    ///      "$ref": "#/$defs/Sharedsfodcsvziztyj"
     ///    }
     ///  ]
     ///}
@@ -8494,10 +8499,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedllkxtjweinrtz"
+    ///      "$ref": "#/$defs/Sharedquragimstycdq"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedcmcqqbhqyutlz"
+    ///      "$ref": "#/$defs/Sharedpctcsdbxmbpnx"
     ///    }
     ///  ]
     ///}
@@ -8506,22 +8511,22 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged)]
     pub enum DispatchApproval {
-        Sharedllkxtjweinrtz(Sharedllkxtjweinrtz),
-        Sharedcmcqqbhqyutlz(Sharedcmcqqbhqyutlz),
+        Sharedquragimstycdq(Sharedquragimstycdq),
+        Sharedpctcsdbxmbpnx(Sharedpctcsdbxmbpnx),
     }
     impl ::std::convert::From<&Self> for DispatchApproval {
         fn from(value: &DispatchApproval) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedllkxtjweinrtz> for DispatchApproval {
-        fn from(value: Sharedllkxtjweinrtz) -> Self {
-            Self::Sharedllkxtjweinrtz(value)
+    impl ::std::convert::From<Sharedquragimstycdq> for DispatchApproval {
+        fn from(value: Sharedquragimstycdq) -> Self {
+            Self::Sharedquragimstycdq(value)
         }
     }
-    impl ::std::convert::From<Sharedcmcqqbhqyutlz> for DispatchApproval {
-        fn from(value: Sharedcmcqqbhqyutlz) -> Self {
-            Self::Sharedcmcqqbhqyutlz(value)
+    impl ::std::convert::From<Sharedpctcsdbxmbpnx> for DispatchApproval {
+        fn from(value: Sharedpctcsdbxmbpnx) -> Self {
+            Self::Sharedpctcsdbxmbpnx(value)
         }
     }
     ///`DraftRef`
@@ -9258,34 +9263,34 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Shareddbfjlfeopjakc"
+    ///      "$ref": "#/$defs/Sharedjjaiipeeupemm"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Shareddddbecitqicsi"
+    ///      "$ref": "#/$defs/Shareddcwxofashmjcn"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedevvppkhufkezo"
+    ///      "$ref": "#/$defs/Sharedbpohkaascmosq"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharednvryhznhgsake"
+    ///      "$ref": "#/$defs/Sharedzufyubcymvsoq"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedjccetxsnmdzmj"
+    ///      "$ref": "#/$defs/Sharedbhhgovjcpcnao"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedanylbbpherovr"
+    ///      "$ref": "#/$defs/Shareduwzmmzgcmhqmj"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedfbfiqaaewfnsy"
+    ///      "$ref": "#/$defs/Sharednanxeqomgyhjy"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedgditsdmgybbmt"
+    ///      "$ref": "#/$defs/Sharedhggfjpnbnycws"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedtznnyshjbgptn"
+    ///      "$ref": "#/$defs/Sharedgocfvficwkwry"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedkrorilhhnuewp"
+    ///      "$ref": "#/$defs/Sharedxbshbdxjmbmhf"
     ///    }
     ///  ]
     ///}
@@ -9294,70 +9299,70 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged)]
     pub enum FdEntry {
-        Shareddbfjlfeopjakc(Shareddbfjlfeopjakc),
-        Shareddddbecitqicsi(Shareddddbecitqicsi),
-        Sharedevvppkhufkezo(Sharedevvppkhufkezo),
-        Sharednvryhznhgsake(Sharednvryhznhgsake),
-        Sharedjccetxsnmdzmj(Sharedjccetxsnmdzmj),
-        Sharedanylbbpherovr(Sharedanylbbpherovr),
-        Sharedfbfiqaaewfnsy(Sharedfbfiqaaewfnsy),
-        Sharedgditsdmgybbmt(Sharedgditsdmgybbmt),
-        Sharedtznnyshjbgptn(Sharedtznnyshjbgptn),
-        Sharedkrorilhhnuewp(Sharedkrorilhhnuewp),
+        Sharedjjaiipeeupemm(Sharedjjaiipeeupemm),
+        Shareddcwxofashmjcn(Shareddcwxofashmjcn),
+        Sharedbpohkaascmosq(Sharedbpohkaascmosq),
+        Sharedzufyubcymvsoq(Sharedzufyubcymvsoq),
+        Sharedbhhgovjcpcnao(Sharedbhhgovjcpcnao),
+        Shareduwzmmzgcmhqmj(Shareduwzmmzgcmhqmj),
+        Sharednanxeqomgyhjy(Sharednanxeqomgyhjy),
+        Sharedhggfjpnbnycws(Sharedhggfjpnbnycws),
+        Sharedgocfvficwkwry(Sharedgocfvficwkwry),
+        Sharedxbshbdxjmbmhf(Sharedxbshbdxjmbmhf),
     }
     impl ::std::convert::From<&Self> for FdEntry {
         fn from(value: &FdEntry) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Shareddbfjlfeopjakc> for FdEntry {
-        fn from(value: Shareddbfjlfeopjakc) -> Self {
-            Self::Shareddbfjlfeopjakc(value)
+    impl ::std::convert::From<Sharedjjaiipeeupemm> for FdEntry {
+        fn from(value: Sharedjjaiipeeupemm) -> Self {
+            Self::Sharedjjaiipeeupemm(value)
         }
     }
-    impl ::std::convert::From<Shareddddbecitqicsi> for FdEntry {
-        fn from(value: Shareddddbecitqicsi) -> Self {
-            Self::Shareddddbecitqicsi(value)
+    impl ::std::convert::From<Shareddcwxofashmjcn> for FdEntry {
+        fn from(value: Shareddcwxofashmjcn) -> Self {
+            Self::Shareddcwxofashmjcn(value)
         }
     }
-    impl ::std::convert::From<Sharedevvppkhufkezo> for FdEntry {
-        fn from(value: Sharedevvppkhufkezo) -> Self {
-            Self::Sharedevvppkhufkezo(value)
+    impl ::std::convert::From<Sharedbpohkaascmosq> for FdEntry {
+        fn from(value: Sharedbpohkaascmosq) -> Self {
+            Self::Sharedbpohkaascmosq(value)
         }
     }
-    impl ::std::convert::From<Sharednvryhznhgsake> for FdEntry {
-        fn from(value: Sharednvryhznhgsake) -> Self {
-            Self::Sharednvryhznhgsake(value)
+    impl ::std::convert::From<Sharedzufyubcymvsoq> for FdEntry {
+        fn from(value: Sharedzufyubcymvsoq) -> Self {
+            Self::Sharedzufyubcymvsoq(value)
         }
     }
-    impl ::std::convert::From<Sharedjccetxsnmdzmj> for FdEntry {
-        fn from(value: Sharedjccetxsnmdzmj) -> Self {
-            Self::Sharedjccetxsnmdzmj(value)
+    impl ::std::convert::From<Sharedbhhgovjcpcnao> for FdEntry {
+        fn from(value: Sharedbhhgovjcpcnao) -> Self {
+            Self::Sharedbhhgovjcpcnao(value)
         }
     }
-    impl ::std::convert::From<Sharedanylbbpherovr> for FdEntry {
-        fn from(value: Sharedanylbbpherovr) -> Self {
-            Self::Sharedanylbbpherovr(value)
+    impl ::std::convert::From<Shareduwzmmzgcmhqmj> for FdEntry {
+        fn from(value: Shareduwzmmzgcmhqmj) -> Self {
+            Self::Shareduwzmmzgcmhqmj(value)
         }
     }
-    impl ::std::convert::From<Sharedfbfiqaaewfnsy> for FdEntry {
-        fn from(value: Sharedfbfiqaaewfnsy) -> Self {
-            Self::Sharedfbfiqaaewfnsy(value)
+    impl ::std::convert::From<Sharednanxeqomgyhjy> for FdEntry {
+        fn from(value: Sharednanxeqomgyhjy) -> Self {
+            Self::Sharednanxeqomgyhjy(value)
         }
     }
-    impl ::std::convert::From<Sharedgditsdmgybbmt> for FdEntry {
-        fn from(value: Sharedgditsdmgybbmt) -> Self {
-            Self::Sharedgditsdmgybbmt(value)
+    impl ::std::convert::From<Sharedhggfjpnbnycws> for FdEntry {
+        fn from(value: Sharedhggfjpnbnycws) -> Self {
+            Self::Sharedhggfjpnbnycws(value)
         }
     }
-    impl ::std::convert::From<Sharedtznnyshjbgptn> for FdEntry {
-        fn from(value: Sharedtznnyshjbgptn) -> Self {
-            Self::Sharedtznnyshjbgptn(value)
+    impl ::std::convert::From<Sharedgocfvficwkwry> for FdEntry {
+        fn from(value: Sharedgocfvficwkwry) -> Self {
+            Self::Sharedgocfvficwkwry(value)
         }
     }
-    impl ::std::convert::From<Sharedkrorilhhnuewp> for FdEntry {
-        fn from(value: Sharedkrorilhhnuewp) -> Self {
-            Self::Sharedkrorilhhnuewp(value)
+    impl ::std::convert::From<Sharedxbshbdxjmbmhf> for FdEntry {
+        fn from(value: Sharedxbshbdxjmbmhf) -> Self {
+            Self::Sharedxbshbdxjmbmhf(value)
         }
     }
     ///`FdEntryBase`
@@ -9451,7 +9456,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedcmwbtdtcsefho"
+    ///        "$ref": "#/$defs/Sharedflobljgawyqkx"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -9459,7 +9464,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedommcqhkvdqhub"
+    ///        "$ref": "#/$defs/Sharedvnwkxvmzzsqbp"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -9467,7 +9472,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedhvsnjcnidqgwz"
+    ///        "$ref": "#/$defs/Sharedafzlfqolwdzih"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -9475,7 +9480,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedwzrpxynxkrdne"
+    ///        "$ref": "#/$defs/Sharedjwkqexyjafjwi"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -9483,7 +9488,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedsyqmrrrdrqfkr"
+    ///        "$ref": "#/$defs/Sharedtygofxtsuwvwf"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -9491,7 +9496,7 @@ pub mod shared {
     ///    {
     ///      "type": "array",
     ///      "contains": {
-    ///        "$ref": "#/$defs/Sharedlpcewrwrwqmzd"
+    ///        "$ref": "#/$defs/Sharedmoucieoovdirf"
     ///      },
     ///      "maxContains": 1,
     ///      "minContains": 1
@@ -10914,22 +10919,22 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Shareddvnjhvzoiafhu"
+    ///      "$ref": "#/$defs/Sharedssndrmuwlnozj"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedqdgxjcdczkbfa"
+    ///      "$ref": "#/$defs/Sharedsazxtvlppdpel"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedbrcjdxcoddlck"
+    ///      "$ref": "#/$defs/Sharedbeziemtfmmxoc"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedggfztevbgtdus"
+    ///      "$ref": "#/$defs/Sharedbnctasgktxwlb"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedojfjetxcufywn"
+    ///      "$ref": "#/$defs/Sharedvlrbosvdpvcdd"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedkqrxgpggiqiqa"
+    ///      "$ref": "#/$defs/Sharedumzistjshifcy"
     ///    }
     ///  ]
     ///}
@@ -10938,36 +10943,36 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged)]
     pub enum Outcome {
-        Shareddvnjhvzoiafhu(Shareddvnjhvzoiafhu),
-        Sharedqdgxjcdczkbfa(Sharedqdgxjcdczkbfa),
-        Sharedbrcjdxcoddlck(Sharedbrcjdxcoddlck),
-        Sharedggfztevbgtdus(Sharedggfztevbgtdus),
-        Sharedojfjetxcufywn(Sharedojfjetxcufywn),
-        Sharedkqrxgpggiqiqa(Sharedkqrxgpggiqiqa),
+        Sharedssndrmuwlnozj(Sharedssndrmuwlnozj),
+        Sharedsazxtvlppdpel(Sharedsazxtvlppdpel),
+        Sharedbeziemtfmmxoc(Sharedbeziemtfmmxoc),
+        Sharedbnctasgktxwlb(Sharedbnctasgktxwlb),
+        Sharedvlrbosvdpvcdd(Sharedvlrbosvdpvcdd),
+        Sharedumzistjshifcy(Sharedumzistjshifcy),
     }
     impl ::std::convert::From<&Self> for Outcome {
         fn from(value: &Outcome) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Shareddvnjhvzoiafhu> for Outcome {
-        fn from(value: Shareddvnjhvzoiafhu) -> Self {
-            Self::Shareddvnjhvzoiafhu(value)
+    impl ::std::convert::From<Sharedsazxtvlppdpel> for Outcome {
+        fn from(value: Sharedsazxtvlppdpel) -> Self {
+            Self::Sharedsazxtvlppdpel(value)
         }
     }
-    impl ::std::convert::From<Sharedbrcjdxcoddlck> for Outcome {
-        fn from(value: Sharedbrcjdxcoddlck) -> Self {
-            Self::Sharedbrcjdxcoddlck(value)
+    impl ::std::convert::From<Sharedbeziemtfmmxoc> for Outcome {
+        fn from(value: Sharedbeziemtfmmxoc) -> Self {
+            Self::Sharedbeziemtfmmxoc(value)
         }
     }
-    impl ::std::convert::From<Sharedojfjetxcufywn> for Outcome {
-        fn from(value: Sharedojfjetxcufywn) -> Self {
-            Self::Sharedojfjetxcufywn(value)
+    impl ::std::convert::From<Sharedbnctasgktxwlb> for Outcome {
+        fn from(value: Sharedbnctasgktxwlb) -> Self {
+            Self::Sharedbnctasgktxwlb(value)
         }
     }
-    impl ::std::convert::From<Sharedkqrxgpggiqiqa> for Outcome {
-        fn from(value: Sharedkqrxgpggiqiqa) -> Self {
-            Self::Sharedkqrxgpggiqiqa(value)
+    impl ::std::convert::From<Sharedumzistjshifcy> for Outcome {
+        fn from(value: Sharedumzistjshifcy) -> Self {
+            Self::Sharedumzistjshifcy(value)
         }
     }
     ///`OwnerOperationRef`
@@ -11015,7 +11020,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/FileIdentity"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedzryactobewcsi"
+    ///      "$ref": "#/$defs/Sharedcevuwyccmmlba"
     ///    }
     ///  ]
     ///}
@@ -11050,7 +11055,7 @@ pub mod shared {
     ///  ],
     ///  "properties": {
     ///    "policy_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "policy_version": {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
@@ -11063,7 +11068,7 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct Policy {
-        pub policy_hash: Sharedqhduyysfsimbx,
+        pub policy_hash: Sharedpauaoydxiezaq,
         pub policy_version: Sharedynmdycziscbfr,
     }
     impl ::std::convert::From<&Policy> for Policy {
@@ -12429,7 +12434,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/FileIdentity"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedmxpmvpxlzrrbg"
+    ///      "$ref": "#/$defs/Sharednlwiyhocjcjbi"
     ///    }
     ///  ]
     ///}
@@ -12796,7 +12801,7 @@ pub mod shared {
     ///    "headers": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedyfqzhlxkzcoqq"
+    ///        "$ref": "#/$defs/Sharedajiqxuoptodus"
     ///      },
     ///      "maxItems": 64
     ///    },
@@ -12815,7 +12820,7 @@ pub mod shared {
         pub approved_preview_sha256: DigestOrNull,
         pub body: ::std::vec::Vec<u8>,
         pub destination: Destination,
-        pub headers: ::std::vec::Vec<Sharedyfqzhlxkzcoqq>,
+        pub headers: ::std::vec::Vec<Sharedajiqxuoptodus>,
         pub options: Options,
     }
     impl ::std::convert::From<&Request> for Request {
@@ -13118,19 +13123,19 @@ pub mod shared {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    },
     ///    "affected_set_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "plan_expires_at_unix_ms": {
     ///      "$ref": "#/$defs/Sharedqtpzcpreelrid"
     ///    },
     ///    "plan_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "policy": {
     ///      "$ref": "#/$defs/Policy"
     ///    },
     ///    "trigger_finding_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "trigger_finding_id": {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
@@ -13147,11 +13152,11 @@ pub mod shared {
     #[serde(deny_unknown_fields)]
     pub struct Response {
         pub action_id: Sharedynmdycziscbfr,
-        pub affected_set_hash: Sharedqhduyysfsimbx,
+        pub affected_set_hash: Sharedpauaoydxiezaq,
         pub plan_expires_at_unix_ms: Sharedqtpzcpreelrid,
-        pub plan_hash: Sharedqhduyysfsimbx,
+        pub plan_hash: Sharedpauaoydxiezaq,
         pub policy: Policy,
-        pub trigger_finding_hash: Sharedqhduyysfsimbx,
+        pub trigger_finding_hash: Sharedpauaoydxiezaq,
         pub trigger_finding_id: Sharedynmdycziscbfr,
         pub trigger_finding_receipt_id: Sharedynmdycziscbfr,
     }
@@ -13858,6 +13863,38 @@ pub mod shared {
             Self(value)
         }
     }
+    ///`Sharedafzlfqolwdzih`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/PurposeWorkingDirectory"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedafzlfqolwdzih {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<PurposeWorkingDirectory>,
+    }
+    impl ::std::convert::From<&Sharedafzlfqolwdzih> for Sharedafzlfqolwdzih {
+        fn from(value: &Sharedafzlfqolwdzih) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedafzlfqolwdzih {
+        fn default() -> Self {
+            Self {
+                purpose: Default::default(),
+            }
+        }
+    }
     ///`Sharedagdxpujytezya`
     ///
     /// <details><summary>JSON schema</summary>
@@ -13959,6 +13996,132 @@ pub mod shared {
     impl ::std::convert::From<&Sharedajbplmjhzqzcl> for Sharedajbplmjhzqzcl {
         fn from(value: &Sharedajbplmjhzqzcl) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedajiqxuoptodus`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "name",
+    ///    "value"
+    ///  ],
+    ///  "properties": {
+    ///    "name": {
+    ///      "type": "string",
+    ///      "maxLength": 128,
+    ///      "minLength": 1,
+    ///      "pattern": "^[a-z0-9-]+$"
+    ///    },
+    ///    "value": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 8192
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedajiqxuoptodus {
+        pub name: SharedajiqxuoptodusName,
+        pub value: ::std::vec::Vec<u8>,
+    }
+    impl ::std::convert::From<&Sharedajiqxuoptodus> for Sharedajiqxuoptodus {
+        fn from(value: &Sharedajiqxuoptodus) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedajiqxuoptodusName`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 128,
+    ///  "minLength": 1,
+    ///  "pattern": "^[a-z0-9-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedajiqxuoptodusName(::std::string::String);
+    impl ::std::ops::Deref for SharedajiqxuoptodusName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedajiqxuoptodusName> for ::std::string::String {
+        fn from(value: SharedajiqxuoptodusName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedajiqxuoptodusName> for SharedajiqxuoptodusName {
+        fn from(value: &SharedajiqxuoptodusName) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedajiqxuoptodusName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[a-z0-9-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedajiqxuoptodusName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedajiqxuoptodusName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedajiqxuoptodusName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedajiqxuoptodusName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`Sharedakputznnvxmnf`
@@ -14070,6 +14233,45 @@ pub mod shared {
             Self(value)
         }
     }
+    ///`Sharedamdaenjzmvsju`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "body",
+    ///    "signature",
+    ///    "signer"
+    ///  ],
+    ///  "properties": {
+    ///    "body": {
+    ///      "$ref": "#/$defs/Sharedeuwtxctvanqxo"
+    ///    },
+    ///    "signature": {
+    ///      "type": "string"
+    ///    },
+    ///    "signer": {
+    ///      "type": "string"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedamdaenjzmvsju {
+        pub body: Sharedeuwtxctvanqxo,
+        pub signature: ::std::string::String,
+        pub signer: ::std::string::String,
+    }
+    impl ::std::convert::From<&Sharedamdaenjzmvsju> for Sharedamdaenjzmvsju {
+        fn from(value: &Sharedamdaenjzmvsju) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedamkxgxqsxoqox`
     ///
     /// <details><summary>JSON schema</summary>
@@ -14171,235 +14373,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedamrqdnepezbwc> for Sharedamrqdnepezbwc {
         fn from(value: &Sharedamrqdnepezbwc) -> Self {
             value.clone()
-        }
-    }
-    pub type Sharedanwfufelquaas = PurposeBrokerIpc;
-    ///`Sharedanylbbpherovr`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/StdioEntry"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedosigaeawxtksc"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedanylbbpherovr {
-        pub binding_digest: (),
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedanylbbpherovrIdentity,
-        pub path: (),
-        pub purpose: PurposeTargetStderr,
-        pub slot: SharedanylbbpherovrSlot,
-    }
-    impl ::std::convert::From<&Sharedanylbbpherovr> for Sharedanylbbpherovr {
-        fn from(value: &Sharedanylbbpherovr) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedanylbbpherovrIdentity`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "device",
-    ///    "gid",
-    ///    "inode",
-    ///    "kind",
-    ///    "mode",
-    ///    "mount_id",
-    ///    "uid"
-    ///  ],
-    ///  "properties": {
-    ///    "device": {
-    ///      "type": "integer",
-    ///      "maximum": 1.8446744073709552e+19,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "gid": {
-    ///      "type": "integer",
-    ///      "maximum": 4294967295.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "inode": {
-    ///      "type": "integer",
-    ///      "maximum": 1.8446744073709552e+19,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "kind": {
-    ///      "enum": [
-    ///        "unix_socket"
-    ///      ]
-    ///    },
-    ///    "mode": {
-    ///      "type": "integer",
-    ///      "maximum": 4294967295.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "mount_id": {
-    ///      "type": "integer",
-    ///      "maximum": 1.8446744073709552e+19,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "uid": {
-    ///      "type": "integer",
-    ///      "maximum": 4294967295.0,
-    ///      "minimum": 0.0
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct SharedanylbbpherovrIdentity {
-        pub device: u64,
-        pub gid: u32,
-        pub inode: u64,
-        pub kind: SharedanylbbpherovrIdentityKind,
-        pub mode: u32,
-        pub mount_id: u64,
-        pub uid: u32,
-    }
-    impl ::std::convert::From<&SharedanylbbpherovrIdentity> for SharedanylbbpherovrIdentity {
-        fn from(value: &SharedanylbbpherovrIdentity) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedanylbbpherovrIdentityKind`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "enum": [
-    ///    "unix_socket"
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum SharedanylbbpherovrIdentityKind {
-        #[serde(rename = "unix_socket")]
-        UnixSocket,
-    }
-    impl ::std::convert::From<&Self> for SharedanylbbpherovrIdentityKind {
-        fn from(value: &SharedanylbbpherovrIdentityKind) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::fmt::Display for SharedanylbbpherovrIdentityKind {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::UnixSocket => f.write_str("unix_socket"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for SharedanylbbpherovrIdentityKind {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "unix_socket" => Ok(Self::UnixSocket),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedanylbbpherovrIdentityKind {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedanylbbpherovrIdentityKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedanylbbpherovrIdentityKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    ///`SharedanylbbpherovrSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    10
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct SharedanylbbpherovrSlot(i64);
-    impl ::std::ops::Deref for SharedanylbbpherovrSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedanylbbpherovrSlot> for i64 {
-        fn from(value: SharedanylbbpherovrSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedanylbbpherovrSlot> for SharedanylbbpherovrSlot {
-        fn from(value: &SharedanylbbpherovrSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for SharedanylbbpherovrSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![10_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedanylbbpherovrSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedanzfkrjniqfuf`
@@ -14553,6 +14526,137 @@ pub mod shared {
     impl ::std::convert::From<&Sharedaqafqszgojuzu> for Sharedaqafqszgojuzu {
         fn from(value: &Sharedaqafqszgojuzu) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedaszdpsajunptk`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/PurposeIndexedResource"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedavitbutxqcgzn"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedaszdpsajunptk {
+        pub index: i64,
+        pub kind: SharedaszdpsajunptkKind,
+    }
+    impl ::std::convert::From<&Sharedaszdpsajunptk> for Sharedaszdpsajunptk {
+        fn from(value: &Sharedaszdpsajunptk) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedaszdpsajunptkKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "enum": [
+    ///    "write_grant"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SharedaszdpsajunptkKind {
+        #[serde(rename = "write_grant")]
+        WriteGrant,
+    }
+    impl ::std::convert::From<&Self> for SharedaszdpsajunptkKind {
+        fn from(value: &SharedaszdpsajunptkKind) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::fmt::Display for SharedaszdpsajunptkKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::WriteGrant => f.write_str("write_grant"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for SharedaszdpsajunptkKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "write_grant" => Ok(Self::WriteGrant),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedaszdpsajunptkKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedaszdpsajunptkKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedaszdpsajunptkKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`Sharedavitbutxqcgzn`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "kind": {
+    ///      "const": "write_grant"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedavitbutxqcgzn {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub kind: ::std::option::Option<::serde_json::Value>,
+    }
+    impl ::std::convert::From<&Sharedavitbutxqcgzn> for Sharedavitbutxqcgzn {
+        fn from(value: &Sharedavitbutxqcgzn) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedavitbutxqcgzn {
+        fn default() -> Self {
+            Self {
+                kind: Default::default(),
+            }
         }
     }
     ///`Sharedawowfxqsenqjn`
@@ -14741,6 +14845,135 @@ pub mod shared {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+    ///`Sharedbeziemtfmmxoc`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "error_code",
+    ///    "state"
+    ///  ],
+    ///  "properties": {
+    ///    "error_code": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    },
+    ///    "state": {
+    ///      "const": "apply_failed"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedbeziemtfmmxoc {
+        pub error_code: SharedbeziemtfmmxocErrorCode,
+        pub state: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedbeziemtfmmxoc> for Sharedbeziemtfmmxoc {
+        fn from(value: &Sharedbeziemtfmmxoc) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedbeziemtfmmxocErrorCode`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedbeziemtfmmxocErrorCode(::std::string::String);
+    impl ::std::ops::Deref for SharedbeziemtfmmxocErrorCode {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedbeziemtfmmxocErrorCode> for ::std::string::String {
+        fn from(value: SharedbeziemtfmmxocErrorCode) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedbeziemtfmmxocErrorCode> for SharedbeziemtfmmxocErrorCode {
+        fn from(value: &SharedbeziemtfmmxocErrorCode) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedbeziemtfmmxocErrorCode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedbeziemtfmmxocErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedbeziemtfmmxocErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedbeziemtfmmxocErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedbeziemtfmmxocErrorCode {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`Sharedbgcdwhdgtanoa`
@@ -14960,6 +15193,234 @@ pub mod shared {
             value.parse()
         }
     }
+    ///`Sharedbhhgovjcpcnao`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/StdioEntry"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedkbilctkxuvhte"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedbhhgovjcpcnao {
+        pub binding_digest: (),
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedbhhgovjcpcnaoIdentity,
+        pub path: (),
+        pub purpose: PurposeTargetStdout,
+        pub slot: SharedbhhgovjcpcnaoSlot,
+    }
+    impl ::std::convert::From<&Sharedbhhgovjcpcnao> for Sharedbhhgovjcpcnao {
+        fn from(value: &Sharedbhhgovjcpcnao) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedbhhgovjcpcnaoIdentity`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "device",
+    ///    "gid",
+    ///    "inode",
+    ///    "kind",
+    ///    "mode",
+    ///    "mount_id",
+    ///    "uid"
+    ///  ],
+    ///  "properties": {
+    ///    "device": {
+    ///      "type": "integer",
+    ///      "maximum": 1.8446744073709552e+19,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "gid": {
+    ///      "type": "integer",
+    ///      "maximum": 4294967295.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "inode": {
+    ///      "type": "integer",
+    ///      "maximum": 1.8446744073709552e+19,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "kind": {
+    ///      "enum": [
+    ///        "unix_socket"
+    ///      ]
+    ///    },
+    ///    "mode": {
+    ///      "type": "integer",
+    ///      "maximum": 4294967295.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "mount_id": {
+    ///      "type": "integer",
+    ///      "maximum": 1.8446744073709552e+19,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "uid": {
+    ///      "type": "integer",
+    ///      "maximum": 4294967295.0,
+    ///      "minimum": 0.0
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct SharedbhhgovjcpcnaoIdentity {
+        pub device: u64,
+        pub gid: u32,
+        pub inode: u64,
+        pub kind: SharedbhhgovjcpcnaoIdentityKind,
+        pub mode: u32,
+        pub mount_id: u64,
+        pub uid: u32,
+    }
+    impl ::std::convert::From<&SharedbhhgovjcpcnaoIdentity> for SharedbhhgovjcpcnaoIdentity {
+        fn from(value: &SharedbhhgovjcpcnaoIdentity) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedbhhgovjcpcnaoIdentityKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "enum": [
+    ///    "unix_socket"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SharedbhhgovjcpcnaoIdentityKind {
+        #[serde(rename = "unix_socket")]
+        UnixSocket,
+    }
+    impl ::std::convert::From<&Self> for SharedbhhgovjcpcnaoIdentityKind {
+        fn from(value: &SharedbhhgovjcpcnaoIdentityKind) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::fmt::Display for SharedbhhgovjcpcnaoIdentityKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::UnixSocket => f.write_str("unix_socket"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for SharedbhhgovjcpcnaoIdentityKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "unix_socket" => Ok(Self::UnixSocket),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedbhhgovjcpcnaoIdentityKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedbhhgovjcpcnaoIdentityKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedbhhgovjcpcnaoIdentityKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`SharedbhhgovjcpcnaoSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    9
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct SharedbhhgovjcpcnaoSlot(i64);
+    impl ::std::ops::Deref for SharedbhhgovjcpcnaoSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedbhhgovjcpcnaoSlot> for i64 {
+        fn from(value: SharedbhhgovjcpcnaoSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedbhhgovjcpcnaoSlot> for SharedbhhgovjcpcnaoSlot {
+        fn from(value: &SharedbhhgovjcpcnaoSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for SharedbhhgovjcpcnaoSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![9_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedbhhgovjcpcnaoSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
+        }
+    }
     ///`Sharedbikewgnnneoha`
     ///
     /// <details><summary>JSON schema</summary>
@@ -15159,6 +15620,35 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedbnctasgktxwlb`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "state"
+    ///  ],
+    ///  "properties": {
+    ///    "state": {
+    ///      "const": "rollback_requested"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedbnctasgktxwlb {
+        pub state: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedbnctasgktxwlb> for Sharedbnctasgktxwlb {
+        fn from(value: &Sharedbnctasgktxwlb) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedbopvvmtpbfort`
     ///
     /// <details><summary>JSON schema</summary>
@@ -15217,6 +15707,92 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedbpohkaascmosq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/ArtifactEntry"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedgydjowizzxnuq"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedbpohkaascmosq {
+        pub binding_digest: Sharedesyhjtalzyipv,
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedbpohkaascmosqIdentity,
+        pub path: AbsoluteCanonicalPath,
+        pub purpose: PurposeWorkingDirectory,
+        pub slot: SharedbpohkaascmosqSlot,
+    }
+    impl ::std::convert::From<&Sharedbpohkaascmosq> for Sharedbpohkaascmosq {
+        fn from(value: &Sharedbpohkaascmosq) -> Self {
+            value.clone()
+        }
+    }
+    pub type SharedbpohkaascmosqIdentity = DirectoryIdentity;
+    pub type SharedbpohkaascmosqIdentityKind = DirectoryIdentityKind;
+    ///`SharedbpohkaascmosqSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    6
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct SharedbpohkaascmosqSlot(i64);
+    impl ::std::ops::Deref for SharedbpohkaascmosqSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedbpohkaascmosqSlot> for i64 {
+        fn from(value: SharedbpohkaascmosqSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedbpohkaascmosqSlot> for SharedbpohkaascmosqSlot {
+        fn from(value: &SharedbpohkaascmosqSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for SharedbpohkaascmosqSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![6_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedbpohkaascmosqSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
+        }
+    }
     ///`Sharedbqabrginhcooz`
     ///
     /// <details><summary>JSON schema</summary>
@@ -15273,167 +15849,48 @@ pub mod shared {
             Self::Sharedemfsvgpkgjhyv(value)
         }
     }
-    ///`Sharedbrcjdxcoddlck`
+    ///`Sharedbrhkjmszfsrng`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "type": "object",
-    ///  "required": [
-    ///    "error_code",
-    ///    "state"
-    ///  ],
     ///  "properties": {
-    ///    "error_code": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    "identity": {
+    ///      "$ref": "#/$defs/RegularFileIdentity"
     ///    },
-    ///    "state": {
-    ///      "const": "apply_failed"
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/PurposeCageInitHelper"
+    ///    },
+    ///    "slot": {
+    ///      "const": 5
     ///    }
-    ///  },
-    ///  "additionalProperties": false
+    ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedbrcjdxcoddlck {
-        pub error_code: SharedbrcjdxcoddlckErrorCode,
-        pub state: ::serde_json::Value,
+    pub struct Sharedbrhkjmszfsrng {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<RegularFileIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<PurposeCageInitHelper>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<::serde_json::Value>,
     }
-    impl ::std::convert::From<&Sharedbrcjdxcoddlck> for Sharedbrcjdxcoddlck {
-        fn from(value: &Sharedbrcjdxcoddlck) -> Self {
+    impl ::std::convert::From<&Sharedbrhkjmszfsrng> for Sharedbrhkjmszfsrng {
+        fn from(value: &Sharedbrhkjmszfsrng) -> Self {
             value.clone()
         }
     }
-    ///`SharedbrcjdxcoddlckErrorCode`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedbrcjdxcoddlckErrorCode(::std::string::String);
-    impl ::std::ops::Deref for SharedbrcjdxcoddlckErrorCode {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedbrcjdxcoddlckErrorCode> for ::std::string::String {
-        fn from(value: SharedbrcjdxcoddlckErrorCode) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedbrcjdxcoddlckErrorCode> for SharedbrcjdxcoddlckErrorCode {
-        fn from(value: &SharedbrcjdxcoddlckErrorCode) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedbrcjdxcoddlckErrorCode {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
+    impl ::std::default::Default for Sharedbrhkjmszfsrng {
+        fn default() -> Self {
+            Self {
+                identity: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
             }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
-            if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedbrcjdxcoddlckErrorCode {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedbrcjdxcoddlckErrorCode {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedbrcjdxcoddlckErrorCode {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedbrcjdxcoddlckErrorCode {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`Sharedbwpyobohzdnfm`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "distinct_tools",
-    ///    "score"
-    ///  ],
-    ///  "properties": {
-    ///    "distinct_tools": {
-    ///      "type": "integer"
-    ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedbwpyobohzdnfm {
-        pub distinct_tools: i64,
-        pub score: Sharedfdzscnziexfbv,
-    }
-    impl ::std::convert::From<&Sharedbwpyobohzdnfm> for Sharedbwpyobohzdnfm {
-        fn from(value: &Sharedbwpyobohzdnfm) -> Self {
-            value.clone()
         }
     }
     ///`Sharedcaasgvquptxwr`
@@ -15774,44 +16231,6 @@ pub mod shared {
                 })
         }
     }
-    ///`Sharedcbdckwiajhlqn`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/PurposeTargetStdin"
-    ///    },
-    ///    "slot": {
-    ///      "const": 7
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedcbdckwiajhlqn {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<PurposeTargetStdin>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<::serde_json::Value>,
-    }
-    impl ::std::convert::From<&Sharedcbdckwiajhlqn> for Sharedcbdckwiajhlqn {
-        fn from(value: &Sharedcbdckwiajhlqn) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedcbdckwiajhlqn {
-        fn default() -> Self {
-            Self {
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
-        }
-    }
     ///`Sharedcbnwvpqnyxufo`
     ///
     /// <details><summary>JSON schema</summary>
@@ -15918,55 +16337,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedcbqkvtsjoijkf> for Sharedcbqkvtsjoijkf {
         fn from(value: &Sharedcbqkvtsjoijkf) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedcbsjygvimzlsh`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "budget_reduction_rate",
-    ///    "delegations_observed",
-    ///    "scope_reduction_rate",
-    ///    "score",
-    ///    "ttl_reduction_rate"
-    ///  ],
-    ///  "properties": {
-    ///    "budget_reduction_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "delegations_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "scope_reduction_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
-    ///    },
-    ///    "ttl_reduction_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedcbsjygvimzlsh {
-        pub budget_reduction_rate: Sharedvwggjilhsgzni,
-        pub delegations_observed: i64,
-        pub scope_reduction_rate: Sharedvwggjilhsgzni,
-        pub score: Sharedecevfagycabkg,
-        pub ttl_reduction_rate: Sharedvwggjilhsgzni,
-    }
-    impl ::std::convert::From<&Sharedcbsjygvimzlsh> for Sharedcbsjygvimzlsh {
-        fn from(value: &Sharedcbsjygvimzlsh) -> Self {
             value.clone()
         }
     }
@@ -16121,6 +16491,33 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedcevuwyccmmlba`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "$ref": "#/$defs/Sharedkjrdynzbyzhsi"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedcevuwyccmmlba {
+        pub kind: Sharedkjrdynzbyzhsi,
+    }
+    impl ::std::convert::From<&Sharedcevuwyccmmlba> for Sharedcevuwyccmmlba {
+        fn from(value: &Sharedcevuwyccmmlba) -> Self {
+            value.clone()
+        }
+    }
     pub type Sharedcfpyevvatkzra = Sharedadbtsqtysvrad;
     ///`Sharedcfxzhcoalpmzn`
     ///
@@ -16174,6 +16571,39 @@ pub mod shared {
     impl ::std::convert::From<&Sharedcfxzhcoalpmzn> for Sharedcfxzhcoalpmzn {
         fn from(value: &Sharedcfxzhcoalpmzn) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedcgiqhuepeyxed`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "prior_receipt_ids": {
+    ///      "type": "array",
+    ///      "maxItems": 1
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedcgiqhuepeyxed {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub prior_receipt_ids: ::std::vec::Vec<::serde_json::Value>,
+    }
+    impl ::std::convert::From<&Sharedcgiqhuepeyxed> for Sharedcgiqhuepeyxed {
+        fn from(value: &Sharedcgiqhuepeyxed) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedcgiqhuepeyxed {
+        fn default() -> Self {
+            Self {
+                prior_receipt_ids: Default::default(),
+            }
         }
     }
     ///`Sharedciasvirarbgjb`
@@ -16567,224 +16997,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedcmcqqbhqyutlz`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "admission_operation_id",
-    ///    "admission_operation_version",
-    ///    "approval_mode",
-    ///    "approval_set_hash"
-    ///  ],
-    ///  "properties": {
-    ///    "admission_operation_id": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///    },
-    ///    "admission_operation_version": {
-    ///      "type": "integer",
-    ///      "maximum": 9007199254740991.0,
-    ///      "minimum": 1.0
-    ///    },
-    ///    "approval_mode": {
-    ///      "const": "governed"
-    ///    },
-    ///    "approval_set_hash": {
-    ///      "type": "array",
-    ///      "not": {
-    ///        "const": [
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0
-    ///        ]
-    ///      },
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 32,
-    ///      "minItems": 32
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedcmcqqbhqyutlz {
-        pub admission_operation_id: SharedcmcqqbhqyutlzAdmissionOperationId,
-        pub admission_operation_version: ::std::num::NonZeroU64,
-        pub approval_mode: ::serde_json::Value,
-        pub approval_set_hash: [u8; 32usize],
-    }
-    impl ::std::convert::From<&Sharedcmcqqbhqyutlz> for Sharedcmcqqbhqyutlz {
-        fn from(value: &Sharedcmcqqbhqyutlz) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedcmcqqbhqyutlzAdmissionOperationId`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedcmcqqbhqyutlzAdmissionOperationId(::std::string::String);
-    impl ::std::ops::Deref for SharedcmcqqbhqyutlzAdmissionOperationId {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedcmcqqbhqyutlzAdmissionOperationId> for ::std::string::String {
-        fn from(value: SharedcmcqqbhqyutlzAdmissionOperationId) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedcmcqqbhqyutlzAdmissionOperationId>
-        for SharedcmcqqbhqyutlzAdmissionOperationId
-    {
-        fn from(value: &SharedcmcqqbhqyutlzAdmissionOperationId) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedcmcqqbhqyutlzAdmissionOperationId {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
-            if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedcmcqqbhqyutlzAdmissionOperationId {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedcmcqqbhqyutlzAdmissionOperationId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedcmcqqbhqyutlzAdmissionOperationId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedcmcqqbhqyutlzAdmissionOperationId {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`Sharedcmwbtdtcsefho`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/PurposeCageInitHelper"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedcmwbtdtcsefho {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<PurposeCageInitHelper>,
-    }
-    impl ::std::convert::From<&Sharedcmwbtdtcsefho> for Sharedcmwbtdtcsefho {
-        fn from(value: &Sharedcmwbtdtcsefho) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedcmwbtdtcsefho {
-        fn default() -> Self {
-            Self {
-                purpose: Default::default(),
-            }
-        }
-    }
     ///`Sharedcnygzjpwhtwre`
     ///
     /// <details><summary>JSON schema</summary>
@@ -17056,7 +17268,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedcslhvsqqovdpr`
+    ///`Sharedctobmiweujnhg`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -17064,18 +17276,17 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "lineage_id",
-    ///    "target_type"
+    ///    "keyId",
+    ///    "maximumExecutions"
     ///  ],
     ///  "properties": {
-    ///    "lineage_id": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    "keyId": {
+    ///      "$ref": "#/$defs/Sharedrelunorbfjlte"
     ///    },
-    ///    "target_type": {
-    ///      "const": "lineage"
+    ///    "maximumExecutions": {
+    ///      "type": "integer",
+    ///      "maximum": 4294967295.0,
+    ///      "minimum": 1.0
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -17084,108 +17295,18 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedcslhvsqqovdpr {
-        pub lineage_id: SharedcslhvsqqovdprLineageId,
-        pub target_type: ::serde_json::Value,
+    pub struct Sharedctobmiweujnhg {
+        #[serde(rename = "keyId")]
+        pub key_id: Sharedrelunorbfjlte,
+        #[serde(rename = "maximumExecutions")]
+        pub maximum_executions: ::std::num::NonZeroU64,
     }
-    impl ::std::convert::From<&Sharedcslhvsqqovdpr> for Sharedcslhvsqqovdpr {
-        fn from(value: &Sharedcslhvsqqovdpr) -> Self {
+    impl ::std::convert::From<&Sharedctobmiweujnhg> for Sharedctobmiweujnhg {
+        fn from(value: &Sharedctobmiweujnhg) -> Self {
             value.clone()
         }
     }
-    ///`SharedcslhvsqqovdprLineageId`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedcslhvsqqovdprLineageId(::std::string::String);
-    impl ::std::ops::Deref for SharedcslhvsqqovdprLineageId {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedcslhvsqqovdprLineageId> for ::std::string::String {
-        fn from(value: SharedcslhvsqqovdprLineageId) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedcslhvsqqovdprLineageId> for SharedcslhvsqqovdprLineageId {
-        fn from(value: &SharedcslhvsqqovdprLineageId) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedcslhvsqqovdprLineageId {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
-            if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedcslhvsqqovdprLineageId {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedcslhvsqqovdprLineageId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedcslhvsqqovdprLineageId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedcslhvsqqovdprLineageId {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`Sharedcvjuxmrtygbri`
+    ///`Sharedctquwrmkhjrza`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -17193,43 +17314,15 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "checkpointRoots",
-    ///    "lineageRecords",
-    ///    "query",
-    ///    "receiptCount",
-    ///    "receiptIds",
-    ///    "uncheckpointedReceipts"
+    ///    "certificate",
+    ///    "signature"
     ///  ],
     ///  "properties": {
-    ///    "checkpointRoots": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
+    ///    "certificate": {
+    ///      "$ref": "#/$defs/Sharedaeqpbywapsqqi"
     ///    },
-    ///    "lineageRecords": {
-    ///      "type": "integer"
-    ///    },
-    ///    "query": {
-    ///      "$ref": "#/$defs/Sharednqcsrebsknrya"
-    ///    },
-    ///    "receiptCount": {
-    ///      "type": "integer"
-    ///    },
-    ///    "receiptIds": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "receiptLogUrls": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "uncheckpointedReceipts": {
-    ///      "type": "integer"
+    ///    "signature": {
+    ///      "type": "string"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -17238,27 +17331,12 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedcvjuxmrtygbri {
-        #[serde(rename = "checkpointRoots")]
-        pub checkpoint_roots: ::std::vec::Vec<::std::string::String>,
-        #[serde(rename = "lineageRecords")]
-        pub lineage_records: i64,
-        pub query: Sharednqcsrebsknrya,
-        #[serde(rename = "receiptCount")]
-        pub receipt_count: i64,
-        #[serde(rename = "receiptIds")]
-        pub receipt_ids: ::std::vec::Vec<::std::string::String>,
-        #[serde(
-            rename = "receiptLogUrls",
-            default,
-            skip_serializing_if = "::std::vec::Vec::is_empty"
-        )]
-        pub receipt_log_urls: ::std::vec::Vec<::std::string::String>,
-        #[serde(rename = "uncheckpointedReceipts")]
-        pub uncheckpointed_receipts: i64,
+    pub struct Sharedctquwrmkhjrza {
+        pub certificate: Sharedaeqpbywapsqqi,
+        pub signature: ::std::string::String,
     }
-    impl ::std::convert::From<&Sharedcvjuxmrtygbri> for Sharedcvjuxmrtygbri {
-        fn from(value: &Sharedcvjuxmrtygbri) -> Self {
+    impl ::std::convert::From<&Sharedctquwrmkhjrza> for Sharedctquwrmkhjrza {
+        fn from(value: &Sharedctquwrmkhjrza) -> Self {
             value.clone()
         }
     }
@@ -17365,7 +17443,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedcxwivueyxwsyg`
+    ///`Sharedcxgoytffyngil`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -17373,19 +17451,15 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "deny_ratio",
-    ///    "policies_observed",
-    ///    "receipts_observed"
+    ///    "code",
+    ///    "kind"
     ///  ],
     ///  "properties": {
-    ///    "deny_ratio": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    "code": {
+    ///      "$ref": "#/$defs/RejectionCode"
     ///    },
-    ///    "policies_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "receipts_observed": {
-    ///      "type": "integer"
+    ///    "kind": {
+    ///      "const": "unavailable"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -17394,13 +17468,12 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedcxwivueyxwsyg {
-        pub deny_ratio: Sharedecevfagycabkg,
-        pub policies_observed: i64,
-        pub receipts_observed: i64,
+    pub struct Sharedcxgoytffyngil {
+        pub code: RejectionCode,
+        pub kind: ::serde_json::Value,
     }
-    impl ::std::convert::From<&Sharedcxwivueyxwsyg> for Sharedcxwivueyxwsyg {
-        fn from(value: &Sharedcxwivueyxwsyg) -> Self {
+    impl ::std::convert::From<&Sharedcxgoytffyngil> for Sharedcxgoytffyngil {
+        fn from(value: &Sharedcxgoytffyngil) -> Self {
             value.clone()
         }
     }
@@ -17468,7 +17541,42 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Shareddbfjlfeopjakc`
+    ///`Shareddbclkwtwrwnix`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "indexProof",
+    ///    "leaf"
+    ///  ],
+    ///  "properties": {
+    ///    "indexProof": {
+    ///      "$ref": "#/$defs/Sharedmtmtiflqgojdu"
+    ///    },
+    ///    "leaf": {
+    ///      "$ref": "#/$defs/Sharedmxuvzyjombewb"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Shareddbclkwtwrwnix {
+        #[serde(rename = "indexProof")]
+        pub index_proof: Sharedmtmtiflqgojdu,
+        pub leaf: Sharedmxuvzyjombewb,
+    }
+    impl ::std::convert::From<&Shareddbclkwtwrwnix> for Shareddbclkwtwrwnix {
+        fn from(value: &Shareddbclkwtwrwnix) -> Self {
+            value.clone()
+        }
+    }
+    ///`Shareddcwxofashmjcn`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -17479,7 +17587,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/ArtifactEntry"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedgofnkecrmpool"
+    ///      "$ref": "#/$defs/Sharedhowutlsftcbvi"
     ///    }
     ///  ]
     ///}
@@ -17487,23 +17595,23 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Shareddbfjlfeopjakc {
+    pub struct Shareddcwxofashmjcn {
         pub binding_digest: Sharedesyhjtalzyipv,
         pub broker_peer_identity: (),
         pub close_on_exec: bool,
-        pub identity: ShareddbfjlfeopjakcIdentity,
+        pub identity: ShareddcwxofashmjcnIdentity,
         pub path: AbsoluteCanonicalPath,
-        pub purpose: PurposeCageInitHelper,
-        pub slot: ShareddbfjlfeopjakcSlot,
+        pub purpose: PurposeTargetExecutable,
+        pub slot: ShareddcwxofashmjcnSlot,
     }
-    impl ::std::convert::From<&Shareddbfjlfeopjakc> for Shareddbfjlfeopjakc {
-        fn from(value: &Shareddbfjlfeopjakc) -> Self {
+    impl ::std::convert::From<&Shareddcwxofashmjcn> for Shareddcwxofashmjcn {
+        fn from(value: &Shareddcwxofashmjcn) -> Self {
             value.clone()
         }
     }
-    pub type ShareddbfjlfeopjakcIdentity = RegularFileIdentity;
-    pub type ShareddbfjlfeopjakcIdentityKind = RegularFileIdentityKind;
-    ///`ShareddbfjlfeopjakcSlot`
+    pub type ShareddcwxofashmjcnIdentity = RegularFileIdentity;
+    pub type ShareddcwxofashmjcnIdentityKind = RegularFileIdentityKind;
+    ///`ShareddcwxofashmjcnSlot`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -17511,41 +17619,41 @@ pub mod shared {
     ///{
     ///  "type": "integer",
     ///  "enum": [
-    ///    5
+    ///    255
     ///  ]
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Serialize, Clone, Debug)]
     #[serde(transparent)]
-    pub struct ShareddbfjlfeopjakcSlot(i64);
-    impl ::std::ops::Deref for ShareddbfjlfeopjakcSlot {
+    pub struct ShareddcwxofashmjcnSlot(i64);
+    impl ::std::ops::Deref for ShareddcwxofashmjcnSlot {
         type Target = i64;
         fn deref(&self) -> &i64 {
             &self.0
         }
     }
-    impl ::std::convert::From<ShareddbfjlfeopjakcSlot> for i64 {
-        fn from(value: ShareddbfjlfeopjakcSlot) -> Self {
+    impl ::std::convert::From<ShareddcwxofashmjcnSlot> for i64 {
+        fn from(value: ShareddcwxofashmjcnSlot) -> Self {
             value.0
         }
     }
-    impl ::std::convert::From<&ShareddbfjlfeopjakcSlot> for ShareddbfjlfeopjakcSlot {
-        fn from(value: &ShareddbfjlfeopjakcSlot) -> Self {
+    impl ::std::convert::From<&ShareddcwxofashmjcnSlot> for ShareddcwxofashmjcnSlot {
+        fn from(value: &ShareddcwxofashmjcnSlot) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::TryFrom<i64> for ShareddbfjlfeopjakcSlot {
+    impl ::std::convert::TryFrom<i64> for ShareddcwxofashmjcnSlot {
         type Error = self::error::ConversionError;
         fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![5_i64].contains(&value) {
+            if ![255_i64].contains(&value) {
                 Err("invalid value".into())
             } else {
                 Ok(Self(value))
             }
         }
     }
-    impl<'de> ::serde::Deserialize<'de> for ShareddbfjlfeopjakcSlot {
+    impl<'de> ::serde::Deserialize<'de> for ShareddcwxofashmjcnSlot {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -17635,92 +17743,6 @@ pub mod shared {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
-        }
-    }
-    ///`Shareddddbecitqicsi`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/ArtifactEntry"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedyhybtyfkzhlna"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Shareddddbecitqicsi {
-        pub binding_digest: Sharedesyhjtalzyipv,
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: ShareddddbecitqicsiIdentity,
-        pub path: AbsoluteCanonicalPath,
-        pub purpose: PurposeTargetExecutable,
-        pub slot: ShareddddbecitqicsiSlot,
-    }
-    impl ::std::convert::From<&Shareddddbecitqicsi> for Shareddddbecitqicsi {
-        fn from(value: &Shareddddbecitqicsi) -> Self {
-            value.clone()
-        }
-    }
-    pub type ShareddddbecitqicsiIdentity = RegularFileIdentity;
-    pub type ShareddddbecitqicsiIdentityKind = RegularFileIdentityKind;
-    ///`ShareddddbecitqicsiSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    255
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct ShareddddbecitqicsiSlot(i64);
-    impl ::std::ops::Deref for ShareddddbecitqicsiSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<ShareddddbecitqicsiSlot> for i64 {
-        fn from(value: ShareddddbecitqicsiSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&ShareddddbecitqicsiSlot> for ShareddddbecitqicsiSlot {
-        fn from(value: &ShareddddbecitqicsiSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for ShareddddbecitqicsiSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![255_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for ShareddddbecitqicsiSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Shareddgmfeenlrwsvl`
@@ -17922,6 +17944,40 @@ pub mod shared {
                 })
         }
     }
+    pub type Shareddjshyzoavkhvw = PurposeBrokerIpc;
+    ///`Shareddkuxyocjjfrjs`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "oneOf": [
+    ///    {
+    ///      "$ref": "#/$defs/Shareddjshyzoavkhvw"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedsztcecaftmadg"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(untagged)]
+    pub enum Shareddkuxyocjjfrjs {
+        Shareddjshyzoavkhvw(Shareddjshyzoavkhvw),
+        Sharedsztcecaftmadg(Sharedsztcecaftmadg),
+    }
+    impl ::std::convert::From<&Self> for Shareddkuxyocjjfrjs {
+        fn from(value: &Shareddkuxyocjjfrjs) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::From<Sharedsztcecaftmadg> for Shareddkuxyocjjfrjs {
+        fn from(value: Sharedsztcecaftmadg) -> Self {
+            Self::Sharedsztcecaftmadg(value)
+        }
+    }
     ///`Shareddkwceytxpeudw`
     ///
     /// <details><summary>JSON schema</summary>
@@ -17967,58 +18023,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Shareddkwceytxpeudw> for Shareddkwceytxpeudw {
         fn from(value: &Shareddkwceytxpeudw) -> Self {
-            value.clone()
-        }
-    }
-    ///`Shareddldkpwcsbszrp`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "effectiveTier",
-    ///    "reasonCodes",
-    ///    "reasons",
-    ///    "verdict"
-    ///  ],
-    ///  "properties": {
-    ///    "effectiveTier": {
-    ///      "type": "string"
-    ///    },
-    ///    "reasonCodes": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "reasons": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/$defs/Sharedzcivufvvjgjuc"
-    ///      }
-    ///    },
-    ///    "verdict": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Shareddldkpwcsbszrp {
-        #[serde(rename = "effectiveTier")]
-        pub effective_tier: ::std::string::String,
-        #[serde(rename = "reasonCodes")]
-        pub reason_codes: ::std::vec::Vec<::std::string::String>,
-        pub reasons: ::std::vec::Vec<Sharedzcivufvvjgjuc>,
-        pub verdict: ::std::string::String,
-    }
-    impl ::std::convert::From<&Shareddldkpwcsbszrp> for Shareddldkpwcsbszrp {
-        fn from(value: &Shareddldkpwcsbszrp) -> Self {
             value.clone()
         }
     }
@@ -18252,7 +18256,8 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Shareddvnjhvzoiafhu`
+    pub type Sharedduvjvbumademx = Sharedbnctasgktxwlb;
+    ///`Shareddwaknbfchbyby`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -18260,11 +18265,122 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "state"
+    ///    "contribution_hash",
+    ///    "effect_id",
+    ///    "kind",
+    ///    "observed_base_version_hash",
+    ///    "ordinal",
+    ///    "target"
     ///  ],
     ///  "properties": {
-    ///    "state": {
-    ///      "const": "requested"
+    ///    "contribution_hash": {
+    ///      "type": "array",
+    ///      "not": {
+    ///        "const": [
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0
+    ///        ]
+    ///      },
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 32,
+    ///      "minItems": 32
+    ///    },
+    ///    "effect_id": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    },
+    ///    "kind": {
+    ///      "$ref": "#/$defs/Kind"
+    ///    },
+    ///    "observed_base_version_hash": {
+    ///      "type": "array",
+    ///      "not": {
+    ///        "const": [
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0
+    ///        ]
+    ///      },
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 32,
+    ///      "minItems": 32
+    ///    },
+    ///    "ordinal": {
+    ///      "type": "integer",
+    ///      "maximum": 65535.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "target": {
+    ///      "$ref": "#/$defs/Target"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -18273,12 +18389,109 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Shareddvnjhvzoiafhu {
-        pub state: ::serde_json::Value,
+    pub struct Shareddwaknbfchbyby {
+        pub contribution_hash: [u8; 32usize],
+        pub effect_id: ShareddwaknbfchbybyEffectId,
+        pub kind: Kind,
+        pub observed_base_version_hash: [u8; 32usize],
+        pub ordinal: u16,
+        pub target: Target,
     }
-    impl ::std::convert::From<&Shareddvnjhvzoiafhu> for Shareddvnjhvzoiafhu {
-        fn from(value: &Shareddvnjhvzoiafhu) -> Self {
+    impl ::std::convert::From<&Shareddwaknbfchbyby> for Shareddwaknbfchbyby {
+        fn from(value: &Shareddwaknbfchbyby) -> Self {
             value.clone()
+        }
+    }
+    ///`ShareddwaknbfchbybyEffectId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ShareddwaknbfchbybyEffectId(::std::string::String);
+    impl ::std::ops::Deref for ShareddwaknbfchbybyEffectId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ShareddwaknbfchbybyEffectId> for ::std::string::String {
+        fn from(value: ShareddwaknbfchbybyEffectId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&ShareddwaknbfchbybyEffectId> for ShareddwaknbfchbybyEffectId {
+        fn from(value: &ShareddwaknbfchbybyEffectId) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for ShareddwaknbfchbybyEffectId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ShareddwaknbfchbybyEffectId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for ShareddwaknbfchbybyEffectId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ShareddwaknbfchbybyEffectId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ShareddwaknbfchbybyEffectId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`Shareddwoqhaovecbzn`
@@ -18483,71 +18696,6 @@ pub mod shared {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
-        }
-    }
-    ///`Sharedeazeelrfikvsv`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "active_days",
-    ///    "activity_ratio",
-    ///    "first_seen",
-    ///    "last_seen",
-    ///    "receipt_count",
-    ///    "score",
-    ///    "span_days"
-    ///  ],
-    ///  "properties": {
-    ///    "active_days": {
-    ///      "type": "integer"
-    ///    },
-    ///    "activity_ratio": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "first_seen": {
-    ///      "type": [
-    ///        "integer",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "last_seen": {
-    ///      "type": [
-    ///        "integer",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "receipt_count": {
-    ///      "type": "integer"
-    ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
-    ///    },
-    ///    "span_days": {
-    ///      "type": "integer"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedeazeelrfikvsv {
-        pub active_days: i64,
-        pub activity_ratio: Sharedvwggjilhsgzni,
-        pub first_seen: ::std::option::Option<i64>,
-        pub last_seen: ::std::option::Option<i64>,
-        pub receipt_count: i64,
-        pub score: Sharedecevfagycabkg,
-        pub span_days: i64,
-    }
-    impl ::std::convert::From<&Sharedeazeelrfikvsv> for Sharedeazeelrfikvsv {
-        fn from(value: &Sharedeazeelrfikvsv) -> Self {
-            value.clone()
         }
     }
     pub type Sharedebetzqacakeod = PurposeBrokerIpc;
@@ -19084,6 +19232,40 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedejlqosyiulemh> for Sharedejlqosyiulemh {
         fn from(value: &Sharedejlqosyiulemh) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedejsrjssgfklvh`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind",
+    ///    "owner_ref"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "const": "pending"
+    ///    },
+    ///    "owner_ref": {
+    ///      "$ref": "#/$defs/OwnerOperationRef"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedejsrjssgfklvh {
+        pub kind: ::serde_json::Value,
+        pub owner_ref: OwnerOperationRef,
+    }
+    impl ::std::convert::From<&Sharedejsrjssgfklvh> for Sharedejsrjssgfklvh {
+        fn from(value: &Sharedejsrjssgfklvh) -> Self {
             value.clone()
         }
     }
@@ -19699,7 +19881,55 @@ pub mod shared {
                 })
         }
     }
-    pub type Sharedemhzdlfrlopsr = Sharedcbdckwiajhlqn;
+    ///`Sharedeoewockrotbkb`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "cancellation_rate",
+    ///    "completion_rate",
+    ///    "incompletion_rate",
+    ///    "receipts_observed",
+    ///    "score"
+    ///  ],
+    ///  "properties": {
+    ///    "cancellation_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "completion_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "incompletion_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "receipts_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedeoewockrotbkb {
+        pub cancellation_rate: Sharedvwggjilhsgzni,
+        pub completion_rate: Sharedvwggjilhsgzni,
+        pub incompletion_rate: Sharedvwggjilhsgzni,
+        pub receipts_observed: i64,
+        pub score: Sharedecevfagycabkg,
+    }
+    impl ::std::convert::From<&Sharedeoewockrotbkb> for Sharedeoewockrotbkb {
+        fn from(value: &Sharedeoewockrotbkb) -> Self {
+            value.clone()
+        }
+    }
     ///Identity scheme Chio recognized from the upstream evidence. Mirrors `WorkloadIdentityScheme` in `crates/core/chio-core-types`.
     ///
     /// <details><summary>JSON schema</summary>
@@ -20055,90 +20285,68 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedevvppkhufkezo`
+    ///`Sharedeuwtxctvanqxo`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/ArtifactEntry"
+    ///  "type": "object",
+    ///  "required": [
+    ///    "allocation_hash",
+    ///    "arguments_hash",
+    ///    "contract_hash",
+    ///    "effect",
+    ///    "expires_at",
+    ///    "price_units",
+    ///    "receiver",
+    ///    "slot_id"
+    ///  ],
+    ///  "properties": {
+    ///    "allocation_hash": {
+    ///      "type": "string"
     ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedtzvvsdhhfshvg"
+    ///    "arguments_hash": {
+    ///      "type": "string"
+    ///    },
+    ///    "contract_hash": {
+    ///      "type": "string"
+    ///    },
+    ///    "effect": {
+    ///      "$ref": "#/$defs/Sharedtsnlbiptgasld"
+    ///    },
+    ///    "expires_at": {
+    ///      "type": "integer"
+    ///    },
+    ///    "price_units": {
+    ///      "type": "integer"
+    ///    },
+    ///    "receiver": {
+    ///      "type": "string"
+    ///    },
+    ///    "slot_id": {
+    ///      "type": "string"
     ///    }
-    ///  ]
+    ///  },
+    ///  "additionalProperties": false
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedevvppkhufkezo {
-        pub binding_digest: Sharedesyhjtalzyipv,
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedevvppkhufkezoIdentity,
-        pub path: AbsoluteCanonicalPath,
-        pub purpose: PurposeWorkingDirectory,
-        pub slot: SharedevvppkhufkezoSlot,
+    pub struct Sharedeuwtxctvanqxo {
+        pub allocation_hash: ::std::string::String,
+        pub arguments_hash: ::std::string::String,
+        pub contract_hash: ::std::string::String,
+        pub effect: Sharedtsnlbiptgasld,
+        pub expires_at: i64,
+        pub price_units: i64,
+        pub receiver: ::std::string::String,
+        pub slot_id: ::std::string::String,
     }
-    impl ::std::convert::From<&Sharedevvppkhufkezo> for Sharedevvppkhufkezo {
-        fn from(value: &Sharedevvppkhufkezo) -> Self {
+    impl ::std::convert::From<&Sharedeuwtxctvanqxo> for Sharedeuwtxctvanqxo {
+        fn from(value: &Sharedeuwtxctvanqxo) -> Self {
             value.clone()
-        }
-    }
-    pub type SharedevvppkhufkezoIdentity = DirectoryIdentity;
-    pub type SharedevvppkhufkezoIdentityKind = DirectoryIdentityKind;
-    ///`SharedevvppkhufkezoSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    6
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct SharedevvppkhufkezoSlot(i64);
-    impl ::std::ops::Deref for SharedevvppkhufkezoSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedevvppkhufkezoSlot> for i64 {
-        fn from(value: SharedevvppkhufkezoSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedevvppkhufkezoSlot> for SharedevvppkhufkezoSlot {
-        fn from(value: &SharedevvppkhufkezoSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for SharedevvppkhufkezoSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![6_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedevvppkhufkezoSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedewasquxihevli`
@@ -20363,150 +20571,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedfbfiqaaewfnsy`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/ArtifactEntry"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedypshhykmelvcb"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedfbfiqaaewfnsy {
-        pub binding_digest: Sharedesyhjtalzyipv,
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedfbfiqaaewfnsyIdentity,
-        pub path: AbsoluteCanonicalPath,
-        pub purpose: SharedfbfiqaaewfnsyPurpose,
-        pub slot: i64,
-    }
-    impl ::std::convert::From<&Sharedfbfiqaaewfnsy> for Sharedfbfiqaaewfnsy {
-        fn from(value: &Sharedfbfiqaaewfnsy) -> Self {
-            value.clone()
-        }
-    }
-    pub type SharedfbfiqaaewfnsyIdentity = RegularFileIdentity;
-    pub type SharedfbfiqaaewfnsyIdentityKind = RegularFileIdentityKind;
-    ///`SharedfbfiqaaewfnsyPurpose`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "index",
-    ///    "kind"
-    ///  ],
-    ///  "properties": {
-    ///    "index": {
-    ///      "type": "integer",
-    ///      "maximum": 63.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "kind": {
-    ///      "enum": [
-    ///        "runtime_file"
-    ///      ]
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct SharedfbfiqaaewfnsyPurpose {
-        pub index: i64,
-        pub kind: SharedfbfiqaaewfnsyPurposeKind,
-    }
-    impl ::std::convert::From<&SharedfbfiqaaewfnsyPurpose> for SharedfbfiqaaewfnsyPurpose {
-        fn from(value: &SharedfbfiqaaewfnsyPurpose) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedfbfiqaaewfnsyPurposeKind`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "enum": [
-    ///    "runtime_file"
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum SharedfbfiqaaewfnsyPurposeKind {
-        #[serde(rename = "runtime_file")]
-        RuntimeFile,
-    }
-    impl ::std::convert::From<&Self> for SharedfbfiqaaewfnsyPurposeKind {
-        fn from(value: &SharedfbfiqaaewfnsyPurposeKind) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::fmt::Display for SharedfbfiqaaewfnsyPurposeKind {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::RuntimeFile => f.write_str("runtime_file"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for SharedfbfiqaaewfnsyPurposeKind {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "runtime_file" => Ok(Self::RuntimeFile),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedfbfiqaaewfnsyPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedfbfiqaaewfnsyPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedfbfiqaaewfnsyPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
     ///`Sharedfdzscnziexfbv`
     ///
     /// <details><summary>JSON schema</summary>
@@ -20538,6 +20602,45 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedfdzscnziexfbv> for Sharedfdzscnziexfbv {
         fn from(value: &Sharedfdzscnziexfbv) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedfeqypkuxccchz`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "average_utilization",
+    ///    "capped_grants_observed",
+    ///    "fit_score"
+    ///  ],
+    ///  "properties": {
+    ///    "average_utilization": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    },
+    ///    "capped_grants_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "fit_score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedfeqypkuxccchz {
+        pub average_utilization: Sharedecevfagycabkg,
+        pub capped_grants_observed: i64,
+        pub fit_score: Sharedecevfagycabkg,
+    }
+    impl ::std::convert::From<&Sharedfeqypkuxccchz> for Sharedfeqypkuxccchz {
+        fn from(value: &Sharedfeqypkuxccchz) -> Self {
             value.clone()
         }
     }
@@ -20715,6 +20818,7 @@ pub mod shared {
             value.clone()
         }
     }
+    pub type Sharedflobljgawyqkx = Sharedafzlfqolwdzih;
     ///`Sharedfogashxfnogzm`
     ///
     /// <details><summary>JSON schema</summary>
@@ -21184,6 +21288,40 @@ pub mod shared {
                 })
         }
     }
+    ///`Sharedfpawvqngcpjbp`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "capabilities_observed",
+    ///    "score"
+    ///  ],
+    ///  "properties": {
+    ///    "capabilities_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedfpawvqngcpjbp {
+        pub capabilities_observed: i64,
+        pub score: Sharedecevfagycabkg,
+    }
+    impl ::std::convert::From<&Sharedfpawvqngcpjbp> for Sharedfpawvqngcpjbp {
+        fn from(value: &Sharedfpawvqngcpjbp) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedfqcupanddfeoe`
     ///
     /// <details><summary>JSON schema</summary>
@@ -21362,41 +21500,6 @@ pub mod shared {
                 })
         }
     }
-    ///`Sharedfuiniohrmnltz`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "kind",
-    ///    "leafProof"
-    ///  ],
-    ///  "properties": {
-    ///    "kind": {
-    ///      "const": "adjacent"
-    ///    },
-    ///    "leafProof": {
-    ///      "$ref": "#/$defs/Sharedlabdggippryga"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedfuiniohrmnltz {
-        pub kind: ::serde_json::Value,
-        #[serde(rename = "leafProof")]
-        pub leaf_proof: Sharedlabdggippryga,
-    }
-    impl ::std::convert::From<&Sharedfuiniohrmnltz> for Sharedfuiniohrmnltz {
-        fn from(value: &Sharedfuiniohrmnltz) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedfvhfaztihnyjy`
     ///
     /// <details><summary>JSON schema</summary>
@@ -21433,7 +21536,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedfyxrnnylaexft`
+    ///`Sharedfvzlvmmwytsjb`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21441,19 +21544,32 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "average_utilization",
-    ///    "capped_grants_observed",
-    ///    "fit_score"
+    ///    "occurred_at_unix_ms",
+    ///    "prior_receipt_ids",
+    ///    "schema_version",
+    ///    "tenant_id",
+    ///    "transition_id"
     ///  ],
     ///  "properties": {
-    ///    "average_utilization": {
-    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    "occurred_at_unix_ms": {
+    ///      "$ref": "#/$defs/Sharedqtpzcpreelrid"
     ///    },
-    ///    "capped_grants_observed": {
-    ///      "type": "integer"
+    ///    "prior_receipt_ids": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/$defs/Sharedynmdycziscbfr"
+    ///      },
+    ///      "maxItems": 64,
+    ///      "uniqueItems": true
     ///    },
-    ///    "fit_score": {
-    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    "schema_version": {
+    ///      "const": 1
+    ///    },
+    ///    "tenant_id": {
+    ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
+    ///    },
+    ///    "transition_id": {
+    ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -21462,13 +21578,15 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedfyxrnnylaexft {
-        pub average_utilization: Sharedfdzscnziexfbv,
-        pub capped_grants_observed: i64,
-        pub fit_score: Sharedfdzscnziexfbv,
+    pub struct Sharedfvzlvmmwytsjb {
+        pub occurred_at_unix_ms: Sharedqtpzcpreelrid,
+        pub prior_receipt_ids: Vec<Sharedynmdycziscbfr>,
+        pub schema_version: ::serde_json::Value,
+        pub tenant_id: Sharedynmdycziscbfr,
+        pub transition_id: Sharedynmdycziscbfr,
     }
-    impl ::std::convert::From<&Sharedfyxrnnylaexft> for Sharedfyxrnnylaexft {
-        fn from(value: &Sharedfyxrnnylaexft) -> Self {
+    impl ::std::convert::From<&Sharedfvzlvmmwytsjb> for Sharedfvzlvmmwytsjb {
+        fn from(value: &Sharedfvzlvmmwytsjb) -> Self {
             value.clone()
         }
     }
@@ -21581,149 +21699,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedgditsdmgybbmt`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/FdEntryBase"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedpcdwvcmjpjfbu"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedgditsdmgybbmt {
-        pub binding_digest: (),
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedgditsdmgybbmtIdentity,
-        pub path: AbsoluteCanonicalPath,
-        pub purpose: SharedgditsdmgybbmtPurpose,
-        pub slot: i64,
-    }
-    impl ::std::convert::From<&Sharedgditsdmgybbmt> for Sharedgditsdmgybbmt {
-        fn from(value: &Sharedgditsdmgybbmt) -> Self {
-            value.clone()
-        }
-    }
-    pub type SharedgditsdmgybbmtIdentity = PathIdentity;
-    ///`SharedgditsdmgybbmtPurpose`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "index",
-    ///    "kind"
-    ///  ],
-    ///  "properties": {
-    ///    "index": {
-    ///      "type": "integer",
-    ///      "maximum": 63.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "kind": {
-    ///      "enum": [
-    ///        "read_grant"
-    ///      ]
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct SharedgditsdmgybbmtPurpose {
-        pub index: i64,
-        pub kind: SharedgditsdmgybbmtPurposeKind,
-    }
-    impl ::std::convert::From<&SharedgditsdmgybbmtPurpose> for SharedgditsdmgybbmtPurpose {
-        fn from(value: &SharedgditsdmgybbmtPurpose) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedgditsdmgybbmtPurposeKind`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "enum": [
-    ///    "read_grant"
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum SharedgditsdmgybbmtPurposeKind {
-        #[serde(rename = "read_grant")]
-        ReadGrant,
-    }
-    impl ::std::convert::From<&Self> for SharedgditsdmgybbmtPurposeKind {
-        fn from(value: &SharedgditsdmgybbmtPurposeKind) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::fmt::Display for SharedgditsdmgybbmtPurposeKind {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::ReadGrant => f.write_str("read_grant"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for SharedgditsdmgybbmtPurposeKind {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "read_grant" => Ok(Self::ReadGrant),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedgditsdmgybbmtPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedgditsdmgybbmtPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedgditsdmgybbmtPurposeKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
     ///`Sharedgdyuewmqlzzli`
     ///
     /// <details><summary>JSON schema</summary>
@@ -21750,40 +21725,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedgdyuewmqlzzli> for Sharedgdyuewmqlzzli {
         fn from(value: &Sharedgdyuewmqlzzli) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedgdyulitxrbeuj`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "kind",
-    ///    "result"
-    ///  ],
-    ///  "properties": {
-    ///    "kind": {
-    ///      "const": "command"
-    ///    },
-    ///    "result": {
-    ///      "$ref": "#/$defs/CommandResult"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedgdyulitxrbeuj {
-        pub kind: ::serde_json::Value,
-        pub result: CommandResult,
-    }
-    impl ::std::convert::From<&Sharedgdyulitxrbeuj> for Sharedgdyulitxrbeuj {
-        fn from(value: &Sharedgdyulitxrbeuj) -> Self {
             value.clone()
         }
     }
@@ -21908,7 +21849,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedggfztevbgtdus = Shareddvnjhvzoiafhu;
     ///`Sharedgiqhkwqebpepc`
     ///
     /// <details><summary>JSON schema</summary>
@@ -22171,50 +22111,43 @@ pub mod shared {
             value.parse()
         }
     }
-    ///`Sharedgofnkecrmpool`
+    ///`Sharedgocfvficwkwry`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "identity": {
-    ///      "$ref": "#/$defs/RegularFileIdentity"
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/FdEntryBase"
     ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/PurposeCageInitHelper"
-    ///    },
-    ///    "slot": {
-    ///      "const": 5
+    ///    {
+    ///      "$ref": "#/$defs/Sharednzdrliqhxgmyr"
     ///    }
-    ///  }
+    ///  ]
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedgofnkecrmpool {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<RegularFileIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<PurposeCageInitHelper>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<::serde_json::Value>,
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedgocfvficwkwry {
+        pub binding_digest: (),
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedgocfvficwkwryIdentity,
+        pub path: AbsoluteCanonicalPath,
+        pub purpose: SharedgocfvficwkwryPurpose,
+        pub slot: i64,
     }
-    impl ::std::convert::From<&Sharedgofnkecrmpool> for Sharedgofnkecrmpool {
-        fn from(value: &Sharedgofnkecrmpool) -> Self {
+    impl ::std::convert::From<&Sharedgocfvficwkwry> for Sharedgocfvficwkwry {
+        fn from(value: &Sharedgocfvficwkwry) -> Self {
             value.clone()
         }
     }
-    impl ::std::default::Default for Sharedgofnkecrmpool {
-        fn default() -> Self {
-            Self {
-                identity: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
-        }
-    }
+    pub type SharedgocfvficwkwryIdentity = RegularFileIdentity;
+    pub type SharedgocfvficwkwryIdentityKind = RegularFileIdentityKind;
+    pub type SharedgocfvficwkwryPurpose = Sharedaszdpsajunptk;
+    pub type SharedgocfvficwkwryPurposeKind = SharedaszdpsajunptkKind;
     ///`Sharedgoqqxzitlhjpf`
     ///
     /// <details><summary>JSON schema</summary>
@@ -22397,40 +22330,6 @@ pub mod shared {
             value.parse()
         }
     }
-    ///`Sharedgwhgnjoicurpw`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "id",
-    ///    "metrics"
-    ///  ],
-    ///  "properties": {
-    ///    "id": {
-    ///      "type": "string"
-    ///    },
-    ///    "metrics": {
-    ///      "$ref": "#/$defs/Sharedsemyglppumopa"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedgwhgnjoicurpw {
-        pub id: ::std::string::String,
-        pub metrics: Sharedsemyglppumopa,
-    }
-    impl ::std::convert::From<&Sharedgwhgnjoicurpw> for Sharedgwhgnjoicurpw {
-        fn from(value: &Sharedgwhgnjoicurpw) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedgwpejiwbohvuo`
     ///
     /// <details><summary>JSON schema</summary>
@@ -22501,6 +22400,77 @@ pub mod shared {
     impl ::std::convert::From<&Sharedgxohwnkqssqpv> for Sharedgxohwnkqssqpv {
         fn from(value: &Sharedgxohwnkqssqpv) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedgxruvbvysszby`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "const": "unix_socket"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedgxruvbvysszby {
+        pub kind: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedgxruvbvysszby> for Sharedgxruvbvysszby {
+        fn from(value: &Sharedgxruvbvysszby) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedgydjowizzxnuq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "identity": {
+    ///      "$ref": "#/$defs/DirectoryIdentity"
+    ///    },
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/PurposeWorkingDirectory"
+    ///    },
+    ///    "slot": {
+    ///      "const": 6
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedgydjowizzxnuq {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<DirectoryIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<PurposeWorkingDirectory>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<::serde_json::Value>,
+    }
+    impl ::std::convert::From<&Sharedgydjowizzxnuq> for Sharedgydjowizzxnuq {
+        fn from(value: &Sharedgydjowizzxnuq) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedgydjowizzxnuq {
+        fn default() -> Self {
+            Self {
+                identity: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
         }
     }
     pub type Sharedhcwtjzvpeytqa = PurposeBrokerIpc;
@@ -22610,6 +22580,149 @@ pub mod shared {
     impl ::std::convert::From<&Sharedhfxhazxttadsv> for Sharedhfxhazxttadsv {
         fn from(value: &Sharedhfxhazxttadsv) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedhggfjpnbnycws`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/FdEntryBase"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedvmjsxsvksbdla"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedhggfjpnbnycws {
+        pub binding_digest: (),
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedhggfjpnbnycwsIdentity,
+        pub path: AbsoluteCanonicalPath,
+        pub purpose: SharedhggfjpnbnycwsPurpose,
+        pub slot: i64,
+    }
+    impl ::std::convert::From<&Sharedhggfjpnbnycws> for Sharedhggfjpnbnycws {
+        fn from(value: &Sharedhggfjpnbnycws) -> Self {
+            value.clone()
+        }
+    }
+    pub type SharedhggfjpnbnycwsIdentity = PathIdentity;
+    ///`SharedhggfjpnbnycwsPurpose`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "index",
+    ///    "kind"
+    ///  ],
+    ///  "properties": {
+    ///    "index": {
+    ///      "type": "integer",
+    ///      "maximum": 63.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "kind": {
+    ///      "enum": [
+    ///        "read_grant"
+    ///      ]
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct SharedhggfjpnbnycwsPurpose {
+        pub index: i64,
+        pub kind: SharedhggfjpnbnycwsPurposeKind,
+    }
+    impl ::std::convert::From<&SharedhggfjpnbnycwsPurpose> for SharedhggfjpnbnycwsPurpose {
+        fn from(value: &SharedhggfjpnbnycwsPurpose) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedhggfjpnbnycwsPurposeKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "enum": [
+    ///    "read_grant"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SharedhggfjpnbnycwsPurposeKind {
+        #[serde(rename = "read_grant")]
+        ReadGrant,
+    }
+    impl ::std::convert::From<&Self> for SharedhggfjpnbnycwsPurposeKind {
+        fn from(value: &SharedhggfjpnbnycwsPurposeKind) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::fmt::Display for SharedhggfjpnbnycwsPurposeKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::ReadGrant => f.write_str("read_grant"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for SharedhggfjpnbnycwsPurposeKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "read_grant" => Ok(Self::ReadGrant),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedhggfjpnbnycwsPurposeKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedhggfjpnbnycwsPurposeKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedhggfjpnbnycwsPurposeKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
         }
     }
     ///`Sharedhhjleffebafwk`
@@ -22794,6 +22907,7 @@ pub mod shared {
             value.clone()
         }
     }
+    pub type Sharedhowutlsftcbvi = Sharedbrhkjmszfsrng;
     ///`Sharedhpofhusiwygbh`
     ///
     /// <details><summary>JSON schema</summary>
@@ -22862,38 +22976,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedhpzjxaqbdfhra> for Sharedhpzjxaqbdfhra {
         fn from(value: &Sharedhpzjxaqbdfhra) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedhrppdisnvgvsk`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "kind": {
-    ///      "const": "read_grant"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedhrppdisnvgvsk {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub kind: ::std::option::Option<::serde_json::Value>,
-    }
-    impl ::std::convert::From<&Sharedhrppdisnvgvsk> for Sharedhrppdisnvgvsk {
-        fn from(value: &Sharedhrppdisnvgvsk) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedhrppdisnvgvsk {
-        fn default() -> Self {
-            Self {
-                kind: Default::default(),
-            }
         }
     }
     ///`Sharedhrsquwdqnxyeu`
@@ -23020,45 +23102,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedhuwpulkvjfjph`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "body",
-    ///    "signature",
-    ///    "signer"
-    ///  ],
-    ///  "properties": {
-    ///    "body": {
-    ///      "$ref": "#/$defs/Sharedjzhcqmxuxepvk"
-    ///    },
-    ///    "signature": {
-    ///      "type": "string"
-    ///    },
-    ///    "signer": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedhuwpulkvjfjph {
-        pub body: Sharedjzhcqmxuxepvk,
-        pub signature: ::std::string::String,
-        pub signer: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedhuwpulkvjfjph> for Sharedhuwpulkvjfjph {
-        fn from(value: &Sharedhuwpulkvjfjph) -> Self {
-            value.clone()
-        }
-    }
     ///Signed redaction mode applied to receipt details.
     ///
     /// <details><summary>JSON schema</summary>
@@ -23142,7 +23185,6 @@ pub mod shared {
             value.parse()
         }
     }
-    pub type Sharedhvsnjcnidqgwz = Sharedcmwbtdtcsefho;
     ///`Sharedhwftjjvxircpj`
     ///
     /// <details><summary>JSON schema</summary>
@@ -23203,6 +23245,44 @@ pub mod shared {
     impl ::std::convert::From<&Sharedhwftjjvxircpj> for Sharedhwftjjvxircpj {
         fn from(value: &Sharedhwftjjvxircpj) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharediadwredidoqpo`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/PurposeTargetStdin"
+    ///    },
+    ///    "slot": {
+    ///      "const": 7
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharediadwredidoqpo {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<PurposeTargetStdin>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<::serde_json::Value>,
+    }
+    impl ::std::convert::From<&Sharediadwredidoqpo> for Sharediadwredidoqpo {
+        fn from(value: &Sharediadwredidoqpo) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharediadwredidoqpo {
+        fn default() -> Self {
+            Self {
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
         }
     }
     ///`Sharedianlsmiqujbkq`
@@ -23308,94 +23388,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedianlsmiqujbkq> for Sharedianlsmiqujbkq {
         fn from(value: &Sharedianlsmiqujbkq) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedibbhuilpyilog`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "occurred_at_unix_ms",
-    ///    "prior_receipt_ids",
-    ///    "schema_version",
-    ///    "tenant_id",
-    ///    "transition_id"
-    ///  ],
-    ///  "properties": {
-    ///    "occurred_at_unix_ms": {
-    ///      "$ref": "#/$defs/Sharedqtpzcpreelrid"
-    ///    },
-    ///    "prior_receipt_ids": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/$defs/Sharedynmdycziscbfr"
-    ///      },
-    ///      "maxItems": 64,
-    ///      "uniqueItems": true
-    ///    },
-    ///    "schema_version": {
-    ///      "const": 1
-    ///    },
-    ///    "tenant_id": {
-    ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
-    ///    },
-    ///    "transition_id": {
-    ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedibbhuilpyilog {
-        pub occurred_at_unix_ms: Sharedqtpzcpreelrid,
-        pub prior_receipt_ids: Vec<Sharedynmdycziscbfr>,
-        pub schema_version: ::serde_json::Value,
-        pub tenant_id: Sharedynmdycziscbfr,
-        pub transition_id: Sharedynmdycziscbfr,
-    }
-    impl ::std::convert::From<&Sharedibbhuilpyilog> for Sharedibbhuilpyilog {
-        fn from(value: &Sharedibbhuilpyilog) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedicbjopwdxqxli`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "code",
-    ///    "kind"
-    ///  ],
-    ///  "properties": {
-    ///    "code": {
-    ///      "$ref": "#/$defs/RejectionCode"
-    ///    },
-    ///    "kind": {
-    ///      "const": "unavailable"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedicbjopwdxqxli {
-        pub code: RejectionCode,
-        pub kind: ::serde_json::Value,
-    }
-    impl ::std::convert::From<&Sharedicbjopwdxqxli> for Sharedicbjopwdxqxli {
-        fn from(value: &Sharedicbjopwdxqxli) -> Self {
             value.clone()
         }
     }
@@ -23527,46 +23519,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedijacunjqkoiqe`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "exit_code": {
-    ///      "type": "null"
-    ///    },
-    ///    "signal": {
-    ///      "type": "integer",
-    ///      "maximum": 64.0,
-    ///      "minimum": 1.0
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedijacunjqkoiqe {
-        #[serde(default)]
-        pub exit_code: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub signal: ::std::option::Option<::std::num::NonZeroU64>,
-    }
-    impl ::std::convert::From<&Sharedijacunjqkoiqe> for Sharedijacunjqkoiqe {
-        fn from(value: &Sharedijacunjqkoiqe) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedijacunjqkoiqe {
-        fn default() -> Self {
-            Self {
-                exit_code: Default::default(),
-                signal: Default::default(),
-            }
-        }
-    }
     ///`Sharedijkykjaypjyzb`
     ///
     /// <details><summary>JSON schema</summary>
@@ -23607,6 +23559,7 @@ pub mod shared {
             value.clone()
         }
     }
+    pub type Sharedikuncdlmttkmu = Sharedavitbutxqcgzn;
     ///`Sharediogoehlvrldou`
     ///
     /// <details><summary>JSON schema</summary>
@@ -23775,7 +23728,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedisrbclbitjarc`
+    ///`Sharedisqvuaxpepohs`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -23783,15 +23736,18 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "distinct_tools",
-    ///    "score"
+    ///    "target_type",
+    ///    "tenant_id"
     ///  ],
     ///  "properties": {
-    ///    "distinct_tools": {
-    ///      "type": "integer"
+    ///    "target_type": {
+    ///      "const": "tenant"
     ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    "tenant_id": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -23800,15 +23756,108 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedisrbclbitjarc {
-        pub distinct_tools: i64,
-        pub score: Sharedecevfagycabkg,
+    pub struct Sharedisqvuaxpepohs {
+        pub target_type: ::serde_json::Value,
+        pub tenant_id: SharedisqvuaxpepohsTenantId,
     }
-    impl ::std::convert::From<&Sharedisrbclbitjarc> for Sharedisrbclbitjarc {
-        fn from(value: &Sharedisrbclbitjarc) -> Self {
+    impl ::std::convert::From<&Sharedisqvuaxpepohs> for Sharedisqvuaxpepohs {
+        fn from(value: &Sharedisqvuaxpepohs) -> Self {
             value.clone()
         }
     }
+    ///`SharedisqvuaxpepohsTenantId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedisqvuaxpepohsTenantId(::std::string::String);
+    impl ::std::ops::Deref for SharedisqvuaxpepohsTenantId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedisqvuaxpepohsTenantId> for ::std::string::String {
+        fn from(value: SharedisqvuaxpepohsTenantId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedisqvuaxpepohsTenantId> for SharedisqvuaxpepohsTenantId {
+        fn from(value: &SharedisqvuaxpepohsTenantId) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedisqvuaxpepohsTenantId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedisqvuaxpepohsTenantId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedisqvuaxpepohsTenantId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedisqvuaxpepohsTenantId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedisqvuaxpepohsTenantId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    pub type Shareditqrpendenbpj = Sharedfvzlvmmwytsjb;
     ///`Sharediuafpsctoimbt`
     ///
     /// <details><summary>JSON schema</summary>
@@ -23837,56 +23886,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharediuafpsctoimbt> for Sharediuafpsctoimbt {
         fn from(value: &Sharediuafpsctoimbt) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharediyhkqeutqjsom`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "binding_digest": {
-    ///      "$ref": "#/$defs/Sharedesyhjtalzyipv"
-    ///    },
-    ///    "broker_peer_identity": {
-    ///      "type": "null"
-    ///    },
-    ///    "close_on_exec": {
-    ///      "const": true
-    ///    },
-    ///    "path": {
-    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharediyhkqeutqjsom {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub binding_digest: ::std::option::Option<Sharedesyhjtalzyipv>,
-        #[serde(default)]
-        pub broker_peer_identity: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
-    }
-    impl ::std::convert::From<&Sharediyhkqeutqjsom> for Sharediyhkqeutqjsom {
-        fn from(value: &Sharediyhkqeutqjsom) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharediyhkqeutqjsom {
-        fn default() -> Self {
-            Self {
-                binding_digest: Default::default(),
-                broker_peer_identity: Default::default(),
-                close_on_exec: Default::default(),
-                path: Default::default(),
-            }
         }
     }
     ///`Sharediyuktqjaocdow`
@@ -24145,6 +24144,62 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedjabijmkrsqald`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "binding_digest": {
+    ///      "type": "null"
+    ///    },
+    ///    "broker_peer_identity": {
+    ///      "type": "null"
+    ///    },
+    ///    "close_on_exec": {
+    ///      "const": true
+    ///    },
+    ///    "identity": {
+    ///      "$ref": "#/$defs/SocketIdentity"
+    ///    },
+    ///    "path": {
+    ///      "type": "null"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedjabijmkrsqald {
+        #[serde(default)]
+        pub binding_digest: (),
+        #[serde(default)]
+        pub broker_peer_identity: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<SocketIdentity>,
+        #[serde(default)]
+        pub path: (),
+    }
+    impl ::std::convert::From<&Sharedjabijmkrsqald> for Sharedjabijmkrsqald {
+        fn from(value: &Sharedjabijmkrsqald) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedjabijmkrsqald {
+        fn default() -> Self {
+            Self {
+                binding_digest: Default::default(),
+                broker_peer_identity: Default::default(),
+                close_on_exec: Default::default(),
+                identity: Default::default(),
+                path: Default::default(),
+            }
+        }
+    }
     ///`Sharedjbblevcooghde`
     ///
     /// <details><summary>JSON schema</summary>
@@ -24192,92 +24247,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedjbblevcooghde> for Sharedjbblevcooghde {
         fn from(value: &Sharedjbblevcooghde) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedjccetxsnmdzmj`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/StdioEntry"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedemhzdlfrlopsr"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedjccetxsnmdzmj {
-        pub binding_digest: (),
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedjccetxsnmdzmjIdentity,
-        pub path: (),
-        pub purpose: PurposeTargetStdout,
-        pub slot: SharedjccetxsnmdzmjSlot,
-    }
-    impl ::std::convert::From<&Sharedjccetxsnmdzmj> for Sharedjccetxsnmdzmj {
-        fn from(value: &Sharedjccetxsnmdzmj) -> Self {
-            value.clone()
-        }
-    }
-    pub type SharedjccetxsnmdzmjIdentity = SharedanylbbpherovrIdentity;
-    pub type SharedjccetxsnmdzmjIdentityKind = SharedanylbbpherovrIdentityKind;
-    ///`SharedjccetxsnmdzmjSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    9
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct SharedjccetxsnmdzmjSlot(i64);
-    impl ::std::ops::Deref for SharedjccetxsnmdzmjSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedjccetxsnmdzmjSlot> for i64 {
-        fn from(value: SharedjccetxsnmdzmjSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedjccetxsnmdzmjSlot> for SharedjccetxsnmdzmjSlot {
-        fn from(value: &SharedjccetxsnmdzmjSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for SharedjccetxsnmdzmjSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![9_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedjccetxsnmdzmjSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedjcvpqbrdvmpei`
@@ -24393,43 +24362,90 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedjgztisibvqoci`
+    ///`Sharedjjaiipeeupemm`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "deny_ratio",
-    ///    "policies_observed",
-    ///    "receipts_observed"
-    ///  ],
-    ///  "properties": {
-    ///    "deny_ratio": {
-    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/ArtifactEntry"
     ///    },
-    ///    "policies_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "receipts_observed": {
-    ///      "type": "integer"
+    ///    {
+    ///      "$ref": "#/$defs/Sharedbrhkjmszfsrng"
     ///    }
-    ///  },
-    ///  "additionalProperties": false
+    ///  ]
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedjgztisibvqoci {
-        pub deny_ratio: Sharedfdzscnziexfbv,
-        pub policies_observed: i64,
-        pub receipts_observed: i64,
+    pub struct Sharedjjaiipeeupemm {
+        pub binding_digest: Sharedesyhjtalzyipv,
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedjjaiipeeupemmIdentity,
+        pub path: AbsoluteCanonicalPath,
+        pub purpose: PurposeCageInitHelper,
+        pub slot: SharedjjaiipeeupemmSlot,
     }
-    impl ::std::convert::From<&Sharedjgztisibvqoci> for Sharedjgztisibvqoci {
-        fn from(value: &Sharedjgztisibvqoci) -> Self {
+    impl ::std::convert::From<&Sharedjjaiipeeupemm> for Sharedjjaiipeeupemm {
+        fn from(value: &Sharedjjaiipeeupemm) -> Self {
             value.clone()
+        }
+    }
+    pub type SharedjjaiipeeupemmIdentity = RegularFileIdentity;
+    pub type SharedjjaiipeeupemmIdentityKind = RegularFileIdentityKind;
+    ///`SharedjjaiipeeupemmSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    5
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct SharedjjaiipeeupemmSlot(i64);
+    impl ::std::ops::Deref for SharedjjaiipeeupemmSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedjjaiipeeupemmSlot> for i64 {
+        fn from(value: SharedjjaiipeeupemmSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedjjaiipeeupemmSlot> for SharedjjaiipeeupemmSlot {
+        fn from(value: &SharedjjaiipeeupemmSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for SharedjjaiipeeupemmSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![5_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedjjaiipeeupemmSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedjjailhxmvjeyr`
@@ -24688,6 +24704,173 @@ pub mod shared {
             value.parse()
         }
     }
+    ///`Sharedjkymahezreqyd`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "binding_digest": {
+    ///      "$ref": "#/$defs/Sharedesyhjtalzyipv"
+    ///    },
+    ///    "broker_peer_identity": {
+    ///      "$ref": "#/$defs/BrokerPeerIdentity"
+    ///    },
+    ///    "close_on_exec": {
+    ///      "const": false
+    ///    },
+    ///    "identity": {
+    ///      "$ref": "#/$defs/SocketIdentity"
+    ///    },
+    ///    "path": {
+    ///      "type": "null"
+    ///    },
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/PurposeBrokerIpc"
+    ///    },
+    ///    "slot": {
+    ///      "const": 8
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedjkymahezreqyd {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub binding_digest: ::std::option::Option<Sharedesyhjtalzyipv>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub broker_peer_identity: ::std::option::Option<BrokerPeerIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<SocketIdentity>,
+        #[serde(default)]
+        pub path: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<PurposeBrokerIpc>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<::serde_json::Value>,
+    }
+    impl ::std::convert::From<&Sharedjkymahezreqyd> for Sharedjkymahezreqyd {
+        fn from(value: &Sharedjkymahezreqyd) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedjkymahezreqyd {
+        fn default() -> Self {
+            Self {
+                binding_digest: Default::default(),
+                broker_peer_identity: Default::default(),
+                close_on_exec: Default::default(),
+                identity: Default::default(),
+                path: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
+        }
+    }
+    ///`Sharedjmefebjcousry`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/PurposeIndexedResource"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedxmyezbnezihsf"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedjmefebjcousry {
+        pub index: i64,
+        pub kind: SharedjmefebjcousryKind,
+    }
+    impl ::std::convert::From<&Sharedjmefebjcousry> for Sharedjmefebjcousry {
+        fn from(value: &Sharedjmefebjcousry) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedjmefebjcousryKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "enum": [
+    ///    "runtime_file"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SharedjmefebjcousryKind {
+        #[serde(rename = "runtime_file")]
+        RuntimeFile,
+    }
+    impl ::std::convert::From<&Self> for SharedjmefebjcousryKind {
+        fn from(value: &SharedjmefebjcousryKind) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::fmt::Display for SharedjmefebjcousryKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::RuntimeFile => f.write_str("runtime_file"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for SharedjmefebjcousryKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "runtime_file" => Ok(Self::RuntimeFile),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedjmefebjcousryKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedjmefebjcousryKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedjmefebjcousryKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     ///`Sharedjmgnggagisujy`
     ///
     /// <details><summary>JSON schema</summary>
@@ -24920,6 +25103,40 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedjoqelvmxmsluq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind",
+    ///    "result"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "const": "command"
+    ///    },
+    ///    "result": {
+    ///      "$ref": "#/$defs/CommandResult"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedjoqelvmxmsluq {
+        pub kind: ::serde_json::Value,
+        pub result: CommandResult,
+    }
+    impl ::std::convert::From<&Sharedjoqelvmxmsluq> for Sharedjoqelvmxmsluq {
+        fn from(value: &Sharedjoqelvmxmsluq) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedjoxmvksekypaj`
     ///
     /// <details><summary>JSON schema</summary>
@@ -25038,71 +25255,7 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedjwlpnodjjrmgl = Sharedibbhuilpyilog;
-    ///`Sharedjzhcqmxuxepvk`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "allocation_hash",
-    ///    "arguments_hash",
-    ///    "contract_hash",
-    ///    "effect",
-    ///    "expires_at",
-    ///    "price_units",
-    ///    "receiver",
-    ///    "slot_id"
-    ///  ],
-    ///  "properties": {
-    ///    "allocation_hash": {
-    ///      "type": "string"
-    ///    },
-    ///    "arguments_hash": {
-    ///      "type": "string"
-    ///    },
-    ///    "contract_hash": {
-    ///      "type": "string"
-    ///    },
-    ///    "effect": {
-    ///      "$ref": "#/$defs/Sharedtsnlbiptgasld"
-    ///    },
-    ///    "expires_at": {
-    ///      "type": "integer"
-    ///    },
-    ///    "price_units": {
-    ///      "type": "integer"
-    ///    },
-    ///    "receiver": {
-    ///      "type": "string"
-    ///    },
-    ///    "slot_id": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedjzhcqmxuxepvk {
-        pub allocation_hash: ::std::string::String,
-        pub arguments_hash: ::std::string::String,
-        pub contract_hash: ::std::string::String,
-        pub effect: Sharedtsnlbiptgasld,
-        pub expires_at: i64,
-        pub price_units: i64,
-        pub receiver: ::std::string::String,
-        pub slot_id: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedjzhcqmxuxepvk> for Sharedjzhcqmxuxepvk {
-        fn from(value: &Sharedjzhcqmxuxepvk) -> Self {
-            value.clone()
-        }
-    }
+    pub type Sharedjwkqexyjafjwi = Sharedafzlfqolwdzih;
     ///`Sharedkbbbkmpihqdde`
     ///
     /// <details><summary>JSON schema</summary>
@@ -25211,6 +25364,7 @@ pub mod shared {
                 })
         }
     }
+    pub type Sharedkbilctkxuvhte = Sharediadwredidoqpo;
     ///`Sharedkbumxwstfjawg`
     ///
     /// <details><summary>JSON schema</summary>
@@ -25330,40 +25484,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedkcfvckivrsssn> for Sharedkcfvckivrsssn {
         fn from(value: &Sharedkcfvckivrsssn) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedkdlpzmkzqlfwo`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "capabilities_observed",
-    ///    "score"
-    ///  ],
-    ///  "properties": {
-    ///    "capabilities_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedkdlpzmkzqlfwo {
-        pub capabilities_observed: i64,
-        pub score: Sharedecevfagycabkg,
-    }
-    impl ::std::convert::From<&Sharedkdlpzmkzqlfwo> for Sharedkdlpzmkzqlfwo {
-        fn from(value: &Sharedkdlpzmkzqlfwo) -> Self {
             value.clone()
         }
     }
@@ -25557,7 +25677,6 @@ pub mod shared {
             value.parse()
         }
     }
-    pub type Sharedkgamukzynoypp = Sharedhrppdisnvgvsk;
     ///`Sharedkgkbodeqabvfs`
     ///
     /// <details><summary>JSON schema</summary>
@@ -25879,7 +25998,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedkqrxgpggiqiqa`
+    ///`Sharedkqtpnpfnwjzuq`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -25887,18 +26006,18 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "error_code",
-    ///    "state"
+    ///    "session_id",
+    ///    "target_type"
     ///  ],
     ///  "properties": {
-    ///    "error_code": {
+    ///    "session_id": {
     ///      "type": "string",
     ///      "maxLength": 256,
     ///      "minLength": 1,
     ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    },
-    ///    "state": {
-    ///      "const": "rollback_failed"
+    ///    "target_type": {
+    ///      "const": "session"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -25907,16 +26026,16 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedkqrxgpggiqiqa {
-        pub error_code: SharedkqrxgpggiqiqaErrorCode,
-        pub state: ::serde_json::Value,
+    pub struct Sharedkqtpnpfnwjzuq {
+        pub session_id: SharedkqtpnpfnwjzuqSessionId,
+        pub target_type: ::serde_json::Value,
     }
-    impl ::std::convert::From<&Sharedkqrxgpggiqiqa> for Sharedkqrxgpggiqiqa {
-        fn from(value: &Sharedkqrxgpggiqiqa) -> Self {
+    impl ::std::convert::From<&Sharedkqtpnpfnwjzuq> for Sharedkqtpnpfnwjzuq {
+        fn from(value: &Sharedkqtpnpfnwjzuq) -> Self {
             value.clone()
         }
     }
-    ///`SharedkqrxgpggiqiqaErrorCode`
+    ///`SharedkqtpnpfnwjzuqSessionId`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -25931,24 +26050,24 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
-    pub struct SharedkqrxgpggiqiqaErrorCode(::std::string::String);
-    impl ::std::ops::Deref for SharedkqrxgpggiqiqaErrorCode {
+    pub struct SharedkqtpnpfnwjzuqSessionId(::std::string::String);
+    impl ::std::ops::Deref for SharedkqtpnpfnwjzuqSessionId {
         type Target = ::std::string::String;
         fn deref(&self) -> &::std::string::String {
             &self.0
         }
     }
-    impl ::std::convert::From<SharedkqrxgpggiqiqaErrorCode> for ::std::string::String {
-        fn from(value: SharedkqrxgpggiqiqaErrorCode) -> Self {
+    impl ::std::convert::From<SharedkqtpnpfnwjzuqSessionId> for ::std::string::String {
+        fn from(value: SharedkqtpnpfnwjzuqSessionId) -> Self {
             value.0
         }
     }
-    impl ::std::convert::From<&SharedkqrxgpggiqiqaErrorCode> for SharedkqrxgpggiqiqaErrorCode {
-        fn from(value: &SharedkqrxgpggiqiqaErrorCode) -> Self {
+    impl ::std::convert::From<&SharedkqtpnpfnwjzuqSessionId> for SharedkqtpnpfnwjzuqSessionId {
+        fn from(value: &SharedkqtpnpfnwjzuqSessionId) -> Self {
             value.clone()
         }
     }
-    impl ::std::str::FromStr for SharedkqrxgpggiqiqaErrorCode {
+    impl ::std::str::FromStr for SharedkqtpnpfnwjzuqSessionId {
         type Err = self::error::ConversionError;
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
             if value.chars().count() > 256usize {
@@ -25974,13 +26093,13 @@ pub mod shared {
             Ok(Self(value.to_string()))
         }
     }
-    impl ::std::convert::TryFrom<&str> for SharedkqrxgpggiqiqaErrorCode {
+    impl ::std::convert::TryFrom<&str> for SharedkqtpnpfnwjzuqSessionId {
         type Error = self::error::ConversionError;
         fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedkqrxgpggiqiqaErrorCode {
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedkqtpnpfnwjzuqSessionId {
         type Error = self::error::ConversionError;
         fn try_from(
             value: &::std::string::String,
@@ -25988,7 +26107,7 @@ pub mod shared {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedkqrxgpggiqiqaErrorCode {
+    impl ::std::convert::TryFrom<::std::string::String> for SharedkqtpnpfnwjzuqSessionId {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -25996,7 +26115,7 @@ pub mod shared {
             value.parse()
         }
     }
-    impl<'de> ::serde::Deserialize<'de> for SharedkqrxgpggiqiqaErrorCode {
+    impl<'de> ::serde::Deserialize<'de> for SharedkqtpnpfnwjzuqSessionId {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -26006,92 +26125,6 @@ pub mod shared {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
-        }
-    }
-    ///`Sharedkrorilhhnuewp`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/FdEntryBase"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedxugizkcprsfwj"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedkrorilhhnuewp {
-        pub binding_digest: Sharedesyhjtalzyipv,
-        pub broker_peer_identity: BrokerPeerIdentity,
-        pub close_on_exec: bool,
-        pub identity: SharedkrorilhhnuewpIdentity,
-        pub path: (),
-        pub purpose: PurposeBrokerIpc,
-        pub slot: SharedkrorilhhnuewpSlot,
-    }
-    impl ::std::convert::From<&Sharedkrorilhhnuewp> for Sharedkrorilhhnuewp {
-        fn from(value: &Sharedkrorilhhnuewp) -> Self {
-            value.clone()
-        }
-    }
-    pub type SharedkrorilhhnuewpIdentity = SharedanylbbpherovrIdentity;
-    pub type SharedkrorilhhnuewpIdentityKind = SharedanylbbpherovrIdentityKind;
-    ///`SharedkrorilhhnuewpSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    8
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct SharedkrorilhhnuewpSlot(i64);
-    impl ::std::ops::Deref for SharedkrorilhhnuewpSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedkrorilhhnuewpSlot> for i64 {
-        fn from(value: SharedkrorilhhnuewpSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedkrorilhhnuewpSlot> for SharedkrorilhhnuewpSlot {
-        fn from(value: &SharedkrorilhhnuewpSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for SharedkrorilhhnuewpSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![8_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedkrorilhhnuewpSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedksczyklcfinuh`
@@ -26307,42 +26340,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedkwcvttbxrgokl> for Sharedkwcvttbxrgokl {
         fn from(value: &Sharedkwcvttbxrgokl) -> Self {
-            value.clone()
-        }
-    }
-    pub type Sharedkzhgyjwbsvqiq = Shareddvnjhvzoiafhu;
-    ///`Sharedlabdggippryga`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "indexProof",
-    ///    "leaf"
-    ///  ],
-    ///  "properties": {
-    ///    "indexProof": {
-    ///      "$ref": "#/$defs/Sharednmkxehmfzpedc"
-    ///    },
-    ///    "leaf": {
-    ///      "$ref": "#/$defs/Sharedzoquwlfcfieih"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedlabdggippryga {
-        #[serde(rename = "indexProof")]
-        pub index_proof: Sharednmkxehmfzpedc,
-        pub leaf: Sharedzoquwlfcfieih,
-    }
-    impl ::std::convert::From<&Sharedlabdggippryga> for Sharedlabdggippryga {
-        fn from(value: &Sharedlabdggippryga) -> Self {
             value.clone()
         }
     }
@@ -26953,111 +26950,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedljlfsdnfwdhoy`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "allOf": [
-    ///    {
-    ///      "not": {
-    ///        "type": "string",
-    ///        "pattern": "^(?:[lL][dD]_|[dD][yY][lL][dD]_|[bB][aA][sS][hH]_[fF][uU][nN][cC]_|[mM][aA][lL][lL][oO][cC]_)"
-    ///      }
-    ///    },
-    ///    {
-    ///      "not": {
-    ///        "type": "string",
-    ///        "pattern": "^(?:[bB][aA][sS][hH]_[eE][nN][vV]|[dD][oO][cC][kK][eE][rR]_[cC][oO][nN][fF][iI][gG]|[eE][nN][vV]|[gG][cC][oO][nN][vV]_[pP][aA][tT][hH]|[gG][eE][mM]_[hH][oO][mM][eE]|[gG][eE][mM]_[pP][aA][tT][hH]|[gG][iI][tT]_[aA][sS][kK][pP][aA][sS][sS]|[gG][lL][iI][bB][cC]_[tT][uU][nN][aA][bB][lL][eE][sS]|[gG][pP][gG]_[aA][gG][eE][nN][tT]_[iI][nN][fF][oO]|[iI][fF][sS]|[jJ][aA][vV][aA]_[tT][oO][oO][lL]_[oO][pP][tT][iI][oO][nN][sS]|[jJ][dD][kK]_[jJ][aA][vV][aA]_[oO][pP][tT][iI][oO][nN][sS]|[kK][rR][bB]5[cC][cC][nN][aA][mM][eE]|[lL][oO][cC][pP][aA][tT][hH]|[nN][eE][tT][rR][cC]|[nN][lL][sS][pP][aA][tT][hH]|[nN][oO][dD][eE]_[oO][pP][tT][iI][oO][nN][sS]|[nN][oO][dD][eE]_[pP][aA][tT][hH]|[nN][pP][mM]_[cC][oO][nN][fF][iI][gG]_[uU][sS][eE][rR][cC][oO][nN][fF][iI][gG]|[pP][eE][rR][lL]5[oO][pP][tT]|[pP][eE][rR][lL]5[lL][iI][bB]|[pP][yY][tT][hH][oO][nN][hH][oO][mM][eE]|[pP][yY][tT][hH][oO][nN][iI][nN][sS][pP][eE][cC][tT]|[pP][yY][tT][hH][oO][nN][pP][aA][tT][hH]|[pP][yY][tT][hH][oO][nN][sS][tT][aA][rR][tT][uU][pP]|[rR][uU][bB][yY][lL][iI][bB]|[rR][uU][bB][yY][oO][pP][tT]|[rR][uU][sS][tT][cC]_[wW][rR][aA][pP][pP][eE][rR]|[sS][sS][lL][kK][eE][yY][lL][oO][gG][fF][iI][lL][eE]|[sS][sS][lL]_[cC][eE][rR][tT]_[dD][iI][rR]|[sS][sS][lL]_[cC][eE][rR][tT]_[fF][iI][lL][eE]|[sS][sS][hH]_[aA][uU][tT][hH]_[sS][oO][cC][kK]|[sS][uU][dD][oO]_[aA][sS][kK][pP][aA][sS][sS]|[zZ][dD][oO][tT][dD][iI][rR]|_[jJ][aA][vV][aA]_[oO][pP][tT][iI][oO][nN][sS])$"
-    ///      }
-    ///    },
-    ///    {
-    ///      "not": {
-    ///        "type": "string",
-    ///        "pattern": "(?:[tT][oO][kK][eE][nN]|[sS][eE][cC][rR][eE][tT]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[aA][pP][iI]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[aA][cC][cC][eE][sS][sS]_[kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN])"
-    ///      }
-    ///    }
-    ///  ],
-    ///  "maxLength": 128,
-    ///  "minLength": 1,
-    ///  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct Sharedljlfsdnfwdhoy(::std::string::String);
-    impl ::std::ops::Deref for Sharedljlfsdnfwdhoy {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<Sharedljlfsdnfwdhoy> for ::std::string::String {
-        fn from(value: Sharedljlfsdnfwdhoy) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&Sharedljlfsdnfwdhoy> for Sharedljlfsdnfwdhoy {
-        fn from(value: &Sharedljlfsdnfwdhoy) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for Sharedljlfsdnfwdhoy {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 128usize {
-                return Err("longer than 128 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| {
-                    ::regress::Regex::new("^[A-Za-z_][A-Za-z0-9_]*$").unwrap()
-                });
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^[A-Za-z_][A-Za-z0-9_]*$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for Sharedljlfsdnfwdhoy {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for Sharedljlfsdnfwdhoy {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for Sharedljlfsdnfwdhoy {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for Sharedljlfsdnfwdhoy {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
     ///`Sharedljyipaqykoqnj`
     ///
     /// <details><summary>JSON schema</summary>
@@ -27279,35 +27171,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedllkxtjweinrtz`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "approval_mode"
-    ///  ],
-    ///  "properties": {
-    ///    "approval_mode": {
-    ///      "const": "automatic"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedllkxtjweinrtz {
-        pub approval_mode: ::serde_json::Value,
-    }
-    impl ::std::convert::From<&Sharedllkxtjweinrtz> for Sharedllkxtjweinrtz {
-        fn from(value: &Sharedllkxtjweinrtz) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedllrvpvmxjweoe`
     ///
     /// <details><summary>JSON schema</summary>
@@ -27413,7 +27276,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedlpcewrwrwqmzd = Sharedcmwbtdtcsefho;
     ///`Sharedlrhnvmjdfbmzk`
     ///
     /// <details><summary>JSON schema</summary>
@@ -27546,40 +27408,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedlvlnejxbwrfwm`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "kind",
-    ///    "owner_ref"
-    ///  ],
-    ///  "properties": {
-    ///    "kind": {
-    ///      "const": "pending"
-    ///    },
-    ///    "owner_ref": {
-    ///      "$ref": "#/$defs/OwnerOperationRef"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedlvlnejxbwrfwm {
-        pub kind: ::serde_json::Value,
-        pub owner_ref: OwnerOperationRef,
-    }
-    impl ::std::convert::From<&Sharedlvlnejxbwrfwm> for Sharedlvlnejxbwrfwm {
-        fn from(value: &Sharedlvlnejxbwrfwm) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedlzlapcfdtplha`
     ///
     /// <details><summary>JSON schema</summary>
@@ -27613,6 +27441,40 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedlzlapcfdtplha> for Sharedlzlapcfdtplha {
         fn from(value: &Sharedlzlapcfdtplha) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedmeznwvkxsgcyd`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "distinct_tools",
+    ///    "score"
+    ///  ],
+    ///  "properties": {
+    ///    "distinct_tools": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedmeznwvkxsgcyd {
+        pub distinct_tools: i64,
+        pub score: Sharedfdzscnziexfbv,
+    }
+    impl ::std::convert::From<&Sharedmeznwvkxsgcyd> for Sharedmeznwvkxsgcyd {
+        fn from(value: &Sharedmeznwvkxsgcyd) -> Self {
             value.clone()
         }
     }
@@ -27897,6 +27759,7 @@ pub mod shared {
                 })
         }
     }
+    pub type Sharedmoucieoovdirf = Sharedafzlfqolwdzih;
     ///`Sharedmprwsadbsmdon`
     ///
     /// <details><summary>JSON schema</summary>
@@ -28135,7 +27998,7 @@ pub mod shared {
             value.parse()
         }
     }
-    ///`Sharedmsghirowprocr`
+    ///`Sharedmtmtiflqgojdu`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -28143,18 +28006,28 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "session_id",
-    ///    "target_type"
+    ///    "auditPath",
+    ///    "leafIndex",
+    ///    "treeSize"
     ///  ],
     ///  "properties": {
-    ///    "session_id": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    "auditPath": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "pattern": "^[0-9a-f]{64}$"
+    ///      },
+    ///      "maxItems": 64
     ///    },
-    ///    "target_type": {
-    ///      "const": "session"
+    ///    "leafIndex": {
+    ///      "type": "integer",
+    ///      "maximum": 9007199254740991.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "treeSize": {
+    ///      "type": "integer",
+    ///      "maximum": 9007199254740991.0,
+    ///      "minimum": 1.0
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -28163,80 +28036,67 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedmsghirowprocr {
-        pub session_id: SharedmsghirowprocrSessionId,
-        pub target_type: ::serde_json::Value,
+    pub struct Sharedmtmtiflqgojdu {
+        #[serde(rename = "auditPath")]
+        pub audit_path: ::std::vec::Vec<SharedmtmtiflqgojduAuditPathItem>,
+        #[serde(rename = "leafIndex")]
+        pub leaf_index: i64,
+        #[serde(rename = "treeSize")]
+        pub tree_size: ::std::num::NonZeroU64,
     }
-    impl ::std::convert::From<&Sharedmsghirowprocr> for Sharedmsghirowprocr {
-        fn from(value: &Sharedmsghirowprocr) -> Self {
+    impl ::std::convert::From<&Sharedmtmtiflqgojdu> for Sharedmtmtiflqgojdu {
+        fn from(value: &Sharedmtmtiflqgojdu) -> Self {
             value.clone()
         }
     }
-    ///`SharedmsghirowprocrSessionId`
+    ///`SharedmtmtiflqgojduAuditPathItem`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///  "pattern": "^[0-9a-f]{64}$"
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
-    pub struct SharedmsghirowprocrSessionId(::std::string::String);
-    impl ::std::ops::Deref for SharedmsghirowprocrSessionId {
+    pub struct SharedmtmtiflqgojduAuditPathItem(::std::string::String);
+    impl ::std::ops::Deref for SharedmtmtiflqgojduAuditPathItem {
         type Target = ::std::string::String;
         fn deref(&self) -> &::std::string::String {
             &self.0
         }
     }
-    impl ::std::convert::From<SharedmsghirowprocrSessionId> for ::std::string::String {
-        fn from(value: SharedmsghirowprocrSessionId) -> Self {
+    impl ::std::convert::From<SharedmtmtiflqgojduAuditPathItem> for ::std::string::String {
+        fn from(value: SharedmtmtiflqgojduAuditPathItem) -> Self {
             value.0
         }
     }
-    impl ::std::convert::From<&SharedmsghirowprocrSessionId> for SharedmsghirowprocrSessionId {
-        fn from(value: &SharedmsghirowprocrSessionId) -> Self {
+    impl ::std::convert::From<&SharedmtmtiflqgojduAuditPathItem> for SharedmtmtiflqgojduAuditPathItem {
+        fn from(value: &SharedmtmtiflqgojduAuditPathItem) -> Self {
             value.clone()
         }
     }
-    impl ::std::str::FromStr for SharedmsghirowprocrSessionId {
+    impl ::std::str::FromStr for SharedmtmtiflqgojduAuditPathItem {
         type Err = self::error::ConversionError;
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
             if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
+                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
             }
             Ok(Self(value.to_string()))
         }
     }
-    impl ::std::convert::TryFrom<&str> for SharedmsghirowprocrSessionId {
+    impl ::std::convert::TryFrom<&str> for SharedmtmtiflqgojduAuditPathItem {
         type Error = self::error::ConversionError;
         fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedmsghirowprocrSessionId {
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedmtmtiflqgojduAuditPathItem {
         type Error = self::error::ConversionError;
         fn try_from(
             value: &::std::string::String,
@@ -28244,7 +28104,7 @@ pub mod shared {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedmsghirowprocrSessionId {
+    impl ::std::convert::TryFrom<::std::string::String> for SharedmtmtiflqgojduAuditPathItem {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -28252,7 +28112,7 @@ pub mod shared {
             value.parse()
         }
     }
-    impl<'de> ::serde::Deserialize<'de> for SharedmsghirowprocrSessionId {
+    impl<'de> ::serde::Deserialize<'de> for SharedmtmtiflqgojduAuditPathItem {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -28265,6 +28125,8 @@ pub mod shared {
         }
     }
     pub type Sharedmtqzhsymouwec = Sharedgiqhkwqebpepc;
+    pub type Sharedmtttonlbkrrhi = SharedhggfjpnbnycwsPurpose;
+    pub type SharedmtttonlbkrrhiKind = SharedhggfjpnbnycwsPurposeKind;
     ///`Sharedmtzicpvawcuoo`
     ///
     /// <details><summary>JSON schema</summary>
@@ -28436,7 +28298,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedmxpmvpxlzrrbg`
+    ///`Sharedmxuvzyjombewb`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -28444,23 +28306,117 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "kind"
+    ///    "index",
+    ///    "queryKey",
+    ///    "sourceArtifactDigest"
     ///  ],
     ///  "properties": {
-    ///    "kind": {
-    ///      "const": "regular_file"
+    ///    "index": {
+    ///      "type": "integer",
+    ///      "maximum": 9007199254740991.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "queryKey": {
+    ///      "$ref": "#/$defs/Sharedphplafkmfldyp"
+    ///    },
+    ///    "sourceArtifactDigest": {
+    ///      "type": "string",
+    ///      "pattern": "^[0-9a-f]{64}$"
     ///    }
-    ///  }
+    ///  },
+    ///  "additionalProperties": false
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedmxpmvpxlzrrbg {
-        pub kind: ::serde_json::Value,
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedmxuvzyjombewb {
+        pub index: i64,
+        #[serde(rename = "queryKey")]
+        pub query_key: Sharedphplafkmfldyp,
+        #[serde(rename = "sourceArtifactDigest")]
+        pub source_artifact_digest: SharedmxuvzyjombewbSourceArtifactDigest,
     }
-    impl ::std::convert::From<&Sharedmxpmvpxlzrrbg> for Sharedmxpmvpxlzrrbg {
-        fn from(value: &Sharedmxpmvpxlzrrbg) -> Self {
+    impl ::std::convert::From<&Sharedmxuvzyjombewb> for Sharedmxuvzyjombewb {
+        fn from(value: &Sharedmxuvzyjombewb) -> Self {
             value.clone()
+        }
+    }
+    ///`SharedmxuvzyjombewbSourceArtifactDigest`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "pattern": "^[0-9a-f]{64}$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedmxuvzyjombewbSourceArtifactDigest(::std::string::String);
+    impl ::std::ops::Deref for SharedmxuvzyjombewbSourceArtifactDigest {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedmxuvzyjombewbSourceArtifactDigest> for ::std::string::String {
+        fn from(value: SharedmxuvzyjombewbSourceArtifactDigest) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedmxuvzyjombewbSourceArtifactDigest>
+        for SharedmxuvzyjombewbSourceArtifactDigest
+    {
+        fn from(value: &SharedmxuvzyjombewbSourceArtifactDigest) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedmxuvzyjombewbSourceArtifactDigest {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedmxuvzyjombewbSourceArtifactDigest {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedmxuvzyjombewbSourceArtifactDigest {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedmxuvzyjombewbSourceArtifactDigest {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedmxuvzyjombewbSourceArtifactDigest {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`Sharednabcrnzdvtxvv`
@@ -28495,6 +28451,43 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharednanxeqomgyhjy`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/ArtifactEntry"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedpwxvcykqtctbn"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharednanxeqomgyhjy {
+        pub binding_digest: Sharedesyhjtalzyipv,
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharednanxeqomgyhjyIdentity,
+        pub path: AbsoluteCanonicalPath,
+        pub purpose: SharednanxeqomgyhjyPurpose,
+        pub slot: i64,
+    }
+    impl ::std::convert::From<&Sharednanxeqomgyhjy> for Sharednanxeqomgyhjy {
+        fn from(value: &Sharednanxeqomgyhjy) -> Self {
+            value.clone()
+        }
+    }
+    pub type SharednanxeqomgyhjyIdentity = RegularFileIdentity;
+    pub type SharednanxeqomgyhjyIdentityKind = RegularFileIdentityKind;
+    pub type SharednanxeqomgyhjyPurpose = Sharedjmefebjcousry;
+    pub type SharednanxeqomgyhjyPurposeKind = SharedjmefebjcousryKind;
     ///`Sharednaoprigvcagyz`
     ///
     /// <details><summary>JSON schema</summary>
@@ -28531,6 +28524,83 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharednaoprigvcagyz> for Sharednaoprigvcagyz {
         fn from(value: &Sharednaoprigvcagyz) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharednbjlgppygrnfb`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "checkpointRoots",
+    ///    "lineageRecords",
+    ///    "query",
+    ///    "receiptCount",
+    ///    "receiptIds",
+    ///    "uncheckpointedReceipts"
+    ///  ],
+    ///  "properties": {
+    ///    "checkpointRoots": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "lineageRecords": {
+    ///      "type": "integer"
+    ///    },
+    ///    "query": {
+    ///      "$ref": "#/$defs/Sharednqcsrebsknrya"
+    ///    },
+    ///    "receiptCount": {
+    ///      "type": "integer"
+    ///    },
+    ///    "receiptIds": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "receiptLogUrls": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "uncheckpointedReceipts": {
+    ///      "type": "integer"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharednbjlgppygrnfb {
+        #[serde(rename = "checkpointRoots")]
+        pub checkpoint_roots: ::std::vec::Vec<::std::string::String>,
+        #[serde(rename = "lineageRecords")]
+        pub lineage_records: i64,
+        pub query: Sharednqcsrebsknrya,
+        #[serde(rename = "receiptCount")]
+        pub receipt_count: i64,
+        #[serde(rename = "receiptIds")]
+        pub receipt_ids: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            rename = "receiptLogUrls",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub receipt_log_urls: ::std::vec::Vec<::std::string::String>,
+        #[serde(rename = "uncheckpointedReceipts")]
+        pub uncheckpointed_receipts: i64,
+    }
+    impl ::std::convert::From<&Sharednbjlgppygrnfb> for Sharednbjlgppygrnfb {
+        fn from(value: &Sharednbjlgppygrnfb) -> Self {
             value.clone()
         }
     }
@@ -28686,107 +28756,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharednfwzgzygkpvmy`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/PurposeIndexedResource"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedvbnevdmkpoomi"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharednfwzgzygkpvmy {
-        pub index: i64,
-        pub kind: SharednfwzgzygkpvmyKind,
-    }
-    impl ::std::convert::From<&Sharednfwzgzygkpvmy> for Sharednfwzgzygkpvmy {
-        fn from(value: &Sharednfwzgzygkpvmy) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharednfwzgzygkpvmyKind`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "enum": [
-    ///    "write_grant"
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum SharednfwzgzygkpvmyKind {
-        #[serde(rename = "write_grant")]
-        WriteGrant,
-    }
-    impl ::std::convert::From<&Self> for SharednfwzgzygkpvmyKind {
-        fn from(value: &SharednfwzgzygkpvmyKind) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::fmt::Display for SharednfwzgzygkpvmyKind {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::WriteGrant => f.write_str("write_grant"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for SharednfwzgzygkpvmyKind {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "write_grant" => Ok(Self::WriteGrant),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharednfwzgzygkpvmyKind {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharednfwzgzygkpvmyKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharednfwzgzygkpvmyKind {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    pub type Sharedngdgciaxsozcw = SharedgditsdmgybbmtPurpose;
-    pub type SharedngdgciaxsozcwKind = SharedgditsdmgybbmtPurposeKind;
     ///`Sharednhqlfbsgdoeji`
     ///
     /// <details><summary>JSON schema</summary>
@@ -28903,132 +28872,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharednmkxehmfzpedc`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "auditPath",
-    ///    "leafIndex",
-    ///    "treeSize"
-    ///  ],
-    ///  "properties": {
-    ///    "auditPath": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string",
-    ///        "pattern": "^[0-9a-f]{64}$"
-    ///      },
-    ///      "maxItems": 64
-    ///    },
-    ///    "leafIndex": {
-    ///      "type": "integer",
-    ///      "maximum": 9007199254740991.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "treeSize": {
-    ///      "type": "integer",
-    ///      "maximum": 9007199254740991.0,
-    ///      "minimum": 1.0
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharednmkxehmfzpedc {
-        #[serde(rename = "auditPath")]
-        pub audit_path: ::std::vec::Vec<SharednmkxehmfzpedcAuditPathItem>,
-        #[serde(rename = "leafIndex")]
-        pub leaf_index: i64,
-        #[serde(rename = "treeSize")]
-        pub tree_size: ::std::num::NonZeroU64,
-    }
-    impl ::std::convert::From<&Sharednmkxehmfzpedc> for Sharednmkxehmfzpedc {
-        fn from(value: &Sharednmkxehmfzpedc) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharednmkxehmfzpedcAuditPathItem`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "pattern": "^[0-9a-f]{64}$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharednmkxehmfzpedcAuditPathItem(::std::string::String);
-    impl ::std::ops::Deref for SharednmkxehmfzpedcAuditPathItem {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharednmkxehmfzpedcAuditPathItem> for ::std::string::String {
-        fn from(value: SharednmkxehmfzpedcAuditPathItem) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharednmkxehmfzpedcAuditPathItem> for SharednmkxehmfzpedcAuditPathItem {
-        fn from(value: &SharednmkxehmfzpedcAuditPathItem) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharednmkxehmfzpedcAuditPathItem {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharednmkxehmfzpedcAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharednmkxehmfzpedcAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharednmkxehmfzpedcAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharednmkxehmfzpedcAuditPathItem {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
+    pub type Sharednlwiyhocjcjbi = Sharedgxruvbvysszby;
     ///`Sharednmslfatfbsbjp`
     ///
     /// <details><summary>JSON schema</summary>
@@ -29136,77 +28980,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharednnxuxdvnufztc`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "binding_digest": {
-    ///      "type": "null"
-    ///    },
-    ///    "broker_peer_identity": {
-    ///      "type": "null"
-    ///    },
-    ///    "close_on_exec": {
-    ///      "const": true
-    ///    },
-    ///    "identity": {
-    ///      "$ref": "#/$defs/RegularFileIdentity"
-    ///    },
-    ///    "path": {
-    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
-    ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/Sharednfwzgzygkpvmy"
-    ///    },
-    ///    "slot": {
-    ///      "type": "integer",
-    ///      "maximum": 191.0,
-    ///      "minimum": 128.0
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharednnxuxdvnufztc {
-        #[serde(default)]
-        pub binding_digest: (),
-        #[serde(default)]
-        pub broker_peer_identity: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<RegularFileIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<Sharednfwzgzygkpvmy>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<i64>,
-    }
-    impl ::std::convert::From<&Sharednnxuxdvnufztc> for Sharednnxuxdvnufztc {
-        fn from(value: &Sharednnxuxdvnufztc) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharednnxuxdvnufztc {
-        fn default() -> Self {
-            Self {
-                binding_digest: Default::default(),
-                broker_peer_identity: Default::default(),
-                close_on_exec: Default::default(),
-                identity: Default::default(),
-                path: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
-        }
-    }
-    pub type Sharednocrtjnliomme = Sharedmxpmvpxlzrrbg;
     ///`Sharednodtgaefngemk`
     ///
     /// <details><summary>JSON schema</summary>
@@ -29494,6 +29267,37 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharednrrzrmednksit`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/Shareditqrpendenbpj"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedcgiqhuepeyxed"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct Sharednrrzrmednksit(pub Shareditqrpendenbpj);
+    impl ::std::ops::Deref for Sharednrrzrmednksit {
+        type Target = Shareditqrpendenbpj;
+        fn deref(&self) -> &Shareditqrpendenbpj {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<&Sharednrrzrmednksit> for Sharednrrzrmednksit {
+        fn from(value: &Sharednrrzrmednksit) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharednrwcwptmpytww`
     ///
     /// <details><summary>JSON schema</summary>
@@ -29569,92 +29373,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharednrydulnoysddi> for Sharednrydulnoysddi {
         fn from(value: &Sharednrydulnoysddi) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharednvryhznhgsake`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/StdioEntry"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedcbdckwiajhlqn"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharednvryhznhgsake {
-        pub binding_digest: (),
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharednvryhznhgsakeIdentity,
-        pub path: (),
-        pub purpose: PurposeTargetStdin,
-        pub slot: SharednvryhznhgsakeSlot,
-    }
-    impl ::std::convert::From<&Sharednvryhznhgsake> for Sharednvryhznhgsake {
-        fn from(value: &Sharednvryhznhgsake) -> Self {
-            value.clone()
-        }
-    }
-    pub type SharednvryhznhgsakeIdentity = SharedanylbbpherovrIdentity;
-    pub type SharednvryhznhgsakeIdentityKind = SharedanylbbpherovrIdentityKind;
-    ///`SharednvryhznhgsakeSlot`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "integer",
-    ///  "enum": [
-    ///    7
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct SharednvryhznhgsakeSlot(i64);
-    impl ::std::ops::Deref for SharednvryhznhgsakeSlot {
-        type Target = i64;
-        fn deref(&self) -> &i64 {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharednvryhznhgsakeSlot> for i64 {
-        fn from(value: SharednvryhznhgsakeSlot) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharednvryhznhgsakeSlot> for SharednvryhznhgsakeSlot {
-        fn from(value: &SharednvryhznhgsakeSlot) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::TryFrom<i64> for SharednvryhznhgsakeSlot {
-        type Error = self::error::ConversionError;
-        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if ![7_i64].contains(&value) {
-                Err("invalid value".into())
-            } else {
-                Ok(Self(value))
-            }
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharednvryhznhgsakeSlot {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            Self::try_from(<i64>::deserialize(deserializer)?)
-                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharednxnehdkguwzum`
@@ -29770,6 +29488,76 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharednzdrliqhxgmyr`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "binding_digest": {
+    ///      "type": "null"
+    ///    },
+    ///    "broker_peer_identity": {
+    ///      "type": "null"
+    ///    },
+    ///    "close_on_exec": {
+    ///      "const": true
+    ///    },
+    ///    "identity": {
+    ///      "$ref": "#/$defs/RegularFileIdentity"
+    ///    },
+    ///    "path": {
+    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
+    ///    },
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/Sharedaszdpsajunptk"
+    ///    },
+    ///    "slot": {
+    ///      "type": "integer",
+    ///      "maximum": 191.0,
+    ///      "minimum": 128.0
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharednzdrliqhxgmyr {
+        #[serde(default)]
+        pub binding_digest: (),
+        #[serde(default)]
+        pub broker_peer_identity: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<RegularFileIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<Sharedaszdpsajunptk>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<i64>,
+    }
+    impl ::std::convert::From<&Sharednzdrliqhxgmyr> for Sharednzdrliqhxgmyr {
+        fn from(value: &Sharednzdrliqhxgmyr) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharednzdrliqhxgmyr {
+        fn default() -> Self {
+            Self {
+                binding_digest: Default::default(),
+                broker_peer_identity: Default::default(),
+                close_on_exec: Default::default(),
+                identity: Default::default(),
+                path: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
+        }
+    }
     ///`Sharednzmgzupwkjsht`
     ///
     /// <details><summary>JSON schema</summary>
@@ -29851,6 +29639,40 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharednzwyeshigutwa> for Sharednzwyeshigutwa {
         fn from(value: &Sharednzwyeshigutwa) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharednzxrgefdkeogz`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "id",
+    ///    "metrics"
+    ///  ],
+    ///  "properties": {
+    ///    "id": {
+    ///      "type": "string"
+    ///    },
+    ///    "metrics": {
+    ///      "$ref": "#/$defs/Sharedwfgyaddjhwuhq"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharednzxrgefdkeogz {
+        pub id: ::std::string::String,
+        pub metrics: Sharedwfgyaddjhwuhq,
+    }
+    impl ::std::convert::From<&Sharednzxrgefdkeogz> for Sharednzxrgefdkeogz {
+        fn from(value: &Sharednzxrgefdkeogz) -> Self {
             value.clone()
         }
     }
@@ -29951,83 +29773,6 @@ pub mod shared {
             value.parse()
         }
     }
-    ///`Sharedojfjetxcufywn`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "resulting_version_hash",
-    ///    "state"
-    ///  ],
-    ///  "properties": {
-    ///    "resulting_version_hash": {
-    ///      "type": "array",
-    ///      "not": {
-    ///        "const": [
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0
-    ///        ]
-    ///      },
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 32,
-    ///      "minItems": 32
-    ///    },
-    ///    "state": {
-    ///      "const": "restored"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedojfjetxcufywn {
-        pub resulting_version_hash: [u8; 32usize],
-        pub state: ::serde_json::Value,
-    }
-    impl ::std::convert::From<&Sharedojfjetxcufywn> for Sharedojfjetxcufywn {
-        fn from(value: &Sharedojfjetxcufywn) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedomayvraajvetp`
     ///
     /// <details><summary>JSON schema</summary>
@@ -30121,7 +29866,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedommcqhkvdqhub = Sharedcmwbtdtcsefho;
     ///`Sharedomnfbbhlmkgan`
     ///
     /// <details><summary>JSON schema</summary>
@@ -30367,7 +30111,6 @@ pub mod shared {
             value.parse()
         }
     }
-    pub type Sharedosigaeawxtksc = Sharedcbdckwiajhlqn;
     ///`Sharedosqqkjazayctg`
     ///
     /// <details><summary>JSON schema</summary>
@@ -30771,6 +30514,83 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedpauaoydxiezaq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "array",
+    ///  "not": {
+    ///    "const": [
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0,
+    ///      0
+    ///    ]
+    ///  },
+    ///  "items": {
+    ///    "type": "integer",
+    ///    "maximum": 255.0,
+    ///    "minimum": 0.0
+    ///  },
+    ///  "maxItems": 32,
+    ///  "minItems": 32
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct Sharedpauaoydxiezaq(pub [u8; 32usize]);
+    impl ::std::ops::Deref for Sharedpauaoydxiezaq {
+        type Target = [u8; 32usize];
+        fn deref(&self) -> &[u8; 32usize] {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<Sharedpauaoydxiezaq> for [u8; 32usize] {
+        fn from(value: Sharedpauaoydxiezaq) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&Sharedpauaoydxiezaq> for Sharedpauaoydxiezaq {
+        fn from(value: &Sharedpauaoydxiezaq) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::From<[u8; 32usize]> for Sharedpauaoydxiezaq {
+        fn from(value: [u8; 32usize]) -> Self {
+            Self(value)
+        }
+    }
     ///`Sharedpbamvaelodahu`
     ///
     /// <details><summary>JSON schema</summary>
@@ -30811,77 +30631,192 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedpcdwvcmjpjfbu`
+    ///`Sharedpctcsdbxmbpnx`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "type": "object",
+    ///  "required": [
+    ///    "admission_operation_id",
+    ///    "admission_operation_version",
+    ///    "approval_mode",
+    ///    "approval_set_hash"
+    ///  ],
     ///  "properties": {
-    ///    "binding_digest": {
-    ///      "type": "null"
+    ///    "admission_operation_id": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    },
-    ///    "broker_peer_identity": {
-    ///      "type": "null"
-    ///    },
-    ///    "close_on_exec": {
-    ///      "const": true
-    ///    },
-    ///    "identity": {
-    ///      "$ref": "#/$defs/PathIdentity"
-    ///    },
-    ///    "path": {
-    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
-    ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/Sharedngdgciaxsozcw"
-    ///    },
-    ///    "slot": {
+    ///    "admission_operation_version": {
     ///      "type": "integer",
-    ///      "maximum": 127.0,
-    ///      "minimum": 64.0
+    ///      "maximum": 9007199254740991.0,
+    ///      "minimum": 1.0
+    ///    },
+    ///    "approval_mode": {
+    ///      "const": "governed"
+    ///    },
+    ///    "approval_set_hash": {
+    ///      "type": "array",
+    ///      "not": {
+    ///        "const": [
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0
+    ///        ]
+    ///      },
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 32,
+    ///      "minItems": 32
     ///    }
-    ///  }
+    ///  },
+    ///  "additionalProperties": false
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedpcdwvcmjpjfbu {
-        #[serde(default)]
-        pub binding_digest: (),
-        #[serde(default)]
-        pub broker_peer_identity: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<PathIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<Sharedngdgciaxsozcw>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<i64>,
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedpctcsdbxmbpnx {
+        pub admission_operation_id: SharedpctcsdbxmbpnxAdmissionOperationId,
+        pub admission_operation_version: ::std::num::NonZeroU64,
+        pub approval_mode: ::serde_json::Value,
+        pub approval_set_hash: [u8; 32usize],
     }
-    impl ::std::convert::From<&Sharedpcdwvcmjpjfbu> for Sharedpcdwvcmjpjfbu {
-        fn from(value: &Sharedpcdwvcmjpjfbu) -> Self {
+    impl ::std::convert::From<&Sharedpctcsdbxmbpnx> for Sharedpctcsdbxmbpnx {
+        fn from(value: &Sharedpctcsdbxmbpnx) -> Self {
             value.clone()
         }
     }
-    impl ::std::default::Default for Sharedpcdwvcmjpjfbu {
-        fn default() -> Self {
-            Self {
-                binding_digest: Default::default(),
-                broker_peer_identity: Default::default(),
-                close_on_exec: Default::default(),
-                identity: Default::default(),
-                path: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
+    ///`SharedpctcsdbxmbpnxAdmissionOperationId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedpctcsdbxmbpnxAdmissionOperationId(::std::string::String);
+    impl ::std::ops::Deref for SharedpctcsdbxmbpnxAdmissionOperationId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
         }
     }
-    pub type Sharedpcifhwjrntcrh = Sharedmxpmvpxlzrrbg;
+    impl ::std::convert::From<SharedpctcsdbxmbpnxAdmissionOperationId> for ::std::string::String {
+        fn from(value: SharedpctcsdbxmbpnxAdmissionOperationId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedpctcsdbxmbpnxAdmissionOperationId>
+        for SharedpctcsdbxmbpnxAdmissionOperationId
+    {
+        fn from(value: &SharedpctcsdbxmbpnxAdmissionOperationId) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedpctcsdbxmbpnxAdmissionOperationId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedpctcsdbxmbpnxAdmissionOperationId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedpctcsdbxmbpnxAdmissionOperationId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedpctcsdbxmbpnxAdmissionOperationId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedpctcsdbxmbpnxAdmissionOperationId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`Sharedphgazthwhdqua`
     ///
     /// <details><summary>JSON schema</summary>
@@ -30914,6 +30849,212 @@ pub mod shared {
     impl ::std::convert::From<&Sharedphgazthwhdqua> for Sharedphgazthwhdqua {
         fn from(value: &Sharedphgazthwhdqua) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedphplafkmfldyp`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "artifactId",
+    ///    "occurredAt",
+    ///    "sourceFamily",
+    ///    "subject"
+    ///  ],
+    ///  "properties": {
+    ///    "artifactId": {
+    ///      "type": "string",
+    ///      "maxLength": 512,
+    ///      "minLength": 1
+    ///    },
+    ///    "occurredAt": {
+    ///      "type": "integer",
+    ///      "maximum": 9007199254740991.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "sourceFamily": {
+    ///      "$ref": "#/$defs/Sharedyhfqgvrnetzqi"
+    ///    },
+    ///    "subject": {
+    ///      "type": "string",
+    ///      "pattern": "^did:chio:[0-9a-f]{64}$"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedphplafkmfldyp {
+        #[serde(rename = "artifactId")]
+        pub artifact_id: SharedphplafkmfldypArtifactId,
+        #[serde(rename = "occurredAt")]
+        pub occurred_at: i64,
+        #[serde(rename = "sourceFamily")]
+        pub source_family: Sharedyhfqgvrnetzqi,
+        pub subject: SharedphplafkmfldypSubject,
+    }
+    impl ::std::convert::From<&Sharedphplafkmfldyp> for Sharedphplafkmfldyp {
+        fn from(value: &Sharedphplafkmfldyp) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedphplafkmfldypArtifactId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 512,
+    ///  "minLength": 1
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedphplafkmfldypArtifactId(::std::string::String);
+    impl ::std::ops::Deref for SharedphplafkmfldypArtifactId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedphplafkmfldypArtifactId> for ::std::string::String {
+        fn from(value: SharedphplafkmfldypArtifactId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedphplafkmfldypArtifactId> for SharedphplafkmfldypArtifactId {
+        fn from(value: &SharedphplafkmfldypArtifactId) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedphplafkmfldypArtifactId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 512usize {
+                return Err("longer than 512 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedphplafkmfldypArtifactId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedphplafkmfldypArtifactId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedphplafkmfldypArtifactId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedphplafkmfldypArtifactId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`SharedphplafkmfldypSubject`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "pattern": "^did:chio:[0-9a-f]{64}$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedphplafkmfldypSubject(::std::string::String);
+    impl ::std::ops::Deref for SharedphplafkmfldypSubject {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedphplafkmfldypSubject> for ::std::string::String {
+        fn from(value: SharedphplafkmfldypSubject) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedphplafkmfldypSubject> for SharedphplafkmfldypSubject {
+        fn from(value: &SharedphplafkmfldypSubject) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedphplafkmfldypSubject {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^did:chio:[0-9a-f]{64}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^did:chio:[0-9a-f]{64}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedphplafkmfldypSubject {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedphplafkmfldypSubject {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedphplafkmfldypSubject {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedphplafkmfldypSubject {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`Sharedpigxdlbhitjwy`
@@ -31046,128 +31187,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedpigxdlbhitjwy> for Sharedpigxdlbhitjwy {
         fn from(value: &Sharedpigxdlbhitjwy) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedpilmynlqvnuib`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "auditPath",
-    ///    "leafIndex",
-    ///    "treeSize"
-    ///  ],
-    ///  "properties": {
-    ///    "auditPath": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string",
-    ///        "pattern": "^[0-9a-f]{64}$"
-    ///      },
-    ///      "maxItems": 64
-    ///    },
-    ///    "leafIndex": {
-    ///      "type": "integer"
-    ///    },
-    ///    "treeSize": {
-    ///      "type": "integer"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedpilmynlqvnuib {
-        #[serde(rename = "auditPath")]
-        pub audit_path: ::std::vec::Vec<SharedpilmynlqvnuibAuditPathItem>,
-        #[serde(rename = "leafIndex")]
-        pub leaf_index: i64,
-        #[serde(rename = "treeSize")]
-        pub tree_size: i64,
-    }
-    impl ::std::convert::From<&Sharedpilmynlqvnuib> for Sharedpilmynlqvnuib {
-        fn from(value: &Sharedpilmynlqvnuib) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedpilmynlqvnuibAuditPathItem`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "pattern": "^[0-9a-f]{64}$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedpilmynlqvnuibAuditPathItem(::std::string::String);
-    impl ::std::ops::Deref for SharedpilmynlqvnuibAuditPathItem {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedpilmynlqvnuibAuditPathItem> for ::std::string::String {
-        fn from(value: SharedpilmynlqvnuibAuditPathItem) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedpilmynlqvnuibAuditPathItem> for SharedpilmynlqvnuibAuditPathItem {
-        fn from(value: &SharedpilmynlqvnuibAuditPathItem) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedpilmynlqvnuibAuditPathItem {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedpilmynlqvnuibAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedpilmynlqvnuibAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedpilmynlqvnuibAuditPathItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedpilmynlqvnuibAuditPathItem {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
         }
     }
     ///`Sharedpmpinkrwhuwzy`
@@ -31688,39 +31707,6 @@ pub mod shared {
                 })
         }
     }
-    ///`Sharedpswdqzggofitk`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "oneOf": [
-    ///    {
-    ///      "$ref": "#/$defs/Sharedanwfufelquaas"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedfuiniohrmnltz"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(untagged)]
-    pub enum Sharedpswdqzggofitk {
-        Sharedanwfufelquaas(Sharedanwfufelquaas),
-        Sharedfuiniohrmnltz(Sharedfuiniohrmnltz),
-    }
-    impl ::std::convert::From<&Self> for Sharedpswdqzggofitk {
-        fn from(value: &Sharedpswdqzggofitk) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::From<Sharedfuiniohrmnltz> for Sharedpswdqzggofitk {
-        fn from(value: Sharedfuiniohrmnltz) -> Self {
-            Self::Sharedfuiniohrmnltz(value)
-        }
-    }
     ///`Sharedptjxnuiakonrb`
     ///
     /// <details><summary>JSON schema</summary>
@@ -31901,6 +31887,52 @@ pub mod shared {
     impl ::std::convert::From<&Sharedpwxdbzguhanaj> for Sharedpwxdbzguhanaj {
         fn from(value: &Sharedpwxdbzguhanaj) -> Self {
             value.clone()
+        }
+    }
+    ///`Sharedpwxvcykqtctbn`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "identity": {
+    ///      "$ref": "#/$defs/RegularFileIdentity"
+    ///    },
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/Sharedjmefebjcousry"
+    ///    },
+    ///    "slot": {
+    ///      "type": "integer",
+    ///      "maximum": 63.0,
+    ///      "minimum": 16.0
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedpwxvcykqtctbn {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<RegularFileIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<Sharedjmefebjcousry>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<i64>,
+    }
+    impl ::std::convert::From<&Sharedpwxvcykqtctbn> for Sharedpwxvcykqtctbn {
+        fn from(value: &Sharedpwxvcykqtctbn) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedpwxvcykqtctbn {
+        fn default() -> Self {
+            Self {
+                identity: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
         }
     }
     ///`Sharedpwzumakwzgosn`
@@ -32122,6 +32154,46 @@ pub mod shared {
             value.parse()
         }
     }
+    ///`Sharedpzwqqqpepimfs`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "exit_code": {
+    ///      "type": "null"
+    ///    },
+    ///    "signal": {
+    ///      "type": "integer",
+    ///      "maximum": 64.0,
+    ///      "minimum": 1.0
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedpzwqqqpepimfs {
+        #[serde(default)]
+        pub exit_code: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub signal: ::std::option::Option<::std::num::NonZeroU64>,
+    }
+    impl ::std::convert::From<&Sharedpzwqqqpepimfs> for Sharedpzwqqqpepimfs {
+        fn from(value: &Sharedpzwqqqpepimfs) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedpzwqqqpepimfs {
+        fn default() -> Self {
+            Self {
+                exit_code: Default::default(),
+                signal: Default::default(),
+            }
+        }
+    }
     ///`Sharedqcctwdelcsqak`
     ///
     /// <details><summary>JSON schema</summary>
@@ -32158,7 +32230,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedqdgxjcdczkbfa = Sharedojfjetxcufywn;
     ///`Sharedqezxteyazrhrx`
     ///
     /// <details><summary>JSON schema</summary>
@@ -32293,84 +32364,7 @@ pub mod shared {
         }
     }
     pub type Sharedqgwivwvmbbtlb = Sharedagdxpujytezya;
-    ///`Sharedqhduyysfsimbx`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "array",
-    ///  "not": {
-    ///    "const": [
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0,
-    ///      0
-    ///    ]
-    ///  },
-    ///  "items": {
-    ///    "type": "integer",
-    ///    "maximum": 255.0,
-    ///    "minimum": 0.0
-    ///  },
-    ///  "maxItems": 32,
-    ///  "minItems": 32
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct Sharedqhduyysfsimbx(pub [u8; 32usize]);
-    impl ::std::ops::Deref for Sharedqhduyysfsimbx {
-        type Target = [u8; 32usize];
-        fn deref(&self) -> &[u8; 32usize] {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<Sharedqhduyysfsimbx> for [u8; 32usize] {
-        fn from(value: Sharedqhduyysfsimbx) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&Sharedqhduyysfsimbx> for Sharedqhduyysfsimbx {
-        fn from(value: &Sharedqhduyysfsimbx) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::convert::From<[u8; 32usize]> for Sharedqhduyysfsimbx {
-        fn from(value: [u8; 32usize]) -> Self {
-            Self(value)
-        }
-    }
-    pub type Sharedqhgbzvspcrtmo = Sharedmxpmvpxlzrrbg;
+    pub type Sharedqhgbzvspcrtmo = Sharedgxruvbvysszby;
     ///`Sharedqiuuxnbqphgou`
     ///
     /// <details><summary>JSON schema</summary>
@@ -32398,243 +32392,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedqiuuxnbqphgou> for Sharedqiuuxnbqphgou {
         fn from(value: &Sharedqiuuxnbqphgou) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedqphitsodszdii`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "contribution_hash",
-    ///    "effect_id",
-    ///    "kind",
-    ///    "observed_base_version_hash",
-    ///    "ordinal",
-    ///    "target"
-    ///  ],
-    ///  "properties": {
-    ///    "contribution_hash": {
-    ///      "type": "array",
-    ///      "not": {
-    ///        "const": [
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0
-    ///        ]
-    ///      },
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 32,
-    ///      "minItems": 32
-    ///    },
-    ///    "effect_id": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///    },
-    ///    "kind": {
-    ///      "$ref": "#/$defs/Kind"
-    ///    },
-    ///    "observed_base_version_hash": {
-    ///      "type": "array",
-    ///      "not": {
-    ///        "const": [
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0
-    ///        ]
-    ///      },
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 32,
-    ///      "minItems": 32
-    ///    },
-    ///    "ordinal": {
-    ///      "type": "integer",
-    ///      "maximum": 65535.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "target": {
-    ///      "$ref": "#/$defs/Target"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedqphitsodszdii {
-        pub contribution_hash: [u8; 32usize],
-        pub effect_id: SharedqphitsodszdiiEffectId,
-        pub kind: Kind,
-        pub observed_base_version_hash: [u8; 32usize],
-        pub ordinal: u16,
-        pub target: Target,
-    }
-    impl ::std::convert::From<&Sharedqphitsodszdii> for Sharedqphitsodszdii {
-        fn from(value: &Sharedqphitsodszdii) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedqphitsodszdiiEffectId`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedqphitsodszdiiEffectId(::std::string::String);
-    impl ::std::ops::Deref for SharedqphitsodszdiiEffectId {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedqphitsodszdiiEffectId> for ::std::string::String {
-        fn from(value: SharedqphitsodszdiiEffectId) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedqphitsodszdiiEffectId> for SharedqphitsodszdiiEffectId {
-        fn from(value: &SharedqphitsodszdiiEffectId) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedqphitsodszdiiEffectId {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
-            if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedqphitsodszdiiEffectId {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedqphitsodszdiiEffectId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedqphitsodszdiiEffectId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedqphitsodszdiiEffectId {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
         }
     }
     ///`Sharedqpoyiacqtszpy`
@@ -32936,6 +32693,35 @@ pub mod shared {
             self.0.fmt(f)
         }
     }
+    ///`Sharedquragimstycdq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "approval_mode"
+    ///  ],
+    ///  "properties": {
+    ///    "approval_mode": {
+    ///      "const": "automatic"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedquragimstycdq {
+        pub approval_mode: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedquragimstycdq> for Sharedquragimstycdq {
+        fn from(value: &Sharedquragimstycdq) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedquvsltujcbzvb`
     ///
     /// <details><summary>JSON schema</summary>
@@ -33014,6 +32800,40 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedqvyzgeqqwyhfd> for Sharedqvyzgeqqwyhfd {
         fn from(value: &Sharedqvyzgeqqwyhfd) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedqwgtmejjsshbi`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "capabilities_observed",
+    ///    "score"
+    ///  ],
+    ///  "properties": {
+    ///    "capabilities_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedqwgtmejjsshbi {
+        pub capabilities_observed: i64,
+        pub score: Sharedfdzscnziexfbv,
+    }
+    impl ::std::convert::From<&Sharedqwgtmejjsshbi> for Sharedqwgtmejjsshbi {
+        fn from(value: &Sharedqwgtmejjsshbi) -> Self {
             value.clone()
         }
     }
@@ -33157,37 +32977,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedqxdodbjsdtrkx> for Sharedqxdodbjsdtrkx {
         fn from(value: &Sharedqxdodbjsdtrkx) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedqxirlvhsjnbxb`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "allOf": [
-    ///    {
-    ///      "$ref": "#/$defs/Sharedjwlpnodjjrmgl"
-    ///    },
-    ///    {
-    ///      "$ref": "#/$defs/Sharedtjmgkuqikkjvh"
-    ///    }
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(transparent)]
-    pub struct Sharedqxirlvhsjnbxb(pub Sharedjwlpnodjjrmgl);
-    impl ::std::ops::Deref for Sharedqxirlvhsjnbxb {
-        type Target = Sharedjwlpnodjjrmgl;
-        fn deref(&self) -> &Sharedjwlpnodjjrmgl {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<&Sharedqxirlvhsjnbxb> for Sharedqxirlvhsjnbxb {
-        fn from(value: &Sharedqxirlvhsjnbxb) -> Self {
             value.clone()
         }
     }
@@ -33351,135 +33140,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedqyttuorhlulks> for Sharedqyttuorhlulks {
         fn from(value: &Sharedqyttuorhlulks) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedqzzaqredtkqql`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "target_type",
-    ///    "tenant_id"
-    ///  ],
-    ///  "properties": {
-    ///    "target_type": {
-    ///      "const": "tenant"
-    ///    },
-    ///    "tenant_id": {
-    ///      "type": "string",
-    ///      "maxLength": 256,
-    ///      "minLength": 1,
-    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedqzzaqredtkqql {
-        pub target_type: ::serde_json::Value,
-        pub tenant_id: SharedqzzaqredtkqqlTenantId,
-    }
-    impl ::std::convert::From<&Sharedqzzaqredtkqql> for Sharedqzzaqredtkqql {
-        fn from(value: &Sharedqzzaqredtkqql) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedqzzaqredtkqqlTenantId`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 256,
-    ///  "minLength": 1,
-    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedqzzaqredtkqqlTenantId(::std::string::String);
-    impl ::std::ops::Deref for SharedqzzaqredtkqqlTenantId {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedqzzaqredtkqqlTenantId> for ::std::string::String {
-        fn from(value: SharedqzzaqredtkqqlTenantId) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedqzzaqredtkqqlTenantId> for SharedqzzaqredtkqqlTenantId {
-        fn from(value: &SharedqzzaqredtkqqlTenantId) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedqzzaqredtkqqlTenantId {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 256usize {
-                return Err("longer than 256 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
-                || {
-                    ::regress::Regex::new(
-                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
-                    )
-                    .unwrap()
-                },
-            );
-            if PATTERN.find(value).is_none() {
-                return Err(
-                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
-                        .into(),
-                );
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedqzzaqredtkqqlTenantId {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedqzzaqredtkqqlTenantId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedqzzaqredtkqqlTenantId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedqzzaqredtkqqlTenantId {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
         }
     }
     ///`Sharedrbbguiopyswsi`
@@ -33757,6 +33417,83 @@ pub mod shared {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///`Sharedrcjqyqcqrbytc`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "affected_set_hash",
+    ///    "target_type"
+    ///  ],
+    ///  "properties": {
+    ///    "affected_set_hash": {
+    ///      "type": "array",
+    ///      "not": {
+    ///        "const": [
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0
+    ///        ]
+    ///      },
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 32,
+    ///      "minItems": 32
+    ///    },
+    ///    "target_type": {
+    ///      "const": "capability_set"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedrcjqyqcqrbytc {
+        pub affected_set_hash: [u8; 32usize],
+        pub target_type: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedrcjqyqcqrbytc> for Sharedrcjqyqcqrbytc {
+        fn from(value: &Sharedrcjqyqcqrbytc) -> Self {
+            value.clone()
         }
     }
     ///`Sharedrejjrnfkrtsij`
@@ -34109,44 +33846,6 @@ pub mod shared {
     impl ::std::convert::From<RecoveryEffectFailedAfterEffectV1> for Sharedrgjrfyjkmmsve {
         fn from(value: RecoveryEffectFailedAfterEffectV1) -> Self {
             Self::FailedAfterEffectV1(value)
-        }
-    }
-    ///`Sharedrhcqguyhtwgxi`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "keyId",
-    ///    "maximumExecutions"
-    ///  ],
-    ///  "properties": {
-    ///    "keyId": {
-    ///      "$ref": "#/$defs/Sharedrelunorbfjlte"
-    ///    },
-    ///    "maximumExecutions": {
-    ///      "type": "integer",
-    ///      "maximum": 4294967295.0,
-    ///      "minimum": 1.0
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedrhcqguyhtwgxi {
-        #[serde(rename = "keyId")]
-        pub key_id: Sharedrelunorbfjlte,
-        #[serde(rename = "maximumExecutions")]
-        pub maximum_executions: ::std::num::NonZeroU64,
-    }
-    impl ::std::convert::From<&Sharedrhcqguyhtwgxi> for Sharedrhcqguyhtwgxi {
-        fn from(value: &Sharedrhcqguyhtwgxi) -> Self {
-            value.clone()
         }
     }
     ///`Sharedrhfrlvybqgexj`
@@ -34752,6 +34451,50 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedrxpjpyguiwned`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "capability_hash",
+    ///    "expected_revision",
+    ///    "offer",
+    ///    "request_id"
+    ///  ],
+    ///  "properties": {
+    ///    "capability_hash": {
+    ///      "type": "string"
+    ///    },
+    ///    "expected_revision": {
+    ///      "type": "integer"
+    ///    },
+    ///    "offer": {
+    ///      "$ref": "#/$defs/Sharedamdaenjzmvsju"
+    ///    },
+    ///    "request_id": {
+    ///      "type": "string"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedrxpjpyguiwned {
+        pub capability_hash: ::std::string::String,
+        pub expected_revision: i64,
+        pub offer: Sharedamdaenjzmvsju,
+        pub request_id: ::std::string::String,
+    }
+    impl ::std::convert::From<&Sharedrxpjpyguiwned> for Sharedrxpjpyguiwned {
+        fn from(value: &Sharedrxpjpyguiwned) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedrzdgkjorhqrwc`
     ///
     /// <details><summary>JSON schema</summary>
@@ -34914,6 +34657,132 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedsazxtvlppdpel`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "resulting_version_hash",
+    ///    "state"
+    ///  ],
+    ///  "properties": {
+    ///    "resulting_version_hash": {
+    ///      "type": "array",
+    ///      "not": {
+    ///        "const": [
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0,
+    ///          0
+    ///        ]
+    ///      },
+    ///      "items": {
+    ///        "type": "integer",
+    ///        "maximum": 255.0,
+    ///        "minimum": 0.0
+    ///      },
+    ///      "maxItems": 32,
+    ///      "minItems": 32
+    ///    },
+    ///    "state": {
+    ///      "const": "applied"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedsazxtvlppdpel {
+        pub resulting_version_hash: [u8; 32usize],
+        pub state: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedsazxtvlppdpel> for Sharedsazxtvlppdpel {
+        fn from(value: &Sharedsazxtvlppdpel) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedsbocpjoncfjan`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "budget_reduction_rate",
+    ///    "delegations_observed",
+    ///    "scope_reduction_rate",
+    ///    "score",
+    ///    "ttl_reduction_rate"
+    ///  ],
+    ///  "properties": {
+    ///    "budget_reduction_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "delegations_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "scope_reduction_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    },
+    ///    "ttl_reduction_rate": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedsbocpjoncfjan {
+        pub budget_reduction_rate: Sharedvwggjilhsgzni,
+        pub delegations_observed: i64,
+        pub scope_reduction_rate: Sharedvwggjilhsgzni,
+        pub score: Sharedecevfagycabkg,
+        pub ttl_reduction_rate: Sharedvwggjilhsgzni,
+    }
+    impl ::std::convert::From<&Sharedsbocpjoncfjan> for Sharedsbocpjoncfjan {
+        fn from(value: &Sharedsbocpjoncfjan) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedscjwddsyhtdpm`
     ///
     /// <details><summary>JSON schema</summary>
@@ -34980,90 +34849,8 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedsemyglppumopa`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "boundary_pressure",
-    ///    "composite_score",
-    ///    "computed_at",
-    ///    "delegation_hygiene",
-    ///    "effective_weight_sum",
-    ///    "history_depth",
-    ///    "incident_correlation",
-    ///    "least_privilege",
-    ///    "reliability",
-    ///    "resource_stewardship",
-    ///    "specialization",
-    ///    "subject_key"
-    ///  ],
-    ///  "properties": {
-    ///    "boundary_pressure": {
-    ///      "$ref": "#/$defs/Sharedcxwivueyxwsyg"
-    ///    },
-    ///    "composite_score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
-    ///    },
-    ///    "computed_at": {
-    ///      "type": "integer"
-    ///    },
-    ///    "delegation_hygiene": {
-    ///      "$ref": "#/$defs/Sharedcbsjygvimzlsh"
-    ///    },
-    ///    "effective_weight_sum": {
-    ///      "type": "number"
-    ///    },
-    ///    "history_depth": {
-    ///      "$ref": "#/$defs/Sharedeazeelrfikvsv"
-    ///    },
-    ///    "incident_correlation": {
-    ///      "$ref": "#/$defs/Sharedyjyewtzoeoyst"
-    ///    },
-    ///    "least_privilege": {
-    ///      "$ref": "#/$defs/Sharedkdlpzmkzqlfwo"
-    ///    },
-    ///    "reliability": {
-    ///      "$ref": "#/$defs/Sharedylexuszyozznz"
-    ///    },
-    ///    "resource_stewardship": {
-    ///      "$ref": "#/$defs/Sharedxtlyribczogwl"
-    ///    },
-    ///    "specialization": {
-    ///      "$ref": "#/$defs/Sharedisrbclbitjarc"
-    ///    },
-    ///    "subject_key": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedsemyglppumopa {
-        pub boundary_pressure: Sharedcxwivueyxwsyg,
-        pub composite_score: Sharedecevfagycabkg,
-        pub computed_at: i64,
-        pub delegation_hygiene: Sharedcbsjygvimzlsh,
-        pub effective_weight_sum: f64,
-        pub history_depth: Sharedeazeelrfikvsv,
-        pub incident_correlation: Sharedyjyewtzoeoyst,
-        pub least_privilege: Sharedkdlpzmkzqlfwo,
-        pub reliability: Sharedylexuszyozznz,
-        pub resource_stewardship: Sharedxtlyribczogwl,
-        pub specialization: Sharedisrbclbitjarc,
-        pub subject_key: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedsemyglppumopa> for Sharedsemyglppumopa {
-        fn from(value: &Sharedsemyglppumopa) -> Self {
-            value.clone()
-        }
-    }
+    pub type Sharedsfodcsvziztyj = Sharedgxruvbvysszby;
+    pub type Sharedsgchawnhwfvfe = PurposeBrokerIpc;
     ///Signed outcome for trace and advisory records. Omitted for mediated decisions.
     ///
     /// <details><summary>JSON schema</summary>
@@ -35145,6 +34932,45 @@ pub mod shared {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+    ///`Sharedslwbgpcmholtw`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "deny_ratio",
+    ///    "policies_observed",
+    ///    "receipts_observed"
+    ///  ],
+    ///  "properties": {
+    ///    "deny_ratio": {
+    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    },
+    ///    "policies_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "receipts_observed": {
+    ///      "type": "integer"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedslwbgpcmholtw {
+        pub deny_ratio: Sharedfdzscnziexfbv,
+        pub policies_observed: i64,
+        pub receipts_observed: i64,
+    }
+    impl ::std::convert::From<&Sharedslwbgpcmholtw> for Sharedslwbgpcmholtw {
+        fn from(value: &Sharedslwbgpcmholtw) -> Self {
+            value.clone()
         }
     }
     ///`Sharedsmuxsfoiljwfm`
@@ -35288,6 +35114,7 @@ pub mod shared {
             value.clone()
         }
     }
+    pub type Sharedssndrmuwlnozj = Sharedbnctasgktxwlb;
     ///`Sharedstaqxoqflzchy`
     ///
     /// <details><summary>JSON schema</summary>
@@ -35344,7 +35171,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedsyqmrrrdrqfkr = Sharedcmwbtdtcsefho;
     ///`Sharedsyyoxzvyvxxlu`
     ///
     /// <details><summary>JSON schema</summary>
@@ -35416,6 +35242,41 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedszftruourngft> for Sharedszftruourngft {
         fn from(value: &Sharedszftruourngft) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedsztcecaftmadg`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind",
+    ///    "leafProof"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "const": "adjacent"
+    ///    },
+    ///    "leafProof": {
+    ///      "$ref": "#/$defs/Shareddbclkwtwrwnix"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedsztcecaftmadg {
+        pub kind: ::serde_json::Value,
+        #[serde(rename = "leafProof")]
+        pub leaf_proof: Shareddbclkwtwrwnix,
+    }
+    impl ::std::convert::From<&Sharedsztcecaftmadg> for Sharedsztcecaftmadg {
+        fn from(value: &Sharedsztcecaftmadg) -> Self {
             value.clone()
         }
     }
@@ -35555,6 +35416,47 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedtcrvygeyeyzga> for Sharedtcrvygeyeyzga {
         fn from(value: &Sharedtcrvygeyeyzga) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedtczfosqswcmal`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "index",
+    ///    "queryKey",
+    ///    "sourceArtifactDigest"
+    ///  ],
+    ///  "properties": {
+    ///    "index": {
+    ///      "type": "integer"
+    ///    },
+    ///    "queryKey": {
+    ///      "$ref": "#/$defs/Sharedwjhfimngqmytw"
+    ///    },
+    ///    "sourceArtifactDigest": {
+    ///      "type": "string"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedtczfosqswcmal {
+        pub index: i64,
+        #[serde(rename = "queryKey")]
+        pub query_key: Sharedwjhfimngqmytw,
+        #[serde(rename = "sourceArtifactDigest")]
+        pub source_artifact_digest: ::std::string::String,
+    }
+    impl ::std::convert::From<&Sharedtczfosqswcmal> for Sharedtczfosqswcmal {
+        fn from(value: &Sharedtczfosqswcmal) -> Self {
             value.clone()
         }
     }
@@ -35836,39 +35738,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedtjluiemuotfux> for Sharedtjluiemuotfux {
         fn from(value: &Sharedtjluiemuotfux) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedtjmgkuqikkjvh`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "prior_receipt_ids": {
-    ///      "type": "array",
-    ///      "maxItems": 1
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedtjmgkuqikkjvh {
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub prior_receipt_ids: ::std::vec::Vec<::serde_json::Value>,
-    }
-    impl ::std::convert::From<&Sharedtjmgkuqikkjvh> for Sharedtjmgkuqikkjvh {
-        fn from(value: &Sharedtjmgkuqikkjvh) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedtjmgkuqikkjvh {
-        fn default() -> Self {
-            Self {
-                prior_receipt_ids: Default::default(),
-            }
         }
     }
     ///`Sharedtjxxyxjtepqab`
@@ -36751,212 +36620,6 @@ pub mod shared {
             Self::Variant1(value)
         }
     }
-    ///`Sharedtsdvkzcyqnecv`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "artifactId",
-    ///    "occurredAt",
-    ///    "sourceFamily",
-    ///    "subject"
-    ///  ],
-    ///  "properties": {
-    ///    "artifactId": {
-    ///      "type": "string",
-    ///      "maxLength": 512,
-    ///      "minLength": 1
-    ///    },
-    ///    "occurredAt": {
-    ///      "type": "integer",
-    ///      "maximum": 9007199254740991.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "sourceFamily": {
-    ///      "$ref": "#/$defs/Sharedyhfqgvrnetzqi"
-    ///    },
-    ///    "subject": {
-    ///      "type": "string",
-    ///      "pattern": "^did:chio:[0-9a-f]{64}$"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedtsdvkzcyqnecv {
-        #[serde(rename = "artifactId")]
-        pub artifact_id: SharedtsdvkzcyqnecvArtifactId,
-        #[serde(rename = "occurredAt")]
-        pub occurred_at: i64,
-        #[serde(rename = "sourceFamily")]
-        pub source_family: Sharedyhfqgvrnetzqi,
-        pub subject: SharedtsdvkzcyqnecvSubject,
-    }
-    impl ::std::convert::From<&Sharedtsdvkzcyqnecv> for Sharedtsdvkzcyqnecv {
-        fn from(value: &Sharedtsdvkzcyqnecv) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedtsdvkzcyqnecvArtifactId`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 512,
-    ///  "minLength": 1
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedtsdvkzcyqnecvArtifactId(::std::string::String);
-    impl ::std::ops::Deref for SharedtsdvkzcyqnecvArtifactId {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedtsdvkzcyqnecvArtifactId> for ::std::string::String {
-        fn from(value: SharedtsdvkzcyqnecvArtifactId) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedtsdvkzcyqnecvArtifactId> for SharedtsdvkzcyqnecvArtifactId {
-        fn from(value: &SharedtsdvkzcyqnecvArtifactId) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedtsdvkzcyqnecvArtifactId {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 512usize {
-                return Err("longer than 512 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedtsdvkzcyqnecvArtifactId {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedtsdvkzcyqnecvArtifactId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedtsdvkzcyqnecvArtifactId {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedtsdvkzcyqnecvArtifactId {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`SharedtsdvkzcyqnecvSubject`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "pattern": "^did:chio:[0-9a-f]{64}$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedtsdvkzcyqnecvSubject(::std::string::String);
-    impl ::std::ops::Deref for SharedtsdvkzcyqnecvSubject {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedtsdvkzcyqnecvSubject> for ::std::string::String {
-        fn from(value: SharedtsdvkzcyqnecvSubject) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedtsdvkzcyqnecvSubject> for SharedtsdvkzcyqnecvSubject {
-        fn from(value: &SharedtsdvkzcyqnecvSubject) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedtsdvkzcyqnecvSubject {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| {
-                    ::regress::Regex::new("^did:chio:[0-9a-f]{64}$").unwrap()
-                });
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^did:chio:[0-9a-f]{64}$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedtsdvkzcyqnecvSubject {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedtsdvkzcyqnecvSubject {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedtsdvkzcyqnecvSubject {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedtsdvkzcyqnecvSubject {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
     ///`Sharedtsnlbiptgasld`
     ///
     /// <details><summary>JSON schema</summary>
@@ -36989,62 +36652,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedtsnlbiptgasld> for Sharedtsnlbiptgasld {
         fn from(value: &Sharedtsnlbiptgasld) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedtuiqaurpgdidc`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "binding_digest": {
-    ///      "type": "null"
-    ///    },
-    ///    "broker_peer_identity": {
-    ///      "type": "null"
-    ///    },
-    ///    "close_on_exec": {
-    ///      "const": true
-    ///    },
-    ///    "identity": {
-    ///      "$ref": "#/$defs/SocketIdentity"
-    ///    },
-    ///    "path": {
-    ///      "type": "null"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedtuiqaurpgdidc {
-        #[serde(default)]
-        pub binding_digest: (),
-        #[serde(default)]
-        pub broker_peer_identity: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<SocketIdentity>,
-        #[serde(default)]
-        pub path: (),
-    }
-    impl ::std::convert::From<&Sharedtuiqaurpgdidc> for Sharedtuiqaurpgdidc {
-        fn from(value: &Sharedtuiqaurpgdidc) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedtuiqaurpgdidc {
-        fn default() -> Self {
-            Self {
-                binding_digest: Default::default(),
-                broker_peer_identity: Default::default(),
-                close_on_exec: Default::default(),
-                identity: Default::default(),
-                path: Default::default(),
-            }
         }
     }
     ///`Sharedtvgfcqlqtamkl`
@@ -37087,40 +36694,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedtwitxmxxwpjzz`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "certificate",
-    ///    "signature"
-    ///  ],
-    ///  "properties": {
-    ///    "certificate": {
-    ///      "$ref": "#/$defs/Sharedaeqpbywapsqqi"
-    ///    },
-    ///    "signature": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedtwitxmxxwpjzz {
-        pub certificate: Sharedaeqpbywapsqqi,
-        pub signature: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedtwitxmxxwpjzz> for Sharedtwitxmxxwpjzz {
-        fn from(value: &Sharedtwitxmxxwpjzz) -> Self {
-            value.clone()
-        }
-    }
+    pub type Sharedtygofxtsuwvwf = Sharedafzlfqolwdzih;
     ///`Sharedtzdxfknqzjqkd`
     ///
     /// <details><summary>JSON schema</summary>
@@ -37621,43 +37195,111 @@ pub mod shared {
                 })
         }
     }
-    ///`Sharedtznnyshjbgptn`
+    ///`Sharedtzjjjklnzpczz`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
+    ///  "type": "string",
     ///  "allOf": [
     ///    {
-    ///      "$ref": "#/$defs/FdEntryBase"
+    ///      "not": {
+    ///        "type": "string",
+    ///        "pattern": "^(?:[lL][dD]_|[dD][yY][lL][dD]_|[bB][aA][sS][hH]_[fF][uU][nN][cC]_|[mM][aA][lL][lL][oO][cC]_)"
+    ///      }
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharednnxuxdvnufztc"
+    ///      "not": {
+    ///        "type": "string",
+    ///        "pattern": "^(?:[bB][aA][sS][hH]_[eE][nN][vV]|[dD][oO][cC][kK][eE][rR]_[cC][oO][nN][fF][iI][gG]|[eE][nN][vV]|[gG][cC][oO][nN][vV]_[pP][aA][tT][hH]|[gG][eE][mM]_[hH][oO][mM][eE]|[gG][eE][mM]_[pP][aA][tT][hH]|[gG][iI][tT]_[aA][sS][kK][pP][aA][sS][sS]|[gG][lL][iI][bB][cC]_[tT][uU][nN][aA][bB][lL][eE][sS]|[gG][pP][gG]_[aA][gG][eE][nN][tT]_[iI][nN][fF][oO]|[iI][fF][sS]|[jJ][aA][vV][aA]_[tT][oO][oO][lL]_[oO][pP][tT][iI][oO][nN][sS]|[jJ][dD][kK]_[jJ][aA][vV][aA]_[oO][pP][tT][iI][oO][nN][sS]|[kK][rR][bB]5[cC][cC][nN][aA][mM][eE]|[lL][oO][cC][pP][aA][tT][hH]|[nN][eE][tT][rR][cC]|[nN][lL][sS][pP][aA][tT][hH]|[nN][oO][dD][eE]_[oO][pP][tT][iI][oO][nN][sS]|[nN][oO][dD][eE]_[pP][aA][tT][hH]|[nN][pP][mM]_[cC][oO][nN][fF][iI][gG]_[uU][sS][eE][rR][cC][oO][nN][fF][iI][gG]|[pP][eE][rR][lL]5[oO][pP][tT]|[pP][eE][rR][lL]5[lL][iI][bB]|[pP][yY][tT][hH][oO][nN][hH][oO][mM][eE]|[pP][yY][tT][hH][oO][nN][iI][nN][sS][pP][eE][cC][tT]|[pP][yY][tT][hH][oO][nN][pP][aA][tT][hH]|[pP][yY][tT][hH][oO][nN][sS][tT][aA][rR][tT][uU][pP]|[rR][uU][bB][yY][lL][iI][bB]|[rR][uU][bB][yY][oO][pP][tT]|[rR][uU][sS][tT][cC]_[wW][rR][aA][pP][pP][eE][rR]|[sS][sS][lL][kK][eE][yY][lL][oO][gG][fF][iI][lL][eE]|[sS][sS][lL]_[cC][eE][rR][tT]_[dD][iI][rR]|[sS][sS][lL]_[cC][eE][rR][tT]_[fF][iI][lL][eE]|[sS][sS][hH]_[aA][uU][tT][hH]_[sS][oO][cC][kK]|[sS][uU][dD][oO]_[aA][sS][kK][pP][aA][sS][sS]|[zZ][dD][oO][tT][dD][iI][rR]|_[jJ][aA][vV][aA]_[oO][pP][tT][iI][oO][nN][sS])$"
+    ///      }
+    ///    },
+    ///    {
+    ///      "not": {
+    ///        "type": "string",
+    ///        "pattern": "(?:[tT][oO][kK][eE][nN]|[sS][eE][cC][rR][eE][tT]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[aA][pP][iI]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[aA][cC][cC][eE][sS][sS]_[kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN])"
+    ///      }
     ///    }
-    ///  ]
+    ///  ],
+    ///  "maxLength": 128,
+    ///  "minLength": 1,
+    ///  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     ///}
     /// ```
     /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedtznnyshjbgptn {
-        pub binding_digest: (),
-        pub broker_peer_identity: (),
-        pub close_on_exec: bool,
-        pub identity: SharedtznnyshjbgptnIdentity,
-        pub path: AbsoluteCanonicalPath,
-        pub purpose: SharedtznnyshjbgptnPurpose,
-        pub slot: i64,
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct Sharedtzjjjklnzpczz(::std::string::String);
+    impl ::std::ops::Deref for Sharedtzjjjklnzpczz {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
     }
-    impl ::std::convert::From<&Sharedtznnyshjbgptn> for Sharedtznnyshjbgptn {
-        fn from(value: &Sharedtznnyshjbgptn) -> Self {
+    impl ::std::convert::From<Sharedtzjjjklnzpczz> for ::std::string::String {
+        fn from(value: Sharedtzjjjklnzpczz) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&Sharedtzjjjklnzpczz> for Sharedtzjjjklnzpczz {
+        fn from(value: &Sharedtzjjjklnzpczz) -> Self {
             value.clone()
         }
     }
-    pub type SharedtznnyshjbgptnIdentity = RegularFileIdentity;
-    pub type SharedtznnyshjbgptnIdentityKind = RegularFileIdentityKind;
-    pub type SharedtznnyshjbgptnPurpose = Sharednfwzgzygkpvmy;
-    pub type SharedtznnyshjbgptnPurposeKind = SharednfwzgzygkpvmyKind;
+    impl ::std::str::FromStr for Sharedtzjjjklnzpczz {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z_][A-Za-z0-9_]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z_][A-Za-z0-9_]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for Sharedtzjjjklnzpczz {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for Sharedtzjjjklnzpczz {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for Sharedtzjjjklnzpczz {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for Sharedtzjjjklnzpczz {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`Sharedtzrddrplftfdm`
     ///
     /// <details><summary>JSON schema</summary>
@@ -37698,50 +37340,6 @@ pub mod shared {
     impl ::std::convert::From<&Sharedtzrddrplftfdm> for Sharedtzrddrplftfdm {
         fn from(value: &Sharedtzrddrplftfdm) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedtzvvsdhhfshvg`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "identity": {
-    ///      "$ref": "#/$defs/DirectoryIdentity"
-    ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/PurposeWorkingDirectory"
-    ///    },
-    ///    "slot": {
-    ///      "const": 6
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedtzvvsdhhfshvg {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<DirectoryIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<PurposeWorkingDirectory>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<::serde_json::Value>,
-    }
-    impl ::std::convert::From<&Sharedtzvvsdhhfshvg> for Sharedtzvvsdhhfshvg {
-        fn from(value: &Sharedtzvvsdhhfshvg) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedtzvvsdhhfshvg {
-        fn default() -> Self {
-            Self {
-                identity: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
         }
     }
     ///`Sharedudhlqmhazyzla`
@@ -38451,6 +38049,135 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedumzistjshifcy`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "error_code",
+    ///    "state"
+    ///  ],
+    ///  "properties": {
+    ///    "error_code": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    },
+    ///    "state": {
+    ///      "const": "rollback_failed"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedumzistjshifcy {
+        pub error_code: SharedumzistjshifcyErrorCode,
+        pub state: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Sharedumzistjshifcy> for Sharedumzistjshifcy {
+        fn from(value: &Sharedumzistjshifcy) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedumzistjshifcyErrorCode`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedumzistjshifcyErrorCode(::std::string::String);
+    impl ::std::ops::Deref for SharedumzistjshifcyErrorCode {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedumzistjshifcyErrorCode> for ::std::string::String {
+        fn from(value: SharedumzistjshifcyErrorCode) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedumzistjshifcyErrorCode> for SharedumzistjshifcyErrorCode {
+        fn from(value: &SharedumzistjshifcyErrorCode) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedumzistjshifcyErrorCode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedumzistjshifcyErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedumzistjshifcyErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedumzistjshifcyErrorCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedumzistjshifcyErrorCode {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`Sharedupjdqmclprmzg`
     ///
     /// <details><summary>JSON schema</summary>
@@ -38570,6 +38297,135 @@ pub mod shared {
             value.parse()
         }
     }
+    ///`Shareduqqholrqwllvj`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "lineage_id",
+    ///    "target_type"
+    ///  ],
+    ///  "properties": {
+    ///    "lineage_id": {
+    ///      "type": "string",
+    ///      "maxLength": 256,
+    ///      "minLength": 1,
+    ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///    },
+    ///    "target_type": {
+    ///      "const": "lineage"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Shareduqqholrqwllvj {
+        pub lineage_id: ShareduqqholrqwllvjLineageId,
+        pub target_type: ::serde_json::Value,
+    }
+    impl ::std::convert::From<&Shareduqqholrqwllvj> for Shareduqqholrqwllvj {
+        fn from(value: &Shareduqqholrqwllvj) -> Self {
+            value.clone()
+        }
+    }
+    ///`ShareduqqholrqwllvjLineageId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 256,
+    ///  "minLength": 1,
+    ///  "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ShareduqqholrqwllvjLineageId(::std::string::String);
+    impl ::std::ops::Deref for ShareduqqholrqwllvjLineageId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ShareduqqholrqwllvjLineageId> for ::std::string::String {
+        fn from(value: ShareduqqholrqwllvjLineageId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&ShareduqqholrqwllvjLineageId> for ShareduqqholrqwllvjLineageId {
+        fn from(value: &ShareduqqholrqwllvjLineageId) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for ShareduqqholrqwllvjLineageId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+                || {
+                    ::regress::Regex::new(
+                        "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$",
+                    )
+                    .unwrap()
+                },
+            );
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$\""
+                        .into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ShareduqqholrqwllvjLineageId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for ShareduqqholrqwllvjLineageId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ShareduqqholrqwllvjLineageId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ShareduqqholrqwllvjLineageId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`Shareduqqpnaxejvprl`
     ///
     /// <details><summary>JSON schema</summary>
@@ -38646,6 +38502,58 @@ pub mod shared {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+    ///`Shareduteprnxrcntcg`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "effectiveTier",
+    ///    "reasonCodes",
+    ///    "reasons",
+    ///    "verdict"
+    ///  ],
+    ///  "properties": {
+    ///    "effectiveTier": {
+    ///      "type": "string"
+    ///    },
+    ///    "reasonCodes": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "reasons": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/$defs/Sharedzcivufvvjgjuc"
+    ///      }
+    ///    },
+    ///    "verdict": {
+    ///      "type": "string"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Shareduteprnxrcntcg {
+        #[serde(rename = "effectiveTier")]
+        pub effective_tier: ::std::string::String,
+        #[serde(rename = "reasonCodes")]
+        pub reason_codes: ::std::vec::Vec<::std::string::String>,
+        pub reasons: ::std::vec::Vec<Sharedzcivufvvjgjuc>,
+        pub verdict: ::std::string::String,
+    }
+    impl ::std::convert::From<&Shareduteprnxrcntcg> for Shareduteprnxrcntcg {
+        fn from(value: &Shareduteprnxrcntcg) -> Self {
+            value.clone()
         }
     }
     ///`Shareduthqutvnhwemq`
@@ -38912,6 +38820,92 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Shareduwzmmzgcmhqmj`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/StdioEntry"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedyptukfaaviklj"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Shareduwzmmzgcmhqmj {
+        pub binding_digest: (),
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: ShareduwzmmzgcmhqmjIdentity,
+        pub path: (),
+        pub purpose: PurposeTargetStderr,
+        pub slot: ShareduwzmmzgcmhqmjSlot,
+    }
+    impl ::std::convert::From<&Shareduwzmmzgcmhqmj> for Shareduwzmmzgcmhqmj {
+        fn from(value: &Shareduwzmmzgcmhqmj) -> Self {
+            value.clone()
+        }
+    }
+    pub type ShareduwzmmzgcmhqmjIdentity = SharedbhhgovjcpcnaoIdentity;
+    pub type ShareduwzmmzgcmhqmjIdentityKind = SharedbhhgovjcpcnaoIdentityKind;
+    ///`ShareduwzmmzgcmhqmjSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    10
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct ShareduwzmmzgcmhqmjSlot(i64);
+    impl ::std::ops::Deref for ShareduwzmmzgcmhqmjSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ShareduwzmmzgcmhqmjSlot> for i64 {
+        fn from(value: ShareduwzmmzgcmhqmjSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&ShareduwzmmzgcmhqmjSlot> for ShareduwzmmzgcmhqmjSlot {
+        fn from(value: &ShareduwzmmzgcmhqmjSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for ShareduwzmmzgcmhqmjSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![10_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ShareduwzmmzgcmhqmjSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
+        }
+    }
     ///`Shareduznoqniujkxck`
     ///
     /// <details><summary>JSON schema</summary>
@@ -39022,42 +39016,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedvaljxwzhkbhze> for Sharedvaljxwzhkbhze {
         fn from(value: &Sharedvaljxwzhkbhze) -> Self {
-            value.clone()
-        }
-    }
-    pub type Sharedvbnevdmkpoomi = Sharedhrppdisnvgvsk;
-    ///`Sharedvbtxnkkaaaupw`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "indexProof",
-    ///    "leaf"
-    ///  ],
-    ///  "properties": {
-    ///    "indexProof": {
-    ///      "$ref": "#/$defs/Sharedpilmynlqvnuib"
-    ///    },
-    ///    "leaf": {
-    ///      "$ref": "#/$defs/Sharedylvtkyxhsocdw"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedvbtxnkkaaaupw {
-        #[serde(rename = "indexProof")]
-        pub index_proof: Sharedpilmynlqvnuib,
-        pub leaf: Sharedylvtkyxhsocdw,
-    }
-    impl ::std::convert::From<&Sharedvbtxnkkaaaupw> for Sharedvbtxnkkaaaupw {
-        fn from(value: &Sharedvbtxnkkaaaupw) -> Self {
             value.clone()
         }
     }
@@ -39327,6 +39285,45 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedvepftzsgeawcd`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "deny_ratio",
+    ///    "policies_observed",
+    ///    "receipts_observed"
+    ///  ],
+    ///  "properties": {
+    ///    "deny_ratio": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    },
+    ///    "policies_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "receipts_observed": {
+    ///      "type": "integer"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedvepftzsgeawcd {
+        pub deny_ratio: Sharedecevfagycabkg,
+        pub policies_observed: i64,
+        pub receipts_observed: i64,
+    }
+    impl ::std::convert::From<&Sharedvepftzsgeawcd> for Sharedvepftzsgeawcd {
+        fn from(value: &Sharedvepftzsgeawcd) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedvgmzicjevklpj`
     ///
     /// <details><summary>JSON schema</summary>
@@ -39509,7 +39506,7 @@ pub mod shared {
                 })
         }
     }
-    ///`Sharedvkdemqbzfmqfz`
+    ///`Sharedvgvoqbjhjccgp`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -39517,58 +39514,19 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "affected_set_hash",
-    ///    "target_type"
+    ///    "average_utilization",
+    ///    "capped_grants_observed",
+    ///    "fit_score"
     ///  ],
     ///  "properties": {
-    ///    "affected_set_hash": {
-    ///      "type": "array",
-    ///      "not": {
-    ///        "const": [
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0,
-    ///          0
-    ///        ]
-    ///      },
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 32,
-    ///      "minItems": 32
+    ///    "average_utilization": {
+    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
     ///    },
-    ///    "target_type": {
-    ///      "const": "capability_set"
+    ///    "capped_grants_observed": {
+    ///      "type": "integer"
+    ///    },
+    ///    "fit_score": {
+    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -39577,16 +39535,88 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedvkdemqbzfmqfz {
-        pub affected_set_hash: [u8; 32usize],
-        pub target_type: ::serde_json::Value,
+    pub struct Sharedvgvoqbjhjccgp {
+        pub average_utilization: Sharedfdzscnziexfbv,
+        pub capped_grants_observed: i64,
+        pub fit_score: Sharedfdzscnziexfbv,
     }
-    impl ::std::convert::From<&Sharedvkdemqbzfmqfz> for Sharedvkdemqbzfmqfz {
-        fn from(value: &Sharedvkdemqbzfmqfz) -> Self {
+    impl ::std::convert::From<&Sharedvgvoqbjhjccgp> for Sharedvgvoqbjhjccgp {
+        fn from(value: &Sharedvgvoqbjhjccgp) -> Self {
             value.clone()
         }
     }
-    pub type Sharedvlclbrpipwbwi = PurposeBrokerIpc;
+    pub type Sharedvlrbosvdpvcdd = Sharedsazxtvlppdpel;
+    ///`Sharedvmjsxsvksbdla`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "binding_digest": {
+    ///      "type": "null"
+    ///    },
+    ///    "broker_peer_identity": {
+    ///      "type": "null"
+    ///    },
+    ///    "close_on_exec": {
+    ///      "const": true
+    ///    },
+    ///    "identity": {
+    ///      "$ref": "#/$defs/PathIdentity"
+    ///    },
+    ///    "path": {
+    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
+    ///    },
+    ///    "purpose": {
+    ///      "$ref": "#/$defs/Sharedmtttonlbkrrhi"
+    ///    },
+    ///    "slot": {
+    ///      "type": "integer",
+    ///      "maximum": 127.0,
+    ///      "minimum": 64.0
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedvmjsxsvksbdla {
+        #[serde(default)]
+        pub binding_digest: (),
+        #[serde(default)]
+        pub broker_peer_identity: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub identity: ::std::option::Option<PathIdentity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub purpose: ::std::option::Option<Sharedmtttonlbkrrhi>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub slot: ::std::option::Option<i64>,
+    }
+    impl ::std::convert::From<&Sharedvmjsxsvksbdla> for Sharedvmjsxsvksbdla {
+        fn from(value: &Sharedvmjsxsvksbdla) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedvmjsxsvksbdla {
+        fn default() -> Self {
+            Self {
+                binding_digest: Default::default(),
+                broker_peer_identity: Default::default(),
+                close_on_exec: Default::default(),
+                identity: Default::default(),
+                path: Default::default(),
+                purpose: Default::default(),
+                slot: Default::default(),
+            }
+        }
+    }
+    pub type Sharedvnwkxvmzzsqbp = Sharedafzlfqolwdzih;
     ///`Sharedvqsoftoihrdng`
     ///
     /// <details><summary>JSON schema</summary>
@@ -40137,8 +40167,90 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedwgarvkjlavijc = SharedfbfiqaaewfnsyPurpose;
-    pub type SharedwgarvkjlavijcKind = SharedfbfiqaaewfnsyPurposeKind;
+    ///`Sharedwfgyaddjhwuhq`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "boundary_pressure",
+    ///    "composite_score",
+    ///    "computed_at",
+    ///    "delegation_hygiene",
+    ///    "effective_weight_sum",
+    ///    "history_depth",
+    ///    "incident_correlation",
+    ///    "least_privilege",
+    ///    "reliability",
+    ///    "resource_stewardship",
+    ///    "specialization",
+    ///    "subject_key"
+    ///  ],
+    ///  "properties": {
+    ///    "boundary_pressure": {
+    ///      "$ref": "#/$defs/Sharedvepftzsgeawcd"
+    ///    },
+    ///    "composite_score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    },
+    ///    "computed_at": {
+    ///      "type": "integer"
+    ///    },
+    ///    "delegation_hygiene": {
+    ///      "$ref": "#/$defs/Sharedsbocpjoncfjan"
+    ///    },
+    ///    "effective_weight_sum": {
+    ///      "type": "number"
+    ///    },
+    ///    "history_depth": {
+    ///      "$ref": "#/$defs/Sharedycrqkapfjldqh"
+    ///    },
+    ///    "incident_correlation": {
+    ///      "$ref": "#/$defs/Sharedyjyewtzoeoyst"
+    ///    },
+    ///    "least_privilege": {
+    ///      "$ref": "#/$defs/Sharedfpawvqngcpjbp"
+    ///    },
+    ///    "reliability": {
+    ///      "$ref": "#/$defs/Sharedeoewockrotbkb"
+    ///    },
+    ///    "resource_stewardship": {
+    ///      "$ref": "#/$defs/Sharedfeqypkuxccchz"
+    ///    },
+    ///    "specialization": {
+    ///      "$ref": "#/$defs/Sharedxhzsejubjiaty"
+    ///    },
+    ///    "subject_key": {
+    ///      "type": "string"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedwfgyaddjhwuhq {
+        pub boundary_pressure: Sharedvepftzsgeawcd,
+        pub composite_score: Sharedecevfagycabkg,
+        pub computed_at: i64,
+        pub delegation_hygiene: Sharedsbocpjoncfjan,
+        pub effective_weight_sum: f64,
+        pub history_depth: Sharedycrqkapfjldqh,
+        pub incident_correlation: Sharedyjyewtzoeoyst,
+        pub least_privilege: Sharedfpawvqngcpjbp,
+        pub reliability: Sharedeoewockrotbkb,
+        pub resource_stewardship: Sharedfeqypkuxccchz,
+        pub specialization: Sharedxhzsejubjiaty,
+        pub subject_key: ::std::string::String,
+    }
+    impl ::std::convert::From<&Sharedwfgyaddjhwuhq> for Sharedwfgyaddjhwuhq {
+        fn from(value: &Sharedwfgyaddjhwuhq) -> Self {
+            value.clone()
+        }
+    }
     ///`Sharedwhcofxlwyyxkw`
     ///
     /// <details><summary>JSON schema</summary>
@@ -40180,6 +40292,56 @@ pub mod shared {
         }
     }
     pub type Sharedwhkrieknkygae = Sharedopnisnwapquvd;
+    ///`Sharedwimumufxuiakm`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "binding_digest": {
+    ///      "$ref": "#/$defs/Sharedesyhjtalzyipv"
+    ///    },
+    ///    "broker_peer_identity": {
+    ///      "type": "null"
+    ///    },
+    ///    "close_on_exec": {
+    ///      "const": true
+    ///    },
+    ///    "path": {
+    ///      "$ref": "#/$defs/AbsoluteCanonicalPath"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct Sharedwimumufxuiakm {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub binding_digest: ::std::option::Option<Sharedesyhjtalzyipv>,
+        #[serde(default)]
+        pub broker_peer_identity: (),
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub path: ::std::option::Option<AbsoluteCanonicalPath>,
+    }
+    impl ::std::convert::From<&Sharedwimumufxuiakm> for Sharedwimumufxuiakm {
+        fn from(value: &Sharedwimumufxuiakm) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for Sharedwimumufxuiakm {
+        fn default() -> Self {
+            Self {
+                binding_digest: Default::default(),
+                broker_peer_identity: Default::default(),
+                close_on_exec: Default::default(),
+                path: Default::default(),
+            }
+        }
+    }
     ///`Sharedwjhfimngqmytw`
     ///
     /// <details><summary>JSON schema</summary>
@@ -40610,7 +40772,6 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type Sharedwzrpxynxkrdne = Sharedcmwbtdtcsefho;
     ///`Sharedxblujrlaqjjpr`
     ///
     /// <details><summary>JSON schema</summary>
@@ -40713,6 +40874,92 @@ pub mod shared {
             value.clone()
         }
     }
+    ///`Sharedxbshbdxjmbmhf`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/FdEntryBase"
+    ///    },
+    ///    {
+    ///      "$ref": "#/$defs/Sharedjkymahezreqyd"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedxbshbdxjmbmhf {
+        pub binding_digest: Sharedesyhjtalzyipv,
+        pub broker_peer_identity: BrokerPeerIdentity,
+        pub close_on_exec: bool,
+        pub identity: SharedxbshbdxjmbmhfIdentity,
+        pub path: (),
+        pub purpose: PurposeBrokerIpc,
+        pub slot: SharedxbshbdxjmbmhfSlot,
+    }
+    impl ::std::convert::From<&Sharedxbshbdxjmbmhf> for Sharedxbshbdxjmbmhf {
+        fn from(value: &Sharedxbshbdxjmbmhf) -> Self {
+            value.clone()
+        }
+    }
+    pub type SharedxbshbdxjmbmhfIdentity = SharedbhhgovjcpcnaoIdentity;
+    pub type SharedxbshbdxjmbmhfIdentityKind = SharedbhhgovjcpcnaoIdentityKind;
+    ///`SharedxbshbdxjmbmhfSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    8
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct SharedxbshbdxjmbmhfSlot(i64);
+    impl ::std::ops::Deref for SharedxbshbdxjmbmhfSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedxbshbdxjmbmhfSlot> for i64 {
+        fn from(value: SharedxbshbdxjmbmhfSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedxbshbdxjmbmhfSlot> for SharedxbshbdxjmbmhfSlot {
+        fn from(value: &SharedxbshbdxjmbmhfSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for SharedxbshbdxjmbmhfSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![8_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedxbshbdxjmbmhfSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
+        }
+    }
     ///`Sharedxhstsamohjglj`
     ///
     /// <details><summary>JSON schema</summary>
@@ -40747,6 +40994,40 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedxhstsamohjglj> for Sharedxhstsamohjglj {
         fn from(value: &Sharedxhstsamohjglj) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedxhzsejubjiaty`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "distinct_tools",
+    ///    "score"
+    ///  ],
+    ///  "properties": {
+    ///    "distinct_tools": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedxhzsejubjiaty {
+        pub distinct_tools: i64,
+        pub score: Sharedecevfagycabkg,
+    }
+    impl ::std::convert::From<&Sharedxhzsejubjiaty> for Sharedxhzsejubjiaty {
+        fn from(value: &Sharedxhzsejubjiaty) -> Self {
             value.clone()
         }
     }
@@ -40804,6 +41085,7 @@ pub mod shared {
             value.clone()
         }
     }
+    pub type Sharedxmyezbnezihsf = Sharedavitbutxqcgzn;
     ///`Sharedxnedzjebvgdle`
     ///
     /// <details><summary>JSON schema</summary>
@@ -41219,7 +41501,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedxtlyribczogwl`
+    ///`Sharedxtvxcgsfltinr`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -41227,19 +41509,15 @@ pub mod shared {
     ///{
     ///  "type": "object",
     ///  "required": [
-    ///    "average_utilization",
-    ///    "capped_grants_observed",
-    ///    "fit_score"
+    ///    "indexProof",
+    ///    "leaf"
     ///  ],
     ///  "properties": {
-    ///    "average_utilization": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    "indexProof": {
+    ///      "$ref": "#/$defs/Sharedyysrqjcofdeon"
     ///    },
-    ///    "capped_grants_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "fit_score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    "leaf": {
+    ///      "$ref": "#/$defs/Sharedtczfosqswcmal"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -41248,82 +41526,14 @@ pub mod shared {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedxtlyribczogwl {
-        pub average_utilization: Sharedecevfagycabkg,
-        pub capped_grants_observed: i64,
-        pub fit_score: Sharedecevfagycabkg,
+    pub struct Sharedxtvxcgsfltinr {
+        #[serde(rename = "indexProof")]
+        pub index_proof: Sharedyysrqjcofdeon,
+        pub leaf: Sharedtczfosqswcmal,
     }
-    impl ::std::convert::From<&Sharedxtlyribczogwl> for Sharedxtlyribczogwl {
-        fn from(value: &Sharedxtlyribczogwl) -> Self {
+    impl ::std::convert::From<&Sharedxtvxcgsfltinr> for Sharedxtvxcgsfltinr {
+        fn from(value: &Sharedxtvxcgsfltinr) -> Self {
             value.clone()
-        }
-    }
-    ///`Sharedxugizkcprsfwj`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "binding_digest": {
-    ///      "$ref": "#/$defs/Sharedesyhjtalzyipv"
-    ///    },
-    ///    "broker_peer_identity": {
-    ///      "$ref": "#/$defs/BrokerPeerIdentity"
-    ///    },
-    ///    "close_on_exec": {
-    ///      "const": false
-    ///    },
-    ///    "identity": {
-    ///      "$ref": "#/$defs/SocketIdentity"
-    ///    },
-    ///    "path": {
-    ///      "type": "null"
-    ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/PurposeBrokerIpc"
-    ///    },
-    ///    "slot": {
-    ///      "const": 8
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedxugizkcprsfwj {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub binding_digest: ::std::option::Option<Sharedesyhjtalzyipv>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub broker_peer_identity: ::std::option::Option<BrokerPeerIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub close_on_exec: ::std::option::Option<::serde_json::Value>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<SocketIdentity>,
-        #[serde(default)]
-        pub path: (),
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<PurposeBrokerIpc>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<::serde_json::Value>,
-    }
-    impl ::std::convert::From<&Sharedxugizkcprsfwj> for Sharedxugizkcprsfwj {
-        fn from(value: &Sharedxugizkcprsfwj) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedxugizkcprsfwj {
-        fn default() -> Self {
-            Self {
-                binding_digest: Default::default(),
-                broker_peer_identity: Default::default(),
-                close_on_exec: Default::default(),
-                identity: Default::default(),
-                path: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
         }
     }
     ///`Sharedxxmbxxupesnox`
@@ -41423,50 +41633,6 @@ pub mod shared {
     impl ::std::default::Default for Sharedyaveptndioywo {
         fn default() -> Self {
             Self {}
-        }
-    }
-    ///`Sharedyawrwqorxkkem`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "capability_hash",
-    ///    "expected_revision",
-    ///    "offer",
-    ///    "request_id"
-    ///  ],
-    ///  "properties": {
-    ///    "capability_hash": {
-    ///      "type": "string"
-    ///    },
-    ///    "expected_revision": {
-    ///      "type": "integer"
-    ///    },
-    ///    "offer": {
-    ///      "$ref": "#/$defs/Sharedhuwpulkvjfjph"
-    ///    },
-    ///    "request_id": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedyawrwqorxkkem {
-        pub capability_hash: ::std::string::String,
-        pub expected_revision: i64,
-        pub offer: Sharedhuwpulkvjfjph,
-        pub request_id: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedyawrwqorxkkem> for Sharedyawrwqorxkkem {
-        fn from(value: &Sharedyawrwqorxkkem) -> Self {
-            value.clone()
         }
     }
     ///`Sharedycamvdufcixqa`
@@ -41574,6 +41740,71 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedycamvdufcixqa> for Sharedycamvdufcixqa {
         fn from(value: &Sharedycamvdufcixqa) -> Self {
+            value.clone()
+        }
+    }
+    ///`Sharedycrqkapfjldqh`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "active_days",
+    ///    "activity_ratio",
+    ///    "first_seen",
+    ///    "last_seen",
+    ///    "receipt_count",
+    ///    "score",
+    ///    "span_days"
+    ///  ],
+    ///  "properties": {
+    ///    "active_days": {
+    ///      "type": "integer"
+    ///    },
+    ///    "activity_ratio": {
+    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
+    ///    },
+    ///    "first_seen": {
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "last_seen": {
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "receipt_count": {
+    ///      "type": "integer"
+    ///    },
+    ///    "score": {
+    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
+    ///    },
+    ///    "span_days": {
+    ///      "type": "integer"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedycrqkapfjldqh {
+        pub active_days: i64,
+        pub activity_ratio: Sharedvwggjilhsgzni,
+        pub first_seen: ::std::option::Option<i64>,
+        pub last_seen: ::std::option::Option<i64>,
+        pub receipt_count: i64,
+        pub score: Sharedecevfagycabkg,
+        pub span_days: i64,
+    }
+    impl ::std::convert::From<&Sharedycrqkapfjldqh> for Sharedycrqkapfjldqh {
+        fn from(value: &Sharedycrqkapfjldqh) -> Self {
             value.clone()
         }
     }
@@ -41697,132 +41928,6 @@ pub mod shared {
         }
     }
     pub type Sharedyfcudhklephnh = PurposeBrokerIpc;
-    ///`Sharedyfqzhlxkzcoqq`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "name",
-    ///    "value"
-    ///  ],
-    ///  "properties": {
-    ///    "name": {
-    ///      "type": "string",
-    ///      "maxLength": 128,
-    ///      "minLength": 1,
-    ///      "pattern": "^[a-z0-9-]+$"
-    ///    },
-    ///    "value": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "integer",
-    ///        "maximum": 255.0,
-    ///        "minimum": 0.0
-    ///      },
-    ///      "maxItems": 8192
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedyfqzhlxkzcoqq {
-        pub name: SharedyfqzhlxkzcoqqName,
-        pub value: ::std::vec::Vec<u8>,
-    }
-    impl ::std::convert::From<&Sharedyfqzhlxkzcoqq> for Sharedyfqzhlxkzcoqq {
-        fn from(value: &Sharedyfqzhlxkzcoqq) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedyfqzhlxkzcoqqName`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "maxLength": 128,
-    ///  "minLength": 1,
-    ///  "pattern": "^[a-z0-9-]+$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedyfqzhlxkzcoqqName(::std::string::String);
-    impl ::std::ops::Deref for SharedyfqzhlxkzcoqqName {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedyfqzhlxkzcoqqName> for ::std::string::String {
-        fn from(value: SharedyfqzhlxkzcoqqName) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedyfqzhlxkzcoqqName> for SharedyfqzhlxkzcoqqName {
-        fn from(value: &SharedyfqzhlxkzcoqqName) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedyfqzhlxkzcoqqName {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 128usize {
-                return Err("longer than 128 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[a-z0-9-]+$").unwrap());
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^[a-z0-9-]+$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedyfqzhlxkzcoqqName {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedyfqzhlxkzcoqqName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedyfqzhlxkzcoqqName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedyfqzhlxkzcoqqName {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
     ///`Sharedygodvazbgyygb`
     ///
     /// <details><summary>JSON schema</summary>
@@ -41972,7 +42077,6 @@ pub mod shared {
             value.parse()
         }
     }
-    pub type Sharedyhybtyfkzhlna = Sharedgofnkecrmpool;
     ///ML-DSA-87 signature in sig1. text.
     ///
     /// <details><summary>JSON schema</summary>
@@ -42090,96 +42194,6 @@ pub mod shared {
     }
     impl ::std::convert::From<&Sharedyjyewtzoeoyst> for Sharedyjyewtzoeoyst {
         fn from(value: &Sharedyjyewtzoeoyst) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedylexuszyozznz`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "cancellation_rate",
-    ///    "completion_rate",
-    ///    "incompletion_rate",
-    ///    "receipts_observed",
-    ///    "score"
-    ///  ],
-    ///  "properties": {
-    ///    "cancellation_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "completion_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "incompletion_rate": {
-    ///      "$ref": "#/$defs/Sharedvwggjilhsgzni"
-    ///    },
-    ///    "receipts_observed": {
-    ///      "type": "integer"
-    ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedecevfagycabkg"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedylexuszyozznz {
-        pub cancellation_rate: Sharedvwggjilhsgzni,
-        pub completion_rate: Sharedvwggjilhsgzni,
-        pub incompletion_rate: Sharedvwggjilhsgzni,
-        pub receipts_observed: i64,
-        pub score: Sharedecevfagycabkg,
-    }
-    impl ::std::convert::From<&Sharedylexuszyozznz> for Sharedylexuszyozznz {
-        fn from(value: &Sharedylexuszyozznz) -> Self {
-            value.clone()
-        }
-    }
-    ///`Sharedylvtkyxhsocdw`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "index",
-    ///    "queryKey",
-    ///    "sourceArtifactDigest"
-    ///  ],
-    ///  "properties": {
-    ///    "index": {
-    ///      "type": "integer"
-    ///    },
-    ///    "queryKey": {
-    ///      "$ref": "#/$defs/Sharedwjhfimngqmytw"
-    ///    },
-    ///    "sourceArtifactDigest": {
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedylvtkyxhsocdw {
-        pub index: i64,
-        #[serde(rename = "queryKey")]
-        pub query_key: Sharedwjhfimngqmytw,
-        #[serde(rename = "sourceArtifactDigest")]
-        pub source_artifact_digest: ::std::string::String,
-    }
-    impl ::std::convert::From<&Sharedylvtkyxhsocdw> for Sharedylvtkyxhsocdw {
-        fn from(value: &Sharedylvtkyxhsocdw) -> Self {
             value.clone()
         }
     }
@@ -42390,52 +42404,7 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedypshhykmelvcb`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "properties": {
-    ///    "identity": {
-    ///      "$ref": "#/$defs/RegularFileIdentity"
-    ///    },
-    ///    "purpose": {
-    ///      "$ref": "#/$defs/Sharedwgarvkjlavijc"
-    ///    },
-    ///    "slot": {
-    ///      "type": "integer",
-    ///      "maximum": 63.0,
-    ///      "minimum": 16.0
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedypshhykmelvcb {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub identity: ::std::option::Option<RegularFileIdentity>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub purpose: ::std::option::Option<Sharedwgarvkjlavijc>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub slot: ::std::option::Option<i64>,
-    }
-    impl ::std::convert::From<&Sharedypshhykmelvcb> for Sharedypshhykmelvcb {
-        fn from(value: &Sharedypshhykmelvcb) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::default::Default for Sharedypshhykmelvcb {
-        fn default() -> Self {
-            Self {
-                identity: Default::default(),
-                purpose: Default::default(),
-                slot: Default::default(),
-            }
-        }
-    }
+    pub type Sharedyptukfaaviklj = Sharediadwredidoqpo;
     ///`Sharedyrzpklqtyfjgw`
     ///
     /// <details><summary>JSON schema</summary>
@@ -42787,6 +42756,128 @@ pub mod shared {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for Sharedyymtplalxotbg {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`Sharedyysrqjcofdeon`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "auditPath",
+    ///    "leafIndex",
+    ///    "treeSize"
+    ///  ],
+    ///  "properties": {
+    ///    "auditPath": {
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "pattern": "^[0-9a-f]{64}$"
+    ///      },
+    ///      "maxItems": 64
+    ///    },
+    ///    "leafIndex": {
+    ///      "type": "integer"
+    ///    },
+    ///    "treeSize": {
+    ///      "type": "integer"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct Sharedyysrqjcofdeon {
+        #[serde(rename = "auditPath")]
+        pub audit_path: ::std::vec::Vec<SharedyysrqjcofdeonAuditPathItem>,
+        #[serde(rename = "leafIndex")]
+        pub leaf_index: i64,
+        #[serde(rename = "treeSize")]
+        pub tree_size: i64,
+    }
+    impl ::std::convert::From<&Sharedyysrqjcofdeon> for Sharedyysrqjcofdeon {
+        fn from(value: &Sharedyysrqjcofdeon) -> Self {
+            value.clone()
+        }
+    }
+    ///`SharedyysrqjcofdeonAuditPathItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "pattern": "^[0-9a-f]{64}$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SharedyysrqjcofdeonAuditPathItem(::std::string::String);
+    impl ::std::ops::Deref for SharedyysrqjcofdeonAuditPathItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedyysrqjcofdeonAuditPathItem> for ::std::string::String {
+        fn from(value: SharedyysrqjcofdeonAuditPathItem) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedyysrqjcofdeonAuditPathItem> for SharedyysrqjcofdeonAuditPathItem {
+        fn from(value: &SharedyysrqjcofdeonAuditPathItem) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for SharedyysrqjcofdeonAuditPathItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SharedyysrqjcofdeonAuditPathItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for SharedyysrqjcofdeonAuditPathItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SharedyysrqjcofdeonAuditPathItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedyysrqjcofdeonAuditPathItem {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -43585,154 +43676,6 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedzoquwlfcfieih`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "index",
-    ///    "queryKey",
-    ///    "sourceArtifactDigest"
-    ///  ],
-    ///  "properties": {
-    ///    "index": {
-    ///      "type": "integer",
-    ///      "maximum": 9007199254740991.0,
-    ///      "minimum": 0.0
-    ///    },
-    ///    "queryKey": {
-    ///      "$ref": "#/$defs/Sharedtsdvkzcyqnecv"
-    ///    },
-    ///    "sourceArtifactDigest": {
-    ///      "type": "string",
-    ///      "pattern": "^[0-9a-f]{64}$"
-    ///    }
-    ///  },
-    ///  "additionalProperties": false
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
-    pub struct Sharedzoquwlfcfieih {
-        pub index: i64,
-        #[serde(rename = "queryKey")]
-        pub query_key: Sharedtsdvkzcyqnecv,
-        #[serde(rename = "sourceArtifactDigest")]
-        pub source_artifact_digest: SharedzoquwlfcfieihSourceArtifactDigest,
-    }
-    impl ::std::convert::From<&Sharedzoquwlfcfieih> for Sharedzoquwlfcfieih {
-        fn from(value: &Sharedzoquwlfcfieih) -> Self {
-            value.clone()
-        }
-    }
-    ///`SharedzoquwlfcfieihSourceArtifactDigest`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "string",
-    ///  "pattern": "^[0-9a-f]{64}$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct SharedzoquwlfcfieihSourceArtifactDigest(::std::string::String);
-    impl ::std::ops::Deref for SharedzoquwlfcfieihSourceArtifactDigest {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<SharedzoquwlfcfieihSourceArtifactDigest> for ::std::string::String {
-        fn from(value: SharedzoquwlfcfieihSourceArtifactDigest) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&SharedzoquwlfcfieihSourceArtifactDigest>
-        for SharedzoquwlfcfieihSourceArtifactDigest
-    {
-        fn from(value: &SharedzoquwlfcfieihSourceArtifactDigest) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for SharedzoquwlfcfieihSourceArtifactDigest {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for SharedzoquwlfcfieihSourceArtifactDigest {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for SharedzoquwlfcfieihSourceArtifactDigest {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for SharedzoquwlfcfieihSourceArtifactDigest {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for SharedzoquwlfcfieihSourceArtifactDigest {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`Sharedzryactobewcsi`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "kind"
-    ///  ],
-    ///  "properties": {
-    ///    "kind": {
-    ///      "$ref": "#/$defs/Sharedkjrdynzbyzhsi"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct Sharedzryactobewcsi {
-        pub kind: Sharedkjrdynzbyzhsi,
-    }
-    impl ::std::convert::From<&Sharedzryactobewcsi> for Sharedzryactobewcsi {
-        fn from(value: &Sharedzryactobewcsi) -> Self {
-            value.clone()
-        }
-    }
     ///`Sharedzsvadfyyxsprg`
     ///
     /// <details><summary>JSON schema</summary>
@@ -43779,38 +43722,90 @@ pub mod shared {
             value.clone()
         }
     }
-    ///`Sharedztzwcosxcjeou`
+    ///`Sharedzufyubcymvsoq`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "type": "object",
-    ///  "required": [
-    ///    "capabilities_observed",
-    ///    "score"
-    ///  ],
-    ///  "properties": {
-    ///    "capabilities_observed": {
-    ///      "type": "integer"
+    ///  "allOf": [
+    ///    {
+    ///      "$ref": "#/$defs/StdioEntry"
     ///    },
-    ///    "score": {
-    ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
+    ///    {
+    ///      "$ref": "#/$defs/Sharediadwredidoqpo"
     ///    }
-    ///  },
-    ///  "additionalProperties": false
+    ///  ]
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
-    pub struct Sharedztzwcosxcjeou {
-        pub capabilities_observed: i64,
-        pub score: Sharedfdzscnziexfbv,
+    pub struct Sharedzufyubcymvsoq {
+        pub binding_digest: (),
+        pub broker_peer_identity: (),
+        pub close_on_exec: bool,
+        pub identity: SharedzufyubcymvsoqIdentity,
+        pub path: (),
+        pub purpose: PurposeTargetStdin,
+        pub slot: SharedzufyubcymvsoqSlot,
     }
-    impl ::std::convert::From<&Sharedztzwcosxcjeou> for Sharedztzwcosxcjeou {
-        fn from(value: &Sharedztzwcosxcjeou) -> Self {
+    impl ::std::convert::From<&Sharedzufyubcymvsoq> for Sharedzufyubcymvsoq {
+        fn from(value: &Sharedzufyubcymvsoq) -> Self {
             value.clone()
+        }
+    }
+    pub type SharedzufyubcymvsoqIdentity = SharedbhhgovjcpcnaoIdentity;
+    pub type SharedzufyubcymvsoqIdentityKind = SharedbhhgovjcpcnaoIdentityKind;
+    ///`SharedzufyubcymvsoqSlot`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "integer",
+    ///  "enum": [
+    ///    7
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct SharedzufyubcymvsoqSlot(i64);
+    impl ::std::ops::Deref for SharedzufyubcymvsoqSlot {
+        type Target = i64;
+        fn deref(&self) -> &i64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SharedzufyubcymvsoqSlot> for i64 {
+        fn from(value: SharedzufyubcymvsoqSlot) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&SharedzufyubcymvsoqSlot> for SharedzufyubcymvsoqSlot {
+        fn from(value: &SharedzufyubcymvsoqSlot) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::TryFrom<i64> for SharedzufyubcymvsoqSlot {
+        type Error = self::error::ConversionError;
+        fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![7_i64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SharedzufyubcymvsoqSlot {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<i64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
         }
     }
     ///`Sharedzvcuwqrdmjmds`
@@ -43848,8 +43843,8 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type SocketIdentity = SharedanylbbpherovrIdentity;
-    pub type SocketIdentityKind = SharedanylbbpherovrIdentityKind;
+    pub type SocketIdentity = SharedbhhgovjcpcnaoIdentity;
+    pub type SocketIdentityKind = SharedbhhgovjcpcnaoIdentityKind;
     ///`State`
     ///
     /// <details><summary>JSON schema</summary>
@@ -43987,7 +43982,7 @@ pub mod shared {
     ///      "$ref": "#/$defs/FdEntryBase"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedtuiqaurpgdidc"
+    ///      "$ref": "#/$defs/Sharedjabijmkrsqald"
     ///    }
     ///  ]
     ///}
@@ -44009,8 +44004,8 @@ pub mod shared {
             value.clone()
         }
     }
-    pub type StdioEntryIdentity = SharedanylbbpherovrIdentity;
-    pub type StdioEntryIdentityKind = SharedanylbbpherovrIdentityKind;
+    pub type StdioEntryIdentity = SharedbhhgovjcpcnaoIdentity;
+    pub type StdioEntryIdentityKind = SharedbhhgovjcpcnaoIdentityKind;
     ///`StoreFence`
     ///
     /// <details><summary>JSON schema</summary>
@@ -44101,16 +44096,16 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedqzzaqredtkqql"
+    ///      "$ref": "#/$defs/Sharedisqvuaxpepohs"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedmsghirowprocr"
+    ///      "$ref": "#/$defs/Sharedkqtpnpfnwjzuq"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedcslhvsqqovdpr"
+    ///      "$ref": "#/$defs/Shareduqqholrqwllvj"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedvkdemqbzfmqfz"
+    ///      "$ref": "#/$defs/Sharedrcjqyqcqrbytc"
     ///    }
     ///  ]
     ///}
@@ -44119,34 +44114,34 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged)]
     pub enum Target {
-        Sharedqzzaqredtkqql(Sharedqzzaqredtkqql),
-        Sharedmsghirowprocr(Sharedmsghirowprocr),
-        Sharedcslhvsqqovdpr(Sharedcslhvsqqovdpr),
-        Sharedvkdemqbzfmqfz(Sharedvkdemqbzfmqfz),
+        Sharedisqvuaxpepohs(Sharedisqvuaxpepohs),
+        Sharedkqtpnpfnwjzuq(Sharedkqtpnpfnwjzuq),
+        Shareduqqholrqwllvj(Shareduqqholrqwllvj),
+        Sharedrcjqyqcqrbytc(Sharedrcjqyqcqrbytc),
     }
     impl ::std::convert::From<&Self> for Target {
         fn from(value: &Target) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedqzzaqredtkqql> for Target {
-        fn from(value: Sharedqzzaqredtkqql) -> Self {
-            Self::Sharedqzzaqredtkqql(value)
+    impl ::std::convert::From<Sharedisqvuaxpepohs> for Target {
+        fn from(value: Sharedisqvuaxpepohs) -> Self {
+            Self::Sharedisqvuaxpepohs(value)
         }
     }
-    impl ::std::convert::From<Sharedmsghirowprocr> for Target {
-        fn from(value: Sharedmsghirowprocr) -> Self {
-            Self::Sharedmsghirowprocr(value)
+    impl ::std::convert::From<Sharedkqtpnpfnwjzuq> for Target {
+        fn from(value: Sharedkqtpnpfnwjzuq) -> Self {
+            Self::Sharedkqtpnpfnwjzuq(value)
         }
     }
-    impl ::std::convert::From<Sharedcslhvsqqovdpr> for Target {
-        fn from(value: Sharedcslhvsqqovdpr) -> Self {
-            Self::Sharedcslhvsqqovdpr(value)
+    impl ::std::convert::From<Shareduqqholrqwllvj> for Target {
+        fn from(value: Shareduqqholrqwllvj) -> Self {
+            Self::Shareduqqholrqwllvj(value)
         }
     }
-    impl ::std::convert::From<Sharedvkdemqbzfmqfz> for Target {
-        fn from(value: Sharedvkdemqbzfmqfz) -> Self {
-            Self::Sharedvkdemqbzfmqfz(value)
+    impl ::std::convert::From<Sharedrcjqyqcqrbytc> for Target {
+        fn from(value: Sharedrcjqyqcqrbytc) -> Self {
+            Self::Sharedrcjqyqcqrbytc(value)
         }
     }
     ///A bounded NUL-free string.
@@ -44673,10 +44668,10 @@ pub mod shared {
     ///    "acceptance": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44707,17 +44702,17 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    },
     ///    "bilateral_delivery": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44765,17 +44760,17 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    },
     ///    "execution": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44806,7 +44801,7 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    },
@@ -44816,10 +44811,10 @@ pub mod shared {
     ///    "recovery": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44850,17 +44845,17 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    },
     ///    "result_reference": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44904,17 +44899,17 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    },
     ///    "settlement": {
     ///      "oneOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///          "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///          "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///        },
     ///        {
     ///          "type": "object",
@@ -44958,7 +44953,7 @@ pub mod shared {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///          "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///        }
     ///      ]
     ///    }
@@ -44991,10 +44986,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45025,7 +45020,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45034,8 +45029,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewAcceptance {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45043,20 +45038,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: Acceptance,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewAcceptance {
         fn from(value: &ViewAcceptance) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewAcceptance {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewAcceptance {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewAcceptance {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewAcceptance {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -45068,10 +45063,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45119,7 +45114,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45128,8 +45123,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewBilateralDelivery {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45137,20 +45132,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: ViewBilateralDeliveryVariant2Value,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewBilateralDelivery {
         fn from(value: &ViewBilateralDelivery) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewBilateralDelivery {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewBilateralDelivery {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewBilateralDelivery {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewBilateralDelivery {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -45279,10 +45274,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45313,7 +45308,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45322,8 +45317,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewExecution {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45331,20 +45326,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: Sharedrgjrfyjkmmsve,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewExecution {
         fn from(value: &ViewExecution) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewExecution {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewExecution {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewExecution {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewExecution {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -45356,10 +45351,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45390,7 +45385,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45399,8 +45394,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewRecovery {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45408,20 +45403,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: RecoveryLink,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewRecovery {
         fn from(value: &ViewRecovery) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewRecovery {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewRecovery {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewRecovery {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewRecovery {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -45433,10 +45428,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45480,7 +45475,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45489,8 +45484,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewResultReference {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45498,20 +45493,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: ViewResultReferenceVariant2Value,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewResultReference {
         fn from(value: &ViewResultReference) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewResultReference {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewResultReference {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewResultReference {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewResultReference {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -45557,10 +45552,10 @@ pub mod shared {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedvlclbrpipwbwi"
+    ///      "$ref": "#/$defs/Sharedsgchawnhwfvfe"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedlvlnejxbwrfwm"
+    ///      "$ref": "#/$defs/Sharedejsrjssgfklvh"
     ///    },
     ///    {
     ///      "type": "object",
@@ -45604,7 +45599,7 @@ pub mod shared {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -45613,8 +45608,8 @@ pub mod shared {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum ViewSettlement {
-        Variant0(Sharedvlclbrpipwbwi),
-        Variant1(Sharedlvlnejxbwrfwm),
+        Variant0(Sharedsgchawnhwfvfe),
+        Variant1(Sharedejsrjssgfklvh),
         Variant2 {
             kind: ::serde_json::Value,
             observed_at: Sharednmslfatfbsbjp,
@@ -45622,20 +45617,20 @@ pub mod shared {
             source: Sharedndbahlrrozsgh,
             value: ViewSettlementVariant2Value,
         },
-        Variant3(Sharedicbjopwdxqxli),
+        Variant3(Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for ViewSettlement {
         fn from(value: &ViewSettlement) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<Sharedlvlnejxbwrfwm> for ViewSettlement {
-        fn from(value: Sharedlvlnejxbwrfwm) -> Self {
+    impl ::std::convert::From<Sharedejsrjssgfklvh> for ViewSettlement {
+        fn from(value: Sharedejsrjssgfklvh) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<Sharedicbjopwdxqxli> for ViewSettlement {
-        fn from(value: Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<Sharedcxgoytffyngil> for ViewSettlement {
+        fn from(value: Sharedcxgoytffyngil) -> Self {
             Self::Variant3(value)
         }
     }
@@ -187391,23 +187386,11 @@ pub mod root_authority_verifier_trust {
     ///  "type": "object",
     ///  "required": [
     ///    "exchange_keys",
-    ///    "kernel_keys",
+    ///    "kernels",
     ///    "root_policy_keys",
     ///    "schema"
     ///  ],
     ///  "properties": {
-    ///    "checkpoint_keys": {
-    ///      "type": "array",
-    ///      "items": {
-    ///        "description": "ML-DSA-87 public key in pk1. text.",
-    ///        "type": "string",
-    ///        "maxLength": 3460,
-    ///        "minLength": 3460,
-    ///        "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
-    ///      },
-    ///      "maxItems": 64,
-    ///      "uniqueItems": true
-    ///    },
     ///    "checkpoint_trust_anchor": {
     ///      "description": "The checkpoint publication binding the verifier accepts as a trust anchor. Absent: publication claims stay transparency previews.",
     ///      "$ref": "#/$defs/CheckpointTrustAnchorBinding"
@@ -187442,18 +187425,14 @@ pub mod root_authority_verifier_trust {
     ///        "pattern": "^[^\\u0000\\s]+$"
     ///      }
     ///    },
-    ///    "kernel_keys": {
+    ///    "kernels": {
+    ///      "description": "Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.",
     ///      "type": "array",
     ///      "items": {
-    ///        "description": "ML-DSA-87 public key in pk1. text.",
-    ///        "type": "string",
-    ///        "maxLength": 3460,
-    ///        "minLength": 3460,
-    ///        "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    ///        "$ref": "#/$defs/PinnedKernel"
     ///      },
     ///      "maxItems": 64,
-    ///      "minItems": 1,
-    ///      "uniqueItems": true
+    ///      "minItems": 1
     ///    },
     ///    "pep_keys": {
     ///      "description": "Policy enforcement point id to its pinned key.",
@@ -187505,8 +187484,6 @@ pub mod root_authority_verifier_trust {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioVerifierTrust {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub checkpoint_keys: ::std::option::Option<Vec<ChioVerifierTrustCheckpointKeysItem>>,
         ///The checkpoint publication binding the verifier accepts as a trust anchor. Absent: publication claims stay transparency previews.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub checkpoint_trust_anchor: ::std::option::Option<CheckpointTrustAnchorBinding>,
@@ -187521,7 +187498,8 @@ pub mod root_authority_verifier_trust {
             ChioVerifierTrustIdpKeysKey,
             ::std::vec::Vec<super::shared::Sharedtpjimdlwuctcj>,
         >,
-        pub kernel_keys: Vec<ChioVerifierTrustKernelKeysItem>,
+        ///Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.
+        pub kernels: ::std::vec::Vec<PinnedKernel>,
         ///Policy enforcement point id to its pinned key.
         #[serde(
             default,
@@ -187538,94 +187516,6 @@ pub mod root_authority_verifier_trust {
     impl ::std::convert::From<&ChioVerifierTrust> for ChioVerifierTrust {
         fn from(value: &ChioVerifierTrust) -> Self {
             value.clone()
-        }
-    }
-    ///ML-DSA-87 public key in pk1. text.
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "description": "ML-DSA-87 public key in pk1. text.",
-    ///  "type": "string",
-    ///  "maxLength": 3460,
-    ///  "minLength": 3460,
-    ///  "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct ChioVerifierTrustCheckpointKeysItem(::std::string::String);
-    impl ::std::ops::Deref for ChioVerifierTrustCheckpointKeysItem {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<ChioVerifierTrustCheckpointKeysItem> for ::std::string::String {
-        fn from(value: ChioVerifierTrustCheckpointKeysItem) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&ChioVerifierTrustCheckpointKeysItem>
-        for ChioVerifierTrustCheckpointKeysItem
-    {
-        fn from(value: &ChioVerifierTrustCheckpointKeysItem) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for ChioVerifierTrustCheckpointKeysItem {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 3460usize {
-                return Err("longer than 3460 characters".into());
-            }
-            if value.chars().count() < 3460usize {
-                return Err("shorter than 3460 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| {
-                    ::regress::Regex::new("^pk1\\.[A-Za-z0-9_-]*$").unwrap()
-                });
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^pk1\\.[A-Za-z0-9_-]*$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for ChioVerifierTrustCheckpointKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for ChioVerifierTrustCheckpointKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for ChioVerifierTrustCheckpointKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for ChioVerifierTrustCheckpointKeysItem {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
         }
     }
     ///ML-DSA-87 public key in pk1. text.
@@ -187784,92 +187674,6 @@ pub mod root_authority_verifier_trust {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for ChioVerifierTrustIdpKeysKey {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///ML-DSA-87 public key in pk1. text.
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "description": "ML-DSA-87 public key in pk1. text.",
-    ///  "type": "string",
-    ///  "maxLength": 3460,
-    ///  "minLength": 3460,
-    ///  "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct ChioVerifierTrustKernelKeysItem(::std::string::String);
-    impl ::std::ops::Deref for ChioVerifierTrustKernelKeysItem {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<ChioVerifierTrustKernelKeysItem> for ::std::string::String {
-        fn from(value: ChioVerifierTrustKernelKeysItem) -> Self {
-            value.0
-        }
-    }
-    impl ::std::convert::From<&ChioVerifierTrustKernelKeysItem> for ChioVerifierTrustKernelKeysItem {
-        fn from(value: &ChioVerifierTrustKernelKeysItem) -> Self {
-            value.clone()
-        }
-    }
-    impl ::std::str::FromStr for ChioVerifierTrustKernelKeysItem {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 3460usize {
-                return Err("longer than 3460 characters".into());
-            }
-            if value.chars().count() < 3460usize {
-                return Err("shorter than 3460 characters".into());
-            }
-            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-                ::std::sync::LazyLock::new(|| {
-                    ::regress::Regex::new("^pk1\\.[A-Za-z0-9_-]*$").unwrap()
-                });
-            if PATTERN.find(value).is_none() {
-                return Err("doesn't match pattern \"^pk1\\.[A-Za-z0-9_-]*$\"".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for ChioVerifierTrustKernelKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<&::std::string::String> for ChioVerifierTrustKernelKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for ChioVerifierTrustKernelKeysItem {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for ChioVerifierTrustKernelKeysItem {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -188204,6 +188008,222 @@ pub mod root_authority_verifier_trust {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for HttpsUrl {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`PinnedKernel`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "object",
+    ///  "required": [
+    ///    "receipt"
+    ///  ],
+    ///  "properties": {
+    ///    "checkpoint": {
+    ///      "description": "ML-DSA-87 public key in pk1. text.",
+    ///      "type": "string",
+    ///      "maxLength": 3460,
+    ///      "minLength": 3460,
+    ///      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    ///    },
+    ///    "receipt": {
+    ///      "description": "ML-DSA-87 public key in pk1. text.",
+    ///      "type": "string",
+    ///      "maxLength": 3460,
+    ///      "minLength": 3460,
+    ///      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct PinnedKernel {
+        ///ML-DSA-87 public key in pk1. text.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub checkpoint: ::std::option::Option<PinnedKernelCheckpoint>,
+        ///ML-DSA-87 public key in pk1. text.
+        pub receipt: PinnedKernelReceipt,
+    }
+    impl ::std::convert::From<&PinnedKernel> for PinnedKernel {
+        fn from(value: &PinnedKernel) -> Self {
+            value.clone()
+        }
+    }
+    ///ML-DSA-87 public key in pk1. text.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "description": "ML-DSA-87 public key in pk1. text.",
+    ///  "type": "string",
+    ///  "maxLength": 3460,
+    ///  "minLength": 3460,
+    ///  "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PinnedKernelCheckpoint(::std::string::String);
+    impl ::std::ops::Deref for PinnedKernelCheckpoint {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PinnedKernelCheckpoint> for ::std::string::String {
+        fn from(value: PinnedKernelCheckpoint) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&PinnedKernelCheckpoint> for PinnedKernelCheckpoint {
+        fn from(value: &PinnedKernelCheckpoint) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for PinnedKernelCheckpoint {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 3460usize {
+                return Err("longer than 3460 characters".into());
+            }
+            if value.chars().count() < 3460usize {
+                return Err("shorter than 3460 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^pk1\\.[A-Za-z0-9_-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^pk1\\.[A-Za-z0-9_-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PinnedKernelCheckpoint {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for PinnedKernelCheckpoint {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PinnedKernelCheckpoint {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PinnedKernelCheckpoint {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///ML-DSA-87 public key in pk1. text.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "description": "ML-DSA-87 public key in pk1. text.",
+    ///  "type": "string",
+    ///  "maxLength": 3460,
+    ///  "minLength": 3460,
+    ///  "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PinnedKernelReceipt(::std::string::String);
+    impl ::std::ops::Deref for PinnedKernelReceipt {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PinnedKernelReceipt> for ::std::string::String {
+        fn from(value: PinnedKernelReceipt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&PinnedKernelReceipt> for PinnedKernelReceipt {
+        fn from(value: &PinnedKernelReceipt) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for PinnedKernelReceipt {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 3460usize {
+                return Err("longer than 3460 characters".into());
+            }
+            if value.chars().count() < 3460usize {
+                return Err("shorter than 3460 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^pk1\\.[A-Za-z0-9_-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^pk1\\.[A-Za-z0-9_-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PinnedKernelReceipt {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for PinnedKernelReceipt {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PinnedKernelReceipt {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PinnedKernelReceipt {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -190631,7 +190651,7 @@ pub mod runtime_attestation_appraisal_report {
     ///              "$ref": "#/$defs/Sharedqwsklbeckxahd"
     ///            },
     ///            "policy": {
-    ///              "$ref": "#/$defs/Shareddldkpwcsbszrp"
+    ///              "$ref": "#/$defs/Shareduteprnxrcntcg"
     ///            },
     ///            "schema": {
     ///              "type": "string"
@@ -190798,7 +190818,7 @@ pub mod runtime_attestation_appraisal_report {
     ///          "$ref": "#/$defs/Sharedqwsklbeckxahd"
     ///        },
     ///        "policy": {
-    ///          "$ref": "#/$defs/Shareddldkpwcsbszrp"
+    ///          "$ref": "#/$defs/Shareduteprnxrcntcg"
     ///        },
     ///        "schema": {
     ///          "type": "string"
@@ -190924,7 +190944,7 @@ pub mod runtime_attestation_appraisal_report {
     ///      "$ref": "#/$defs/Sharedqwsklbeckxahd"
     ///    },
     ///    "policy": {
-    ///      "$ref": "#/$defs/Shareddldkpwcsbszrp"
+    ///      "$ref": "#/$defs/Shareduteprnxrcntcg"
     ///    },
     ///    "schema": {
     ///      "type": "string"
@@ -190942,7 +190962,7 @@ pub mod runtime_attestation_appraisal_report {
     pub struct ChioRuntimeAttestationAppraisalReportSignedBodyAppraisalArtifact {
         pub claims: ChioRuntimeAttestationAppraisalReportSignedBodyAppraisalArtifactClaims,
         pub evidence: super::shared::Sharedqwsklbeckxahd,
-        pub policy: super::shared::Shareddldkpwcsbszrp,
+        pub policy: super::shared::Shareduteprnxrcntcg,
         pub schema: ::std::string::String,
         pub verifier: super::shared::Sharedjfmadkvvhwhuj,
     }
@@ -191182,7 +191202,7 @@ pub mod runtime_attestation_appraisal_result {
     ///          "$ref": "#/$defs/Sharedqwsklbeckxahd"
     ///        },
     ///        "policy": {
-    ///          "$ref": "#/$defs/Shareddldkpwcsbszrp"
+    ///          "$ref": "#/$defs/Shareduteprnxrcntcg"
     ///        },
     ///        "schema": {
     ///          "type": "string"
@@ -191361,7 +191381,7 @@ pub mod runtime_attestation_appraisal_result {
     ///      "$ref": "#/$defs/Sharedqwsklbeckxahd"
     ///    },
     ///    "policy": {
-    ///      "$ref": "#/$defs/Shareddldkpwcsbszrp"
+    ///      "$ref": "#/$defs/Shareduteprnxrcntcg"
     ///    },
     ///    "schema": {
     ///      "type": "string"
@@ -191382,7 +191402,7 @@ pub mod runtime_attestation_appraisal_result {
     pub struct ChioRuntimeAttestationAppraisalResultSignedBodyAppraisal {
         pub claims: ChioRuntimeAttestationAppraisalResultSignedBodyAppraisalClaims,
         pub evidence: super::shared::Sharedqwsklbeckxahd,
-        pub policy: super::shared::Shareddldkpwcsbszrp,
+        pub policy: super::shared::Shareduteprnxrcntcg,
         pub schema: ::std::string::String,
         pub verifier: super::shared::Sharedjfmadkvvhwhuj,
         #[serde(
@@ -194963,7 +194983,7 @@ pub mod security_broker_execute_response_v1 {
     ///    "headers": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedyfqzhlxkzcoqq"
+    ///        "$ref": "#/$defs/Sharedajiqxuoptodus"
     ///      },
     ///      "maxItems": 64
     ///    },
@@ -195131,7 +195151,7 @@ pub mod security_broker_execute_response_v1 {
     pub struct ChioBrokerExecuteResponseV1 {
         pub body: ::std::vec::Vec<u8>,
         pub evidence: super::shared::ChioBrokerExecutionEvidenceV1,
-        pub headers: ::std::vec::Vec<super::shared::Sharedyfqzhlxkzcoqq>,
+        pub headers: ::std::vec::Vec<super::shared::Sharedajiqxuoptodus>,
         pub receipt: ChioSignedBrokerExecutionReceiptV1,
         #[serde(rename = "receiptReference")]
         pub receipt_reference: ChioBrokerExecuteResponseV1ReceiptReference,
@@ -196277,7 +196297,7 @@ pub mod security_broker_privileged_audit_evidence_v1 {
     ///    "quotas": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedrhcqguyhtwgxi"
+    ///        "$ref": "#/$defs/Sharedctobmiweujnhg"
     ///      },
     ///      "maxItems": 8,
     ///      "minItems": 1
@@ -196304,7 +196324,7 @@ pub mod security_broker_privileged_audit_evidence_v1 {
         pub operation_id: super::shared::Sharedrelunorbfjlte,
         #[serde(rename = "parentCapabilityId")]
         pub parent_capability_id: super::shared::Sharedrelunorbfjlte,
-        pub quotas: ::std::vec::Vec<super::shared::Sharedrhcqguyhtwgxi>,
+        pub quotas: ::std::vec::Vec<super::shared::Sharedctobmiweujnhg>,
     }
     impl ::std::convert::From<&AuthorizeHoldRequest> for AuthorizeHoldRequest {
         fn from(value: &AuthorizeHoldRequest) -> Self {
@@ -198524,7 +198544,7 @@ pub mod security_broker_privileged_audit_evidence_v1 {
     ///    "quotas": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedrhcqguyhtwgxi"
+    ///        "$ref": "#/$defs/Sharedctobmiweujnhg"
     ///      },
     ///      "maxItems": 8,
     ///      "minItems": 1
@@ -198554,7 +198574,7 @@ pub mod security_broker_privileged_audit_evidence_v1 {
         pub authority_metadata_digest: super::shared::Sharedesyhjtalzyipv,
         #[serde(rename = "preparedDispatchId")]
         pub prepared_dispatch_id: super::shared::Sharedrelunorbfjlte,
-        pub quotas: ::std::vec::Vec<super::shared::Sharedrhcqguyhtwgxi>,
+        pub quotas: ::std::vec::Vec<super::shared::Sharedctobmiweujnhg>,
         #[serde(rename = "revocationAuthorityDomain")]
         pub revocation_authority_domain: super::shared::Sharedrelunorbfjlte,
         #[serde(rename = "sourceReceiptIds")]
@@ -199614,7 +199634,7 @@ pub mod security_cage_init_plan_v1 {
     ///    "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$"
     ///  },
     ///  "propertyNames": {
-    ///    "$ref": "#/$defs/Sharedljlfsdnfwdhoy"
+    ///    "$ref": "#/$defs/Sharedtzjjjklnzpczz"
     ///  }
     ///}
     /// ```
@@ -199622,20 +199642,20 @@ pub mod security_cage_init_plan_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(transparent)]
     pub struct Environment(
-        pub ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+        pub ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
     );
     impl ::std::ops::Deref for Environment {
         type Target =
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>;
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>;
         fn deref(
             &self,
-        ) -> &::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        ) -> &::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
         {
             &self.0
         }
     }
     impl ::std::convert::From<Environment>
-        for ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        for ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
     {
         fn from(value: Environment) -> Self {
             value.0
@@ -199648,12 +199668,12 @@ pub mod security_cage_init_plan_v1 {
     }
     impl
         ::std::convert::From<
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
         > for Environment
     {
         fn from(
             value: ::std::collections::HashMap<
-                super::shared::Sharedljlfsdnfwdhoy,
+                super::shared::Sharedtzjjjklnzpczz,
                 EnvironmentValue,
             >,
         ) -> Self {
@@ -200811,7 +200831,7 @@ pub mod security_cage_receipt_metadata_v1 {
     ///    "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$"
     ///  },
     ///  "propertyNames": {
-    ///    "$ref": "#/$defs/Sharedljlfsdnfwdhoy"
+    ///    "$ref": "#/$defs/Sharedtzjjjklnzpczz"
     ///  }
     ///}
     /// ```
@@ -200819,20 +200839,20 @@ pub mod security_cage_receipt_metadata_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(transparent)]
     pub struct Environment(
-        pub ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+        pub ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
     );
     impl ::std::ops::Deref for Environment {
         type Target =
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>;
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>;
         fn deref(
             &self,
-        ) -> &::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        ) -> &::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
         {
             &self.0
         }
     }
     impl ::std::convert::From<Environment>
-        for ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        for ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
     {
         fn from(value: Environment) -> Self {
             value.0
@@ -200845,12 +200865,12 @@ pub mod security_cage_receipt_metadata_v1 {
     }
     impl
         ::std::convert::From<
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
         > for Environment
     {
         fn from(
             value: ::std::collections::HashMap<
-                super::shared::Sharedljlfsdnfwdhoy,
+                super::shared::Sharedtzjjjklnzpczz,
                 EnvironmentValue,
             >,
         ) -> Self {
@@ -201225,7 +201245,7 @@ pub mod security_correlated_finding_receipt_body_v1 {
     ///      "minItems": 32
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedjwlpnodjjrmgl"
+    ///      "$ref": "#/$defs/Shareditqrpendenbpj"
     ///    },
     ///    "last_event_time_unix_ms": {
     ///      "type": "integer",
@@ -201379,7 +201399,7 @@ pub mod security_correlated_finding_receipt_body_v1 {
         pub finding_id: ChioCorrelatedFindingReceiptBodyV1FindingId,
         pub first_event_time_unix_ms: ::std::num::NonZeroU64,
         pub group_key_hash: [u8; 32usize],
-        pub header: super::shared::Sharedjwlpnodjjrmgl,
+        pub header: super::shared::Shareditqrpendenbpj,
         pub last_event_time_unix_ms: ::std::num::NonZeroU64,
         pub lineage_seed: ChioCorrelatedFindingReceiptBodyV1LineageSeed,
         pub ordered_event_ids: Vec<ChioCorrelatedFindingReceiptBodyV1OrderedEventIdsItem>,
@@ -202155,7 +202175,7 @@ pub mod security_declassification_consumption_receipt_body_v1 {
     ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedibbhuilpyilog"
+    ///      "$ref": "#/$defs/Sharedfvzlvmmwytsjb"
     ///    },
     ///    "policy": {
     ///      "$ref": "#/$defs/Policy"
@@ -202220,7 +202240,7 @@ pub mod security_declassification_consumption_receipt_body_v1 {
         pub event_id: ChioDeclassificationConsumptionReceiptBodyV1EventId,
         pub grant_hash: [u8; 32usize],
         pub grant_id: ChioDeclassificationConsumptionReceiptBodyV1GrantId,
-        pub header: super::shared::Sharedibbhuilpyilog,
+        pub header: super::shared::Sharedfvzlvmmwytsjb,
         pub policy: super::shared::Policy,
         pub request_hash: [u8; 32usize],
         pub state: ::serde_json::Value,
@@ -202807,7 +202827,7 @@ pub mod security_declassification_outcome_receipt_body_v1 {
     ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedibbhuilpyilog"
+    ///      "$ref": "#/$defs/Sharedfvzlvmmwytsjb"
     ///    },
     ///    "policy": {
     ///      "$ref": "#/$defs/Policy"
@@ -202877,7 +202897,7 @@ pub mod security_declassification_outcome_receipt_body_v1 {
         pub from_state: ::serde_json::Value,
         pub grant_hash: [u8; 32usize],
         pub grant_id: ChioDeclassificationOutcomeReceiptBodyV1GrantId,
-        pub header: super::shared::Sharedibbhuilpyilog,
+        pub header: super::shared::Sharedfvzlvmmwytsjb,
         pub policy: super::shared::Policy,
         pub request_hash: [u8; 32usize],
         pub to_state: ChioDeclassificationOutcomeReceiptBodyV1ToState,
@@ -203227,13 +203247,13 @@ pub mod security_detector_health_receipt_body_v1 {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    },
     ///    "evidence_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "group_binding": {
     ///      "$ref": "#/$defs/group_binding"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedibbhuilpyilog"
+    ///      "$ref": "#/$defs/Sharedfvzlvmmwytsjb"
     ///    },
     ///    "health_kind": {
     ///      "enum": [
@@ -203252,7 +203272,7 @@ pub mod security_detector_health_receipt_body_v1 {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    },
     ///    "rule_version_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "watermark": {
     ///      "$ref": "#/$defs/watermark"
@@ -203266,13 +203286,13 @@ pub mod security_detector_health_receipt_body_v1 {
     #[serde(deny_unknown_fields)]
     pub struct ChioDetectorHealthReceiptBodyV1 {
         pub event_id: super::shared::Sharedynmdycziscbfr,
-        pub evidence_hash: super::shared::Sharedqhduyysfsimbx,
+        pub evidence_hash: super::shared::Sharedpauaoydxiezaq,
         pub group_binding: GroupBinding,
-        pub header: super::shared::Sharedibbhuilpyilog,
+        pub header: super::shared::Sharedfvzlvmmwytsjb,
         pub health_kind: ChioDetectorHealthReceiptBodyV1HealthKind,
         pub policy: super::shared::Policy,
         pub rule_id: super::shared::Sharedynmdycziscbfr,
-        pub rule_version_hash: super::shared::Sharedqhduyysfsimbx,
+        pub rule_version_hash: super::shared::Sharedpauaoydxiezaq,
         pub watermark: Watermark,
     }
     impl ::std::convert::From<&ChioDetectorHealthReceiptBodyV1> for ChioDetectorHealthReceiptBodyV1 {
@@ -203403,7 +203423,7 @@ pub mod security_detector_health_receipt_body_v1 {
     ///      ],
     ///      "properties": {
     ///        "group_key_hash": {
-    ///          "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///          "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///        },
     ///        "kind": {
     ///          "const": "resolved"
@@ -203421,15 +203441,15 @@ pub mod security_detector_health_receipt_body_v1 {
         #[serde(rename = "unresolved")]
         Unresolved,
         #[serde(rename = "resolved")]
-        Resolved(super::shared::Sharedqhduyysfsimbx),
+        Resolved(super::shared::Sharedpauaoydxiezaq),
     }
     impl ::std::convert::From<&Self> for GroupBinding {
         fn from(value: &GroupBinding) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<super::shared::Sharedqhduyysfsimbx> for GroupBinding {
-        fn from(value: super::shared::Sharedqhduyysfsimbx) -> Self {
+    impl ::std::convert::From<super::shared::Sharedpauaoydxiezaq> for GroupBinding {
+        fn from(value: super::shared::Sharedpauaoydxiezaq) -> Self {
             Self::Resolved(value)
         }
     }
@@ -203635,13 +203655,13 @@ pub mod security_effect_transition_receipt_body_v1 {
     ///  ],
     ///  "properties": {
     ///    "effect": {
-    ///      "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///      "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///    },
     ///    "generation": {
     ///      "$ref": "#/$defs/Sharedqtpzcpreelrid"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedqxirlvhsjnbxb"
+    ///      "$ref": "#/$defs/Sharednrrzrmednksit"
     ///    },
     ///    "outcome": {
     ///      "$ref": "#/$defs/Outcome"
@@ -203673,9 +203693,9 @@ pub mod security_effect_transition_receipt_body_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioEffectTransitionReceiptBodyV1 {
-        pub effect: super::shared::Sharedqphitsodszdii,
+        pub effect: super::shared::Shareddwaknbfchbyby,
         pub generation: super::shared::Sharedqtpzcpreelrid,
-        pub header: super::shared::Sharedqxirlvhsjnbxb,
+        pub header: super::shared::Sharednrrzrmednksit,
         pub outcome: super::shared::Outcome,
         pub response: super::shared::Response,
         pub scheduler_fencing_token: super::shared::Sharedqtpzcpreelrid,
@@ -203842,25 +203862,25 @@ pub mod security_flow_denial_receipt_body_v1 {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    },
     ///    "destination_label_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "event_id": {
     ///      "$ref": "#/$defs/Sharedynmdycziscbfr"
     ///    },
     ///    "guard_evidence_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedibbhuilpyilog"
+    ///      "$ref": "#/$defs/Sharedfvzlvmmwytsjb"
     ///    },
     ///    "policy": {
     ///      "$ref": "#/$defs/Policy"
     ///    },
     ///    "request_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    },
     ///    "source_label_hash": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -203871,13 +203891,13 @@ pub mod security_flow_denial_receipt_body_v1 {
     #[serde(deny_unknown_fields)]
     pub struct ChioFlowDenialReceiptBodyV1 {
         pub denial_code: super::shared::Sharedynmdycziscbfr,
-        pub destination_label_hash: super::shared::Sharedqhduyysfsimbx,
+        pub destination_label_hash: super::shared::Sharedpauaoydxiezaq,
         pub event_id: super::shared::Sharedynmdycziscbfr,
-        pub guard_evidence_hash: super::shared::Sharedqhduyysfsimbx,
-        pub header: super::shared::Sharedibbhuilpyilog,
+        pub guard_evidence_hash: super::shared::Sharedpauaoydxiezaq,
+        pub header: super::shared::Sharedfvzlvmmwytsjb,
         pub policy: super::shared::Policy,
-        pub request_hash: super::shared::Sharedqhduyysfsimbx,
-        pub source_label_hash: super::shared::Sharedqhduyysfsimbx,
+        pub request_hash: super::shared::Sharedpauaoydxiezaq,
+        pub source_label_hash: super::shared::Sharedpauaoydxiezaq,
     }
     impl ::std::convert::From<&ChioFlowDenialReceiptBodyV1> for ChioFlowDenialReceiptBodyV1 {
         fn from(value: &ChioFlowDenialReceiptBodyV1) -> Self {
@@ -209223,7 +209243,7 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     ///        ],
     ///        "properties": {
     ///          "effect": {
-    ///            "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///            "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///          },
     ///          "outcome": {
     ///            "$ref": "#/$defs/lift_outcome"
@@ -209251,7 +209271,7 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     ///      ]
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedqxirlvhsjnbxb"
+    ///      "$ref": "#/$defs/Sharednrrzrmednksit"
     ///    },
     ///    "response": {
     ///      "$ref": "#/$defs/Response"
@@ -209319,7 +209339,7 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
         pub effects: ::std::vec::Vec<ChioLiftOrRollbackCompletionReceiptBodyV1EffectsItem>,
         pub execution_dispatch: ::std::option::Option<super::shared::ExecutionDispatch>,
         pub final_state: ChioLiftOrRollbackCompletionReceiptBodyV1FinalState,
-        pub header: super::shared::Sharedqxirlvhsjnbxb,
+        pub header: super::shared::Sharednrrzrmednksit,
         pub response: super::shared::Response,
         pub response_body_hash: [u8; 32usize],
         pub response_generation: ::std::num::NonZeroU64,
@@ -209344,7 +209364,7 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     ///  ],
     ///  "properties": {
     ///    "effect": {
-    ///      "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///      "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///    },
     ///    "outcome": {
     ///      "$ref": "#/$defs/lift_outcome"
@@ -209357,7 +209377,7 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioLiftOrRollbackCompletionReceiptBodyV1EffectsItem {
-        pub effect: super::shared::Sharedqphitsodszdii,
+        pub effect: super::shared::Shareddwaknbfchbyby,
         pub outcome: LiftOutcome,
     }
     impl ::std::convert::From<&ChioLiftOrRollbackCompletionReceiptBodyV1EffectsItem>
@@ -209455,16 +209475,16 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     ///{
     ///  "oneOf": [
     ///    {
-    ///      "$ref": "#/$defs/Sharedkzhgyjwbsvqiq"
+    ///      "$ref": "#/$defs/Sharedduvjvbumademx"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedbrcjdxcoddlck"
+    ///      "$ref": "#/$defs/Sharedbeziemtfmmxoc"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedojfjetxcufywn"
+    ///      "$ref": "#/$defs/Sharedvlrbosvdpvcdd"
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedkqrxgpggiqiqa"
+    ///      "$ref": "#/$defs/Sharedumzistjshifcy"
     ///    },
     ///    {
     ///      "type": "object",
@@ -209485,10 +209505,10 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(untagged, deny_unknown_fields)]
     pub enum LiftOutcome {
-        Variant0(super::shared::Sharedkzhgyjwbsvqiq),
-        Variant1(super::shared::Sharedbrcjdxcoddlck),
-        Variant2(super::shared::Sharedojfjetxcufywn),
-        Variant3(super::shared::Sharedkqrxgpggiqiqa),
+        Variant0(super::shared::Sharedduvjvbumademx),
+        Variant1(super::shared::Sharedbeziemtfmmxoc),
+        Variant2(super::shared::Sharedvlrbosvdpvcdd),
+        Variant3(super::shared::Sharedumzistjshifcy),
         Variant4 { state: ::serde_json::Value },
     }
     impl ::std::convert::From<&Self> for LiftOutcome {
@@ -209496,23 +209516,23 @@ pub mod security_lift_rollback_completion_receipt_body_v1 {
             value.clone()
         }
     }
-    impl ::std::convert::From<super::shared::Sharedkzhgyjwbsvqiq> for LiftOutcome {
-        fn from(value: super::shared::Sharedkzhgyjwbsvqiq) -> Self {
+    impl ::std::convert::From<super::shared::Sharedduvjvbumademx> for LiftOutcome {
+        fn from(value: super::shared::Sharedduvjvbumademx) -> Self {
             Self::Variant0(value)
         }
     }
-    impl ::std::convert::From<super::shared::Sharedbrcjdxcoddlck> for LiftOutcome {
-        fn from(value: super::shared::Sharedbrcjdxcoddlck) -> Self {
+    impl ::std::convert::From<super::shared::Sharedbeziemtfmmxoc> for LiftOutcome {
+        fn from(value: super::shared::Sharedbeziemtfmmxoc) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<super::shared::Sharedojfjetxcufywn> for LiftOutcome {
-        fn from(value: super::shared::Sharedojfjetxcufywn) -> Self {
+    impl ::std::convert::From<super::shared::Sharedvlrbosvdpvcdd> for LiftOutcome {
+        fn from(value: super::shared::Sharedvlrbosvdpvcdd) -> Self {
             Self::Variant2(value)
         }
     }
-    impl ::std::convert::From<super::shared::Sharedkqrxgpggiqiqa> for LiftOutcome {
-        fn from(value: super::shared::Sharedkqrxgpggiqiqa) -> Self {
+    impl ::std::convert::From<super::shared::Sharedumzistjshifcy> for LiftOutcome {
+        fn from(value: super::shared::Sharedumzistjshifcy) -> Self {
             Self::Variant3(value)
         }
     }
@@ -212210,7 +212230,7 @@ pub mod security_mcp_cage_launch_policy_v1 {
     ///    "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$"
     ///  },
     ///  "propertyNames": {
-    ///    "$ref": "#/$defs/Sharedljlfsdnfwdhoy"
+    ///    "$ref": "#/$defs/Sharedtzjjjklnzpczz"
     ///  }
     ///}
     /// ```
@@ -212218,20 +212238,20 @@ pub mod security_mcp_cage_launch_policy_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(transparent)]
     pub struct Environment(
-        pub ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+        pub ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
     );
     impl ::std::ops::Deref for Environment {
         type Target =
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>;
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>;
         fn deref(
             &self,
-        ) -> &::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        ) -> &::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
         {
             &self.0
         }
     }
     impl ::std::convert::From<Environment>
-        for ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>
+        for ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>
     {
         fn from(value: Environment) -> Self {
             value.0
@@ -212244,12 +212264,12 @@ pub mod security_mcp_cage_launch_policy_v1 {
     }
     impl
         ::std::convert::From<
-            ::std::collections::HashMap<super::shared::Sharedljlfsdnfwdhoy, EnvironmentValue>,
+            ::std::collections::HashMap<super::shared::Sharedtzjjjklnzpczz, EnvironmentValue>,
         > for Environment
     {
         fn from(
             value: ::std::collections::HashMap<
-                super::shared::Sharedljlfsdnfwdhoy,
+                super::shared::Sharedtzjjjklnzpczz,
                 EnvironmentValue,
             >,
         ) -> Self {
@@ -212546,7 +212566,7 @@ pub mod security_mcp_cage_launch_policy_v1 {
     ///      "$ref": "#/$defs/migrationKey"
     ///    },
     ///    "transition_digest": {
-    ///      "$ref": "#/$defs/Sharedqhduyysfsimbx"
+    ///      "$ref": "#/$defs/Sharedpauaoydxiezaq"
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -212557,7 +212577,7 @@ pub mod security_mcp_cage_launch_policy_v1 {
     #[serde(deny_unknown_fields)]
     pub struct MigrationHead {
         pub key: MigrationKey,
-        pub transition_digest: super::shared::Sharedqhduyysfsimbx,
+        pub transition_digest: super::shared::Sharedpauaoydxiezaq,
     }
     impl ::std::convert::From<&MigrationHead> for MigrationHead {
         fn from(value: &MigrationHead) -> Self {
@@ -214249,7 +214269,7 @@ pub mod security_response_completion_receipt_body_v1 {
     ///        ],
     ///        "properties": {
     ///          "effect": {
-    ///            "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///            "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///          },
     ///          "outcome": {
     ///            "$ref": "#/$defs/CompletionOutcome"
@@ -214291,7 +214311,7 @@ pub mod security_response_completion_receipt_body_v1 {
     ///      ]
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedqxirlvhsjnbxb"
+    ///      "$ref": "#/$defs/Sharednrrzrmednksit"
     ///    },
     ///    "response": {
     ///      "$ref": "#/$defs/Response"
@@ -214360,7 +214380,7 @@ pub mod security_response_completion_receipt_body_v1 {
         pub error_code: ::std::option::Option<ChioResponseCompletionReceiptBodyV1ErrorCode>,
         pub execution_dispatch: ::std::option::Option<super::shared::ExecutionDispatch>,
         pub final_state: ChioResponseCompletionReceiptBodyV1FinalState,
-        pub header: super::shared::Sharedqxirlvhsjnbxb,
+        pub header: super::shared::Sharednrrzrmednksit,
         pub response: super::shared::Response,
         pub response_body_hash: [u8; 32usize],
         pub response_generation: ::std::num::NonZeroU64,
@@ -214385,7 +214405,7 @@ pub mod security_response_completion_receipt_body_v1 {
     ///  ],
     ///  "properties": {
     ///    "effect": {
-    ///      "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///      "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///    },
     ///    "outcome": {
     ///      "$ref": "#/$defs/CompletionOutcome"
@@ -214398,7 +214418,7 @@ pub mod security_response_completion_receipt_body_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioResponseCompletionReceiptBodyV1EffectsItem {
-        pub effect: super::shared::Sharedqphitsodszdii,
+        pub effect: super::shared::Shareddwaknbfchbyby,
         pub outcome: super::shared::CompletionOutcome,
     }
     impl ::std::convert::From<&ChioResponseCompletionReceiptBodyV1EffectsItem>
@@ -214638,13 +214658,13 @@ pub mod security_response_plan_receipt_body_v1 {
     ///    "effects": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedqphitsodszdii"
+    ///        "$ref": "#/$defs/Shareddwaknbfchbyby"
     ///      },
     ///      "maxItems": 64,
     ///      "minItems": 1
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedjwlpnodjjrmgl"
+    ///      "$ref": "#/$defs/Shareditqrpendenbpj"
     ///    },
     ///    "plan_created_at_unix_ms": {
     ///      "type": "integer",
@@ -214662,8 +214682,8 @@ pub mod security_response_plan_receipt_body_v1 {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioResponsePlanReceiptBodyV1 {
-        pub effects: ::std::vec::Vec<super::shared::Sharedqphitsodszdii>,
-        pub header: super::shared::Sharedjwlpnodjjrmgl,
+        pub effects: ::std::vec::Vec<super::shared::Shareddwaknbfchbyby>,
+        pub header: super::shared::Shareditqrpendenbpj,
         pub plan_created_at_unix_ms: ::std::num::NonZeroU64,
         pub response: super::shared::Response,
     }
@@ -215407,10 +215427,10 @@ pub mod security_response_state_transition_receipt_body_v1 {
     ///    "header": {
     ///      "allOf": [
     ///        {
-    ///          "$ref": "#/$defs/Sharedjwlpnodjjrmgl"
+    ///          "$ref": "#/$defs/Shareditqrpendenbpj"
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedtjmgkuqikkjvh"
+    ///          "$ref": "#/$defs/Sharedcgiqhuepeyxed"
     ///        }
     ///      ]
     ///    },
@@ -215456,7 +215476,7 @@ pub mod security_response_state_transition_receipt_body_v1 {
         pub error_code: ::std::option::Option<super::shared::Sharedynmdycziscbfr>,
         pub from_state: super::shared::State,
         pub generation: ::std::num::NonZeroU64,
-        pub header: super::shared::Sharedjwlpnodjjrmgl,
+        pub header: super::shared::Shareditqrpendenbpj,
         pub response: super::shared::Response,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub scheduler_fencing_token: ::std::option::Option<::std::num::NonZeroU64>,
@@ -215723,7 +215743,7 @@ pub mod security_scheduler_health_receipt_body_v1 {
     ///      "minimum": 1.0
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedjwlpnodjjrmgl"
+    ///      "$ref": "#/$defs/Shareditqrpendenbpj"
     ///    },
     ///    "response": {
     ///      "$ref": "#/$defs/Response"
@@ -215746,7 +215766,7 @@ pub mod security_scheduler_health_receipt_body_v1 {
         pub event_id: ChioSchedulerHealthReceiptBodyV1EventId,
         pub evidence_hash: [u8; 32usize],
         pub first_failure_at_unix_ms: ::std::num::NonZeroU64,
-        pub header: super::shared::Sharedjwlpnodjjrmgl,
+        pub header: super::shared::Shareditqrpendenbpj,
         pub response: super::shared::Response,
         pub scheduler_fencing_token: ::std::num::NonZeroU64,
     }
@@ -216694,7 +216714,7 @@ pub mod security_tripwire_observation_receipt_body_v1 {
     ///      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F](?:[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F])?$"
     ///    },
     ///    "header": {
-    ///      "$ref": "#/$defs/Sharedibbhuilpyilog"
+    ///      "$ref": "#/$defs/Sharedfvzlvmmwytsjb"
     ///    },
     ///    "observation_hash": {
     ///      "type": "array",
@@ -216822,7 +216842,7 @@ pub mod security_tripwire_observation_receipt_body_v1 {
         pub artifact_id_hash: [u8; 32usize],
         pub artifact_version_hash: [u8; 32usize],
         pub event_id: ChioTripwireObservationReceiptBodyV1EventId,
-        pub header: super::shared::Sharedibbhuilpyilog,
+        pub header: super::shared::Sharedfvzlvmmwytsjb,
         pub observation_hash: [u8; 32usize],
         pub policy: super::shared::Policy,
         pub request_hash: [u8; 32usize],
@@ -219251,10 +219271,10 @@ pub mod trust_agent_passport_presentation_response {
     ///                }
     ///              },
     ///              "credentialSubject": {
-    ///                "$ref": "#/$defs/Sharedgwhgnjoicurpw"
+    ///                "$ref": "#/$defs/Sharednzxrgefdkeogz"
     ///              },
     ///              "evidence": {
-    ///                "$ref": "#/$defs/Sharedcvjuxmrtygbri"
+    ///                "$ref": "#/$defs/Sharednbjlgppygrnfb"
     ///              },
     ///              "expirationDate": {
     ///                "type": "string"
@@ -219625,10 +219645,10 @@ pub mod trust_agent_passport_presentation_response {
     ///            }
     ///          },
     ///          "credentialSubject": {
-    ///            "$ref": "#/$defs/Sharedgwhgnjoicurpw"
+    ///            "$ref": "#/$defs/Sharednzxrgefdkeogz"
     ///          },
     ///          "evidence": {
-    ///            "$ref": "#/$defs/Sharedcvjuxmrtygbri"
+    ///            "$ref": "#/$defs/Sharednbjlgppygrnfb"
     ///          },
     ///          "expirationDate": {
     ///            "type": "string"
@@ -219721,10 +219741,10 @@ pub mod trust_agent_passport_presentation_response {
     ///      }
     ///    },
     ///    "credentialSubject": {
-    ///      "$ref": "#/$defs/Sharedgwhgnjoicurpw"
+    ///      "$ref": "#/$defs/Sharednzxrgefdkeogz"
     ///    },
     ///    "evidence": {
-    ///      "$ref": "#/$defs/Sharedcvjuxmrtygbri"
+    ///      "$ref": "#/$defs/Sharednbjlgppygrnfb"
     ///    },
     ///    "expirationDate": {
     ///      "type": "string"
@@ -219755,8 +219775,8 @@ pub mod trust_agent_passport_presentation_response {
         #[serde(rename = "@context")]
         pub context: ::std::vec::Vec<::std::string::String>,
         #[serde(rename = "credentialSubject")]
-        pub credential_subject: super::shared::Sharedgwhgnjoicurpw,
-        pub evidence: super::shared::Sharedcvjuxmrtygbri,
+        pub credential_subject: super::shared::Sharednzxrgefdkeogz,
+        pub evidence: super::shared::Sharednbjlgppygrnfb,
         #[serde(rename = "expirationDate")]
         pub expiration_date: ::std::string::String,
         #[serde(rename = "issuanceDate")]
@@ -220073,7 +220093,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                        ],
     ///                        "properties": {
     ///                          "boundary_pressure": {
-    ///                            "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///                            "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///                          },
     ///                          "composite_score": {
     ///                            "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -220152,7 +220172,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                            "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///                          },
     ///                          "least_privilege": {
-    ///                            "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///                            "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///                          },
     ///                          "reliability": {
     ///                            "type": "object",
@@ -220183,10 +220203,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                            "additionalProperties": false
     ///                          },
     ///                          "resource_stewardship": {
-    ///                            "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///                            "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///                          },
     ///                          "specialization": {
-    ///                            "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///                            "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///                          },
     ///                          "subject_key": {
     ///                            "type": "string"
@@ -220660,7 +220680,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                    ],
     ///                    "properties": {
     ///                      "boundary_pressure": {
-    ///                        "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///                        "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///                      },
     ///                      "composite_score": {
     ///                        "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -220739,7 +220759,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                        "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///                      },
     ///                      "least_privilege": {
-    ///                        "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///                        "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///                      },
     ///                      "reliability": {
     ///                        "type": "object",
@@ -220770,10 +220790,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                        "additionalProperties": false
     ///                      },
     ///                      "resource_stewardship": {
-    ///                        "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///                        "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///                      },
     ///                      "specialization": {
-    ///                        "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///                        "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///                      },
     ///                      "subject_key": {
     ///                        "type": "string"
@@ -221060,7 +221080,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///              ],
     ///              "properties": {
     ///                "boundary_pressure": {
-    ///                  "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///                  "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///                },
     ///                "composite_score": {
     ///                  "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -221139,7 +221159,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                  "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///                },
     ///                "least_privilege": {
-    ///                  "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///                  "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///                },
     ///                "reliability": {
     ///                  "type": "object",
@@ -221170,10 +221190,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///                  "additionalProperties": false
     ///                },
     ///                "resource_stewardship": {
-    ///                  "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///                  "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///                },
     ///                "specialization": {
-    ///                  "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///                  "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///                },
     ///                "subject_key": {
     ///                  "type": "string"
@@ -221333,7 +221353,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///          ],
     ///          "properties": {
     ///            "boundary_pressure": {
-    ///              "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///              "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///            },
     ///            "composite_score": {
     ///              "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -221412,7 +221432,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///              "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///            },
     ///            "least_privilege": {
-    ///              "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///              "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///            },
     ///            "reliability": {
     ///              "type": "object",
@@ -221443,10 +221463,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///              "additionalProperties": false
     ///            },
     ///            "resource_stewardship": {
-    ///              "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///              "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///            },
     ///            "specialization": {
-    ///              "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///              "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///            },
     ///            "subject_key": {
     ///              "type": "string"
@@ -221591,7 +221611,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///      ],
     ///      "properties": {
     ///        "boundary_pressure": {
-    ///          "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///          "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///        },
     ///        "composite_score": {
     ///          "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -221670,7 +221690,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///          "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///        },
     ///        "least_privilege": {
-    ///          "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///          "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///        },
     ///        "reliability": {
     ///          "type": "object",
@@ -221701,10 +221721,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///          "additionalProperties": false
     ///        },
     ///        "resource_stewardship": {
-    ///          "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///          "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///        },
     ///        "specialization": {
-    ///          "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///          "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///        },
     ///        "subject_key": {
     ///          "type": "string"
@@ -221756,7 +221776,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///  ],
     ///  "properties": {
     ///    "boundary_pressure": {
-    ///      "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///      "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///    },
     ///    "composite_score": {
     ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -221835,7 +221855,7 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///      "$ref": "#/$defs/Sharedyjyewtzoeoyst"
     ///    },
     ///    "least_privilege": {
-    ///      "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///      "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///    },
     ///    "reliability": {
     ///      "type": "object",
@@ -221866,10 +221886,10 @@ pub mod trust_financial_agent_passport_presentation_response {
     ///      "additionalProperties": false
     ///    },
     ///    "resource_stewardship": {
-    ///      "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///      "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///    },
     ///    "specialization": {
-    ///      "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///      "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///    },
     ///    "subject_key": {
     ///      "type": "string"
@@ -221882,17 +221902,17 @@ pub mod trust_financial_agent_passport_presentation_response {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioFinancialAgentPassportPresentationResponseSignedBodyPresentationCredentialsItemCredentialCredentialSubjectMetrics {
-        pub boundary_pressure: super::shared::Sharedjgztisibvqoci,
+        pub boundary_pressure: super::shared::Sharedslwbgpcmholtw,
         pub composite_score: super::shared::Sharedfdzscnziexfbv,
         pub computed_at: i64,
         pub delegation_hygiene: ChioFinancialAgentPassportPresentationResponseSignedBodyPresentationCredentialsItemCredentialCredentialSubjectMetricsDelegationHygiene,
         pub effective_weight_sum: f64,
         pub history_depth: ChioFinancialAgentPassportPresentationResponseSignedBodyPresentationCredentialsItemCredentialCredentialSubjectMetricsHistoryDepth,
         pub incident_correlation: super::shared::Sharedyjyewtzoeoyst,
-        pub least_privilege: super::shared::Sharedztzwcosxcjeou,
+        pub least_privilege: super::shared::Sharedqwgtmejjsshbi,
         pub reliability: ChioFinancialAgentPassportPresentationResponseSignedBodyPresentationCredentialsItemCredentialCredentialSubjectMetricsReliability,
-        pub resource_stewardship: super::shared::Sharedfyxrnnylaexft,
-        pub specialization: super::shared::Sharedbwpyobohzdnfm,
+        pub resource_stewardship: super::shared::Sharedvgvoqbjhjccgp,
+        pub specialization: super::shared::Sharedmeznwvkxsgcyd,
         pub subject_key: ::std::string::String,
     }
     impl ::std::convert::From<
@@ -222754,7 +222774,7 @@ pub mod trust_fincred_premium_history_body {
     ///                  "committedLeaves": {
     ///                    "type": "array",
     ///                    "items": {
-    ///                      "$ref": "#/$defs/Sharedvbtxnkkaaaupw"
+    ///                      "$ref": "#/$defs/Sharedxtvxcgsfltinr"
     ///                    }
     ///                  },
     ///                  "cutoff": {
@@ -223109,7 +223129,7 @@ pub mod trust_fincred_premium_history_body {
     ///              "committedLeaves": {
     ///                "type": "array",
     ///                "items": {
-    ///                  "$ref": "#/$defs/Sharedvbtxnkkaaaupw"
+    ///                  "$ref": "#/$defs/Sharedxtvxcgsfltinr"
     ///                }
     ///              },
     ///              "cutoff": {
@@ -223304,7 +223324,7 @@ pub mod trust_fincred_premium_history_body {
     ///        "committedLeaves": {
     ///          "type": "array",
     ///          "items": {
-    ///            "$ref": "#/$defs/Sharedvbtxnkkaaaupw"
+    ///            "$ref": "#/$defs/Sharedxtvxcgsfltinr"
     ///          }
     ///        },
     ///        "cutoff": {
@@ -223446,7 +223466,7 @@ pub mod trust_fincred_premium_history_body {
     ///    "committedLeaves": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedvbtxnkkaaaupw"
+    ///        "$ref": "#/$defs/Sharedxtvxcgsfltinr"
     ///      }
     ///    },
     ///    "cutoff": {
@@ -223522,7 +223542,7 @@ pub mod trust_fincred_premium_history_body {
         #[serde(rename = "checkpointSequence")]
         pub checkpoint_sequence: i64,
         #[serde(rename = "committedLeaves")]
-        pub committed_leaves: ::std::vec::Vec<super::shared::Sharedvbtxnkkaaaupw>,
+        pub committed_leaves: ::std::vec::Vec<super::shared::Sharedxtvxcgsfltinr>,
         pub cutoff: i64,
         #[serde(rename = "disclosureDigest")]
         pub disclosure_digest: ::std::string::String,
@@ -223851,7 +223871,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///                  "committedLeaves": {
     ///                    "type": "array",
     ///                    "items": {
-    ///                      "$ref": "#/$defs/Sharedlabdggippryga"
+    ///                      "$ref": "#/$defs/Shareddbclkwtwrwnix"
     ///                    },
     ///                    "maxItems": 256,
     ///                    "minItems": 1
@@ -223880,7 +223900,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///                    "minimum": 0.0
     ///                  },
     ///                  "lowerBoundary": {
-    ///                    "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///                    "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///                  },
     ///                  "rangeRoot": {
     ///                    "type": "string",
@@ -223928,7 +223948,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///                    "pattern": "^did:chio:[0-9a-f]{64}$"
     ///                  },
     ///                  "upperBoundary": {
-    ///                    "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///                    "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///                  },
     ///                  "window": {
     ///                    "type": "object",
@@ -224276,7 +224296,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///              "committedLeaves": {
     ///                "type": "array",
     ///                "items": {
-    ///                  "$ref": "#/$defs/Sharedlabdggippryga"
+    ///                  "$ref": "#/$defs/Shareddbclkwtwrwnix"
     ///                },
     ///                "maxItems": 256,
     ///                "minItems": 1
@@ -224305,7 +224325,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///                "minimum": 0.0
     ///              },
     ///              "lowerBoundary": {
-    ///                "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///                "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///              },
     ///              "rangeRoot": {
     ///                "type": "string",
@@ -224353,7 +224373,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///                "pattern": "^did:chio:[0-9a-f]{64}$"
     ///              },
     ///              "upperBoundary": {
-    ///                "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///                "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///              },
     ///              "window": {
     ///                "type": "object",
@@ -224535,7 +224555,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///        "committedLeaves": {
     ///          "type": "array",
     ///          "items": {
-    ///            "$ref": "#/$defs/Sharedlabdggippryga"
+    ///            "$ref": "#/$defs/Shareddbclkwtwrwnix"
     ///          },
     ///          "maxItems": 256,
     ///          "minItems": 1
@@ -224564,7 +224584,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///          "minimum": 0.0
     ///        },
     ///        "lowerBoundary": {
-    ///          "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///          "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///        },
     ///        "rangeRoot": {
     ///          "type": "string",
@@ -224612,7 +224632,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///          "pattern": "^did:chio:[0-9a-f]{64}$"
     ///        },
     ///        "upperBoundary": {
-    ///          "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///          "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///        },
     ///        "window": {
     ///          "type": "object",
@@ -224731,7 +224751,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///    "committedLeaves": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedlabdggippryga"
+    ///        "$ref": "#/$defs/Shareddbclkwtwrwnix"
     ///      },
     ///      "maxItems": 256,
     ///      "minItems": 1
@@ -224760,7 +224780,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///      "minimum": 0.0
     ///    },
     ///    "lowerBoundary": {
-    ///      "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///      "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///    },
     ///    "rangeRoot": {
     ///      "type": "string",
@@ -224808,7 +224828,7 @@ pub mod trust_fincred_settlement_reliability_body {
     ///      "pattern": "^did:chio:[0-9a-f]{64}$"
     ///    },
     ///    "upperBoundary": {
-    ///      "$ref": "#/$defs/Sharedpswdqzggofitk"
+    ///      "$ref": "#/$defs/Shareddkuxyocjjfrjs"
     ///    },
     ///    "window": {
     ///      "type": "object",
@@ -224849,7 +224869,7 @@ pub mod trust_fincred_settlement_reliability_body {
         #[serde(rename = "checkpointSequence")]
         pub checkpoint_sequence: ::std::num::NonZeroU64,
         #[serde(rename = "committedLeaves")]
-        pub committed_leaves: ::std::vec::Vec<super::shared::Sharedlabdggippryga>,
+        pub committed_leaves: ::std::vec::Vec<super::shared::Shareddbclkwtwrwnix>,
         pub cutoff: i64,
         #[serde(rename = "disclosureDigest")]
         pub disclosure_digest: ChioFincredSettlementReliabilityV1SignedBodyEvidenceSourceCompletenessAttestationsItemBodyDisclosureDigest,
@@ -224860,7 +224880,7 @@ pub mod trust_fincred_settlement_reliability_body {
         #[serde(rename = "issuedAt")]
         pub issued_at: i64,
         #[serde(rename = "lowerBoundary")]
-        pub lower_boundary: super::shared::Sharedpswdqzggofitk,
+        pub lower_boundary: super::shared::Shareddkuxyocjjfrjs,
         #[serde(rename = "rangeRoot")]
         pub range_root: ChioFincredSettlementReliabilityV1SignedBodyEvidenceSourceCompletenessAttestationsItemBodyRangeRoot,
         pub schema: ::serde_json::Value,
@@ -224880,7 +224900,7 @@ pub mod trust_fincred_settlement_reliability_body {
         pub store_generation: ::std::num::NonZeroU64,
         pub subject: ChioFincredSettlementReliabilityV1SignedBodyEvidenceSourceCompletenessAttestationsItemBodySubject,
         #[serde(rename = "upperBoundary")]
-        pub upper_boundary: super::shared::Sharedpswdqzggofitk,
+        pub upper_boundary: super::shared::Shareddkuxyocjjfrjs,
         pub window: ChioFincredSettlementReliabilityV1SignedBodyEvidenceSourceCompletenessAttestationsItemBodyWindow,
     }
     impl ::std::convert::From<
@@ -226803,7 +226823,7 @@ pub mod trust_fincred_source_completeness_attestation_body {
     ///    "committedLeaves": {
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/$defs/Sharedvbtxnkkaaaupw"
+    ///        "$ref": "#/$defs/Sharedxtvxcgsfltinr"
     ///      }
     ///    },
     ///    "cutoff": {
@@ -226879,7 +226899,7 @@ pub mod trust_fincred_source_completeness_attestation_body {
         #[serde(rename = "checkpointSequence")]
         pub checkpoint_sequence: i64,
         #[serde(rename = "committedLeaves")]
-        pub committed_leaves: ::std::vec::Vec<super::shared::Sharedvbtxnkkaaaupw>,
+        pub committed_leaves: ::std::vec::Vec<super::shared::Sharedxtvxcgsfltinr>,
         pub cutoff: i64,
         #[serde(rename = "disclosureDigest")]
         pub disclosure_digest: ::std::string::String,
@@ -227744,7 +227764,7 @@ pub mod trust_portable_reputation_summary {
     ///      ],
     ///      "properties": {
     ///        "boundary_pressure": {
-    ///          "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///          "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///        },
     ///        "composite_score": {
     ///          "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -227836,7 +227856,7 @@ pub mod trust_portable_reputation_summary {
     ///          "additionalProperties": false
     ///        },
     ///        "least_privilege": {
-    ///          "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///          "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///        },
     ///        "reliability": {
     ///          "type": "object",
@@ -227867,10 +227887,10 @@ pub mod trust_portable_reputation_summary {
     ///          "additionalProperties": false
     ///        },
     ///        "resource_stewardship": {
-    ///          "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///          "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///        },
     ///        "specialization": {
-    ///          "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///          "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///        },
     ///        "subject_key": {
     ///          "type": "string"
@@ -227946,7 +227966,7 @@ pub mod trust_portable_reputation_summary {
     ///  ],
     ///  "properties": {
     ///    "boundary_pressure": {
-    ///      "$ref": "#/$defs/Sharedjgztisibvqoci"
+    ///      "$ref": "#/$defs/Sharedslwbgpcmholtw"
     ///    },
     ///    "composite_score": {
     ///      "$ref": "#/$defs/Sharedfdzscnziexfbv"
@@ -228038,7 +228058,7 @@ pub mod trust_portable_reputation_summary {
     ///      "additionalProperties": false
     ///    },
     ///    "least_privilege": {
-    ///      "$ref": "#/$defs/Sharedztzwcosxcjeou"
+    ///      "$ref": "#/$defs/Sharedqwgtmejjsshbi"
     ///    },
     ///    "reliability": {
     ///      "type": "object",
@@ -228069,10 +228089,10 @@ pub mod trust_portable_reputation_summary {
     ///      "additionalProperties": false
     ///    },
     ///    "resource_stewardship": {
-    ///      "$ref": "#/$defs/Sharedfyxrnnylaexft"
+    ///      "$ref": "#/$defs/Sharedvgvoqbjhjccgp"
     ///    },
     ///    "specialization": {
-    ///      "$ref": "#/$defs/Sharedbwpyobohzdnfm"
+    ///      "$ref": "#/$defs/Sharedmeznwvkxsgcyd"
     ///    },
     ///    "subject_key": {
     ///      "type": "string"
@@ -228085,7 +228105,7 @@ pub mod trust_portable_reputation_summary {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioPortableReputationSummarySignedBodyScorecard {
-        pub boundary_pressure: super::shared::Sharedjgztisibvqoci,
+        pub boundary_pressure: super::shared::Sharedslwbgpcmholtw,
         pub composite_score: super::shared::Sharedfdzscnziexfbv,
         pub computed_at: i64,
         pub delegation_hygiene: ChioPortableReputationSummarySignedBodyScorecardDelegationHygiene,
@@ -228093,10 +228113,10 @@ pub mod trust_portable_reputation_summary {
         pub history_depth: ChioPortableReputationSummarySignedBodyScorecardHistoryDepth,
         pub incident_correlation:
             ChioPortableReputationSummarySignedBodyScorecardIncidentCorrelation,
-        pub least_privilege: super::shared::Sharedztzwcosxcjeou,
+        pub least_privilege: super::shared::Sharedqwgtmejjsshbi,
         pub reliability: ChioPortableReputationSummarySignedBodyScorecardReliability,
-        pub resource_stewardship: super::shared::Sharedfyxrnnylaexft,
-        pub specialization: super::shared::Sharedbwpyobohzdnfm,
+        pub resource_stewardship: super::shared::Sharedvgvoqbjhjccgp,
+        pub specialization: super::shared::Sharedmeznwvkxsgcyd,
         pub subject_key: ::std::string::String,
     }
     impl ::std::convert::From<&ChioPortableReputationSummarySignedBodyScorecard>
@@ -228880,7 +228900,7 @@ pub mod trust_reputation_credential {
     ///      }
     ///    },
     ///    "credentialSubject": {
-    ///      "$ref": "#/$defs/Sharedgwhgnjoicurpw"
+    ///      "$ref": "#/$defs/Sharednzxrgefdkeogz"
     ///    },
     ///    "enterpriseIdentityProvenance": {
     ///      "type": "object",
@@ -228974,7 +228994,7 @@ pub mod trust_reputation_credential {
     ///      "additionalProperties": false
     ///    },
     ///    "evidence": {
-    ///      "$ref": "#/$defs/Sharedcvjuxmrtygbri"
+    ///      "$ref": "#/$defs/Sharednbjlgppygrnfb"
     ///    },
     ///    "expirationDate": {
     ///      "type": "string"
@@ -229002,7 +229022,7 @@ pub mod trust_reputation_credential {
         #[serde(rename = "@context")]
         pub context: ::std::vec::Vec<::std::string::String>,
         #[serde(rename = "credentialSubject")]
-        pub credential_subject: super::shared::Sharedgwhgnjoicurpw,
+        pub credential_subject: super::shared::Sharednzxrgefdkeogz,
         #[serde(
             rename = "enterpriseIdentityProvenance",
             default,
@@ -229010,7 +229030,7 @@ pub mod trust_reputation_credential {
         )]
         pub enterprise_identity_provenance:
             ::std::option::Option<ChioReputationCredentialSignedBodyEnterpriseIdentityProvenance>,
-        pub evidence: super::shared::Sharedcvjuxmrtygbri,
+        pub evidence: super::shared::Sharednbjlgppygrnfb,
         #[serde(rename = "expirationDate")]
         pub expiration_date: ::std::string::String,
         #[serde(rename = "issuanceDate")]
@@ -233380,7 +233400,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     ///      ],
     ///      "properties": {
     ///        "beneficiary_identity_binding": {
-    ///          "$ref": "#/$defs/Sharedtwitxmxxwpjzz"
+    ///          "$ref": "#/$defs/Sharedctquwrmkhjrza"
     ///        },
     ///        "block": {
     ///          "$ref": "#/$defs/Sharedawowfxqsenqjn"
@@ -234393,7 +234413,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     ///              "additionalProperties": false
     ///            },
     ///            "key_binding_certificate": {
-    ///              "$ref": "#/$defs/Sharedtwitxmxxwpjzz"
+    ///              "$ref": "#/$defs/Sharedctquwrmkhjrza"
     ///            },
     ///            "receipt": {
     ///              "type": "object",
@@ -234764,7 +234784,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     ///  ],
     ///  "properties": {
     ///    "beneficiary_identity_binding": {
-    ///      "$ref": "#/$defs/Sharedtwitxmxxwpjzz"
+    ///      "$ref": "#/$defs/Sharedctquwrmkhjrza"
     ///    },
     ///    "block": {
     ///      "$ref": "#/$defs/Sharedawowfxqsenqjn"
@@ -234931,7 +234951,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioWeb3SettlementProofBundleV1SignedBodyChainSnapshot {
-        pub beneficiary_identity_binding: super::shared::Sharedtwitxmxxwpjzz,
+        pub beneficiary_identity_binding: super::shared::Sharedctquwrmkhjrza,
         pub block: super::shared::Sharedawowfxqsenqjn,
         pub bond: ChioWeb3SettlementProofBundleV1SignedBodyChainSnapshotBond,
         pub chain_id: ::std::string::String,
@@ -236213,7 +236233,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     ///          "additionalProperties": false
     ///        },
     ///        "key_binding_certificate": {
-    ///          "$ref": "#/$defs/Sharedtwitxmxxwpjzz"
+    ///          "$ref": "#/$defs/Sharedctquwrmkhjrza"
     ///        },
     ///        "receipt": {
     ///          "type": "object",
@@ -237870,7 +237890,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     ///      "additionalProperties": false
     ///    },
     ///    "key_binding_certificate": {
-    ///      "$ref": "#/$defs/Sharedtwitxmxxwpjzz"
+    ///      "$ref": "#/$defs/Sharedctquwrmkhjrza"
     ///    },
     ///    "receipt": {
     ///      "type": "object",
@@ -238160,7 +238180,7 @@ pub mod web3_web3_settlement_proof_bundle_body {
     pub struct ChioWeb3SettlementProofBundleV1SignedBodySettlementReceiptReconciledAnchorProof {
         pub chain_anchor: ChioWeb3SettlementProofBundleV1SignedBodySettlementReceiptReconciledAnchorProofChainAnchor,
         pub checkpoint_statement: ChioWeb3SettlementProofBundleV1SignedBodySettlementReceiptReconciledAnchorProofCheckpointStatement,
-        pub key_binding_certificate: super::shared::Sharedtwitxmxxwpjzz,
+        pub key_binding_certificate: super::shared::Sharedctquwrmkhjrza,
         pub receipt: ChioWeb3SettlementProofBundleV1SignedBodySettlementReceiptReconciledAnchorProofReceipt,
         pub receipt_inclusion: ChioWeb3SettlementProofBundleV1SignedBodySettlementReceiptReconciledAnchorProofReceiptInclusion,
         pub schema: ::std::string::String,
@@ -242459,7 +242479,7 @@ pub mod work_response {
     ///          "additionalProperties": false
     ///        },
     ///        {
-    ///          "$ref": "#/$defs/Sharedgdyulitxrbeuj"
+    ///          "$ref": "#/$defs/Sharedjoqelvmxmsluq"
     ///        },
     ///        {
     ///          "type": "object",
@@ -242490,7 +242510,7 @@ pub mod work_response {
     ///                  "additionalProperties": false
     ///                },
     ///                {
-    ///                  "$ref": "#/$defs/Sharedgdyulitxrbeuj"
+    ///                  "$ref": "#/$defs/Sharedjoqelvmxmsluq"
     ///                },
     ///                {
     ///                  "type": "object",
@@ -242541,7 +242561,7 @@ pub mod work_response {
     ///                  "additionalProperties": false
     ///                },
     ///                {
-    ///                  "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///                  "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///                }
     ///              ]
     ///            }
@@ -242597,7 +242617,7 @@ pub mod work_response {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedgdyulitxrbeuj"
+    ///      "$ref": "#/$defs/Sharedjoqelvmxmsluq"
     ///    },
     ///    {
     ///      "type": "object",
@@ -242628,7 +242648,7 @@ pub mod work_response {
     ///              "additionalProperties": false
     ///            },
     ///            {
-    ///              "$ref": "#/$defs/Sharedgdyulitxrbeuj"
+    ///              "$ref": "#/$defs/Sharedjoqelvmxmsluq"
     ///            },
     ///            {
     ///              "type": "object",
@@ -242679,7 +242699,7 @@ pub mod work_response {
     ///              "additionalProperties": false
     ///            },
     ///            {
-    ///              "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///              "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///            }
     ///          ]
     ///        }
@@ -242697,7 +242717,7 @@ pub mod work_response {
             kind: ::serde_json::Value,
             prepared: Prepared,
         },
-        Variant1(super::shared::Sharedgdyulitxrbeuj),
+        Variant1(super::shared::Sharedjoqelvmxmsluq),
         Variant2 {
             kind: ::serde_json::Value,
             result: WorkResponseV1BodyVariant2Result,
@@ -242708,8 +242728,8 @@ pub mod work_response {
             value.clone()
         }
     }
-    impl ::std::convert::From<super::shared::Sharedgdyulitxrbeuj> for WorkResponseV1Body {
-        fn from(value: super::shared::Sharedgdyulitxrbeuj) -> Self {
+    impl ::std::convert::From<super::shared::Sharedjoqelvmxmsluq> for WorkResponseV1Body {
+        fn from(value: super::shared::Sharedjoqelvmxmsluq) -> Self {
             Self::Variant1(value)
         }
     }
@@ -242737,7 +242757,7 @@ pub mod work_response {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedgdyulitxrbeuj"
+    ///      "$ref": "#/$defs/Sharedjoqelvmxmsluq"
     ///    },
     ///    {
     ///      "type": "object",
@@ -242788,7 +242808,7 @@ pub mod work_response {
     ///      "additionalProperties": false
     ///    },
     ///    {
-    ///      "$ref": "#/$defs/Sharedicbjopwdxqxli"
+    ///      "$ref": "#/$defs/Sharedcxgoytffyngil"
     ///    }
     ///  ]
     ///}
@@ -242801,7 +242821,7 @@ pub mod work_response {
             kind: ::serde_json::Value,
             view: super::shared::View,
         },
-        Variant1(super::shared::Sharedgdyulitxrbeuj),
+        Variant1(super::shared::Sharedjoqelvmxmsluq),
         Variant2 {
             kind: ::serde_json::Value,
             prepared: Prepared,
@@ -242814,20 +242834,20 @@ pub mod work_response {
             kind: ::serde_json::Value,
             profile: Profile,
         },
-        Variant5(super::shared::Sharedicbjopwdxqxli),
+        Variant5(super::shared::Sharedcxgoytffyngil),
     }
     impl ::std::convert::From<&Self> for WorkResponseV1BodyVariant2Result {
         fn from(value: &WorkResponseV1BodyVariant2Result) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<super::shared::Sharedgdyulitxrbeuj> for WorkResponseV1BodyVariant2Result {
-        fn from(value: super::shared::Sharedgdyulitxrbeuj) -> Self {
+    impl ::std::convert::From<super::shared::Sharedjoqelvmxmsluq> for WorkResponseV1BodyVariant2Result {
+        fn from(value: super::shared::Sharedjoqelvmxmsluq) -> Self {
             Self::Variant1(value)
         }
     }
-    impl ::std::convert::From<super::shared::Sharedicbjopwdxqxli> for WorkResponseV1BodyVariant2Result {
-        fn from(value: super::shared::Sharedicbjopwdxqxli) -> Self {
+    impl ::std::convert::From<super::shared::Sharedcxgoytffyngil> for WorkResponseV1BodyVariant2Result {
+        fn from(value: super::shared::Sharedcxgoytffyngil) -> Self {
             Self::Variant5(value)
         }
     }
@@ -242901,7 +242921,7 @@ pub mod work_work_dispatch_permit {
     ///          ],
     ///          "properties": {
     ///            "body": {
-    ///              "$ref": "#/$defs/Sharedyawrwqorxkkem"
+    ///              "$ref": "#/$defs/Sharedrxpjpyguiwned"
     ///            },
     ///            "signature": {
     ///              "type": "string"
@@ -243059,7 +243079,7 @@ pub mod work_work_dispatch_permit {
     ///      ],
     ///      "properties": {
     ///        "body": {
-    ///          "$ref": "#/$defs/Sharedyawrwqorxkkem"
+    ///          "$ref": "#/$defs/Sharedrxpjpyguiwned"
     ///        },
     ///        "signature": {
     ///          "type": "string"
@@ -243197,7 +243217,7 @@ pub mod work_work_dispatch_permit {
     ///  ],
     ///  "properties": {
     ///    "body": {
-    ///      "$ref": "#/$defs/Sharedyawrwqorxkkem"
+    ///      "$ref": "#/$defs/Sharedrxpjpyguiwned"
     ///    },
     ///    "signature": {
     ///      "type": "string"
@@ -243213,7 +243233,7 @@ pub mod work_work_dispatch_permit {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioWorkDispatchPermitSignedBodyBodySelection {
-        pub body: super::shared::Sharedyawrwqorxkkem,
+        pub body: super::shared::Sharedrxpjpyguiwned,
         pub signature: ::std::string::String,
         pub signer: ::std::string::String,
     }
@@ -243585,7 +243605,7 @@ pub mod work_work_offer {
     ///  ],
     ///  "properties": {
     ///    "body": {
-    ///      "$ref": "#/$defs/Sharedjzhcqmxuxepvk"
+    ///      "$ref": "#/$defs/Sharedeuwtxctvanqxo"
     ///    },
     ///    "signer": {
     ///      "type": "string"
@@ -243598,7 +243618,7 @@ pub mod work_work_offer {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioWorkOfferSignedBody {
-        pub body: super::shared::Sharedjzhcqmxuxepvk,
+        pub body: super::shared::Sharedeuwtxctvanqxo,
         pub signer: ::std::string::String,
     }
     impl ::std::convert::From<&ChioWorkOfferSignedBody> for ChioWorkOfferSignedBody {
@@ -243649,7 +243669,7 @@ pub mod work_work_selection {
     ///  ],
     ///  "properties": {
     ///    "body": {
-    ///      "$ref": "#/$defs/Sharedyawrwqorxkkem"
+    ///      "$ref": "#/$defs/Sharedrxpjpyguiwned"
     ///    },
     ///    "signer": {
     ///      "type": "string"
@@ -243662,7 +243682,7 @@ pub mod work_work_selection {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct ChioWorkSelectionSignedBody {
-        pub body: super::shared::Sharedyawrwqorxkkem,
+        pub body: super::shared::Sharedrxpjpyguiwned,
         pub signer: ::std::string::String,
     }
     impl ::std::convert::From<&ChioWorkSelectionSignedBody> for ChioWorkSelectionSignedBody {

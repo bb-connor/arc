@@ -155,15 +155,8 @@ relay path, including catch-up and future replay endpoints.
   local signing keys, revocation publication requests, revocation checkpoints,
   peer pins, and verifier trust bundles. New authority emitters write
   `chio.federation.*` wrapper IDs.
-- `cargo xtask check fixtures runtime`,
-  `cargo xtask check fixtures transit`, and
-  `scripts/check-chio-authority-issuance.sh` own Chio pheromone schema,
-  fixture, public receive/query CLI validation, and federation authority
+- `scripts/check-chio-authority-issuance.sh` owns federation authority
   issuance validation.
-- `cargo xtask check fixtures <relay-facet>` and
-  `cargo xtask check fixtures directory-lifecycle` own relay, relay ops,
-  directory lifecycle, observability, and relay alert validation. The 15
-  pheromone facets are enumerated in `ci-gates/pheromone.toml`.
 - `scripts/check-chio-runtime-spine.sh`, `scripts/check-chio-runtime-policy.sh`,
   `scripts/check-chio-runtime-proof-parity.sh`,
   `scripts/check-chio-runtime-ops-hardening.sh`, and
@@ -173,14 +166,9 @@ relay path, including catch-up and future replay endpoints.
   `scripts/check-chio-treaty-bound-provenance.sh`, and
   `scripts/check-chio-live-treaty-buyer-closure.sh` own proof package,
   treaty-bound provenance, and live treaty buyer closure validation.
-- `spec/CHIO_PHEROMONE.md` and
-  `docs/release/CHIO_PHEROMONE_RELAY_RUNBOOK.md` are the active Chio-named
-  pheromone spec and relay runbook, and `docs/release/chio-pheromone-relay/`
-  owns the active relay operator examples. The active Chio pheromone spec no
+- `spec/CHIO_PHEROMONE.md` is the active Chio-named pheromone spec. It no
   longer cites Chio-named design docs, and the Chio pheromone transit gate
-  rejects reintroduction of Chio-named references in that active spec. The
-  active Chio relay runbook likewise contains only Chio-native operator
-  wording, and the relay gate rejects retired references in that runbook.
+  rejects reintroduction of Chio-named references in that active spec.
 - Generated help for normal public Chio federation, runtime, and pheromone
   commands uses Chio material names.
 - `chio receipt explain bilateral` JSON and human output describe the DSSE
@@ -674,7 +662,7 @@ when the commitment was signed before revocation; historical verification may
 expose an explicit as-of mode.
 
 Current verification:
-`cargo xtask check fixtures runtime --schema-only` validates a Chio-native
+`cargo xtask check fixtures runtime-policy --schema-only` validates a Chio-native
 trust-floor state against
 `spec/schemas/chio-runtime/v1/trust-floor-state.schema.json`.
 

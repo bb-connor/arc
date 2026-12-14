@@ -10,9 +10,8 @@ name: Chio Runtime
 # Path-scoping trade-off: a single matrix workflow has one `on:` block and
 # cannot express per-matrix-entry path filters, so the union `on.paths` below
 # over-triggers - a change matching any one leg's paths runs all five legs,
-# some redundantly. The pheromone workflows stay separate to avoid exactly this
-# (see .github/workflows/README.md "Why not one matrix workflow"); the runtime
-# family tolerates the redundant legs, which are cheap and fail-fast.
+# some redundantly. The runtime family tolerates the redundant legs, which are
+# cheap and fail-fast.
 
 on:
   pull_request:

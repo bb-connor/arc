@@ -6,8 +6,9 @@
 //! Tenant IDs come from signed receipt bodies.
 
 use std::fs;
+use std::sync::Arc;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
@@ -16,12 +17,15 @@ use chio_store_sqlite::SqliteReceiptStore;
 
 use chio_test_support::prelude::*;
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
+
 #[test]
 fn point_reads_bind_ids_to_authenticated_tenants() -> Result<(), Box<dyn std::error::Error>> {
     use chio_kernel::{receipt_query::ReceiptReadError, ReceiptReadContext, ReceiptStoreError};
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("point-reads.sqlite");
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let receipts = [
         signed_receipt("a", "cap-a", Some("tenant-A")),
         signed_receipt("b", "cap-b", Some("tenant-B")),
@@ -52,7 +56,7 @@ fn point_reads_bind_ids_to_authenticated_tenants() -> Result<(), Box<dyn std::er
             .is_some());
     }
     drop(store);
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = open_store(&path)?;
     let context = ReceiptReadContext::authenticated_tenant("tenant-A");
     assert!(store
         .load_chio_receipt_with_context(&receipts[0].id, &context)?
@@ -116,8 +120,19 @@ fn cleanup(path: &std::path::Path) {
     let _ = fs::remove_file(format!("{}-shm", path.display()));
 }
 
+fn kernel_keypair() -> Keypair {
+    Keypair::from_seed(&[0x51; 32])
+}
+
+fn open_store(path: &std::path::Path) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
+    Ok(SqliteReceiptStore::open(
+        path,
+        receipt_trust::receipt_trust(&kernel_keypair())?,
+    )?)
+}
+
 fn signed_receipt(id: &str, capability_id: &str, tenant: Option<&str>) -> ChioReceipt {
-    let kp = Keypair::generate();
+    let kp = kernel_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -140,10 +155,10 @@ fn signed_receipt(id: &str, capability_id: &str, tenant: Option<&str>) -> ChioRe
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: tenant.map(str::to_string),
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: None,
         },
-        &kp,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp)),
     )
     .test_expect("signed receipt")
 }
@@ -175,7 +190,7 @@ fn operator_tenant_query(tenant: String) -> ReceiptQuery {
 #[test]
 fn tenant_filter_without_read_context_fails_closed() {
     let (_path_dir, path) = temp_sqlite_path("tenant-isolation-missing-context");
-    let store = SqliteReceiptStore::open(&path).test_expect("open store");
+    let store = open_store(&path).test_expect("open store");
 
     let err = store
         .query_receipts(&ReceiptQuery {
@@ -199,7 +214,7 @@ fn tenant_filter_without_read_context_fails_closed() {
 #[test]
 fn tenant_scoped_queries_exclude_other_tenants_and_unattributed_rows() {
     let (_path_dir, path) = temp_sqlite_path("tenant-isolation");
-    let store = SqliteReceiptStore::open(&path).test_expect("open store");
+    let store = open_store(&path).test_expect("open store");
 
     // 5 receipts for tenant A.
     for i in 0..5 {
@@ -282,7 +297,7 @@ fn tenant_scoped_queries_exclude_other_tenants_and_unattributed_rows() {
 #[test]
 fn explicit_admin_context_returns_all_rows_regardless_of_tags() {
     let (_path_dir, path) = temp_sqlite_path("tenant-isolation-all");
-    let store = SqliteReceiptStore::open(&path).test_expect("open store");
+    let store = open_store(&path).test_expect("open store");
 
     // Three distinct tenants + untagged nulls.
     for (tenant, count) in [
@@ -315,7 +330,7 @@ fn tenant_a_queries_never_return_tenant_b_rows() {
     // Receipts from tenant A are invisible to tenant B queries.
     // Verify isolation in both directions.
     let (_path_dir, path) = temp_sqlite_path("tenant-isolation-cross");
-    let store = SqliteReceiptStore::open(&path).test_expect("open store");
+    let store = open_store(&path).test_expect("open store");
 
     let a = signed_receipt("rcpt-secret-a", "cap-a", Some("tenant-A"));
     let b = signed_receipt("rcpt-secret-b", "cap-b", Some("tenant-B"));

@@ -6,13 +6,27 @@ use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantClaimHistoryV1, RuntimeParticipantClaimReferenceV1,
     RuntimeParticipantDisposition,
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::{ChioKernel, KernelConfig};
 
 fn kernel(fixture: &Fixture) -> TestResult<ChioKernel> {
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(super::super::super::retained_request::original_signer()?)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: super::super::super::retained_request::original_signer()?,
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: super::super::super::retained_request::original_policy_hash(),
             allow_sampling: false,
@@ -29,7 +43,7 @@ fn kernel(fixture: &Fixture) -> TestResult<ChioKernel> {
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),

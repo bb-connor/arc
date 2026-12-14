@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::super::reclaim_abandoned_snapshots;
 use crate::receipt_query_snapshot_backing::snapshot_parent_of;
-use crate::receipt_store::SqliteReceiptStore;
+use super::support::open_store;
 
 fn private_directory(path: &Path) {
     std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
@@ -59,7 +59,7 @@ fn closed_store_with_abandoned_snapshots() -> (tempfile::TempDir, PathBuf, Vec<P
         .tempdir()
         .unwrap();
     let live = root.path().join("live.db");
-    drop(SqliteReceiptStore::open(&live).unwrap());
+    drop(open_store(&live));
     wait_for_last_close(&live);
     let parent = snapshot_parent_of(&live);
     private_directory(&parent);
@@ -93,14 +93,14 @@ fn abandoned_snapshots_are_reclaimed_before_the_store_opens_without_touching_it(
         before,
         "reclamation touched the receipt database"
     );
-    drop(SqliteReceiptStore::open(&live).unwrap());
+    drop(open_store(&live));
 }
 
 #[test]
 fn opening_the_store_writes_before_anything_else_reclaims_abandoned_snapshots() {
     let (_root, live, abandoned) = closed_store_with_abandoned_snapshots();
     let before = source_files(&live);
-    let store = SqliteReceiptStore::open(&live).unwrap();
+    let store = open_store(&live);
     // The open wrote to the receipt database's files (at least its WAL and
     // shared-memory files), and nothing reclaimed the abandoned snapshots
     // first: on a full data filesystem this open is where startup would fail.

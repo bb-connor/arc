@@ -5,7 +5,6 @@ mod returned_output_guard;
 
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::evaluation::OriginalEvaluationAuthority;
 use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
@@ -22,18 +21,6 @@ pub(super) struct Original {
     pub(super) restart_config: KernelConfig,
 }
 
-pub(super) fn evaluation<'a>(
-    kernel: &'a ChioKernel,
-    snapshot: &'a Arc<KernelAuthoritySnapshot>,
-    request: &'a ToolCallRequest,
-) -> Result<OriginalEvaluationAuthority<'a>, KernelError> {
-    OriginalEvaluationAuthority::for_test_evaluation(
-        kernel,
-        snapshot,
-        request,
-        ReceiptTenant::LocalSystem,
-    )
-}
 
 pub(super) struct RecoveryFixture {
     pub(super) kernel: ChioKernel,
@@ -243,7 +230,6 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
     conflict.arguments = serde_json::json!({"record": "ledger-7", "value": "reopened"});
     // The first registry must fence changed arguments. Independently enroll
     // a second binding so the original store conflict is still exercised.
-    let changed = evaluation(&kernel, &original.snapshot, &conflict).expect("changed arguments");
     // Independently prepare the same challenger twice. Only the first
     // capture happens before dispatch. The second must fail after the row
     // exists even with the right issuer, request and an unused registry.
@@ -260,11 +246,8 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
         .retain_competing_attempt(&other, &conflict)
         .expect("retain competing authority before either admission");
     assert!(!store.has_operation());
-    let separate = evaluation(&other, &other_snapshot, &conflict).expect("separate evaluation");
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
-    let retry = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("first durable dispatch");
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(
@@ -278,7 +261,7 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
         .verify_signature_for_subject(&original.receipt, &original.subject.id())
         .expect("verify original receipt"));
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("exact replay delivery");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(replay.receipt.id, response.receipt.id);
@@ -293,7 +276,7 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
     assert_eq!(store.operation(), operation);
     let receipts = kernel.receipt_log().len();
     let refused = kernel
-        .evaluate_tool_call_blocking(changed, &conflict)
+        .evaluate_tool_call_blocking(&conflict)
         .expect_err("unregistered binding");
     assert!(
         matches!(
@@ -310,7 +293,7 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
     assert_eq!(store.operation(), operation);
     let other_receipts = other.receipt_log().len();
     let conflict = other
-        .evaluate_tool_call_blocking(separate, &conflict)
+        .evaluate_tool_call_blocking(&conflict)
         .expect_err("conflicting replay must not mint another receipt");
     assert!(
         matches!(&conflict, KernelError::OperationConflict { operation_id } if operation_id == operation.binding().operation_id().as_str()),
@@ -336,10 +319,8 @@ fn durable_completion_projects_the_canonical_receipt_idempotently() {
         .set_receipt_store(Box::new(projection.clone()))
         .expect("receipt projection store");
 
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
-    let retry = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("durable receipt projection");
     assert_same_receipt(
         projection.receipt().as_ref().expect("projected receipt"),
@@ -348,7 +329,7 @@ fn durable_completion_projects_the_canonical_receipt_idempotently() {
     assert_eq!(projection.successful_appends(), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("idempotent durable receipt projection replay");
     assert_same_receipt(&replay.receipt, &response.receipt);
     assert_eq!(projection.successful_appends(), 1);
@@ -370,10 +351,8 @@ fn completed_replay_heals_a_failed_receipt_projection_without_redispatch() {
         .set_receipt_store(Box::new(projection.clone()))
         .expect("receipt projection store");
 
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
-    let retry = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     let error = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("receipt projection failure must fail closed");
     assert!(error
         .to_string()
@@ -386,7 +365,7 @@ fn completed_replay_heals_a_failed_receipt_projection_without_redispatch() {
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("completed replay must heal receipt projection");
     assert_same_receipt(
         projection.receipt().as_ref().expect("healed receipt"),
@@ -444,9 +423,8 @@ fn admission_receipt_reconciliation_heals_a_crash_gap_before_serving() {
         .expect("qualified admission store");
     recovered_kernel.set_budget_store_handle(store.budget_store());
 
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     let completed = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("canonical admission completion");
 
     assert_original_pair(
@@ -483,12 +461,10 @@ fn failed_tool_return_persistence_terminalizes_unknown_and_blocks_redispatch() {
         &original.verified,
         &request,
     );
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
-    let retry = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     store.fail_next_outcome_write();
 
     let response = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("unrecordable return persists its original terminal refusal");
     assert_eq!(
         response.reason.as_deref(),
@@ -521,7 +497,7 @@ fn failed_tool_return_persistence_terminalizes_unknown_and_blocks_redispatch() {
 
     assert_unknown_replay(
         &incident,
-        kernel.evaluate_tool_call_blocking(retry, &request),
+        kernel.evaluate_tool_call_blocking(&request),
         &retained,
         &store,
     );
@@ -543,12 +519,10 @@ fn failed_terminal_projection_retains_finalizing_operation_and_blocks_redispatch
         calls: invocations,
         original,
     } = plain("durable-terminal-projection-failure").expect("independent plain admission");
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
-    let retry = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     store.fail_next_terminal_projection();
 
     let error = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("terminal projection failure must fail closed");
     assert_eq!(error.report().code, "CHIO-KERNEL-RECEIPT-PERSISTENCE");
     assert!(matches!(
@@ -569,7 +543,7 @@ fn failed_terminal_projection_retains_finalizing_operation_and_blocks_redispatch
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 
     let replay = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("retained finalization must recover delivery");
     assert_eq!(replay.verdict, Verdict::Allow);
     assert_eq!(
@@ -637,13 +611,10 @@ fn finalization_recovers_after_store_owner_rotation() {
     checking_server(&mut recovered_kernel, &store, &invocations);
 
     let second_snapshot = recovered_kernel.authority_snapshot();
-    let second =
-        evaluation(&recovered_kernel, &second_snapshot, &request).expect("new owner selection");
-    let first = evaluation(&kernel, &original.snapshot, &request).expect("original evaluation");
     store.fail_next_evaluation_begin();
 
     kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash must fail closed");
     assert_eq!(
         store.operation().state(),
@@ -659,7 +630,7 @@ fn finalization_recovers_after_store_owner_rotation() {
     );
     store.rotate_fence(rotated_fence);
     let recovered = recovered_kernel
-        .evaluate_tool_call_blocking(second, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("new serving owner must finish retained finalization");
     assert_original_pair(
         &original.enrollment,

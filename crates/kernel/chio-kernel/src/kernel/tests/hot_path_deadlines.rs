@@ -337,17 +337,6 @@ impl DeadlineRequest {
         })
     }
 
-    fn original<'a>(
-        &'a self,
-        owner: &'a ChioKernel,
-    ) -> Result<crate::OriginalEvaluationAuthority<'a>, KernelError> {
-        crate::OriginalEvaluationAuthority::for_test_evaluation(
-            owner,
-            &self.snapshot,
-            &self.request,
-            self.tenant,
-        )
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -362,11 +351,10 @@ async fn guard_pipeline_budget_denies_hung_guard_and_frees_worker(
     kernel.register_tool_server(Box::new(EchoServer::new("srv-hpd", vec!["noop"])));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-hpd-guard", "srv-hpd")?;
-    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
     let elapsed = start.elapsed();
 
@@ -399,11 +387,10 @@ async fn per_guard_budget_bounds_single_guard_not_pipeline(
     kernel.register_tool_server(Box::new(EchoServer::new("srv-pg", vec!["noop"])));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-pg", "srv-pg")?;
-    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(start.elapsed() < Duration::from_secs(1));
@@ -433,11 +420,10 @@ async fn pipeline_budget_bounds_the_per_guard_loop() -> Result<(), Box<dyn std::
     kernel.register_tool_server(Box::new(EchoServer::new("srv-pipeline", vec!["noop"])));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-pipeline", "srv-pipeline")?;
-    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
     let elapsed = start.elapsed();
 
@@ -463,11 +449,10 @@ async fn dispatch_budget_expiry_runs_full_unwind_and_emits_cancelled_receipt(
     }));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-dispatch-deadline", "srv-hang")?;
-    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
     assert!(
         start.elapsed() < Duration::from_secs(1),
@@ -500,10 +485,9 @@ async fn wedged_writer_watchdog_denies_before_side_effect() -> Result<(), Box<dy
     kernel.refresh_receipt_writer_liveness_for_test();
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-wedged", "srv-wedged")?;
-    let original = fixture.original(&kernel)?;
 
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -533,10 +517,9 @@ async fn wedged_writer_denies_before_dispatch_without_a_running_watchdog(
     )));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-no-watchdog", "srv-no-watchdog")?;
-    let original = fixture.original(&kernel)?;
 
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -618,14 +601,13 @@ async fn wedged_writer_denies_before_evaluation_capability_snapshot(
     )));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-snapshot", "srv-snapshot")?;
-    let original = fixture.original(&kernel)?;
     // Publish the wedged verdict only now, so the snapshot that capability
     // issuance above records is not what this test measures.
     kernel.refresh_receipt_writer_liveness_for_test();
     let snapshots_before_dispatch = snapshot_writes.load(Ordering::SeqCst);
 
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -725,13 +707,12 @@ async fn healthy_writer_records_capability_snapshot_through_the_bounded_path(
     kernel.register_tool_server(Box::new(EchoServer::new("srv-snap-budget", vec!["noop"])));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-snap-budget", "srv-snap-budget")?;
-    let original = fixture.original(&kernel)?;
     // Isolate the dispatch-time snapshot from the issuance-time snapshot above.
     bounded_budget_ms.store(0, Ordering::SeqCst);
     unbounded_calls.store(0, Ordering::SeqCst);
 
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -767,11 +748,10 @@ async fn dispatch_budget_bounds_a_connection_that_blocks_before_awaiting(
     }));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-blocking-dispatch", "srv-blocking")?;
-    let original = fixture.original(&kernel)?;
 
     let start = std::time::Instant::now();
     let response = kernel
-        .evaluate_tool_call(original, &fixture.request)
+        .evaluate_tool_call(&fixture.request)
         .await?;
     let elapsed = start.elapsed();
 
@@ -1070,7 +1050,6 @@ fn timed_out_dispatch_aborts_a_queued_blocking_task_before_it_runs_the_tool(
     )));
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-abort", "srv-abort")?;
-    let original = fixture.original(&kernel)?;
 
     // A multi-thread runtime with a single blocking thread: occupying it forces
     // the dispatch offload to queue behind the blocker rather than start.
@@ -1094,7 +1073,7 @@ fn timed_out_dispatch_aborts_a_queued_blocking_task_before_it_runs_the_tool(
 
         let start = std::time::Instant::now();
         let response = kernel
-            .evaluate_tool_call(original, &fixture.request)
+            .evaluate_tool_call(&fixture.request)
             .await
             .unwrap_or_else(|e| panic!("evaluate should return a deny response, not error: {e}"));
         assert!(

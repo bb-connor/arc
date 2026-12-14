@@ -16,8 +16,10 @@ use chio_kernel::tool_outcome::test_support::{
     prepared_evaluation, record_external_step, record_pure_step, resolve, returned_value,
 };
 use chio_kernel::tool_outcome::{SettlementDispositionV1, ToolOutcomeTerminalEvidenceV1};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_settle::channel::{
-    ChannelReservationBodyV1, ChannelSignatureV1, SignedChannelReservationV1,
+    sign_channel_reservation_authority, sign_channel_reservation_payer, ChannelReservationBodyV1,
+    ChannelReservationPartiesV1, ChannelReservationSignerV1, SignedChannelReservationV1,
     CHANNEL_RESERVATION_SCHEMA,
 };
 use rusqlite::params;
@@ -70,18 +72,28 @@ fn obligation_artifact(
         channel_state_expected_version: 1,
         lifecycle_fence: 1,
     };
+    let parties = ChannelReservationPartiesV1 {
+        payer: ChannelReservationSignerV1 {
+            signer_id: "payer-1".to_owned(),
+            key_epoch: 1,
+            signer: payer.public_key().id(),
+        },
+        authority: ChannelReservationSignerV1 {
+            signer_id: "authority-1".to_owned(),
+            key_epoch: 1,
+            signer: authority.public_key().id(),
+        },
+    };
     let signed_reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
+        payer_signature: sign_channel_reservation_payer(
             &reservation_body,
-            "payer-1".to_owned(),
-            1,
-            &payer,
+            &parties,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(payer)),
         )?,
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_channel_reservation_authority(
             &reservation_body,
-            "authority-1".to_owned(),
-            1,
-            &authority,
+            &parties,
+            &RoleSigner::new(AuthorityRole::ChannelReservation, Arc::new(authority)),
         )?,
         body: reservation_body,
     };
@@ -416,6 +428,11 @@ fn commit_valid_per_call_projection(
         tool_outcome_version: Some(outcome.version()),
     };
     let kernel = Keypair::from_seed(&[0x71; 32]);
+    let authority = chio_kernel::admission_operation::OriginalAdmissionAuthority::for_test(
+        operation.binding(),
+        terminal_receipts::original_snapshot(&kernel, Arc::new(Keypair::generate()))?,
+        chio_kernel::admission_operation::AdmissionAuthorityUse::Fresh,
+    )?;
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: format!("per-call-receipt-{suffix}"),
@@ -437,14 +454,14 @@ fn commit_valid_per_call_projection(
             metadata: Some(serde_json::json!({ ADMISSION_RECEIPT_METADATA_KEY: metadata })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
-        &kernel,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel.clone())),
     )?;
     let receipt = VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         receipt,
-        &kernel.public_key(),
+        &authority,
         &Decision::Allow,
         "tool-outcome-test-server",
         "tool-outcome-test-tool",

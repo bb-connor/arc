@@ -190,7 +190,7 @@ pub fn build_demo_state() -> HelloMcpResult<HelloMcpDemoState> {
     Ok(HelloMcpDemoState {
         kernel,
         capability,
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         registry: demo_registry()?,
     })
 }

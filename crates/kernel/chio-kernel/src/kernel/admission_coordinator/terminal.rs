@@ -1078,7 +1078,7 @@ impl ChioKernel {
             request,
             AdmissionAuthorityUse::Fresh,
         )?;
-        let enrollment = runtime.fresh_terminal_enrollment(admission, &original)?;
+        let enrollment = runtime.fresh_terminal_enrollment(admission.operation.binding(), &original)?;
         let (enrolled_snapshot, enrolled) =
             enrollment.require_original_fresh(admission.operation.binding(), request, &original)?;
         if !verified.same_verified_body(enrolled) {

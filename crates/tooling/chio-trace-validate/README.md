@@ -15,7 +15,7 @@ use chio_core_types::crypto::PublicKey;
 use chio_trace_validate::{decode_observations, project_revocation_trace, TraceError};
 
 fn main() -> Result<(), TraceError> {
-    let key = PublicKey::from_hex(include_str!(concat!(
+    let key = PublicKey::from_text(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../formal/tla/trace/fixtures/trusted-observer-key.txt"
     )).trim())?;
