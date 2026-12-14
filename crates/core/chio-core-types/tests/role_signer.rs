@@ -1406,7 +1406,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 131),
+        (Subject, 130),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
