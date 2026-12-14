@@ -34,7 +34,7 @@ pub use idp_key_snapshot::{
     IdpKeySnapshot, IdpKeySnapshotFields, IdpKeySnapshotSignatureError, KeySnapshotSource,
     CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
 };
-pub use jwk::{Jwk, JwkCurve, JwkFields, JwkKeyType, JwkUse, JwsAlgorithm};
+pub use jwk::{Jwk, JwkCurve, JwkFields, JwkKeyType, JwkUse, JwsAlgLabel};
 pub use presentation::{
     chain_digest, CapabilityPresentation, CapabilityPresentationFields,
     CHIO_CAPABILITY_PRESENTATION_SCHEMA, MAX_PRESENTATION_ANCESTORS,

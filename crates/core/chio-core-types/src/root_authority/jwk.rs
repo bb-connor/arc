@@ -1,25 +1,70 @@
-//! Public JSON Web Keys and the admitted JWS algorithms.
+//! Public JSON Web Keys and bounded JWS algorithm labels.
 
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::wire::{check_items, validated_type, Base64Text, Base64UrlText, Identifier, Uri};
 use super::RootAuthorityShapeError;
 
-/// Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum JwsAlgorithm {
-    RS256,
-    RS384,
-    RS512,
-    PS256,
-    PS384,
-    PS512,
-    ES256,
-    ES384,
-    ES512,
-    EdDSA,
+/// A bounded JWS `alg` label: 1 to 16 ASCII uppercase letters, digits or
+/// hyphens. Core carries only the label. Which algorithms are admitted, and
+/// how each one verifies, is decided at the protocol boundary.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JwsAlgLabel(String);
+
+impl JwsAlgLabel {
+    const MAX: usize = 16;
+
+    /// Validate `value` as a label.
+    pub fn new(value: impl Into<String>) -> Result<Self, RootAuthorityShapeError> {
+        let value = value.into();
+        let actual = value.len();
+        if actual == 0 || actual > Self::MAX {
+            return Err(RootAuthorityShapeError::Length {
+                field: "alg",
+                min: 1,
+                max: Self::MAX,
+                actual,
+            });
+        }
+        if !value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err(RootAuthorityShapeError::Pattern {
+                field: "alg",
+                expected: "^[A-Z0-9-]{1,16}$",
+            });
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for JwsAlgLabel {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl Serialize for JwsAlgLabel {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for JwsAlgLabel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,7 +112,7 @@ pub struct JwkFields {
     pub kid: Identifier,
     pub kty: JwkKeyType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alg: Option<JwsAlgorithm>,
+    pub alg: Option<JwsAlgLabel>,
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     pub key_use: Option<JwkUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use chio_core_types::root_authority::{
     DelegationAnchor, DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, Jwk,
-    RootPolicy, RootPolicyDisclosure, RootPolicyRule,
+    JwsAlgLabel, RootPolicy, RootPolicyDisclosure, RootPolicyRule,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -39,6 +39,42 @@ macro_rules! refused {
 fn jwk_decode_refuses_an_rsa_key_carrying_a_curve() {
     let key = json!({ "kid": "k-1", "kty": "RSA", "n": "AQAB", "e": "AQAB", "crv": "P-256" });
     assert_eq!(refused!(Jwk, key), "`crv` is not allowed for RSA");
+}
+
+#[test]
+fn jws_alg_label_admits_bounded_uppercase_labels_only() {
+    for label in [
+        "ML-DSA-87",
+        "RS256",
+        "PS512",
+        "ES384",
+        "A",
+        "ABCDEFGHIJKLMNOP",
+    ] {
+        let decoded = JwsAlgLabel::deserialize(json!(label)).unwrap();
+        assert_eq!(decoded.as_str(), label);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), json!(label));
+    }
+    for label in [
+        "",
+        "EdDSA",
+        "rs256",
+        "RS 256",
+        "RS_256",
+        "ABCDEFGHIJKLMNOPQ",
+        "RS256\0",
+    ] {
+        assert!(
+            JwsAlgLabel::deserialize(json!(label)).is_err(),
+            "label {label:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn jwk_decode_refuses_an_unbounded_alg_label() {
+    let key = json!({ "kid": "k-1", "kty": "RSA", "n": "AQAB", "e": "AQAB", "alg": "EdDSA" });
+    assert!(refused!(Jwk, key).contains("alg"));
 }
 
 #[test]

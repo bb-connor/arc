@@ -203,7 +203,7 @@
           ]
         },
         "alg": {
-          "$ref": "#/$defs/JwsAlgorithm"
+          "$ref": "#/$defs/JwsAlgLabel"
         },
         "use": {
           "type": "string",
@@ -390,21 +390,10 @@
         }
       ]
     },
-    "JwsAlgorithm": {
+    "JwsAlgLabel": {
       "type": "string",
-      "enum": [
-        "RS256",
-        "RS384",
-        "RS512",
-        "PS256",
-        "PS384",
-        "PS512",
-        "ES256",
-        "ES384",
-        "ES512",
-        "EdDSA"
-      ],
-      "description": "Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted."
+      "pattern": "^[A-Z0-9-]{1,16}$",
+      "description": "A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies."
     }
   }
 }

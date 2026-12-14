@@ -10,7 +10,7 @@ use crate::crypto::PublicKey;
 use crate::error::Result;
 
 use super::claims::{RecordedClaims, SaltedCommitment};
-use super::jwk::JwsAlgorithm;
+use super::jwk::JwsAlgLabel;
 use super::wire::{
     canonical_public_key, check_schema, validated_type, Identifier, Sha256Digest, Uri,
 };
@@ -62,7 +62,7 @@ pub struct DelegationAnchorFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kid: Option<Identifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alg: Option<JwsAlgorithm>,
+    pub alg: Option<JwsAlgLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_digest: Option<Sha256Digest>,
     pub artifact_retained: bool,
