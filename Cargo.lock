@@ -2856,7 +2856,6 @@ dependencies = [
  "chio-workflow",
  "chrono",
  "clap 4.6.0",
- "ed25519-dalek",
  "flate2",
  "hex",
  "insta",

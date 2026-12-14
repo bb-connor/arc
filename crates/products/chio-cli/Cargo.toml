@@ -113,7 +113,6 @@ chrono = { version = "0.4", features = ["clock"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 p384 = { version = "0.13", features = ["ecdsa"] }
 chio-wasm-guards = { workspace = true, features = ["wasmtime-runtime"] }
-ed25519-dalek = { workspace = true }
 wasmparser = "0.221"
 flate2 = "1"
 tar = "0.4"

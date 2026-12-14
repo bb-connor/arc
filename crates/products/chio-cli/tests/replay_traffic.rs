@@ -1,11 +1,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use base64::Engine;
-use chio_tee_frame::Frame;
-use ed25519_dalek::{Signer, SigningKey};
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_tee_frame::UnverifiedFrame;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -73,17 +73,19 @@ capabilities: {}
     path
 }
 
-fn tenant_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[7u8; 32])
+fn tenant_signing_key() -> Keypair {
+    Keypair::from_seed(&[7u8; 32])
 }
 
-fn write_tenant_pubkey(dir: &Path, key: &SigningKey) -> PathBuf {
+fn write_tenant_pubkey(dir: &Path, key: &Keypair) -> PathBuf {
     let path = dir.join("tenant.pub");
-    fs::write(&path, key.verifying_key().to_bytes()).expect("write tenant pubkey");
+    fs::write(&path, key.public_key().to_text()).expect("write tenant pubkey");
     path
 }
 
-fn sign_frame(frame: &mut Frame, key: &SigningKey) {
+/// Sign the frame exactly as committed, including deliberately invalid
+/// fields, so each fixture reaches the gate it targets.
+fn sign_frame(frame: &mut UnverifiedFrame, key: &Keypair) {
     let mut value = serde_json::to_value(&*frame).expect("frame to value");
     value
         .as_object_mut()
@@ -91,14 +93,17 @@ fn sign_frame(frame: &mut Frame, key: &SigningKey) {
         .remove("tenant_sig");
     let canonical = chio_core::canonical::CanonicalBytes::from_value(&value)
         .expect("canonical signing payload");
-    let wrapper = chio_core::crypto::SigningWrapper::new("chio.tee-capture-frame.v1", &canonical)
-        .expect("frame signing wrapper");
-    let signature = key.sign(wrapper.as_bytes());
-    let encoded = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
-    frame.tenant_sig = format!("ed25519:{encoded}");
+    let signer = RoleSigner::new(AuthorityRole::CaptureFrame, Arc::new(key.clone()));
+    frame.tenant_sig = chio_core::crypto::sign_wrapped_bytes(
+        &signer,
+        chio_tee_frame::TEE_CAPTURE_FRAME_SCHEMA,
+        &canonical,
+    )
+    .expect("sign frame")
+    .signature;
 }
 
-fn signed_fixture_copy(name: &str, dir: &Path, key: &SigningKey) -> PathBuf {
+fn signed_fixture_copy(name: &str, dir: &Path, key: &Keypair) -> PathBuf {
     let source = fixture_path(name);
     let target = dir.join(name);
     let mut output = String::new();
@@ -106,7 +111,7 @@ fn signed_fixture_copy(name: &str, dir: &Path, key: &SigningKey) -> PathBuf {
         if line.trim().is_empty() {
             continue;
         }
-        let mut frame: Frame = serde_json::from_str(line).expect("fixture frame");
+        let mut frame: UnverifiedFrame = serde_json::from_str(line).expect("fixture frame");
         sign_frame(&mut frame, key);
         output.push_str(&serde_json::to_string(&frame).expect("serialize frame"));
         output.push('\n');
@@ -124,9 +129,20 @@ fn against_args(policy: &Path) -> Vec<String> {
     ]
 }
 
+fn tenant_pubkey_args(dir: &Path) -> Vec<String> {
+    vec![
+        "--tenant-pubkey".to_string(),
+        write_tenant_pubkey(dir, &tenant_signing_key())
+            .display()
+            .to_string(),
+    ]
+}
+
 #[test]
 fn clean_match_exits_zero() {
-    let output = run_traffic(&fixture_path("clean_match.ndjson"), &[]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = signed_fixture_copy("clean_match.ndjson", dir.path(), &tenant_signing_key());
+    let output = run_traffic(&fixture, &tenant_pubkey_args(dir.path()));
 
     assert_exit(&output, 0);
     let report: serde_json::Value =
@@ -214,8 +230,21 @@ fn sig_mismatch_exits_twenty() {
 }
 
 #[test]
+fn traffic_refuses_a_capture_without_tenant_pubkey() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = signed_fixture_copy("clean_match.ndjson", dir.path(), &tenant_signing_key());
+    let output = run_traffic(&fixture, &[]);
+
+    assert_exit(&output, 20);
+}
+
+#[test]
 fn parse_error_exits_thirty() {
-    let output = run_traffic(&fixture_path("parse_error.ndjson"), &[]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = run_traffic(
+        &fixture_path("parse_error.ndjson"),
+        &tenant_pubkey_args(dir.path()),
+    );
 
     assert_exit(&output, 30);
     let report: serde_json::Value =
@@ -225,7 +254,11 @@ fn parse_error_exits_thirty() {
 
 #[test]
 fn schema_mismatch_exits_forty() {
-    let output = run_traffic(&fixture_path("schema_mismatch.ndjson"), &[]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = run_traffic(
+        &fixture_path("schema_mismatch.ndjson"),
+        &tenant_pubkey_args(dir.path()),
+    );
 
     assert_exit(&output, 40);
     let report: serde_json::Value =
@@ -235,7 +268,11 @@ fn schema_mismatch_exits_forty() {
 
 #[test]
 fn redaction_mismatch_exits_fifty() {
-    let output = run_traffic(&fixture_path("redaction_mismatch.ndjson"), &[]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = run_traffic(
+        &fixture_path("redaction_mismatch.ndjson"),
+        &tenant_pubkey_args(dir.path()),
+    );
 
     assert_exit(&output, 50);
     let report: serde_json::Value =

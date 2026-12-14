@@ -12,6 +12,9 @@ mod bless_strip;
 mod diff;
 #[path = "replay/execute.rs"]
 mod execute;
+#[cfg(test)]
+#[path = "replay/frame_fixture.rs"]
+mod frame_fixture;
 #[path = "replay/merkle.rs"]
 mod merkle;
 #[path = "replay/ndjson.rs"]
@@ -143,7 +146,7 @@ fn run_log_replay(
     log: &Path,
     expect_root: Option<&str>,
     from_tee: bool,
-    tenant_pubkey: Option<&[u8; 32]>,
+    tenant_pubkey: Option<&chio_core::PublicKey>,
     trusted_kernel_key: Option<&chio_core::PublicKey>,
 ) -> Result<ReplayReport, CliError> {
     let log_path = log.display().to_string();
@@ -470,7 +473,7 @@ fn run_log_replay_from_tee(
     log: &Path,
     log_path: &str,
     expected_root: Option<String>,
-    tenant_pubkey: &[u8; 32],
+    tenant_pubkey: &chio_core::PublicKey,
 ) -> Result<ReplayReport, CliError> {
     let iter = open_ndjson(log).map_err(|e| {
         CliError::cli_io_error(format!("failed to open tee capture {}: {e}", log.display()))
@@ -482,9 +485,7 @@ fn run_log_replay_from_tee(
     for (index, item) in iter.enumerate() {
         match item {
             Ok(record) => {
-                if let Err(err) =
-                    validate_frame(&record.frame, "chio-tee-frame.v1", Some(tenant_pubkey))
-                {
+                if let Err(err) = validate_frame(&record.frame, "chio-tee-frame.v1", tenant_pubkey) {
                     let kind = match err.exit_code() {
                         EXIT_BAD_TENANT_SIG => DivergenceKind::SignatureMismatch,
                         EXIT_REDACTION_MISMATCH => DivergenceKind::RedactionMismatch,

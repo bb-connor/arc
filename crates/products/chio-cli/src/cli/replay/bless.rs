@@ -33,16 +33,18 @@ pub(crate) fn cmd_replay_bless(args: &ReplayArgs, log: &Path) -> Result<(), CliE
                 log.display()
             ))
         })?;
-        if let Err(err) = validate_frame(&record.frame, "chio-tee-frame.v1", Some(&tenant_pubkey)) {
-            return finish_replay_failure(
-                err.exit_code(),
-                format!(
-                    "chio replay --bless: validation failed on line {}: {err}",
-                    record.line,
-                ),
-            );
+        match validate_frame(&record.frame, "chio-tee-frame.v1", &tenant_pubkey) {
+            Ok(verified) => frames.push(verified),
+            Err(err) => {
+                return finish_replay_failure(
+                    err.exit_code(),
+                    format!(
+                        "chio replay --bless: validation failed on line {}: {err}",
+                        record.line,
+                    ),
+                );
+            }
         }
-        frames.push(record.frame);
     }
 
     let summary =
@@ -74,12 +76,8 @@ pub(crate) fn cmd_replay_bless(args: &ReplayArgs, log: &Path) -> Result<(), CliE
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod replay_bless_tests {
     use super::*;
-    use base64::Engine;
-    use chio_tee_frame::{Frame, FrameInputs, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
-    use chio_tool_call_fabric::{Principal, ProvenanceStamp, ProviderId, ToolInvocation};
-    use ed25519_dalek::{Signer, SigningKey};
+    use crate::replay_cli::frame_fixture;
     use std::sync::{Mutex, OnceLock};
-    use std::time::SystemTime;
 
     fn replay_bless_env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -102,81 +100,20 @@ mod replay_bless_tests {
         ReplayBlessEnvGuard { _lock: lock }
     }
 
-    fn signing_keypair() -> SigningKey {
-        SigningKey::from_bytes(&[19u8; 32])
-    }
-
-    fn canonical_invocation() -> serde_json::Value {
-        let invocation = ToolInvocation {
-            provider: ProviderId::OpenAi,
-            tool_name: "send".to_string(),
-            arguments: br#"{"email":"alice@example.com"}"#.to_vec(),
-            provenance: ProvenanceStamp {
-                provider: ProviderId::OpenAi,
-                request_id: "req_bless_1".to_string(),
-                api_version: "2025-10-01".to_string(),
-                principal: Principal::OpenAiOrg {
-                    org_id: "org_chio_demo".to_string(),
-                },
-                received_at: SystemTime::UNIX_EPOCH,
-            },
-            bridge_security: None,
-        };
-        let bytes = chio_core::canonical::canonical_json_bytes(&invocation).unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
-    fn signed_frame(keypair: &SigningKey) -> Frame {
-        let mut frame = Frame::build(FrameInputs {
-            event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZA".to_string(),
-            ts: "2026-04-25T18:02:11.418Z".to_string(),
-            tee_id: "tee-test-1".to_string(),
-            upstream: Upstream {
-                system: UpstreamSystem::Openai,
-                operation: "responses.create".to_string(),
-                api_version: "2025-10-01".to_string(),
-            },
-            invocation: canonical_invocation(),
-            provenance: Provenance {
-                otel: Otel {
-                    trace_id: "0".repeat(32),
-                    span_id: "0".repeat(16),
-                },
-                supply_chain: None,
-            },
-            request_blob_sha256: "a".repeat(64),
-            response_blob_sha256: "b".repeat(64),
-            redaction_pass_id: chio_replay_corpus::DEFAULT_REDACTION_PASS_ID.to_string(),
-            verdict: Verdict::Allow,
-            deny_reason: None,
-            would_have_blocked: false,
-            tenant_sig: format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode([0u8; 64])
-            ),
-        })
-        .unwrap();
-        let payload = signing_payload(&frame).unwrap();
-        let sig = keypair.sign(&payload);
-        frame.tenant_sig = format!(
-            "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())
+    fn frame_json(tenant: &chio_core::crypto::Keypair) -> String {
+        let inputs = frame_fixture::frame_inputs(
+            "01H7ZZZZZZZZZZZZZZZZZZZZZA",
+            frame_fixture::invocation("send", br#"{"email":"alice@example.com"}"#),
         );
-        frame
-    }
-
-    fn frame_json(keypair: &SigningKey) -> String {
-        let frame = signed_frame(keypair);
-        serde_json::to_string(&frame).unwrap()
+        serde_json::to_string(&frame_fixture::sign(inputs, tenant)).unwrap()
     }
 
     #[test]
     fn bless_dispatch_writes_fixture_when_capability_is_present() {
         let _env_guard = set_replay_bless_capability();
         let tmp = tempfile::TempDir::new().unwrap();
-        let keypair = signing_keypair();
-        let pubkey = tmp.path().join("tenant.pub");
-        fs::write(&pubkey, keypair.verifying_key().to_bytes()).unwrap();
+        let keypair = frame_fixture::tenant_key(19);
+        let pubkey = frame_fixture::write_tenant_pubkey(tmp.path(), &keypair);
         let capture = tmp.path().join("capture.ndjson");
         fs::write(&capture, format!("{}\n", frame_json(&keypair))).unwrap();
         let into = tmp.path().join("family").join("name");
@@ -206,7 +143,7 @@ mod replay_bless_tests {
     fn bless_dispatch_requires_tenant_pubkey() {
         let _env_guard = set_replay_bless_capability();
         let tmp = tempfile::TempDir::new().unwrap();
-        let keypair = signing_keypair();
+        let keypair = frame_fixture::tenant_key(19);
         let capture = tmp.path().join("capture.ndjson");
         fs::write(&capture, format!("{}\n", frame_json(&keypair))).unwrap();
         let into = tmp.path().join("family").join("name");
