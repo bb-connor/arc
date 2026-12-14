@@ -169,7 +169,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -3015,7 +3015,7 @@ async fn wrong_issuer_signature_rejects() -> TestResult {
         chio_core::signed_artifact::CHIO_FINDING_V1_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&forged)?,
     )?;
-    forged.signature = signature.to_hex();
+    forged.signature = signature.to_text();
     let (status, body) = send(
         &stack.state,
         authed_post("/v1/findings/publish", canonical_string(&forged)?)?,

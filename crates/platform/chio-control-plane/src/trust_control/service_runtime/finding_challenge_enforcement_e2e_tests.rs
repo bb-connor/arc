@@ -326,7 +326,7 @@ fn secure_directory(path: &std::path::Path) -> TestResult {
 fn authority_pin(seed: u8, id: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: id.to_string(),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: PINNED_KEY_EPOCH,
         valid_from: 1,
         valid_until: I_JSON_MAX_SAFE_INTEGER,
@@ -460,7 +460,7 @@ fn market_config() -> FindingMarketConfig {
             evidence_sha256: digest("status-bond-venue-challenge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![fee_schedule_keypair().public_key().to_hex()],
+        fee_schedule_operator_keys: vec![fee_schedule_keypair().public_key().to_text()],
     }
 }
 
@@ -2051,7 +2051,7 @@ fn digest_mismatch_case(
             reservation_id: DENY_RESERVATION_ID,
             purchase_intent_id: DENY_INTENT_ID,
             authoritative_payment_operation_id: DENY_PAYMENT_ID,
-            payer_hex: &keypair(41).public_key().to_hex(),
+            payer_hex: &keypair(41).public_key().id().to_hex(),
             agent_id: "agent-buyer-01",
             payout_destination: EVM_BUYER_DESTINATION,
             finding_id: &challenged.finding.finding_id,
@@ -2803,7 +2803,7 @@ fn settle_purchase_with(
         41
     });
     let settlement_destination = &refund_destination;
-    let buyer_hex = buyer.public_key().to_hex();
+    let buyer_hex = buyer.public_key().id().to_hex();
     let ask_digest = digest(&format!("ask-{tag}"));
     let bid_request = SignedExportEnvelope::sign(
         BidRequest {
@@ -4003,7 +4003,7 @@ fn finding_challenge_buyer_submission_charges_the_challenge_administration_pool(
         "the dispute fee must never reach the audit pool"
     );
     assert_eq!(charge.amount_units, 25);
-    assert_eq!(charge.payer, buyer.public_key().to_hex());
+    assert_eq!(charge.payer, buyer.public_key().id().to_hex());
 
     let fee_key = submitted
         .dispute_fee_intent_key
@@ -4244,13 +4244,19 @@ fn finding_challenge_reconciles_a_debited_bond_before_expired_recovery() -> Test
     let funding_key =
         derive_dispute_bond_funding_intent_key(&challenge_id, &submission.dispute_lock_ref.lock_id);
     assert_eq!(instructions[1].idempotency_key, funding_key);
-    assert_eq!(instructions[1].payer, keypair(41).public_key().to_hex());
+    assert_eq!(
+        instructions[1].payer,
+        keypair(41).public_key().id().to_hex()
+    );
     let returned = instructions
         .last()
         .ok_or("the expired funded bond return reached the rail")?;
     assert_eq!(returned.payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(returned.pool_principal_id, CHALLENGE_POOL_PRINCIPAL);
-    assert_eq!(returned.rail_destination, keypair(41).public_key().to_hex());
+    assert_eq!(
+        returned.rail_destination,
+        keypair(41).public_key().id().to_hex()
+    );
     assert_eq!(returned.amount_units, 40);
     assert_eq!(
         deployment
@@ -4328,7 +4334,7 @@ fn finding_challenge_reconciles_a_debited_fee_before_expired_recovery() -> TestR
     assert_eq!(instructions[1].payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(
         instructions[1].rail_destination,
-        keypair(41).public_key().to_hex()
+        keypair(41).public_key().id().to_hex()
     );
     assert_eq!(
         deployment
@@ -5408,7 +5414,10 @@ fn finding_challenge_upheld_verdict_returns_the_dispute_bond() -> TestResult {
         .ok_or("return instruction is recorded")?;
     assert_eq!(returned.payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(returned.pool_principal_id, CHALLENGE_POOL_PRINCIPAL);
-    assert_eq!(returned.rail_destination, keypair(41).public_key().to_hex());
+    assert_eq!(
+        returned.rail_destination,
+        keypair(41).public_key().id().to_hex()
+    );
     assert_eq!(returned.amount_units, lock.amount_units);
     Ok(())
 }

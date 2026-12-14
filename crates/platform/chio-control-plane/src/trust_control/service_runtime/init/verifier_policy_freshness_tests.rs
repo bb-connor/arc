@@ -162,7 +162,7 @@ impl Holder {
         let now = unix_timestamp_now()?;
         let keypair = Keypair::from_seed(&[71; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &keypair.public_key().to_hex(),
+            &keypair.public_key().id().to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

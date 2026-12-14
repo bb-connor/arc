@@ -68,18 +68,21 @@ fn the_signed_root_covers_the_oracle_and_carries_the_signing_time() -> TestResul
         .oracle
         .revoke(passport_revocation_key("passport-a"), 1_000)?;
     let signed = sign_passport_revocation_root(&feed.oracle, &feed.registry, authority(), 9_000)?;
-    signed.verify(&passport_revocation_root_verifier(
-        &authority().public_key(),
-    ))?;
+    chio_revocation_oracle::verify_epoch_root(
+        &signed,
+        &passport_revocation_root_verifier(&authority().public_key()),
+    )?;
     assert_eq!(signed.root.epoch, committed.epoch);
     assert_eq!(signed.root.root_hash, committed.root_hash);
     assert_eq!(signed.root.leaf_count, 1);
     assert_eq!(signed.root.issued_at_unix_ms, 9_000);
     assert_eq!(
-        signed.verify(&passport_revocation_root_verifier(
-            &Keypair::from_seed(&[12; 32]).public_key()
-        )),
-        Err(RevocationOracleError::SignatureVerificationFailed)
+        chio_revocation_oracle::verify_epoch_root(
+            &signed,
+            &passport_revocation_root_verifier(&Keypair::from_seed(&[12; 32]).public_key())
+        )
+        .map(|_| ()),
+        Err(RevocationOracleError::UnknownSigner)
     );
     Ok(())
 }

@@ -58,7 +58,7 @@ pub(super) fn market_config() -> FindingMarketConfig {
             evidence_sha256: sha256_hex(b"status-bond-venue-wedge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![keypair(39).public_key().to_hex()],
+        fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
     }
 }
 
@@ -83,7 +83,7 @@ fn finding_market_config_rejects_fee_schedule_role_aliases() {
     config.fee_schedule_operator_keys = vec![config.collateral.key_hex.clone()];
     assert!(config.validate().is_err());
 
-    let fee_operator = keypair(39).public_key().to_hex();
+    let fee_operator = keypair(39).public_key().to_text();
     config.fee_schedule_operator_keys = vec![fee_operator.clone(), fee_operator];
     assert!(config.validate().is_err());
 }

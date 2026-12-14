@@ -74,9 +74,9 @@ fn signed_request(
             &tokens,
         )
         .test_unwrap();
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(
         attestation,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
+        &fixture.submission_authority.clone(),
     )
     .test_unwrap();
     assert!(attestation.verify_integrity_embedded_key().test_unwrap());

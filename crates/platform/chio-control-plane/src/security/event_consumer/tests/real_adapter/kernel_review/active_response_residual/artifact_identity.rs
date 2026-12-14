@@ -22,11 +22,7 @@ fn shorter_signed_request(
     );
     let submitter = Keypair::from_seed(&[0x83_u8; 32]);
     assert_eq!(proof_body.submitter, submitter.public_key());
-    let proof = ActiveResponseSubmissionProof::sign_with_backend(
-        proof_body,
-        &Ed25519Backend::new(submitter),
-    )
-    .test_unwrap();
+    let proof = ActiveResponseSubmissionProof::sign(proof_body, &submitter).test_unwrap();
     assert!(proof.verify_integrity_embedded_key().test_unwrap());
     assert_ne!(
         chio_kernel::active_response_submission_proof_digest(&proof).test_unwrap(),
@@ -59,9 +55,9 @@ fn shorter_signed_request(
             .body
             .artifact_payload_digest
     );
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(
         attestation_body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
+        &fixture.submission_authority.clone(),
     )
     .test_unwrap();
     assert!(attestation.verify_integrity_embedded_key().test_unwrap());

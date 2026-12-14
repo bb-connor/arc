@@ -316,9 +316,9 @@ fn request_with_a_different_signed_approval_set(
             &tokens,
         )
         .test_unwrap();
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(
         attestation_body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
+        &fixture.submission_authority.clone(),
     )
     .test_unwrap();
     request_with(

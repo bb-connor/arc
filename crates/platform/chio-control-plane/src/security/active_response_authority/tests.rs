@@ -1,9 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use chio_core::{
-    canonical_json_bytes, sha256_hex, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend,
-};
+use chio_core::{canonical_json_bytes, sha256_hex, Keypair, PublicKey, Signature, Signer};
 use chio_secure_ipc::PeerIdentity as BrokerPeerIdentity;
 #[cfg(target_os = "linux")]
 use chio_security_types::ports::ErrorCode;
@@ -25,8 +23,7 @@ fn store_digest() -> Digest32 {
 fn test_client(
     config: ProductionActiveResponseAuthorityFileConfig,
 ) -> ProductionActiveResponseAuthorityClient {
-    let signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[42_u8; 32])));
+    let signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[42_u8; 32]));
     #[cfg(target_os = "linux")]
     let client = ProductionActiveResponseAuthorityClient::new_for_test_with_same_process_policy(
         config, signer, true,
@@ -210,7 +207,7 @@ struct SwitchingBackend {
     rotated: AtomicBool,
 }
 
-impl SigningBackend for SwitchingBackend {
+impl Signer for SwitchingBackend {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         Ok(if self.rotated.load(Ordering::SeqCst) {
             self.replacement.public_key()
@@ -219,16 +216,16 @@ impl SigningBackend for SwitchingBackend {
         })
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core_types::Result<Signature> {
+    ) -> chio_core_types::Result<chio_core::crypto::SigningOutcome> {
         let signer = if self.rotated.load(Ordering::SeqCst) {
             &self.replacement
         } else {
             &self.initial
         };
-        Ed25519Backend::new(signer.clone()).sign_bytes(message)
+        Signer::sign(signer, message)
     }
 }
 
@@ -240,7 +237,7 @@ fn client_signer_identity_is_immutable_after_construction() {
         replacement: Keypair::from_seed(&[99_u8; 32]),
         rotated: AtomicBool::new(false),
     });
-    let signer: Arc<dyn SigningBackend> = backend.clone();
+    let signer: Arc<dyn Signer> = backend.clone();
     let client = ProductionActiveResponseAuthorityClient::new(
         ProductionActiveResponseAuthorityFileConfig {
             socket_path: PathBuf::from("/run/chio/active-response-authority.sock"),
@@ -269,7 +266,7 @@ fn client_signer_identity_is_immutable_after_construction() {
 #[test]
 fn client_constructor_rejects_a_signer_that_is_also_the_response_authority() {
     let signer = Keypair::from_seed(&[42_u8; 32]);
-    let signer_backend: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(signer.clone()));
+    let signer_backend: Arc<dyn Signer> = Arc::new(signer.clone());
     let Err(error) = ProductionActiveResponseAuthorityClient::new(
         ProductionActiveResponseAuthorityFileConfig {
             socket_path: PathBuf::from("/run/chio/active-response-authority.sock"),
@@ -620,7 +617,7 @@ mod linux_uds {
         signer: Keypair,
         rejection: Option<ActiveResponseAuthorityRejection>,
     ) -> ActiveResponseAuthorityProtocolServer {
-        let authority_signer: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(signer));
+        let authority_signer: Arc<dyn Signer> = Arc::new(signer);
         ActiveResponseAuthorityProtocolServer::new_for_test_with_same_process_policy(
             ActiveResponseAuthorityProtocolServerConfig {
                 expected_client_peer: peer_identity(),
@@ -672,10 +669,8 @@ mod linux_uds {
     fn public_constructors_reject_same_process_peers_and_shared_role_keys() {
         let authority = Keypair::from_seed(&[45_u8; 32]);
         let client_key = Keypair::from_seed(&[42_u8; 32]);
-        let authority_signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(authority.clone()));
-        let client_signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(client_key.clone()));
+        let authority_signer: Arc<dyn Signer> = Arc::new(authority.clone());
+        let client_signer: Arc<dyn Signer> = Arc::new(client_key.clone());
         let same_process_client_config = ProductionActiveResponseAuthorityFileConfig {
             socket_path: PathBuf::from("/run/chio/active-response-authority.sock"),
             expected_peer: peer_identity(),
@@ -711,8 +706,7 @@ mod linux_uds {
         assert!(server_error.contains("separate processes"));
 
         let shared_key = Keypair::from_seed(&[46_u8; 32]);
-        let shared_signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(shared_key.clone()));
+        let shared_signer: Arc<dyn Signer> = Arc::new(shared_key.clone());
         let Err(role_error) = ActiveResponseAuthorityProtocolServer::new(
             ActiveResponseAuthorityProtocolServerConfig {
                 expected_client_peer: BrokerPeerIdentity {
@@ -741,8 +735,7 @@ mod linux_uds {
             chio_test_support::private_tempdir().test_expect("same-process socket directory");
         let authority = Keypair::from_seed(&[45_u8; 32]);
         let (socket_path, _listener) = bind_private_listener(&directory);
-        let client_signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[42_u8; 32])));
+        let client_signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[42_u8; 32]));
         let client =
             ProductionActiveResponseAuthorityClient::new_for_test_with_same_process_policy(
                 client_config(socket_path, authority.public_key()),
@@ -755,7 +748,7 @@ mod linux_uds {
             .test_expect_err("connect must reject same-process authority");
         assert_eq!(client_error.kind(), PortErrorKind::IntegrityFailure);
 
-        let authority_signer: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(authority));
+        let authority_signer: Arc<dyn Signer> = Arc::new(authority);
         let server = ActiveResponseAuthorityProtocolServer::new_for_test_with_same_process_policy(
             ActiveResponseAuthorityProtocolServerConfig {
                 expected_client_peer: peer_identity(),
@@ -955,7 +948,7 @@ mod linux_uds {
     #[test]
     fn protocol_server_surfaces_internal_handler_failure_to_supervision() {
         let authority = Keypair::from_seed(&[54_u8; 32]);
-        let signer: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(authority.clone()));
+        let signer: Arc<dyn Signer> = Arc::new(authority.clone());
         let server = ActiveResponseAuthorityProtocolServer::new_for_test_with_same_process_policy(
             ActiveResponseAuthorityProtocolServerConfig {
                 expected_client_peer: peer_identity(),

@@ -20,7 +20,7 @@ fn operator_key() -> Keypair {
 fn authority_pin(seed: u8, authority_id: &str, now: u64) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: authority_id.to_string(),
-        key_hex: Keypair::from_seed(&[seed; 32]).public_key().to_hex(),
+        key_hex: Keypair::from_seed(&[seed; 32]).public_key().to_text(),
         key_epoch: 1,
         valid_from: now.saturating_sub(100),
         valid_until: now.saturating_add(10_000),
@@ -34,7 +34,7 @@ fn config() -> (FindingStatusOperatorPin, FindingStatusServiceBond) {
         role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
         authority: FindingAuthorityPin {
             authority_id: "status-operator".to_string(),
-            key_hex: operator_key().public_key().to_hex(),
+            key_hex: operator_key().public_key().to_text(),
             key_epoch: 4,
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
@@ -63,7 +63,7 @@ fn config() -> (FindingStatusOperatorPin, FindingStatusServiceBond) {
 fn submission() -> FindingStatusIntentSubmission {
     let (operator, bond) = config();
     let seller = Keypair::from_seed(&[83; 32]);
-    let source_authority_id = seller.public_key().to_hex();
+    let source_authority_id = seller.public_key().id().to_hex();
     let finding_id = sha256_hex(b"finding");
     let source_receipt = SignedExportEnvelope::sign(
         FindingVoluntaryRetractionReceipt {
@@ -104,7 +104,7 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
         authority: FindingAuthorityPin {
             authority_id: "status-operator".to_string(),
-            key_hex: operator_key().public_key().to_hex(),
+            key_hex: operator_key().public_key().to_text(),
             key_epoch: 4,
             valid_from: now.saturating_sub(100),
             valid_until: now.saturating_add(10_000),
@@ -164,7 +164,7 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
             evidence_sha256: sha256_hex(b"status-bond"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![Keypair::from_seed(&[90; 32]).public_key().to_hex()],
+        fee_schedule_operator_keys: vec![Keypair::from_seed(&[90; 32]).public_key().to_text()],
     }
 }
 
@@ -350,12 +350,12 @@ fn retained_finding_rejects_a_self_authorized_voluntary_source(
             feed_id: body.feed_id.clone(),
             key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
             finding_id: body.finding_id.clone(),
-            source_authority_id: seller.public_key().to_hex(),
+            source_authority_id: seller.public_key().id().to_hex(),
             issued_at: NOW,
         },
         &seller,
     )?;
-    body.source_authority_id = seller.public_key().to_hex();
+    body.source_authority_id = seller.public_key().id().to_hex();
     body.source_receipt_sha256 = chio_finding::signed_envelope_sha256(&body.source_receipt)?;
     body.intent_id = compute_intent_id(&body).test_expect("self-authorized intent id");
     let signed = SignedExportEnvelope::sign(body, &operator_key())?;
@@ -614,7 +614,7 @@ fn root_projection_rejects_stale_or_substituted_epoch_authority(
     require_current_epoch(&operator, &bond, 300, &epoch, NOW)
         .test_expect("authorized current epoch");
 
-    epoch.operator_key = Keypair::from_seed(&[83; 32]).public_key().to_hex();
+    epoch.operator_key = Keypair::from_seed(&[83; 32]).public_key().id().to_hex();
     let response = require_current_epoch(&operator, &bond, 300, &epoch, NOW)
         .test_expect_err("substitute epoch operator must reject");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -776,7 +776,7 @@ fn changed_operator_authorization_advances_an_unchanged_status_root(
 
     let mut refreshed_operator = operator;
     let rotated_key = Keypair::from_seed(&[82; 32]);
-    refreshed_operator.authority.key_hex = rotated_key.public_key().to_hex();
+    refreshed_operator.authority.key_hex = rotated_key.public_key().to_text();
     refreshed_operator.authority.key_epoch += 1;
     refreshed_operator.revoked_from = Some(NOW + 1_000);
     refreshed_operator.authorization_sha256 = sha256_hex(b"refreshed-status-authorization");
@@ -921,12 +921,12 @@ async fn exact_status_intent_replay_recovers_after_deadline_but_new_stale_intent
             feed_id: body.feed_id.clone(),
             key_domain_nonce: body.key_domain_nonce,
             finding_id: body.finding_id.clone(),
-            source_authority_id: seller.public_key().to_hex(),
+            source_authority_id: seller.public_key().id().to_hex(),
             issued_at,
         },
         &seller,
     )?;
-    body.source_authority_id = seller.public_key().to_hex();
+    body.source_authority_id = seller.public_key().id().to_hex();
     body.source_receipt_sha256 = chio_finding::signed_envelope_sha256(&body.source_receipt)?;
     body.intent_id = compute_intent_id(&body).test_expect("expired status intent id");
     let signed = SignedExportEnvelope::sign(body, &operator_key())?;

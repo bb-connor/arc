@@ -236,9 +236,9 @@ fn resign_dry_run_artifacts(
         &payload.approval_tokens,
     )
     .unwrap_or_else(|e| panic!("artifact digest: {e}"));
-    payload.authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+    payload.authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign(
         body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
+        &fixture.submission_authority.clone(),
     )
     .unwrap_or_else(|e| panic!("authority attestation: {e}"));
 }

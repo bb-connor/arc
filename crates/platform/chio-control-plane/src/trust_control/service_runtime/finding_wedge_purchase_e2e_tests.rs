@@ -228,7 +228,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -553,7 +553,7 @@ fn market_config() -> FindingMarketConfig {
             evidence_sha256: sha256_hex(b"status-bond-venue-wedge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![keypair(39).public_key().to_hex()],
+        fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
     }
 }
 
@@ -2236,7 +2236,7 @@ fn handshake_at(
     let bid = SignedBidRequest::sign(
         BidRequest {
             schema: BID_REQUEST_SCHEMA.to_string(),
-            agent_id: buyer.public_key().to_hex(),
+            agent_id: buyer.public_key().id().to_hex(),
             payout_destination: Some(payout_destination.to_string()),
             listing_id: LISTING_ID.to_string(),
             max_price_per_call,
@@ -2269,7 +2269,7 @@ fn handshake_at(
     let buyer_signature_hex =
         crate::trust_control::finding_purchase_coordinator::sign_buyer_ask(buyer, &ask.body)?
             .to_hex();
-    let reservation_id = derive_reservation_id(&ask_digest, &buyer.public_key().to_hex());
+    let reservation_id = derive_reservation_id(&ask_digest, &buyer.public_key().id().to_hex());
     Ok(Handshake {
         bid,
         ask,
@@ -2374,7 +2374,7 @@ fn reveal_request_at(
         capability: inputs.capability.clone(),
         tool_name: READ_FINDING_TOOL.to_string(),
         server_id: SERVER_ID.to_string(),
-        agent_id: inputs.capability.subject.to_hex(),
+        agent_id: inputs.capability.subject.id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -2688,7 +2688,7 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
     let accepted_at = allocation_accepted_at(&authority, &deployment.web)?;
     let witness = admission_witness(&deployment.web, accepted_at)?;
     let buyer = keypair(31);
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -2916,7 +2916,7 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
         .finding_market
         .as_mut()
         .ok_or_else(|| missing("finding market config"))?;
-    rotated_purchase.purchase.key_hex = keypair(18).public_key().to_hex();
+    rotated_purchase.purchase.key_hex = keypair(18).public_key().to_text();
     rotated_purchase.purchase.key_epoch = 2;
     purchase_clock.store(replay_now, Ordering::SeqCst);
     let (status, replay_body) = send(&state, buyer_post(&path, request_body)?).await?;
@@ -3052,7 +3052,7 @@ pub(super) async fn run_cognition_market_wedge_purchase_e2e() -> TestResult {
             FindingPurchaseReservationState::SlotReserved
         );
         assert_eq!(reservation.amount_units, PRICE_UNITS);
-        assert_eq!(reservation.payer_hex, buyer.public_key().to_hex());
+        assert_eq!(reservation.payer_hex, buyer.public_key().id().to_hex());
         let encumbrance = purchase_store
             .get_encumbrance(&purchase.handshake.reservation_id)?
             .ok_or_else(|| missing("exposure encumbrance"))?;
@@ -3270,7 +3270,7 @@ fn buyer_memory_write(
         capability: capability.clone(),
         tool_name: "memory_write".to_string(),
         server_id: "buyer-memory".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments,
         dpop_proof: None,
         execution_nonce: None,
@@ -3830,7 +3830,7 @@ fn finding_recovery_request(
         capability: capability.clone(),
         tool_name: READ_FINDING_TOOL.to_owned(),
         server_id: SERVER_ID.to_owned(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -4448,7 +4448,7 @@ async fn wedge_purchase_reservation_authenticates_the_buyer_and_replays() -> Tes
         .finding_purchase_store()
         .get_reservation(&exchange.reservation_id)?
         .ok_or_else(|| missing("reserved purchase"))?;
-    assert_eq!(stored.agent_id, buyer.public_key().to_hex());
+    assert_eq!(stored.agent_id, buyer.public_key().id().to_hex());
     assert_eq!(stored.payout_destination, BUYER_PAYOUT);
     assert_ne!(stored.agent_id, stored.payout_destination);
     Ok(())
@@ -5136,7 +5136,7 @@ async fn wedge_purchase_reserve_refuses_a_self_minted_ask() -> TestResult {
         Err(PurchaseCoordinatorError::AskMinterUnauthorized)
     ));
     let forged_reservation_id =
-        derive_reservation_id(&forged_digest, &interloper.public_key().to_hex());
+        derive_reservation_id(&forged_digest, &interloper.public_key().id().to_hex());
     assert!(purchase_store
         .get_reservation(&forged_reservation_id)?
         .is_none());

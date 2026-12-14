@@ -472,7 +472,7 @@ fn real_adapter_submission_proof(
         proof_expires_at_unix_ms,
     )
     .unwrap_or_else(|error| panic!("real adapter submission proof body: {error}"));
-    ActiveResponseSubmissionProof::sign_with_backend(body, &Ed25519Backend::new(submitter.clone()))
+    ActiveResponseSubmissionProof::sign(body, &submitter.clone())
         .unwrap_or_else(|error| panic!("sign real adapter submission proof: {error}"))
 }
 
@@ -861,7 +861,7 @@ fn real_adapter_fixture_with_options(
             } else {
                 ResponseApprovalRequirement::Automatic
             },
-            submitter: record(&submitter.public_key().to_hex()),
+            submitter: record(&submitter.public_key().id().to_hex()),
             reason_hash: Digest32::new([0x45_u8; 32]),
         })
         .unwrap_or_else(|error| panic!("build real adapter response plan: {error}"));
@@ -1004,9 +1004,9 @@ fn real_adapter_fixture_with_options(
         issued_at_unix_ms: submission_proof.body.issued_at_unix_ms,
         expires_at_unix_ms: submission_proof.body.expires_at_unix_ms,
     };
-    let authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+    let authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign(
         attestation_body,
-        &Ed25519Backend::new(submission_authority.clone()),
+        &submission_authority.clone(),
     )
     .unwrap_or_else(|error| panic!("sign real adapter attestation: {error}"));
     let native_request = if mode == chio_security_types::ResponseExecutionMode::Live {

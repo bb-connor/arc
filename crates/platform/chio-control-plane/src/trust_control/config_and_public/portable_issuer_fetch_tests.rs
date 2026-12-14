@@ -655,13 +655,11 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
     let issuer_url = "https://remote.issuer.example";
     let issuer_keypair = Keypair::generate();
     let subject = Keypair::generate();
-    let subject_did = chio_did::DidChio::from_public_key(subject.public_key())
-        .test_unwrap()
-        .to_string();
+    let subject_did = chio_did::DidChio::for_public_key(&subject.public_key()).to_string();
     let credential = issue_reputation_credential(
         &Keypair::generate(),
         chio_reputation::compute_local_scorecard(
-            &subject.public_key().to_hex(),
+            &subject.public_key().id().to_hex(),
             now.saturating_sub(120),
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

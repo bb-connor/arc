@@ -35,7 +35,7 @@ pub(super) use chio_core::capability::governance::GOVERNED_RESPONSE_PLAN_SCHEMA;
 pub(super) use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 pub(super) use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 pub(super) use chio_core::capability::token::CapabilityTokenBody;
-pub(super) use chio_core::{canonical_json_bytes, Ed25519Backend, Keypair};
+pub(super) use chio_core::{canonical_json_bytes, Keypair};
 pub(super) use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 pub(super) use chio_core_types::receipt::decision::ToolCallAction;
 pub(super) use chio_core_types::receipt::kinds::{
@@ -230,9 +230,8 @@ pub(super) fn signed_event_kind_at(
     .unwrap_or_else(|error| panic!("event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(keypair.clone()))
-            .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &keypair.clone())
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {
@@ -311,7 +310,7 @@ pub(super) fn receipt_event(
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .unwrap_or_else(|error| panic!("receipt action: {error}"));
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: ingest_time_unix_ms / 1_000,
@@ -335,7 +334,7 @@ pub(super) fn receipt_event(
             kernel_key: keypair.public_key(),
             bbs_projection_version: None,
         },
-        &Ed25519Backend::new(keypair.clone()),
+        &keypair.clone(),
     )
     .unwrap_or_else(|error| panic!("receipt sign: {error}"));
     let source_evidence =

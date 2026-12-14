@@ -63,7 +63,7 @@ fn record_signed_lineage(
         &Keypair::from_seed(&[44; 32]),
     )?;
     store.record_capability_snapshot(&token, None)?;
-    Ok(subject.public_key().to_hex())
+    Ok(subject.public_key().id().to_hex())
 }
 
 async fn export(
