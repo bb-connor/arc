@@ -10,10 +10,7 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use chio_control_plane::security::adapters::NativeFlowResolver;
-use chio_control_plane::security::adapters::{FlowResolverConfig, StructuredClassificationAdapter};
 use chio_control_plane::DurableAdmissionRuntime;
-use chio_core_types::{Ed25519Backend, PublicKey};
-use chio_data_guards::{RegexClassificationRule, RegexStructuredClassifier};
 use chio_kernel::admission_operation::{AdmissionIdentifier, NativeSecurityAuthorityBindingV1};
 use chio_kernel::ChioKernel;
 #[cfg(target_os = "linux")]
@@ -23,15 +20,12 @@ use chio_mcp_adapter::transport::StdioRequestTimeouts;
 use chio_secret_broker::authority_ipc::AuthorityRpcServer;
 use chio_secret_broker::ipc_client::{BrokerIpcClientConfig, BrokerPeerIdentity};
 use chio_secret_broker::kernel_admission::{
-    BrokerKernelAuthorityHandler, BrokerQuotaVerifier, BrokerQuotaVerifierConfig,
-    BrokerRouteConfig, BrokerRouteSet,
+    BrokerKernelAuthorityHandler, BrokerQuotaVerifierConfig, BrokerRouteConfig, BrokerRouteSet,
 };
 #[cfg(target_os = "linux")]
 use chio_secret_broker::kernel_admission::{BrokerKernelConnection, BrokerNativeCaptureReader};
 #[cfg(target_os = "linux")]
 use chio_secret_broker::native_mcp::{NativeBrokerMcpRouter, NativeBrokerMcpTool};
-use chio_security_types::ports::{ClassifierId, ClassifierVersion, RecordId};
-use chio_security_types::InformationLabel;
 use chio_store_sqlite::security_state::SqliteSecurityParticipantSource;
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteSecurityStateStore};
 use serde::{Deserialize, Serialize};
@@ -101,8 +95,11 @@ pub(super) fn prepare_call(
         .runtime
         .registry()
         .with_process_signer(process, |parent, signer| {
+            let subject = signer.public_key();
             if capability.body.parent_capability_id != parent.id
-                || capability.body.subject != parent.subject
+                || subject.id() != parent.subject
+                || capability.body.subject.id() != parent.subject
+                || capability.body.subject.as_bytes() != subject.as_bytes()
                 || now < parent.issued_at
                 || now >= parent.expires_at
             {

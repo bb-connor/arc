@@ -14,6 +14,9 @@ const MAX_CAGE_POLICY_BYTES: usize = 4 * 1024 * 1024;
 mod bounds;
 #[path = "cage_policy/evidence.rs"]
 mod evidence;
+#[path = "cage_policy/strict_wrap.rs"]
+mod strict_wrap;
+pub(super) use strict_wrap::load_strict_wrap_launch;
 #[path = "cage_policy/wire.rs"]
 mod wire;
 #[cfg(target_os = "linux")]

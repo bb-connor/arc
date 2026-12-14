@@ -23,7 +23,7 @@ fn production_digest_domains_are_complete_and_pinned_in_the_wire_inventory() -> 
         "chio.recovery.protected-record.v1",
         "chio.recovery.semantic-policy.v1",
         "chio.recovery.authority-scope.v1",
-        "chio.recovery.authority-coverage.v1",
+        "chio.recovery.authority-coverage.v2",
         "chio.recovery.origin-claim.v1",
         "chio.recovery.planning-owner.v1",
         "chio.recovery.planning-reservation.v1",
@@ -70,6 +70,17 @@ fn production_digest_domains_are_complete_and_pinned_in_the_wire_inventory() -> 
         );
     }
     Ok(())
+}
+
+#[test]
+fn recovery_coverage_excludes_the_v1_digest_domain() {
+    let coverage = RecoveryDigestDomain::AuthorityCoverage;
+    assert_eq!(coverage.name(), "chio.recovery.authority-coverage.v2");
+    assert_eq!(coverage.prefix(), b"chio.recovery.authority-coverage.v2\0");
+    for domain in RECOVERY_DIGEST_DOMAINS {
+        assert_ne!(domain.name(), "chio.recovery.authority-coverage.v1");
+        assert_ne!(domain.prefix(), b"chio.recovery.authority-coverage.v1\0");
+    }
 }
 
 #[test]

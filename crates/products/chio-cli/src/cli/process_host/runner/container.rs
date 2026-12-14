@@ -14,7 +14,9 @@ use serde::Deserialize;
 use chio_cage::CageEnforcementState;
 use chio_process::{ContainerLaunchFailure, ContainerLaunchRecord, SignedContainerLaunchRecord};
 
-use super::super::state::error;
+use super::super::state::{error, Host};
+#[path = "container/receipt.rs"]
+mod receipt;
 use super::child::{self, Outcome, Spawned, Usage};
 use super::container_profile::{self, EffectiveConfig, PROCESS_SOCKET};
 use super::journal::{ContainerWriter, Journal};
@@ -28,9 +30,52 @@ const START_CONFIRMATION_INTERVAL: Duration = Duration::from_millis(50);
 /// The host authority that signs container launch records and attributes the
 /// confirmed launch to the worker's tool calls.
 pub(super) struct LaunchAuthority {
-    pub key: chio_core::crypto::Keypair,
-    pub clock: std::sync::Arc<dyn chio_security_types::clock::Clock>,
-    pub runtime: chio_process::ProcessRuntime,
+    receipt: receipt::LaunchReceiptAuthority,
+    clock: std::sync::Arc<dyn chio_security_types::clock::Clock>,
+    runtime: chio_process::ProcessRuntime,
+}
+
+impl LaunchAuthority {
+    pub(super) fn load(
+        host: &Host,
+        trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    ) -> Result<Self, CliError> {
+        Ok(Self {
+            receipt: receipt::LaunchReceiptAuthority::load(host, trust)?,
+            clock: host.kernel.authority_clock(),
+            runtime: host.runtime.clone(),
+        })
+    }
+
+    pub(super) fn require_current(&self) -> Result<(), CliError> {
+        self.receipt.require_current()
+    }
+}
+
+/// A cancelled supervisor drops both sides of the attachment join. Retire
+/// exactly this attempt even when cancellation skips the normal cleanup.
+struct ProfileGuard<'a> {
+    runtime: &'a chio_process::ProcessRuntime,
+    process: &'a str,
+    attempt: u32,
+    active: bool,
+}
+
+impl ProfileGuard<'_> {
+    fn retire(&mut self) -> Result<(), CliError> {
+        self.active = false;
+        self.runtime
+            .clear_worker_profile(self.process, self.attempt)
+            .map_err(error)
+    }
+}
+
+impl Drop for ProfileGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.retire();
+        }
+    }
 }
 
 pub(super) struct AttemptControl {
@@ -583,11 +628,11 @@ mod tests;
 /// attempt's credential, is written only after a `FullyEnforced` record.
 struct LaunchEvidence<'a> {
     authority: &'a LaunchAuthority,
+    lease: &'a Lease,
     process: &'a str,
     attempt: u32,
     image: &'a str,
-    engine: &'a str,
-    container_id: String,
+    container_id: &'a str,
     expected: EffectiveConfig,
 }
 
@@ -608,8 +653,8 @@ impl LaunchEvidence<'_> {
             process_id: self.process.to_owned(),
             attempt: self.attempt,
             image_id: self.image.to_owned(),
-            container_id: self.container_id.clone(),
-            engine_identity: self.engine.to_owned(),
+            container_id: self.container_id.to_owned(),
+            engine_identity: self.lease.engine.clone(),
             profile_digest: self.expected.digest()?,
             inspected_config_digest,
             state,
@@ -624,9 +669,16 @@ impl LaunchEvidence<'_> {
         writer: &mut ContainerWriter,
         record: ContainerLaunchRecord,
     ) -> Result<SignedContainerLaunchRecord, CliError> {
-        let signed =
-            SignedContainerLaunchRecord::sign(record, &self.authority.key).map_err(error)?;
-        writer.launch_recorded(&signed)?;
+        let receipt = &self.authority.receipt;
+        let signed = receipt.sign(record)?;
+        let pin = receipt.pin();
+        {
+            // Keep the selected trust publication current for this single synchronous
+            // journal write. Release it before any callback, cleanup or worker wakeup.
+            let _publication = receipt.hold_current()?;
+            writer.launch_recorded(self.lease, &signed, pin)?;
+        }
+        receipt.require_current()?;
         Ok(signed)
     }
 
@@ -635,22 +687,25 @@ impl LaunchEvidence<'_> {
         writer: &mut ContainerWriter,
         state: CageEnforcementState,
         failure: ContainerLaunchFailure,
-        inspected_config_digest: Option<String>,
     ) -> Result<(), CliError> {
-        let record = self.record(state, inspected_config_digest, None, Some(failure))?;
+        let record = self.record(state, None, None, Some(failure))?;
         self.commit(writer, record).map(|_| ())
     }
 
     /// Require the started object to be the exact owned container, running,
     /// with an engine start time and the configuration inspected before start.
-    async fn confirm_start(&self, lease: &Lease) -> Result<(String, String), CliError> {
+    async fn confirm_start(&self) -> Result<(String, String), CliError> {
         for _ in 0..START_CONFIRMATION_POLLS {
-            let record = inspect(&self.container_id).await?;
-            owned(lease, &record)?;
+            let record = inspect(self.container_id).await?;
+            owned(self.lease, &record)?;
             if record.running {
-                let started = chrono::DateTime::parse_from_rfc3339(&record.started_at)
-                    .is_ok_and(|started| chrono::Datelike::year(&started) > 1);
-                let observed = effective_config(&self.container_id).await?;
+                let started =
+                    chrono::DateTime::parse_from_rfc3339(&record.started_at).is_ok_and(|started| {
+                        chrono::Datelike::year(&started) > 1
+                            && started.offset().local_minus_utc() == 0
+                            && !record.started_at.ends_with("-00:00")
+                    });
+                let observed = effective_config(self.container_id).await?;
                 if !started || observed != self.expected {
                     return Err(error("started container differs from its inspected launch"));
                 }
@@ -667,21 +722,19 @@ impl LaunchEvidence<'_> {
     async fn confirm_and_release(
         &self,
         writer: &mut ContainerWriter,
-        lease: &Lease,
         release: tokio::sync::oneshot::Sender<()>,
         control: &AttemptControl,
     ) -> Result<(), CliError> {
         if control.cancelled() {
             return Ok(());
         }
-        let (started_at, digest) = match self.confirm_start(lease).await {
+        let (started_at, digest) = match self.confirm_start().await {
             Ok(confirmed) => confirmed,
             Err(failure) => {
                 self.fail(
                     writer,
                     CageEnforcementState::BootstrapFailed,
                     ContainerLaunchFailure::StartUnconfirmed,
-                    None,
                 )?;
                 if control.cancelled() {
                     return Ok(());
@@ -699,10 +752,21 @@ impl LaunchEvidence<'_> {
             None,
         )?;
         let signed = self.commit(writer, record)?;
+        let receipt = &self.authority.receipt;
+        writer.require_launch(self.lease, self.process, self.attempt)?;
+        receipt.require_current()?;
         self.authority
             .runtime
-            .bind_worker_profile(self.process, signed.worker_profile().map_err(error)?)
+            .bind_worker_profile(
+                self.process,
+                self.container_id,
+                self.attempt,
+                &signed,
+                receipt.pin(),
+            )
             .map_err(error)?;
+        writer.require_launch(self.lease, self.process, self.attempt)?;
+        receipt.require_current()?;
         if control.cancelled() {
             return Ok(());
         }
@@ -729,6 +793,10 @@ pub(super) async fn run(
             writer.create_rejected(&mut lease)?;
             return Ok(cancelled_outcome());
         }
+        if let Err(failure) = control.authority.require_current() {
+            writer.create_rejected(&mut lease)?;
+            return Err(failure);
+        }
         create(&mut writer, &mut lease, &worker, &socket).await?;
         if control.cancelled() {
             if !remove(&lease).await? {
@@ -744,13 +812,13 @@ pub(super) async fn run(
             .image;
         let evidence = LaunchEvidence {
             authority: &control.authority,
+            lease: &lease,
             process: &worker.process,
             attempt,
             image,
-            engine: &lease.engine,
             container_id: lease
                 .id
-                .clone()
+                .as_deref()
                 .ok_or_else(|| error("container ID not committed"))?,
             expected: container_profile::fixed(
                 image,
@@ -761,19 +829,19 @@ pub(super) async fn run(
                     .ok_or_else(|| error("container socket path must be UTF-8"))?,
             ),
         };
-        let observed = effective_config(&evidence.container_id).await?;
+        let observed = effective_config(evidence.container_id).await?;
         if observed != evidence.expected {
             evidence.fail(
                 &mut writer,
                 CageEnforcementState::Rejected,
                 ContainerLaunchFailure::ProfileMismatch,
-                Some(observed.digest()?),
             )?;
             return Err(error(
                 "container configuration differs from the fixed worker profile; it was not started",
             ));
         }
         let (release, released) = tokio::sync::oneshot::channel();
+        control.authority.require_current()?;
         let spawned = match attach(&lease) {
             Ok(spawned) => spawned,
             Err(failure) => {
@@ -781,10 +849,15 @@ pub(super) async fn run(
                     &mut writer,
                     CageEnforcementState::BootstrapFailed,
                     ContainerLaunchFailure::StartFailed,
-                    None,
                 )?;
                 return observe_attachment(&lease, Err(failure)).await;
             }
+        };
+        let mut profile = ProfileGuard {
+            runtime: &control.authority.runtime,
+            process: &worker.process,
+            attempt,
+            active: true,
         };
         let (attachment, confirmed) = tokio::join!(
             child::wait_bounded(
@@ -796,13 +869,9 @@ pub(super) async fn run(
                 Some(2 * 1024 * 1024),
                 control.cancellation.clone(),
             ),
-            evidence.confirm_and_release(&mut writer, &lease, release, &control),
+            evidence.confirm_and_release(&mut writer, release, &control),
         );
-        control
-            .authority
-            .runtime
-            .clear_worker_profile(&worker.process)
-            .map_err(error)?;
+        profile.retire()?;
         confirmed?;
         let mut outcome = observe_attachment(&lease, attachment.map_err(CliError::from)).await?;
         if control.cancelled()

@@ -1,11 +1,16 @@
 //! Signed recovery authority: grants, coverage attestations and provider finality.
+use alloc::{collections::BTreeSet, vec::Vec};
 use chio_security_types::recovery::{
-    AuthorityCoverageAttestationV1, RecoveryGrantBindingV1, SafeInteger, VersionV1,
+    AuthorityCoverageAttestationV1, CoverageDigest, RecoveryGrantBindingV1, SafeInteger, VersionV1,
+    MAX_RECOVERY_APPROVAL_ATTESTATIONS,
 };
 use chio_security_types::DeclassificationGrantBody;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, PublicKey, Result, Signature};
+use super::RecoveryDigestDomain;
+use crate::{
+    AuthorityRole, CanonicalBytes, Error, KeyId, PublicKey, Result, RoleKeyResolver, Signature,
+};
 
 /// Signing-wrapper schema id of a recovery grant.
 pub const CHIO_RECOVERY_GRANT_SCHEMA: &str = "chio.recovery.grant.v1";
@@ -148,3 +153,92 @@ signed_authority!(
         Ok(())
     }
 );
+
+/// A proof checked against a configured FlowRecovery pin. This establishes
+/// signature validity only. Assignment, context, time and obligation checks
+/// remain the responsibility of the authority verifier.
+pub struct CoverageBodyRef<'a> {
+    proof: &'a SignedAuthorityCoverageAttestationV1,
+    signer_id: KeyId,
+}
+
+impl<'a> CoverageBodyRef<'a> {
+    pub fn verify(
+        proof: &'a SignedAuthorityCoverageAttestationV1,
+        assigned: KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self> {
+        let role = AuthorityRole::FlowRecovery;
+        crate::crypto::ensure_schema_role(CHIO_RECOVERY_AUTHORITY_COVERAGE_SCHEMA, role)?;
+        let pinned = keys
+            .resolve(role, &assigned)
+            .ok_or(Error::UnresolvedSigner { role })?;
+        let carried = proof.authority_key();
+        if pinned.id() != assigned
+            || carried.id() != assigned
+            || carried.as_bytes() != pinned.as_bytes()
+        {
+            return Err(Error::SignerKeyMismatch);
+        }
+        if !proof.verify_signature(&pinned)? {
+            return Err(invalid());
+        }
+        Ok(Self {
+            proof,
+            signer_id: assigned,
+        })
+    }
+}
+
+/// Hash exactly one checked reference per presented proof. No caller-selected
+/// domain, carried public key or signature enters the canonical array.
+pub fn authority_coverage_digest(
+    proofs: &[SignedAuthorityCoverageAttestationV1],
+    checked: &[CoverageBodyRef<'_>],
+) -> Result<CoverageDigest> {
+    #[derive(Serialize)]
+    struct BodyRef<'a> {
+        body: &'a AuthorityCoverageAttestationV1,
+        signer_id: KeyId,
+    }
+    if proofs.is_empty()
+        || proofs.len() > MAX_RECOVERY_APPROVAL_ATTESTATIONS
+        || proofs.len() != checked.len()
+    {
+        return Err(invalid());
+    }
+    let mut principals = BTreeSet::new();
+    let mut issuers = BTreeSet::new();
+    let mut refs = Vec::with_capacity(checked.len());
+    for reference in checked {
+        let body = reference.proof.body();
+        // Unique issuers and equal cardinality make membership a bijection.
+        // PublicKey equality compares IDs, so also match the encoded key.
+        if !principals.insert(&body.principal)
+            || !issuers.insert(&body.issuer_id)
+            || !proofs.iter().any(|proof| {
+                proof == reference.proof
+                    && proof.authority_key().as_bytes()
+                        == reference.proof.authority_key().as_bytes()
+            })
+        {
+            return Err(invalid());
+        }
+        refs.push(BodyRef {
+            body,
+            signer_id: reference.signer_id,
+        });
+    }
+    refs.sort_unstable_by(|a, b| {
+        a.body
+            .principal
+            .cmp(&b.body.principal)
+            .then(a.body.issuer_id.cmp(&b.body.issuer_id))
+    });
+    let canonical = CanonicalBytes::new(&refs)?;
+    Ok(CoverageDigest::from_bytes(
+        *RecoveryDigestDomain::AuthorityCoverage
+            .digest(&canonical)
+            .as_bytes(),
+    ))
+}

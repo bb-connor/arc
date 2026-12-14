@@ -244,3 +244,104 @@ fn action_intents_require_a_closed_native_origin() -> Result {
     }
     Ok(())
 }
+
+fn coverage_body() -> Result<AuthorityCoverageAttestationV1> {
+    let fixture: Value = serde_json::from_str(POSITIVE)?;
+    let Some([proof]) = fixture["coverage"].as_array().map(Vec::as_slice) else {
+        return Err("expected exactly one coverage proof".into());
+    };
+    Ok(serde_json::from_value(proof["body"].clone())?)
+}
+
+#[test]
+fn coverage_rejects_missing_extra_or_ambiguous_refs() -> Result {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair};
+    use chio_security_types::flow::PrincipalId;
+    let body = coverage_body()?;
+    let key = Keypair::from_seed(&[142; 32]);
+    let id = key.public_key().id();
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, key.public_key())])?;
+    let sign = |body| SignedAuthorityCoverageAttestationV1::sign(body, &key);
+    let first = sign(body.clone())?;
+    let mut other = body.clone();
+    other.issuer_id = IssuerId::new("other")?;
+    other.principal = PrincipalId::new("second")?;
+    let second = sign(other.clone())?;
+    let proofs = [first, second];
+    let refs = [
+        CoverageBodyRef::verify(&proofs[1], id, &pins)?,
+        CoverageBodyRef::verify(&proofs[0], id, &pins)?,
+    ];
+    let digest = authority_coverage_digest(&proofs, &refs)?;
+    let reversed = [proofs[1].clone(), proofs[0].clone()];
+    assert_eq!(digest, authority_coverage_digest(&reversed, &refs)?);
+    assert!(authority_coverage_digest(&[], &[]).is_err());
+    assert!(authority_coverage_digest(&proofs, &refs[..1]).is_err());
+    assert!(authority_coverage_digest(&proofs[..1], &refs).is_err());
+
+    // Keep the body and signer fixed but present the signature over the other body.
+    let mut swapped = serde_json::to_value(&proofs[0])?;
+    swapped["signature"] = serde_json::to_value(proofs[1].signature())?;
+    let invalid = [serde_json::from_value(swapped)?, proofs[1].clone()];
+    assert!(CoverageBodyRef::verify(&invalid[0], id, &pins).is_err());
+    assert!(authority_coverage_digest(&invalid, &refs).is_err());
+
+    let resigned = [sign(body.clone())?, proofs[1].clone()];
+    let fresh = [
+        CoverageBodyRef::verify(&resigned[0], id, &pins)?,
+        CoverageBodyRef::verify(&resigned[1], id, &pins)?,
+    ];
+    assert_eq!(digest, authority_coverage_digest(&resigned, &fresh)?);
+
+    let mut same_issuer = other.clone();
+    same_issuer.issuer_id = body.issuer_id.clone();
+    let mut same_principal = other;
+    same_principal.principal = body.principal.clone();
+    for collision in [same_issuer, same_principal, body] {
+        let pair = [proofs[0].clone(), sign(collision)?];
+        let checked = [
+            CoverageBodyRef::verify(&pair[0], id, &pins)?,
+            CoverageBodyRef::verify(&pair[1], id, &pins)?,
+        ];
+        assert!(authority_coverage_digest(&pair, &checked).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn coverage_digest_binds_signer_and_body() -> Result {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair};
+    use sha2::{Digest, Sha256};
+
+    let first = Keypair::from_seed(&[142; 32]);
+    let second = Keypair::from_seed(&[143; 32]);
+    let role = AuthorityRole::FlowRecovery;
+    let pins =
+        DisjointRoleKeys::from_pins([(role, first.public_key()), (role, second.public_key())])?;
+    let digest_for = |body, key: &Keypair| -> Result<CoverageDigest> {
+        let proof = SignedAuthorityCoverageAttestationV1::sign(body, key)?;
+        let checked = CoverageBodyRef::verify(&proof, key.public_key().id(), &pins)?;
+        Ok(authority_coverage_digest(
+            std::slice::from_ref(&proof),
+            &[checked],
+        )?)
+    };
+
+    let mut body = coverage_body()?;
+    body.challenge = ChallengeId::new("challenge-a")?;
+    let digest = digest_for(body.clone(), &first)?;
+    let unsigned = canonical_json_bytes(&serde_json::json!([{
+        "body": &body,
+        "signer_id": first.public_key().id().to_hex()
+    }]))?;
+    let expected: [u8; 32] = Sha256::new()
+        .chain_update(b"chio.recovery.authority-coverage.v2\0")
+        .chain_update(&unsigned)
+        .finalize()
+        .into();
+    assert_eq!(digest.as_bytes(), &expected);
+    assert_ne!(digest, digest_for(body.clone(), &second)?);
+    body.challenge = ChallengeId::new("challenge-b")?;
+    assert_ne!(digest, digest_for(body, &first)?);
+    Ok(())
+}

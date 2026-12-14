@@ -36,6 +36,7 @@ impl ToolServerConnection for Tool {
 
 #[tokio::test]
 async fn authenticated_siblings_share_issued_budget_across_contention_and_restart() -> Result {
+    let receipt_keys = support::receipt_trust()?.snapshot()?;
     let directory = tempfile::tempdir()?;
     let effects = Arc::new(AtomicUsize::new(0));
     let kernel = support::kernel(directory.path(), Box::new(Tool(effects.clone())))?;
@@ -95,7 +96,7 @@ async fn authenticated_siblings_share_issued_budget_across_contention_and_restar
                 .as_str()
                 .ok_or("receipt")?,
         )?;
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert_eq!(receipt_keys.verify_tool_receipt(&receipt), Ok(()));
     }
     assert_eq!((allowed, denied), (1, 1));
     assert_eq!(effects.load(Ordering::SeqCst), 1);
@@ -122,7 +123,7 @@ async fn authenticated_siblings_share_issued_budget_across_contention_and_restar
 
 #[test]
 fn aggregate_issuance_requires_the_existing_durable_authority() -> Result {
-    let kernel = ChioKernel::new_with_clock(support::config(), chio_test_support::clock::clock());
+    let kernel = ChioKernel::new_with_clock(support::config()?, chio_test_support::clock::clock())?;
     assert!(kernel
         .issue_aggregate_family_root(
             &support::parent_key().public_key(),

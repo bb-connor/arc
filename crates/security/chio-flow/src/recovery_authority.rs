@@ -19,16 +19,17 @@
 //! cumulative charge must not exceed `MAX_RECOVERY_VERIFICATION_WORK`.
 //!
 //! The coverage digest is the `AuthorityCoverage` domain digest of the
-//! canonical signed attestations ordered by principal, then issuer. Principals
-//! are unique, so the digest is independent of presentation order.
+//! canonical unsigned bodies with signer IDs ordered by principal, then issuer.
+//! Unique principals make this independent of presentation order.
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chio_core_types::canonical::CanonicalBytes;
 use chio_core_types::recovery::{
-    RecoveryDigestDomain, RecoveryGrantBody, SignedAuthorityCoverageAttestationV1,
+    authority_coverage_digest, CoverageBodyRef, RecoveryDigestDomain, RecoveryGrantBody,
+    SignedAuthorityCoverageAttestationV1,
 };
-use chio_core_types::PublicKey;
+use chio_core_types::{Error as CoreError, KeyId, RoleKeyResolver};
 use chio_security_types::flow::{InformationLabel, PrincipalId};
 use chio_security_types::ports::Digest32;
 use chio_security_types::recovery::{
@@ -48,7 +49,7 @@ const ATTESTED_OBLIGATION_WORK: u64 = 3;
 /// by itself: it covers only the listed obligations for the named principal.
 pub struct RecoveryAuthorityAssignment {
     pub principal: PrincipalId,
-    pub key: PublicKey,
+    pub key: KeyId,
     pub obligations: BTreeSet<AuthorityObligationV1>,
 }
 impl core::fmt::Debug for RecoveryAuthorityAssignment {
@@ -238,6 +239,12 @@ pub fn required_recovery_disclosure_obligations(
         .map_err(|_| DeclassificationError::InvalidTarget)
 }
 
+/// Independently configured issuer assignments and role pins.
+pub struct RecoveryAuthorityTrust<'a> {
+    pub assignments: &'a BTreeMap<IssuerId, RecoveryAuthorityAssignment>,
+    pub keys: &'a dyn RoleKeyResolver,
+}
+
 /// Verify one approval bundle at the current trusted time. The approval must
 /// name the `ActionIntent` digest of the exact reviewed action, and that
 /// action must embed these requirements, the approval scope, this source
@@ -255,7 +262,7 @@ pub fn verify_recovery_coverage(
         SignedAuthorityCoverageAttestationV1,
         MAX_RECOVERY_APPROVAL_ATTESTATIONS,
     >,
-    assignments: &BTreeMap<IssuerId, RecoveryAuthorityAssignment>,
+    trust: RecoveryAuthorityTrust<'_>,
     now_unix_ms: u64,
 ) -> Result<VerifiedRecoveryCoverage, DeclassificationError> {
     verify_coverage(
@@ -264,7 +271,7 @@ pub fn verify_recovery_coverage(
         action,
         basis,
         attestations,
-        assignments,
+        trust,
         now_unix_ms,
     )
 }
@@ -283,7 +290,7 @@ pub fn verify_retained_recovery_coverage_digest(
         SignedAuthorityCoverageAttestationV1,
         MAX_RECOVERY_APPROVAL_ATTESTATIONS,
     >,
-    assignments: &BTreeMap<IssuerId, RecoveryAuthorityAssignment>,
+    trust: RecoveryAuthorityTrust<'_>,
     prepared_at_unix_ms: u64,
 ) -> Result<CoverageDigest, DeclassificationError> {
     verify_coverage(
@@ -292,7 +299,7 @@ pub fn verify_retained_recovery_coverage_digest(
         action,
         basis,
         attestations,
-        assignments,
+        trust,
         prepared_at_unix_ms,
     )
     .map(|coverage| coverage.digest())
@@ -329,7 +336,7 @@ fn verify_coverage(
         SignedAuthorityCoverageAttestationV1,
         MAX_RECOVERY_APPROVAL_ATTESTATIONS,
     >,
-    assignments: &BTreeMap<IssuerId, RecoveryAuthorityAssignment>,
+    trust: RecoveryAuthorityTrust<'_>,
     now_unix_ms: u64,
 ) -> Result<VerifiedRecoveryCoverage, DeclassificationError> {
     if approval.scope != requirements.scope
@@ -392,7 +399,7 @@ fn verify_coverage(
     let mut principals = BTreeSet::new();
     let mut issuers = BTreeSet::new();
     let mut covered = BTreeSet::new();
-    let mut ordered = Vec::new();
+    let mut checked = Vec::new();
     let mut valid_from_unix_ms = approval.issued_at_unix_ms.get();
     let mut expires_at_unix_ms = approval
         .expires_at_unix_ms
@@ -401,7 +408,8 @@ fn verify_coverage(
     let mut work = 0_u64;
     for attestation in attestations.as_slice() {
         let body = attestation.body();
-        let assignment = assignments
+        let assignment = trust
+            .assignments
             .get(&body.issuer_id)
             .ok_or(DeclassificationError::UntrustedAuthority)?;
         work = charge_attestation(
@@ -409,7 +417,8 @@ fn verify_coverage(
             body.obligations.as_slice().len(),
             assignment.obligations.len(),
         )?;
-        if assignment.key != *attestation.authority_key() || assignment.principal != body.principal
+        if assignment.key != attestation.authority_key().id()
+            || assignment.principal != body.principal
         {
             return Err(DeclassificationError::UntrustedAuthority);
         }
@@ -433,14 +442,15 @@ fn verify_coverage(
         {
             return Err(DeclassificationError::Expired);
         }
-        valid_from_unix_ms = valid_from_unix_ms.max(body.issued_at_unix_ms.get());
-        expires_at_unix_ms = expires_at_unix_ms.min(body.expires_at_unix_ms.get());
-        if !attestation
-            .verify_integrity_embedded_key()
-            .map_err(|_| DeclassificationError::InvalidSignature)?
-        {
-            return Err(DeclassificationError::InvalidSignature);
-        }
+        let reference =
+            CoverageBodyRef::verify(attestation, assignment.key, trust.keys).map_err(|error| {
+                match error {
+                    CoreError::UnresolvedSigner { .. } | CoreError::SignerKeyMismatch => {
+                        DeclassificationError::UntrustedAuthority
+                    }
+                    _ => DeclassificationError::InvalidSignature,
+                }
+            })?;
         let mut local = BTreeSet::new();
         for obligation in body.obligations.as_slice() {
             if !expected.contains(obligation)
@@ -449,27 +459,19 @@ fn verify_coverage(
             {
                 return Err(DeclassificationError::UntrustedAuthority);
             }
-            covered.insert(obligation.clone());
         }
-        ordered.push(attestation);
+        valid_from_unix_ms = valid_from_unix_ms.max(body.issued_at_unix_ms.get());
+        expires_at_unix_ms = expires_at_unix_ms.min(body.expires_at_unix_ms.get());
+        covered.extend(local);
+        checked.push(reference);
     }
     if covered != expected {
         return Err(DeclassificationError::UntrustedAuthority);
     }
-    ordered.sort_by(|a, b| {
-        a.body()
-            .principal
-            .cmp(&b.body().principal)
-            .then(a.body().issuer_id.cmp(&b.body().issuer_id))
-    });
-    let canonical =
-        CanonicalBytes::new(&ordered).map_err(|_| DeclassificationError::InvalidGrant)?;
+    let digest = authority_coverage_digest(attestations.as_slice(), &checked)
+        .map_err(|_| DeclassificationError::InvalidGrant)?;
     Ok(VerifiedRecoveryCoverage {
-        digest: CoverageDigest::from_bytes(
-            *RecoveryDigestDomain::AuthorityCoverage
-                .digest(&canonical)
-                .as_bytes(),
-        ),
+        digest,
         obligations: covered,
         binding: VerifiedCoverageBinding {
             approval: approval.clone(),

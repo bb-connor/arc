@@ -1,6 +1,7 @@
 //! Host-only issuance, durably bound to a worker's original logical invocation.
 use super::*;
-use chio_core_types::{canonical_json_bytes, sha256_hex, SigningBackend};
+use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, RoleSigner, Signer};
+use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_process::{
     worker::{InvocationPreparer, PreparationRequest},
     ProcessError, ProcessRuntime,
@@ -60,7 +61,7 @@ struct Route {
     clock: Arc<dyn Clock>,
     quota: BrokerQuotaVerifierConfig,
     config: PreparationConfig,
-    signer: Arc<Ed25519Backend>,
+    signer: Arc<RoleSigner>,
     binding: String,
 }
 
@@ -79,8 +80,11 @@ impl Preparer {
                 continue;
             };
             preparation.validate()?;
-            let signer =
-                super::config::read_signer(&preparation.issuer_seed_file, &route.quota.issuer)?;
+            let signer = super::config::read_signer(
+                &preparation.issuer_seed_file,
+                &route.quota.issuer,
+                AuthorityRole::Capability,
+            )?;
             routes.insert(
                 (route.quota.server_id.clone(), route.quota.tool_name.clone()),
                 Route {
@@ -150,6 +154,29 @@ impl InvocationPreparer for Preparer {
     }
 }
 
+fn require_issuer(
+    signer: &RoleSigner,
+    expected: &PublicKey,
+    subject: &PublicKey,
+    assigned: KeyId,
+) -> Result<(), ProcessError> {
+    if signer.role() != AuthorityRole::Capability || subject.id() != assigned {
+        return Err(ProcessError::Invalid(
+            "broker preparation role or subject differs from the process",
+        ));
+    }
+    let current = signer.public_key()?;
+    if current.id() != expected.id()
+        || current.as_bytes() != expected.as_bytes()
+        || current.id() == assigned
+    {
+        return Err(ProcessError::Invalid(
+            "broker preparation requires the pinned Capability issuer",
+        ));
+    }
+    Ok(())
+}
+
 impl Route {
     fn issue(
         &self,
@@ -160,6 +187,8 @@ impl Route {
         body: Vec<u8>,
     ) -> Result<Value, ProcessError> {
         use chio_core_types::capability::scope::Operation;
+        let caller = subject.public_key();
+        require_issuer(&self.signer, &self.quota.issuer, &caller, parent.subject)?;
         let now = self
             .clock
             .unix_millis()
@@ -206,10 +235,10 @@ impl Route {
         let capability = issue_capability(
             BrokerCapabilityBody {
                 schema: BROKER_CAPABILITY_SCHEMA.into(),
-                issuer: self.signer.public_key()?,
+                issuer: self.quota.issuer.clone(),
                 capability_id: format!("prepared-{binding}"),
                 parent_capability_id: parent.id.clone(),
-                subject: parent.subject.clone(),
+                subject: caller.clone(),
                 audience: self.quota.audience.clone(),
                 issued_at_unix_seconds: now,
                 not_before_unix_seconds: now,
@@ -235,7 +264,7 @@ impl Route {
                 revocation_id: format!("prepared-revocation-{binding}"),
                 proof: ProofBinding {
                     mode: ProofMode::PublicKey,
-                    caller_public_key: parent.subject.clone(),
+                    caller_public_key: caller,
                     nonce_ttl_seconds: self.config.lifetime_seconds,
                 },
             },

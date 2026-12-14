@@ -1,13 +1,19 @@
+use super::super::super::state::Host;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "container_tests/receipt.rs"]
+mod receipt_fixture;
+
 struct EngineDouble {
+    receipts: receipt_fixture::Enrollment,
     root: tempfile::TempDir,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
 
 impl EngineDouble {
     fn new(scenario: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
+        let receipts = receipt_fixture::Enrollment::new()?;
         let guard = ENGINE_FIXTURE
             .lock()
             .map_err(|_| "engine fixture lock poisoned")?;
@@ -26,6 +32,7 @@ impl EngineDouble {
             .lock()
             .map_err(|_| "engine test lock poisoned")? = Some(executable);
         let engine = Self {
+            receipts,
             root,
             _guard: guard,
         };
@@ -53,7 +60,8 @@ impl EngineDouble {
             }))?,
         )?;
         let state = self.root.path().join("host");
-        super::super::super::provision::init(&config, &state, None, None)?;
+        self.receipts.provision(&state)?;
+        super::super::super::provision::init(&config, &state, None, None, &self.receipts.trust)?;
         let plan = self.root.path().join("plan.json");
         std::fs::write(
             &plan,
@@ -84,7 +92,7 @@ fn cancellation_before_create_preserves_cleanup_without_starting(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fixture = EngineDouble::new(serde_json::json!({}))?;
     let (state, path) = fixture.host()?;
-    let host = super::super::super::state::Host::open(&state, true)?;
+    let host = Host::open(&state, true, &fixture.receipts.trust)?;
     let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[0].clone();
@@ -97,11 +105,7 @@ fn cancellation_before_create_preserves_cleanup_without_starting(
         let writer = journal.container_writer()?;
         let (_cancel, cancelled) = tokio::sync::watch::channel(true);
         let control = AttemptControl {
-            authority: std::sync::Arc::new(LaunchAuthority {
-                key: host.authority.kernel_keypair(),
-                clock: host.kernel.authority_clock(),
-                runtime: host.runtime.clone(),
-            }),
+            authority: std::sync::Arc::new(LaunchAuthority::load(&host, &fixture.receipts.trust)?),
             cancellation: Some(cancelled),
         };
         let (result, cleanup) = run(
@@ -135,7 +139,7 @@ fn cancellation_after_attachment_keeps_custody_until_removal_is_confirmed(
             "worker_status": "running", "start_sleep": 30, "cleanup_failure": cleanup_failure
         }))?;
         let (state, path) = fixture.host()?;
-        let host = super::super::super::state::Host::open(&state, true)?;
+        let host = Host::open(&state, true, &fixture.receipts.trust)?;
         let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
         let mut journal = Journal::open(&host, &plan)?;
         let worker = journal.workers[0].clone();
@@ -151,11 +155,7 @@ fn cancellation_after_attachment_keeps_custody_until_removal_is_confirmed(
             let writer = journal.container_writer()?;
             let (cancel, cancelled) = tokio::sync::watch::channel(false);
             let control = AttemptControl {
-                authority: std::sync::Arc::new(LaunchAuthority {
-                    key: host.authority.kernel_keypair(),
-                    clock: host.kernel.authority_clock(),
-                    runtime: host.runtime.clone(),
-                }),
+                authority: std::sync::Arc::new(LaunchAuthority::load(&host, &fixture.receipts.trust)?),
                 cancellation: Some(cancelled),
             };
             let signal = async {
@@ -262,7 +262,7 @@ fn attachment_error_preserves_authoritative_exit_and_uncertainty(
             definition["workers"][0]["max_attempts"] = serde_json::json!(1);
             std::fs::write(&plan, serde_json::to_vec(&definition)?)?;
         }
-        let failure = super::super::run(&state, &plan)
+        let failure = super::super::run(&state, &plan, &engine.receipts.trust)
             .err()
             .ok_or("client failure must fail the command")?;
         if retained == 0 {
@@ -306,7 +306,10 @@ fn attachment_error_preserves_authoritative_exit_and_uncertainty(
             "{scenario}"
         );
         engine.scenario(serde_json::json!({}))?;
-        assert_eq!(super::super::run(&state, &plan).is_ok(), completed);
+        assert_eq!(
+            super::super::run(&state, &plan, &engine.receipts.trust).is_ok(),
+            completed
+        );
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM run_containers", [], |row| row
                 .get::<_, i64>(0))?,
@@ -330,7 +333,7 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
     let engine = EngineDouble::new(serde_json::json!({"cleanup_failure": true}))?;
     let (state, plan) = engine.host()?;
     assert!(
-        super::super::run(&state, &plan).is_err(),
+        super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
         "cleanup debt cannot report a complete run"
     );
     let db = rusqlite::Connection::open(state.join("runner.db"))?;
@@ -349,7 +352,7 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
         "owned container debt must fence export"
     );
     engine.scenario(serde_json::json!({}))?;
-    super::super::run(&state, &plan)?;
+    super::super::run(&state, &plan, &engine.receipts.trust)?;
     assert_eq!(
         std::fs::read_to_string(engine.root.path().join("starts"))?,
         "1"
@@ -372,7 +375,7 @@ fn create_rejection_requires_positive_empty_inventory() -> Result<(), Box<dyn st
     for (create, retained) in [("rejected", 0), ("unconfirmed", 1), ("response_lost", 1)] {
         let engine = EngineDouble::new(serde_json::json!({"create": create}))?;
         let (state, plan) = engine.host()?;
-        assert!(super::super::run(&state, &plan).is_err());
+        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM run_containers", [], |r| r
@@ -390,7 +393,7 @@ fn diagnostic_failure_does_not_erase_completed_exit() -> Result<(), Box<dyn std:
     let engine = EngineDouble::new(serde_json::json!({"start_output": 3 * 1024 * 1024}))?;
     let (state, plan) = engine.host()?;
     assert!(
-        super::super::run(&state, &plan).is_err(),
+        super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
         "output diagnostic must fail the command"
     );
     let db = rusqlite::Connection::open(state.join("runner.db"))?;
@@ -400,7 +403,7 @@ fn diagnostic_failure_does_not_erase_completed_exit() -> Result<(), Box<dyn std:
         "completed"
     );
     engine.scenario(serde_json::json!({}))?;
-    super::super::run(&state, &plan)?;
+    super::super::run(&state, &plan, &engine.receipts.trust)?;
     assert_eq!(
         std::fs::read_to_string(engine.root.path().join("starts"))?,
         "1"
@@ -426,7 +429,7 @@ fn controlled_limits_retain_worker_restart_budget() -> Result<(), Box<dyn std::e
         definition["workers"][0]["timeout_seconds"] = serde_json::json!(1);
         definition["workers"][0]["max_attempts"] = serde_json::json!(2);
         std::fs::write(&plan, serde_json::to_vec(&definition)?)?;
-        assert!(super::super::run(&state, &plan).is_err());
+        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         let snapshot: (String, u32, String) = db.query_row(
             "SELECT state,attempts,outcome FROM run_workers",
@@ -451,7 +454,7 @@ fn controlled_limits_retain_worker_restart_budget() -> Result<(), Box<dyn std::e
 fn ready_completion_is_durable_before_interruption() -> Result<(), Box<dyn std::error::Error>> {
     let engine = EngineDouble::new(serde_json::json!({}))?;
     let (state, path) = engine.host()?;
-    let host = super::super::super::state::Host::open(&state, true)?;
+    let host = Host::open(&state, true, &engine.receipts.trust)?;
     let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[0].clone();
@@ -508,10 +511,10 @@ fn journal_without_v1_columns_is_refused_at_open() -> Result<(), Box<dyn std::er
     ] {
         let engine = EngineDouble::new(serde_json::json!({"create": "response_lost"}))?;
         let (state, plan) = engine.host()?;
-        assert!(super::super::run(&state, &plan).is_err());
+        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column}"))?;
-        let refusal = match super::super::run(&state, &plan) {
+        let refusal = match super::super::run(&state, &plan, &engine.receipts.trust) {
             Ok(()) => return Err(format!("{table} without {column} was opened").into()),
             Err(error) => error.to_string(),
         };
@@ -845,7 +848,7 @@ fn attachment_loss_stays_terminal_and_names_fixed_client_reason(
         }
         let (state, plan) = engine.host()?;
         assert_eq!(
-            super::super::run(&state, &plan).is_ok(),
+            super::super::run(&state, &plan, &engine.receipts.trust).is_ok(),
             marker.is_none(),
             "{scenario}"
         );
@@ -892,31 +895,14 @@ fn attachment_loss_stays_terminal_and_names_fixed_client_reason(
     Ok(())
 }
 
-fn launch_records(
-    state: &std::path::Path,
-) -> Result<Vec<chio_process::ContainerLaunchRecord>, Box<dyn std::error::Error>> {
-    let host = super::super::super::state::Host::open(state, true)?;
-    let signer = host.authority.kernel_keypair().public_key();
-    let db = rusqlite::Connection::open(state.join("runner.db"))?;
-    let mut statement = db.prepare(
-        "SELECT record FROM run_container_launches WHERE process='root' ORDER BY attempt",
-    )?;
-    let mut records = Vec::new();
-    for row in statement.query_map([], |row| row.get::<_, String>(0))? {
-        let signed: chio_process::SignedContainerLaunchRecord = serde_json::from_str(&row?)?;
-        records.push(signed.verify(&signer)?.clone());
-    }
-    Ok(records)
-}
-
 #[test]
 fn confirmed_launch_is_signed_before_the_bootstrap_is_released(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let engine = EngineDouble::new(serde_json::json!({}))?;
     let (state, plan) = engine.host()?;
-    super::super::run(&state, &plan)?;
+    super::super::run(&state, &plan, &engine.receipts.trust)?;
     assert!(engine.root.path().join("bootstrapped").exists());
-    let records = launch_records(&state)?;
+    let records = engine.receipts.launch_records(&state)?;
     assert_eq!(records.len(), 1);
     let record = &records[0];
     assert_eq!(record.state, CageEnforcementState::FullyEnforced);
@@ -925,6 +911,8 @@ fn confirmed_launch_is_signed_before_the_bootstrap_is_released(
     assert_eq!(record.image_id, format!("sha256:{}", "1".repeat(64)));
     assert_eq!(record.engine_identity, "test-engine");
     assert_eq!(record.started_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+    assert!(record.failure_class.is_none());
+    assert!(record.failed_at_unix_ms.is_none());
     assert_eq!(
         record.inspected_config_digest.as_deref(),
         Some(record.profile_digest.as_str())
@@ -952,7 +940,7 @@ fn any_profile_deviation_is_rejected_before_start() -> Result<(), Box<dyn std::e
     ] {
         let engine = EngineDouble::new(serde_json::json!({"config_drift": drift}))?;
         let (state, plan) = engine.host()?;
-        let failure = super::super::run(&state, &plan)
+        let failure = super::super::run(&state, &plan, &engine.receipts.trust)
             .err()
             .ok_or("a deviating container must fail the run")?;
         assert!(
@@ -962,7 +950,7 @@ fn any_profile_deviation_is_rejected_before_start() -> Result<(), Box<dyn std::e
             "{drift}: {failure}"
         );
         assert!(!engine.root.path().join("starts").exists(), "{drift}");
-        let records = launch_records(&state)?;
+        let records = engine.receipts.launch_records(&state)?;
         assert_eq!(records.len(), 1, "{drift}");
         let record = &records[0];
         assert_eq!(record.state, CageEnforcementState::Rejected, "{drift}");
@@ -971,11 +959,9 @@ fn any_profile_deviation_is_rejected_before_start() -> Result<(), Box<dyn std::e
             Some(chio_process::ContainerLaunchFailure::ProfileMismatch),
             "{drift}"
         );
-        assert_ne!(
-            record.inspected_config_digest.as_deref(),
-            Some(record.profile_digest.as_str()),
-            "{drift}"
-        );
+        assert!(record.inspected_config_digest.is_none(), "{drift}");
+        assert!(record.started_at.is_none(), "{drift}");
+        assert!(record.failed_at_unix_ms.is_some(), "{drift}");
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM run_containers", [], |row| row
@@ -995,7 +981,10 @@ fn unconfirmed_start_withholds_the_bootstrap() -> Result<(), Box<dyn std::error:
     ] {
         let engine = EngineDouble::new(scenario.clone())?;
         let (state, plan) = engine.host()?;
-        assert!(super::super::run(&state, &plan).is_err(), "{scenario}");
+        assert!(
+            super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
+            "{scenario}"
+        );
         assert_eq!(
             std::fs::read_to_string(engine.root.path().join("starts"))?,
             "1",
@@ -1005,7 +994,7 @@ fn unconfirmed_start_withholds_the_bootstrap() -> Result<(), Box<dyn std::error:
             !engine.root.path().join("bootstrapped").exists(),
             "{scenario}"
         );
-        let records = launch_records(&state)?;
+        let records = engine.receipts.launch_records(&state)?;
         assert_eq!(records.len(), 1, "{scenario}");
         assert_eq!(
             records[0].state,
@@ -1017,6 +1006,9 @@ fn unconfirmed_start_withholds_the_bootstrap() -> Result<(), Box<dyn std::error:
             Some(chio_process::ContainerLaunchFailure::StartUnconfirmed),
             "{scenario}"
         );
+        assert!(records[0].inspected_config_digest.is_none(), "{scenario}");
+        assert!(records[0].started_at.is_none(), "{scenario}");
+        assert!(records[0].failed_at_unix_ms.is_some(), "{scenario}");
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM run_containers", [], |row| row

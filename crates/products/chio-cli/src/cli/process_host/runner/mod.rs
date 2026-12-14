@@ -85,6 +85,17 @@ pub(super) fn run(
     let plan: Plan = read_json(plan)?;
     let host = Host::open(state, true, receipt_trust)?;
     plan.validate(&host)?;
+    // Direct workers do not need container custody. Resolve the external
+    // Receipt pin before any worker, listener or engine is started.
+    let needs_container = plan.workers.iter().any(|worker| worker.container.is_some())
+        || plan
+            .templates
+            .iter()
+            .any(|template| template.container.is_some());
+    let launch_authority = needs_container
+        .then(|| container::LaunchAuthority::load(&host, receipt_trust))
+        .transpose()?
+        .map(std::sync::Arc::new);
     child::preflight()?;
     let mut journal = Journal::open(&host, &plan)?;
     if let Some(service) = &host.lifecycle {
@@ -115,7 +126,8 @@ pub(super) fn run(
         journal.socket_bound(&endpoint)?;
         let (stop, stopped) = oneshot::channel();
         let server = tokio::spawn(listener.serve(async { let _ = stopped.await; }));
-        let result = drive(&host, &plan, &mut journal, &socket, &logs, &service, &server).await;
+        let serving = Serving { service: &service, server: &server, launch_authority };
+        let result = drive(&host, &plan, &mut journal, &socket, &logs, serving).await;
         let mut revoke_error = None;
         for worker in &journal.workers {
             if let Err(failure) = service.revoke_credentials(&worker.process) { revoke_error = Some(error(failure)); }
@@ -155,15 +167,25 @@ pub(super) fn run(
     })
 }
 
+struct Serving<'a> {
+    service: &'a WorkerService,
+    server: &'a tokio::task::JoinHandle<std::io::Result<()>>,
+    launch_authority: Option<std::sync::Arc<container::LaunchAuthority>>,
+}
+
 async fn drive(
     host: &Host,
     plan: &Plan,
     journal: &mut Journal<'_>,
     socket: &Path,
     logs: &chio_control_plane::PreparedPrivateDirectory,
-    service: &WorkerService,
-    server: &tokio::task::JoinHandle<std::io::Result<()>>,
+    serving: Serving<'_>,
 ) -> Result<(), CliError> {
+    let Serving {
+        service,
+        server,
+        launch_authority,
+    } = serving;
     let mut active = JoinSet::new();
     let mut active_ids: BTreeSet<usize> = BTreeSet::new();
     let mut observations = BTreeMap::new();
@@ -172,11 +194,6 @@ async fn drive(
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut engines = BTreeMap::new();
-    let launch_authority = std::sync::Arc::new(container::LaunchAuthority {
-        key: host.authority.kernel_keypair(),
-        clock: host.kernel.authority_clock(),
-        runtime: host.runtime.clone(),
-    });
     if !journal.completion()?.complete {
         for profile in plan
             .workers
@@ -273,11 +290,13 @@ async fn drive(
                 let mut connection = super::provision::connection(host, &worker.process, socket)?;
                 let secret = connection["credential"].as_str().ok_or_else(|| error("missing worker credential"))?.to_owned();
                 let container = if let Some(profile) = &worker.container {
+                    let authority = launch_authority.as_ref().ok_or_else(|| error("missing container launch authority"))?;
+                    authority.require_current()?;
                     let engine = engines.get(&profile.image).ok_or_else(|| error("container image was not qualified"))?.clone();
                     let lease = journal.reserve_container(&worker.process, attempt, engine)?;
                     let writer = journal.container_writer()?;
                     connection["socket_path"] = serde_json::json!("/run/chio/process.sock");
-                    Some((lease, writer))
+                    Some((lease, writer, std::sync::Arc::clone(authority)))
                 } else { None };
                 let spawned = container.is_none().then(|| child::spawn(&worker));
                 if let Some(Ok(child)) = &spawned {
@@ -291,9 +310,8 @@ async fn drive(
                 active_ids.insert(index);
                 let (cancel, cancelled) = tokio::sync::watch::channel(false);
                 cancellation.insert(index, cancel);
-                let launch_authority = launch_authority.clone();
                 active.spawn(async move {
-                    let (result, diagnostics, cleanup) = if let Some((lease, writer)) = container {
+                    let (result, diagnostics, cleanup) = if let Some((lease, writer, launch_authority)) = container {
                         let control = container::AttemptControl { authority: launch_authority, cancellation: Some(cancelled) };
                         let (result, cleanup) = container::run(writer, lease, worker, socket, input, attempt, control).await;
                         (result.map_err(|failure| std::io::Error::other(failure.to_string())), None, Some(cleanup))

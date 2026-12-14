@@ -5,11 +5,12 @@ use chio_core_types::{
         RecoveryDigestDomain, RecoveryGrantBody, SignedAuthorityCoverageAttestationV1,
         SignedRecoveryGrant,
     },
-    Keypair,
+    AuthorityRole, DisjointRoleKeys, Keypair,
 };
 use chio_flow::{
     required_recovery_disclosure_obligations, verify_recovery_coverage,
     verify_retained_recovery_coverage_digest, DeclassificationError, RecoveryAuthorityAssignment,
+    RecoveryAuthorityTrust,
 };
 use chio_security_types::{flow::PrincipalId, recovery::*, InformationLabel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,12 +100,12 @@ fn retained(owners: usize) -> Result<Retained, Box<dyn std::error::Error>> {
             body.issuer_id.clone(),
             RecoveryAuthorityAssignment {
                 principal: owner.clone(),
-                key: key.public_key(),
+                key: key.public_key().id(),
                 obligations: BTreeSet::from([obligation.clone()]),
             },
         );
         let proof = SignedAuthorityCoverageAttestationV1::sign(body, &key)?;
-        assert!(proof.verify_integrity_embedded_key()?);
+        assert!(proof.verify_signature(&key.public_key())?);
         proofs.push(proof);
         keys.push(key);
     }
@@ -120,6 +121,15 @@ fn retained(owners: usize) -> Result<Retained, Box<dyn std::error::Error>> {
 }
 
 impl Retained {
+    fn pins(&self) -> Result<DisjointRoleKeys, DeclassificationError> {
+        DisjointRoleKeys::from_pins(
+            self.keys
+                .iter()
+                .map(|k| (AuthorityRole::FlowRecovery, k.public_key())),
+        )
+        .map_err(|_| DeclassificationError::UntrustedAuthority)
+    }
+
     fn digest_at(
         &self,
         proofs: &Attestations,
@@ -132,7 +142,10 @@ impl Retained {
             &self.action,
             self.basis,
             proofs,
-            assignments,
+            RecoveryAuthorityTrust {
+                assignments,
+                keys: &self.pins()?,
+            },
             prepared_at,
         )
     }
@@ -148,9 +161,21 @@ fn retained_coverage_verifies_at_preparation_time_and_returns_only_a_digest() ->
         .checked_add(1)
         .ok_or("preparation time overflow")?;
     let after_expiry = bundle.approval.expires_at_unix_ms.get();
+    // The fixture builds one proof per owner in ascending principal order.
+    let refs: Vec<_> = bundle
+        .proofs
+        .iter()
+        .zip(&bundle.keys)
+        .map(|(proof, key)| {
+            serde_json::json!({
+                "body": proof.body(),
+                "signer_id": key.public_key().id().to_hex(),
+            })
+        })
+        .collect();
     let expected = CoverageDigest::from_bytes(
         *RecoveryDigestDomain::AuthorityCoverage
-            .digest(&CanonicalBytes::new(&bundle.proofs)?)
+            .digest(&CanonicalBytes::new(&refs)?)
             .as_bytes(),
     );
     let proofs = Attestations::new(bundle.proofs.clone())?;
@@ -165,13 +190,16 @@ fn retained_coverage_verifies_at_preparation_time_and_returns_only_a_digest() ->
         &bundle.action,
         bundle.basis,
         &proofs,
-        &bundle.assignments,
+        RecoveryAuthorityTrust {
+            assignments: &bundle.assignments,
+            keys: &bundle.pins()?,
+        },
         prepared_at,
     )?;
     assert_eq!(
         fresh.digest(),
         expected,
-        "the same v1 shape at the same time"
+        "the same v2 identity at the same time"
     );
     assert_eq!(
         verify_recovery_coverage(
@@ -180,7 +208,10 @@ fn retained_coverage_verifies_at_preparation_time_and_returns_only_a_digest() ->
             &bundle.action,
             bundle.basis,
             &proofs,
-            &bundle.assignments,
+            RecoveryAuthorityTrust {
+                assignments: &bundle.assignments,
+                keys: &bundle.pins()?
+            },
             after_expiry,
         )
         .err(),
@@ -213,7 +244,7 @@ fn retained_coverage_verifies_at_preparation_time_and_returns_only_a_digest() ->
     };
     grant.validate()?;
     let signed = SignedRecoveryGrant::sign(grant, &Keypair::from_seed(&[91; 32]))?;
-    assert!(signed.verify_integrity_embedded_key()?);
+    assert!(signed.verify_signature(&Keypair::from_seed(&[91; 32]).public_key())?);
     assert_eq!(
         serde_json::to_value(serde_json::from_slice::<SignedRecoveryGrant>(
             &canonical_json_bytes(&signed)?,
@@ -259,7 +290,10 @@ fn retained_coverage_keeps_every_action_binding_assignment_and_signature_check()
             &foreign_action,
             bundle.basis,
             &proofs,
-            &bundle.assignments,
+            RecoveryAuthorityTrust {
+                assignments: &bundle.assignments,
+                keys: &bundle.pins()?
+            },
             prepared_at,
         )
         .err(),
@@ -275,7 +309,10 @@ fn retained_coverage_keeps_every_action_binding_assignment_and_signature_check()
             &foreign_basis,
             bundle.basis,
             &proofs,
-            &bundle.assignments,
+            RecoveryAuthorityTrust {
+                assignments: &bundle.assignments,
+                keys: &bundle.pins()?
+            },
             prepared_at,
         )
         .err(),
@@ -291,7 +328,7 @@ fn retained_coverage_keeps_every_action_binding_assignment_and_signature_check()
                 issuer.clone(),
                 RecoveryAuthorityAssignment {
                     principal: assignment.principal.clone(),
-                    key: assignment.key.clone(),
+                    key: assignment.key,
                     obligations: assignment.obligations.clone(),
                 },
             )
@@ -333,6 +370,66 @@ fn retained_coverage_keeps_every_action_binding_assignment_and_signature_check()
             .err(),
         Some(DeclassificationError::InvalidSignature)
     );
+    Ok(())
+}
+
+#[test]
+fn retained_coverage_requires_a_flow_recovery_pin_for_each_assignment() -> TestResult {
+    use chio_core_types::{KeyId, PublicKey, RoleKeyResolver};
+
+    // Both signatures are valid. A resolver returning a different enrolled
+    // key for the second assignment must still fail at the trust boundary.
+    struct Substitute<'a> {
+        pins: &'a DisjointRoleKeys,
+        from: KeyId,
+        to: KeyId,
+    }
+    impl RoleKeyResolver for Substitute<'_> {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.pins
+                .resolve(role, if *id == self.from { &self.to } else { id })
+        }
+    }
+
+    let bundle = retained(2)?;
+    let proofs = Attestations::new(bundle.proofs.clone())?;
+    let prepared_at = bundle.approval.issued_at_unix_ms.get();
+    let verify = |keys: &dyn RoleKeyResolver| {
+        verify_retained_recovery_coverage_digest(
+            &bundle.approval,
+            &bundle.requirements,
+            &bundle.action,
+            bundle.basis,
+            &proofs,
+            RecoveryAuthorityTrust {
+                assignments: &bundle.assignments,
+                keys,
+            },
+            prepared_at,
+        )
+    };
+    let [first, second] = bundle.keys.as_slice() else {
+        return Err("expected two independent owners".into());
+    };
+    let role = AuthorityRole::FlowRecovery;
+    let pins = bundle.pins()?;
+    let expected = verify(&pins)?;
+    let substitute = Substitute {
+        pins: &pins,
+        from: second.public_key().id(),
+        to: first.public_key().id(),
+    };
+    let untrusted = Some(DeclassificationError::UntrustedAuthority);
+    assert_eq!(verify(&substitute).err(), untrusted);
+    let mut partial = DisjointRoleKeys::from_pins([(role, first.public_key())])?;
+    assert_eq!(verify(&partial).err(), untrusted);
+    partial.reload([
+        (role, first.public_key()),
+        (AuthorityRole::SemanticRootRecovery, second.public_key()),
+    ])?;
+    assert_eq!(verify(&partial).err(), untrusted);
+    partial.reload([(role, first.public_key()), (role, second.public_key())])?;
+    assert_eq!(verify(&partial)?, expected);
     Ok(())
 }
 

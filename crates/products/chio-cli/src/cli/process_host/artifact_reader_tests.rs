@@ -36,12 +36,14 @@ pub(super) fn fifo_refusal(
     let directory = tempfile::tempdir()?;
     let artifact = directory.path().join("artifact.fifo");
     let key_path = directory.path().join("trusted.pub");
-    let key = Keypair::generate();
-    std::fs::write(&key_path, key.public_key().to_hex())?;
-    assert_eq!(
-        crate::load_trusted_kernel_pubkey(&key_path)?.to_hex(),
-        key.public_key().to_hex()
-    );
+    let pin = Keypair::from_seed(&[0x6d; 32]).public_key();
+    let text = pin.to_text();
+    assert!(text.starts_with("pk1."));
+    assert_eq!(text.len(), chio_core::crypto::PUBLIC_KEY_TEXT_LEN);
+    std::fs::write(&key_path, &text)?;
+    let loaded = crate::load_trusted_kernel_pubkey(&key_path)?;
+    assert_eq!(loaded.as_bytes(), pin.as_bytes());
+    assert_eq!(loaded.to_text(), text);
     assert!(std::process::Command::new("mkfifo")
         .arg(&artifact)
         .status()?

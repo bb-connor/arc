@@ -19,6 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::CliError;
 
+#[path = "state/enrollment.rs"]
+mod enrollment;
+use enrollment::ReceiptEnrollment;
+
 pub(super) const SCHEMA: &str = "chio.process.host.v1";
 pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
@@ -361,55 +365,92 @@ impl Config {
 /// cannot open another kernel and reconcile an active host's in-flight calls.
 pub(super) struct Lease {
     pub directory: PreparedPrivateDirectory,
-    _file: File,
+    file: File,
 }
 
 impl Lease {
     pub fn acquire(path: &Path, initializing: bool) -> Result<Self, CliError> {
-        if !initializing && !path.is_dir() {
+        let directory = Self::prepare(path, initializing)?;
+        let require_empty = |directory: &PreparedPrivateDirectory| {
+            if initializing
+                && std::fs::read_dir(directory.path())?
+                    .any(|entry| entry.map_or(true, |entry| entry.file_name() != enrollment::LOCK))
+            {
+                return Err(error("initialization requires an empty state directory"));
+            }
+            Ok(())
+        };
+        require_empty(&directory)?;
+        let lease = Self::lock(directory)?;
+        require_empty(&lease.directory)?;
+        Ok(lease)
+    }
+
+    /// Check existing custody on both sides of the exclusive lock. Administrative
+    /// callers and stopped-host readers keep their separate acquisition path.
+    pub(super) fn for_kernel(
+        path: &Path,
+        initializing: bool,
+        trust: &ReceiptTrustSource,
+    ) -> Result<(Self, ReceiptEnrollment), CliError> {
+        let directory = Self::prepare(path, false)?;
+        let selected = ReceiptEnrollment::open(&directory, initializing, trust)?;
+        let lease = Self::lock(directory)?;
+        selected.require_files(&lease.directory, initializing)?;
+        lease.require_lock()?;
+        Ok((lease, selected))
+    }
+
+    fn prepare(path: &Path, allow_create: bool) -> Result<PreparedPrivateDirectory, CliError> {
+        if !allow_create && !path.is_dir() {
             return Err(error("state directory does not exist"));
         }
         let directory = prepare_private_directory(path)?;
         if std::fs::metadata(directory.path())?.permissions().mode() & 0o077 != 0 {
             return Err(error("state directory must be private (0700)"));
         }
-        if initializing
-            && std::fs::read_dir(directory.path())?
-                .any(|entry| entry.map_or(true, |entry| entry.file_name() != "host.lock"))
-        {
-            return Err(error("initialization requires an empty state directory"));
-        }
+        Ok(directory)
+    }
+
+    fn lock(directory: PreparedPrivateDirectory) -> Result<Self, CliError> {
+        directory.validate_path_identity()?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(directory.path().join("host.lock"))?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file()
-            || metadata.nlink() != 1
-            || metadata.permissions().mode() & 0o077 != 0
-        {
-            return Err(error("invalid host lock file"));
-        }
-        file.try_lock().map_err(|_| {
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(directory.path().join(enrollment::LOCK))?;
+        let lease = Self { directory, file };
+        lease.require_lock()?;
+        lease.file.try_lock().map_err(|_| {
             error(
                 "host state is already in use; stop the serving host before administrative changes",
             )
         })?;
-        directory.validate_path_identity()?;
-        if initializing
-            && std::fs::read_dir(directory.path())?
-                .any(|entry| entry.map_or(true, |entry| entry.file_name() != "host.lock"))
+        lease.require_lock()?;
+        Ok(lease)
+    }
+
+    pub(super) fn require_lock(&self) -> Result<(), CliError> {
+        self.directory.validate_path_identity()?;
+        let path = self.directory.path();
+        let held = self.file.metadata()?;
+        let named = std::fs::symlink_metadata(path.join(enrollment::LOCK))?;
+        if !held.is_file()
+            || !named.is_file()
+            || held.dev() != named.dev()
+            || held.ino() != named.ino()
+            || held.nlink() != 1
+            || held.permissions().mode() & 0o077 != 0
+            || held.uid() != rustix::process::getuid().as_raw()
+            || std::fs::metadata(path)?.permissions().mode() & 0o077 != 0
         {
-            return Err(error("initialization requires an empty state directory"));
+            return Err(error("invalid or replaced host lock file"));
         }
-        Ok(Self {
-            directory,
-            _file: file,
-        })
+        self.directory.validate_path_identity()?;
+        Ok(())
     }
 }
 
@@ -422,20 +463,30 @@ pub(super) struct KernelAssembly {
 }
 
 pub(super) fn kernel(
-    directory: &Path,
+    lease: &Lease,
     loaded: policy::LoadedPolicy,
     initializing: bool,
     keyring_config: Option<&super::keyring::Config>,
-    receipt_trust: &ReceiptTrustSource,
+    enrollment: &ReceiptEnrollment,
 ) -> Result<KernelAssembly, CliError> {
-    kernel_with_clock(
-        directory,
+    lease.require_lock()?;
+    enrollment.require_files(&lease.directory, initializing)?;
+    let assembled = kernel_with_clock(
+        lease.directory.path(),
         loaded,
         initializing,
         keyring_config,
         Arc::new(chio_security_types::clock::SystemClock),
-        receipt_trust,
-    )
+        &enrollment.trust,
+    )?;
+    enrollment.require_key(
+        assembled
+            .kernel
+            .key_id(chio_core_types::AuthorityRole::Receipt),
+    )?;
+    enrollment.require_files(&lease.directory, false)?;
+    lease.require_lock()?;
+    Ok(assembled)
 }
 
 pub(super) fn kernel_with_clock(
@@ -565,6 +616,7 @@ pub(super) struct Host {
     pub record: Record,
     pub runtime: ProcessRuntime,
     pub kernel: Arc<ChioKernel>,
+    receipt_enrollment: ReceiptEnrollment,
     #[cfg_attr(
         not(target_os = "linux"),
         expect(
@@ -585,12 +637,24 @@ pub(super) struct Host {
 }
 
 impl Host {
+    pub(super) fn receipt_key_id(&self) -> Result<chio_core_types::KeyId, CliError> {
+        self.lease.require_lock()?;
+        self.receipt_enrollment
+            .require_key(self.kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
+        Ok(self.receipt_enrollment.key_id())
+    }
+
+    pub(super) fn hold_receipt_publication(&self) -> Result<impl Drop + '_, CliError> {
+        self.receipt_key_id()?;
+        self.receipt_enrollment.hold_publication()
+    }
+
     pub fn open(
         path: &Path,
         connect: bool,
         receipt_trust: &ReceiptTrustSource,
     ) -> Result<Self, CliError> {
-        let lease = Lease::acquire(path, false)?;
+        let (lease, enrollment) = Lease::for_kernel(path, false, receipt_trust)?;
         let record = read_current_record(&lease.directory.path().join("host.json"))?;
         require_abi(&record.abi, "host state")?;
         record.config.validate()?;
@@ -615,7 +679,7 @@ impl Host {
             receipts: _receipts,
             keyring,
         } = kernel(
-            lease.directory.path(),
+            &lease,
             policy,
             false,
             record
@@ -623,7 +687,7 @@ impl Host {
                 .native_broker
                 .as_ref()
                 .and_then(|broker| broker.keyring.as_ref()),
-            receipt_trust,
+            &enrollment,
         )?;
         let lifecycle = if connect && !record.config.spawn_templates.is_empty() {
             Some(Arc::new(super::lifecycle::Service::new(
@@ -708,9 +772,12 @@ impl Host {
                     .map_err(error)?,
                 None => runtime,
             };
-        lease.directory.validate_path_identity()?;
+        enrollment.require_files(&lease.directory, false)?;
+        enrollment.require_key(kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
+        lease.require_lock()?;
         Ok(Self {
             lease,
+            receipt_enrollment: enrollment,
             record,
             runtime,
             kernel,
@@ -794,7 +861,7 @@ mod tests {
             "id": "reports",
             "command": ["/usr/bin/python3", "/tools/reports.py"],
             "launch_policy": "/policies/reports.json",
-            "launch_policy_signer": Keypair::from_seed(&[73; 32]).public_key().to_hex(),
+            "launch_policy_signer": Keypair::from_seed(&[73; 32]).public_key().to_text(),
         })
     }
 

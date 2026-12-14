@@ -143,7 +143,7 @@ pub(super) fn init(
     let plan = swarm_plan.map(super::swarm::load_plan).transpose()?;
     let identity = policy.identity.clone();
     let defaults = policy.default_capabilities.clone();
-    let lease = Lease::acquire(state, true)?;
+    let (lease, enrollment) = Lease::for_kernel(state, true, receipt_trust)?;
     let KernelAssembly {
         mut kernel,
         key: issuer,
@@ -151,14 +151,14 @@ pub(super) fn init(
         receipts: _receipts,
         keyring,
     } = kernel(
-        lease.directory.path(),
+        &lease,
         policy,
         true,
         config
             .native_broker
             .as_ref()
             .and_then(|broker| broker.keyring.as_ref()),
-        receipt_trust,
+        &enrollment,
     )?;
     let (servers, manifests, _) = super::serving::connect(
         &config,
@@ -253,16 +253,21 @@ pub(super) fn init(
     if encoded.len() as u64 > super::state::MAX_CONFIG_BYTES {
         return Err(error("configuration and tool definitions exceed one MiB"));
     }
-    write_secret(
-        &lease.directory,
-        std::ffi::OsStr::new("host.json"),
-        &encoded,
-    )?;
-    lease.directory.validate_path_identity()?;
+    enrollment.require_files(&lease.directory, false)?;
+    lease.require_lock()?;
+    {
+        let _publication = enrollment.hold_publication()?;
+        write_secret(
+            &lease.directory,
+            std::ffi::OsStr::new("host.json"),
+            &encoded,
+        )?;
+    }
+    lease.require_lock()?;
     drop(servers);
     println!(
         "{}",
-        json!({"initialized": true, "processes": identities.len(), "kernel_key": issuer.public_key().to_hex()})
+        json!({"initialized": true, "processes": identities.len(), "kernel_key": enrollment.key_id().to_hex()})
     );
     Ok(())
 }
@@ -306,11 +311,11 @@ pub(super) fn credential(
             .ok_or_else(|| error("missing socket filename"))?,
     );
     let descriptor = connection(&host, &process.id, &socket_path)?;
-    write_secret(
-        &directory,
-        name,
-        &canonical_json_bytes(&descriptor).map_err(error)?,
-    )?;
+    let encoded = canonical_json_bytes(&descriptor).map_err(error)?;
+    {
+        let _publication = host.hold_receipt_publication()?;
+        write_secret(&directory, name, &encoded)?;
+    }
     directory.validate_path_identity()?;
     println!(
         "{}",
@@ -369,6 +374,6 @@ pub(super) fn connection(
         "process_id": process.id, "socket_path": socket_path, "credential": credential.expose_secret(),
         "runtime_id": host.runtime.runtime_id(), "capability_id": process.capability.id,
         "caller_capability_sha256": caller_capability_sha256,
-        "expires_at": process.capability.expires_at, "kernel_key": host.kernel.public_key().to_hex(), "tools": tools}),
+        "expires_at": process.capability.expires_at, "kernel_key": host.receipt_key_id()?.to_hex(), "tools": tools}),
     )
 }

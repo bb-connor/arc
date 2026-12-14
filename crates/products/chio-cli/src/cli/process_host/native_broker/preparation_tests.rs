@@ -7,6 +7,29 @@ use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
+fn preparation_requires_distinct_capability_and_subject_roles(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let key = Arc::new(Keypair::from_seed(&[81; 32]));
+    let issuer = key.public_key();
+    let subject = Keypair::from_seed(&[82; 32]).public_key();
+    let other = Keypair::from_seed(&[83; 32]).public_key();
+    let correct = RoleSigner::new(AuthorityRole::Capability, key.clone());
+    require_issuer(&correct, &issuer, &subject, subject.id())?;
+    assert!(require_issuer(&correct, &other, &subject, subject.id()).is_err());
+    assert!(require_issuer(&correct, &issuer, &other, subject.id()).is_err());
+    assert!(require_issuer(&correct, &issuer, &issuer, issuer.id()).is_err());
+    for role in [
+        AuthorityRole::Dispatch,
+        AuthorityRole::SecretBroker,
+        AuthorityRole::Subject,
+    ] {
+        let wrong = RoleSigner::new(role, key.clone());
+        assert!(require_issuer(&wrong, &issuer, &subject, subject.id()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn resource_preparation_binds_original_caller_and_survives_restart(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
@@ -41,7 +64,7 @@ fn resource_preparation_binds_original_caller_and_survives_restart(
     runtime
         .registry()
         .provision_signers(&[("root".into(), &subject), ("other".into(), &other_subject)])?;
-    let issuer = Keypair::generate();
+    let issuer = Keypair::from_seed(&[81; 32]);
     let quota = BrokerQuotaVerifierConfig {
         issuer: issuer.public_key(),
         audience: "jobs-complete-broker".into(),
@@ -85,7 +108,7 @@ fn resource_preparation_binds_original_caller_and_survives_restart(
                 clock,
                 quota,
                 config,
-                signer: Arc::new(Ed25519Backend::new(issuer)),
+                signer: Arc::new(RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer))),
                 binding: "a".repeat(64),
             },
         )]),

@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/launch.rs"]
+mod worker_launch;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -8,6 +10,7 @@ use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection, Verdict};
 use chio_process::ProcessRuntime;
 use serde_json::{json, Value};
 use support::Result;
+use worker_launch::WorkerLaunch;
 
 #[derive(Debug, PartialEq)]
 struct RetainedSnapshot {
@@ -89,17 +92,6 @@ fn launch(id: char) -> Result<[(String, chio_process::ProcessLaunchReceipt); 1]>
         "tools".into(),
         chio_process::ProcessLaunchReceipt::new(id.to_string().repeat(64), "d".repeat(64))?,
     )])
-}
-
-fn worker_profile(attempt: u32, id: char) -> chio_process::WorkerProfile {
-    chio_process::WorkerProfile {
-        kind: chio_process::WorkerProfileKind::Container,
-        launch_ref: chio_process::LaunchRef {
-            record_id: id.to_string().repeat(64),
-            record_sha256: "e".repeat(64),
-        },
-        launch_attempt: attempt,
-    }
 }
 
 fn phase(dir: &std::path::Path, phase: &str) -> Result<std::process::ExitStatus> {
@@ -298,12 +290,6 @@ async fn subprocess_worker() -> Result {
         "recover-unknown" => runtime.with_launch_receipts(launch('b')?)?,
         _ => runtime,
     };
-    // The relaunched worker container presents the call under its own launch.
-    match phase.as_str() {
-        "crash-in-tool" => runtime.bind_worker_profile("root", worker_profile(1, 'a'))?,
-        "recover-unknown" => runtime.bind_worker_profile("root", worker_profile(2, 'b'))?,
-        _ => {}
-    }
     if phase.contains("-artifact-") {
         let first = phase.starts_with("crash-");
         let request_path = dir.join("original-request.json");
@@ -393,7 +379,7 @@ async fn subprocess_worker() -> Result {
             response.reason
         );
         assert_eq!(response.verdict, Verdict::Deny);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         assert_eq!(response.request_id, request.request_id);
         let metadata = response.receipt.metadata.as_ref().ok_or("metadata")?;
         assert_eq!(metadata["chio_process"]["attempt"], 1);
@@ -430,7 +416,7 @@ async fn subprocess_worker() -> Result {
         assert!(phase.starts_with("recover-"));
         assert_eq!(response.verdict, Verdict::Deny);
         assert_eq!(response.request_id, original_id);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         assert_eq!(
             response.receipt.metadata.as_ref().ok_or("metadata")?["chio_process"]["attempt"],
             1
@@ -446,7 +432,7 @@ async fn subprocess_worker() -> Result {
         let response = runtime.invoke("root", "peek", &request).await?;
         assert_eq!(phase, "recover-repeated-read");
         assert_eq!(response.verdict, Verdict::Deny);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         let metadata = response.receipt.metadata.as_ref().ok_or("metadata")?;
         assert_eq!(metadata["chio_process"]["attempt"], 3);
         assert_eq!(
@@ -470,6 +456,13 @@ async fn subprocess_worker() -> Result {
     ) {
         support::root(&runtime, &kernel, 1)?;
     }
+    // The original host has now created root. Recovery reopens the same
+    // process and presents the call under a different verified worker launch.
+    match phase.as_str() {
+        "crash-in-tool" => WorkerLaunch::new(1, 'a')?.bind(&runtime)?,
+        "recover-unknown" => WorkerLaunch::new(2, 'b')?.bind(&runtime)?,
+        _ => {}
+    }
     if phase == "crash-known-read" || phase == "recover-known-read" {
         let request = runtime.tool_request("root", "model", "tools", "read", json!({}))?;
         let retained_before = if phase == "recover-known-read" {
@@ -481,7 +474,7 @@ async fn subprocess_worker() -> Result {
         assert_eq!(phase, "recover-known-read");
         assert_eq!(response.verdict, Verdict::Deny);
         assert_eq!(response.request_id, runtime.request_id("root", "model")?);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         assert!(matches!(
             runtime.invoke("root", "model", &request).await,
             Err(chio_process::ProcessError::Conflict)
@@ -489,7 +482,7 @@ async fn subprocess_worker() -> Result {
         let again = runtime.invoke_known_only("root", "model", &request).await?;
         assert_eq!(again.verdict, Verdict::Deny);
         assert_eq!(again.request_id, response.request_id);
-        assert!(again.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&again.receipt)?;
         let receipt = serde_json::to_value(&again.receipt)?;
         assert_eq!(
             receipt["metadata"]["chio_process"]["recovery_policy"],
@@ -552,7 +545,7 @@ async fn subprocess_worker() -> Result {
                 .request_id,
             request.request_id
         );
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         return Ok(());
     }
     if phase == "crash-in-read" || phase == "recover-read" {
@@ -575,7 +568,7 @@ async fn subprocess_worker() -> Result {
             response.receipt.metadata
         );
         assert_ne!(response.request_id, first);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         let again = runtime.tool_request("root", "peek", "tools", "read", json!({}))?;
         assert_eq!(again.request_id, response.request_id);
         let replay = runtime.invoke("root", "peek", &again).await?;
@@ -602,7 +595,7 @@ async fn subprocess_worker() -> Result {
     if phase == "recover-unknown" {
         assert_eq!(response.verdict, Verdict::Deny, "{:?}", response.reason);
         assert!(response.output.is_none());
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        worker_launch::assert_receipt_integrity(&response.receipt)?;
         assert_eq!(
             response.reason.as_deref(),
             Some("dispatch outcome is unknown after recovery")
@@ -628,7 +621,7 @@ async fn subprocess_worker() -> Result {
         );
         assert_eq!(
             process["worker_profile"],
-            serde_json::to_value(worker_profile(1, 'a'))?,
+            WorkerLaunch::new(1, 'a')?.expected_profile()?,
             "a recovery refusal names the worker launch that admitted the call"
         );
         let replay = runtime.invoke("root", "publish", &request).await?;

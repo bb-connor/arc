@@ -1,4 +1,4 @@
-//! Deterministic signer and corpus builder for the recovery authority vectors.
+//! Signer and corpus builder for the recovery authority vectors.
 //!
 //! `authority-positive.json` holds the authored positive contracts. Every
 //! signature in it is derived from the fixed test signers, and
@@ -7,11 +7,10 @@
 
 use std::fs;
 
-use chio_core_types::canonical::CanonicalBytes;
+mod coverage;
 use chio_core_types::crypto::Keypair;
 use chio_core_types::recovery::{
-    RecoveryDigestDomain, RecoveryGrantBody, SignedAuthorityCoverageAttestationV1,
-    SignedRecoveryGrant, SignedRecoveryProviderFinalityV1,
+    RecoveryGrantBody, SignedRecoveryGrant, SignedRecoveryProviderFinalityV1,
 };
 use chio_core_types::SignedDeclassificationGrant;
 use serde::Serialize;
@@ -22,7 +21,6 @@ use super::{display_path, workspace_root, XtaskError};
 const POSITIVE_PATH: &str = "spec/vectors/recovery/v1/authority-positive.json";
 const CORPUS_PATH: &str = "spec/vectors/recovery/v1/authority-contracts.json";
 const AUTHORITY_SEED: [u8; 32] = [143; 32];
-const COVERAGE_SEED: [u8; 32] = [142; 32];
 const UNSAFE_INTEGER: &str = "9007199254740992";
 
 /// Contracts whose positives carry a `version` member, with the member's path.
@@ -116,25 +114,7 @@ fn drift(detail: impl std::fmt::Display) -> XtaskError {
 
 fn sign_positive(positive: &mut Value) -> Result<(), XtaskError> {
     let authority = Keypair::from_seed(&AUTHORITY_SEED);
-    let coverage_signer = Keypair::from_seed(&COVERAGE_SEED);
-
-    let coverage = positive["coverage"]
-        .as_array_mut()
-        .ok_or_else(|| drift("coverage is not an array"))?;
-    let mut attestations = Vec::with_capacity(coverage.len());
-    for proof in coverage.iter_mut() {
-        let signed =
-            SignedAuthorityCoverageAttestationV1::sign(typed(&proof["body"])?, &coverage_signer)
-                .map_err(drift)?;
-        *proof = to_value(&signed)?;
-        attestations.push(signed);
-    }
-
-    // Same order as `chio_flow::verify_recovery_coverage`.
-    attestations.sort_by_key(|a| (a.body().principal.clone(), a.body().issuer_id.clone()));
-    let canonical = CanonicalBytes::new(&attestations).map_err(drift)?;
-    let digest = RecoveryDigestDomain::AuthorityCoverage.digest(&canonical);
-    positive["grant"]["body"]["recovery"]["coverage_digest"] = to_value(digest.as_bytes())?;
+    coverage::sign_coverage(positive).map_err(drift)?;
 
     let grant_body: RecoveryGrantBody = typed(&positive["grant"]["body"])?;
     let grant = SignedRecoveryGrant::sign(grant_body, &authority).map_err(drift)?;
@@ -500,4 +480,229 @@ fn utf8_vectors(corpus: &mut Corpus, positive: &Value) -> Result<(), XtaskError>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core_types::{
+        recovery::{
+            authority_coverage_digest, CoverageBodyRef, RecoveryDigestDomain,
+            SignedAuthorityCoverageAttestationV1 as Proof,
+        },
+        AuthorityRole, CanonicalBytes, DisjointRoleKeys,
+    };
+
+    type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn authored_case() -> Check<Value> {
+        Ok(serde_json::from_str(include_str!(
+            "../../spec/vectors/recovery/v1/authority-positive.json"
+        ))?)
+    }
+
+    fn checked<'a>(proof: &'a Proof, signer: &Keypair) -> Check<CoverageBodyRef<'a>> {
+        let pin = signer.public_key();
+        let id = pin.id();
+        let pins = DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, pin)])?;
+        Ok(CoverageBodyRef::verify(proof, id, &pins)?)
+    }
+
+    // Keep negative controls internally consistent so stale context hashes
+    // cannot account for a label or interval refusal.
+    fn rebind_requirements(case: &mut Value) -> Check {
+        case["action"]["authorization_requirements"] = case["requirements"].clone();
+        for (input, field, domain) in [
+            (
+                "requirements",
+                "authorization_requirements",
+                RecoveryDigestDomain::AuthorizationRequirements,
+            ),
+            (
+                "action",
+                "action_intent",
+                RecoveryDigestDomain::ActionIntent,
+            ),
+        ] {
+            let canonical = CanonicalBytes::new(&case[input])?;
+            let digest = json!(domain.digest(&canonical).as_bytes());
+            case["approval_intent"][field] = digest.clone();
+            case["coverage"][0]["body"][field] = digest;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_digest_survives_resigning() -> Check {
+        let mut positive = authored_case()?;
+        let reviewer = Keypair::from_seed(&[142; 32]);
+        let body = positive["coverage"][0]["body"].clone();
+        coverage::sign_coverage(&mut positive)?;
+        let first = positive.clone();
+        coverage::sign_coverage(&mut positive)?;
+        for case in [&first, &positive] {
+            let proof: Proof = serde_json::from_value(case["coverage"][0].clone())?;
+            assert_eq!(serde_json::to_value(proof.body())?, body);
+            let reference = checked(&proof, &reviewer)?;
+            let digest = authority_coverage_digest(std::slice::from_ref(&proof), &[reference])?;
+            assert_eq!(
+                case["grant"]["body"]["recovery"]["coverage_digest"],
+                json!(digest.as_bytes())
+            );
+        }
+        assert_eq!(
+            first["grant"]["body"]["recovery"]["coverage_digest"],
+            positive["grant"]["body"]["recovery"]["coverage_digest"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_refuses_fixture_assignment_and_binding_drift() -> Check {
+        let positive = authored_case()?;
+        for field in [
+            "principal",
+            "issuer_id",
+            "challenge",
+            "source_basis",
+            "obligations",
+            "issued_at_unix_ms",
+            "expires_at_unix_ms",
+        ] {
+            let mut changed = positive.clone();
+            changed["coverage"][0]["body"][field] = Value::Null;
+            assert!(coverage::sign_coverage(&mut changed).is_err(), "{field}");
+        }
+        for bundle in [
+            json!([]),
+            json!([positive["coverage"][0], positive["coverage"][0]]),
+        ] {
+            let mut changed = positive.clone();
+            changed["coverage"] = bundle;
+            assert!(coverage::sign_coverage(&mut changed).is_err());
+        }
+        for field in ["source_label", "admitted_target"] {
+            let mut changed = positive.clone();
+            let replacement = if field == "source_label" {
+                "admitted_target"
+            } else {
+                "source_label"
+            };
+            changed["requirements"][field] = positive["requirements"][replacement].clone();
+            rebind_requirements(&mut changed)?;
+            assert_eq!(
+                coverage::sign_coverage(&mut changed),
+                Err("unexpected reviewer assignment or coverage binding".into())
+            );
+        }
+        let mut changed = positive;
+        changed["approval_intent"]["reviewer"] = json!("another");
+        assert!(coverage::sign_coverage(&mut changed).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_requires_a_live_interval_at_review() -> Check {
+        let positive = authored_case()?;
+        let review = positive["approval_intent"]["issued_at_unix_ms"]
+            .as_u64()
+            .and_then(|start| start.checked_add(1))
+            .ok_or("invalid authored review time")?;
+        for (field, instant) in [
+            (
+                "issued_at_unix_ms",
+                review.checked_add(1).ok_or("review time overflow")?,
+            ),
+            ("expires_at_unix_ms", review),
+        ] {
+            let mut changed = positive.clone();
+            changed["approval_intent"][field] = json!(instant);
+            changed["coverage"][0]["body"][field] = json!(instant);
+            if field == "expires_at_unix_ms" {
+                changed["requirements"]["validity_ceiling_unix_ms"] = json!(instant);
+                rebind_requirements(&mut changed)?;
+            }
+            assert_eq!(
+                coverage::sign_coverage(&mut changed),
+                Err("review time outside the authored coverage interval".into())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_digest_binds_signer_and_body() -> Check {
+        let mut positive = authored_case()?;
+        coverage::sign_coverage(&mut positive)?;
+        let reviewer = Keypair::from_seed(&[142; 32]);
+        let other = Keypair::from_seed(&AUTHORITY_SEED);
+        let proof: Proof = serde_json::from_value(positive["coverage"][0].clone())?;
+        let expected = authority_coverage_digest(
+            std::slice::from_ref(&proof),
+            &[checked(&proof, &reviewer)?],
+        )?;
+        let foreign = Proof::sign(proof.body().clone(), &other)?;
+        assert!(checked(&foreign, &reviewer).is_err());
+        let mut body = serde_json::to_value(proof.body())?;
+        body["issued_at_unix_ms"] = json!(proof.body().issued_at_unix_ms.get() + 1);
+        let changed = Proof::sign(serde_json::from_value(body)?, &reviewer)?;
+        for (different, signer) in [(&foreign, &other), (&changed, &reviewer)] {
+            let digest = authority_coverage_digest(
+                std::slice::from_ref(different),
+                &[checked(different, signer)?],
+            )?;
+            assert_ne!(digest, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_rejects_ambiguous_missing_extra_duplicate_and_wrong_domain() -> Check {
+        let mut positive = authored_case()?;
+        coverage::sign_coverage(&mut positive)?;
+        let reviewer = Keypair::from_seed(&[142; 32]);
+        let proof: Proof = serde_json::from_value(positive["coverage"][0].clone())?;
+        let mut other = serde_json::to_value(proof.body())?;
+        other["principal"] = json!("another");
+        other["issuer_id"] = json!("other-issuer");
+        let second = Proof::sign(serde_json::from_value(other)?, &reviewer)?;
+        let presented = [proof.clone(), second];
+        let refs = [
+            checked(&presented[0], &reviewer)?,
+            checked(&presented[1], &reviewer)?,
+        ];
+        authority_coverage_digest(&presented, &refs)?;
+        let singleton = std::slice::from_ref(&proof);
+        assert!(authority_coverage_digest(&presented, &refs[..1]).is_err());
+        assert!(authority_coverage_digest(singleton, &refs).is_err());
+        assert!(authority_coverage_digest(singleton, &refs[1..]).is_err());
+        for field in [None, Some("issuer_id"), Some("principal")] {
+            let mut body = serde_json::to_value(proof.body())?;
+            if let Some(field) = field {
+                body[field] = json!("another");
+            }
+            let pair = [
+                proof.clone(),
+                Proof::sign(serde_json::from_value(body)?, &reviewer)?,
+            ];
+            let refs = [checked(&pair[0], &reviewer)?, checked(&pair[1], &reviewer)?];
+            assert!(authority_coverage_digest(&pair, &refs).is_err());
+        }
+        assert_eq!(
+            RecoveryDigestDomain::AuthorityCoverage.prefix(),
+            b"chio.recovery.authority-coverage.v2\0"
+        );
+        // Both supplied hashes agree. Only checking the domain against the action catches this.
+        let action = CanonicalBytes::new(&positive["action"])?;
+        let wrong = json!(RecoveryDigestDomain::AuthorityCoverage
+            .digest(&action)
+            .as_bytes());
+        positive["approval_intent"]["action_intent"] = wrong.clone();
+        positive["coverage"][0]["body"]["action_intent"] = wrong;
+        assert_eq!(
+            coverage::sign_coverage(&mut positive),
+            Err("incorrect action_intent digest".into())
+        );
+        Ok(())
+    }
 }

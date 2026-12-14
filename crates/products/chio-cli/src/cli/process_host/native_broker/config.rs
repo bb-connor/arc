@@ -1,5 +1,22 @@
 //! Explicit broker route and shared host authority configuration.
-use super::*;
+use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chio_control_plane::security::adapters::{FlowResolverConfig, StructuredClassificationAdapter};
+use chio_control_plane::SeedBinding;
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleSigner, Signer};
+use chio_data_guards::{RegexClassificationRule, RegexStructuredClassifier};
+use chio_keyring::seed_file::SEED_FILE_MAX_BYTES;
+use chio_secret_broker::kernel_admission::{BrokerQuotaVerifier, BrokerQuotaVerifierConfig};
+use chio_security_types::ports::{ClassifierId, ClassifierVersion, RecordId};
+use chio_security_types::InformationLabel;
+use serde::{Deserialize, Serialize};
+
+use super::super::state::{error, Config as HostConfig};
+use super::classification;
+use crate::CliError;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +125,12 @@ impl Config {
         if self.fence_ttl_ms == 0 || self.fence_ttl_ms > 30_000 {
             return Err(error("flow fence deadline must be within 1..=30000 ms"));
         }
+        validate_role_pins(
+            &self.authority_public_key,
+            self.routes
+                .iter()
+                .map(|route| (&route.quota.issuer, &route.broker_identity)),
+        )?;
         let mut servers = std::collections::BTreeSet::new();
         let mut audiences = std::collections::BTreeSet::new();
         let mut sockets = std::collections::BTreeSet::new();
@@ -225,44 +248,100 @@ impl Config {
         ))
     }
 
-    pub(super) fn authority_signer(&self) -> Result<Arc<Ed25519Backend>, CliError> {
-        read_signer(&self.authority_seed_file, &self.authority_public_key)
+    pub(super) fn authority_signer(&self) -> Result<Arc<RoleSigner>, CliError> {
+        read_signer(
+            &self.authority_seed_file,
+            &self.authority_public_key,
+            AuthorityRole::Dispatch,
+        )
     }
+}
+
+// Multiple routes may share a pin within one role, never between roles.
+fn validate_role_pins<'a>(
+    dispatch: &'a PublicKey,
+    routes: impl IntoIterator<Item = (&'a PublicKey, &'a PublicKey)>,
+) -> Result<(), CliError> {
+    let mut pins = BTreeMap::new();
+    let mut check = |role: AuthorityRole, key: &'a PublicKey| {
+        if let Some((prior_role, prior_key)) = pins.insert(key.id(), (role, key)) {
+            if prior_role != role || prior_key.as_bytes() != key.as_bytes() {
+                return Err(error("broker authority keys must be distinct across roles"));
+            }
+        }
+        Ok(())
+    };
+    check(AuthorityRole::Dispatch, dispatch)?;
+    for (issuer, broker) in routes {
+        check(AuthorityRole::Capability, issuer)?;
+        check(AuthorityRole::SecretBroker, broker)?;
+    }
+    Ok(())
 }
 
 pub(super) fn read_signer(
     path: &Path,
-    public_key: &PublicKey,
-) -> Result<Arc<Ed25519Backend>, CliError> {
-    use std::io::Read;
-    let file = crate::input::open_regular(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file()
-        || metadata.nlink() != 1
-        || metadata.mode() & 0o077 != 0
-        || metadata.uid()
-            != chio_cage::BrokerPeerIdentity::current_process()
-                .map_err(error)?
-                .uid
-    {
-        return Err(error(
-            "broker authority seed must be a private regular file owned by the host",
-        ));
+    expected: &PublicKey,
+    role: AuthorityRole,
+) -> Result<Arc<RoleSigner>, CliError> {
+    if !matches!(role, AuthorityRole::Dispatch | AuthorityRole::Capability) {
+        return Err(error("broker signer requires Dispatch or Capability"));
     }
+    let file = crate::input::open_regular(path)?;
+    let before = file.metadata()?;
+    let uid = chio_cage::BrokerPeerIdentity::current_process()
+        .map_err(error)?
+        .uid;
+    let validate_metadata = |metadata: &std::fs::Metadata| {
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.mode() & 0o177 != 0
+            || metadata.uid() != uid
+        {
+            return Err(error(
+                "broker authority seed must be a private regular file owned by the host",
+            ));
+        }
+        if metadata.len() > SEED_FILE_MAX_BYTES as u64 || metadata.len() > before.len() {
+            return Err(error("broker authority seed is oversized"));
+        }
+        Ok(())
+    };
+    validate_metadata(&before)?;
     #[cfg(test)]
     reader_tests::after_open_metadata(path)?;
-    let mut seed = zeroize::Zeroizing::new(String::new());
-    file.take(66).read_to_string(&mut seed)?;
-    if metadata.len() > 65 || seed.len() > 65 {
-        return Err(error("broker authority seed is oversized"));
-    }
-    let key = chio_core_types::Keypair::from_seed_hex(seed.trim()).map_err(error)?;
-    if &key.public_key() != public_key {
+
+    // Keep the original nonblocking descriptor open across the path-based
+    // custody read. Only the control-plane loader reads or parses seed bytes.
+    let require_current = || {
+        for current in [std::fs::symlink_metadata(path)?, file.metadata()?] {
+            if current.dev() != before.dev() || current.ino() != before.ino() {
+                return Err(error("broker authority seed changed while loading"));
+            }
+            validate_metadata(&current)?;
+            if current.len() != before.len()
+                || current.ctime() != before.ctime()
+                || current.ctime_nsec() != before.ctime_nsec()
+            {
+                return Err(error("broker authority seed changed while loading"));
+            }
+        }
+        Ok(())
+    };
+    require_current()?;
+    let seed = chio_control_plane::load_role_seed(path, SeedBinding::Role(role))?;
+    require_current()?;
+    let signer = seed.role_signer(role)?;
+    let actual = signer.public_key()?;
+    if signer.role() != role
+        || actual.id() != expected.id()
+        || actual.as_bytes() != expected.as_bytes()
+    {
         return Err(error(
             "broker authority seed differs from the operator's signing-key pin",
         ));
     }
-    Ok(Arc::new(Ed25519Backend::new(key)))
+    Ok(Arc::new(signer))
 }
 
 #[cfg(test)]
