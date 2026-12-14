@@ -2,6 +2,7 @@
 //! runtime hook. This module neither verifies signatures nor issues authority.
 
 use super::*;
+use chio_core_types::crypto::KeyId;
 use chio_kernel::admission_operation::runtime_participant::RuntimeDispatchValidity;
 
 impl<S: RuntimeAdmissionStore + Send + Sync> ChioRuntimeAdmissionHook<S> {
@@ -20,7 +21,7 @@ impl<S: RuntimeAdmissionStore + Send + Sync> ChioRuntimeAdmissionHook<S> {
                 .min(self.selected_key_deadline(
                     &trust.body.verifier_id,
                     &trust.body.key_id,
-                    &trust.signer_key,
+                    &trust.signer,
                 )?);
         }
         if let Some(policy) = &self.runtime_pheromone_policy {
@@ -49,12 +50,12 @@ impl<S: RuntimeAdmissionStore + Send + Sync> ChioRuntimeAdmissionHook<S> {
                 .min(self.selected_key_deadline(
                     &policy.body.verifier_id,
                     &policy.body.key_id,
-                    &policy.signer_key,
+                    &policy.signer,
                 )?)
                 .min(self.selected_key_deadline(
                     &weights.body.verifier_id,
                     &weights.body.key_id,
-                    &weights.signer_key,
+                    &weights.signer,
                 )?);
         }
         RuntimeDispatchValidity::new(now_unix_ms, until)
@@ -65,14 +66,16 @@ impl<S: RuntimeAdmissionStore + Send + Sync> ChioRuntimeAdmissionHook<S> {
         &self,
         verifier_id: &str,
         key_id: &str,
-        signer: &PublicKey,
+        signer: &KeyId,
     ) -> Result<u64, KernelError> {
         // Match exactly the key selected by the signature verifier. Unrelated
         // expired keys neither extend nor shorten the admitted artifact's life.
         self.trusted_verifier_keys
             .iter()
             .find(|key| {
-                key.verifier_id == verifier_id && key.key_id == key_id && key.public_key == *signer
+                key.verifier_id == verifier_id
+                    && key.key_id == key_id
+                    && key.public_key.id() == *signer
             })
             .map(|key| key.valid_until_unix_ms)
             .ok_or_else(|| invalid("runtime dispatch lost its verified signing key"))
