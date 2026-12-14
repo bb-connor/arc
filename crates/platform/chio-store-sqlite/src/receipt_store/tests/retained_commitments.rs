@@ -47,7 +47,7 @@ fn retained_receipt_lookup_reads_only_from_a_trusted_archive(
         commitment.receipt_sha256,
         chio_core::crypto::sha256_hex(&canonical)
     );
-    assert_eq!(commitment.kernel_key, retained.kernel_key);
+    assert_eq!(commitment.kernel_key.id(), retained.signer);
 
     drop(store);
     let _ = std::fs::remove_file(&path);

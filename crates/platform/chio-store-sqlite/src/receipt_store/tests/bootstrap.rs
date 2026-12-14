@@ -723,7 +723,7 @@ fn empty_store_reports_zero_committed_entry_for_operator_surfaces() {
     let created = <SqliteReceiptStore as ReceiptStore>::create_next_receipt_checkpoint(
         &store,
         10,
-        &receipt_test_keypair(),
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
     assert!(!created.created);

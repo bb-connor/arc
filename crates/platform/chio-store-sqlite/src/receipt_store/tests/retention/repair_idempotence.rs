@@ -1,4 +1,5 @@
 use super::super::support;
+use super::super::support::*;
 use super::{
     copy_checkpoint_prefix_to_attached_archive, create_canonical_archive, temp_sqlite_path,
     ReceiptStoreError, SqliteReceiptStore,
