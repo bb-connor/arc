@@ -1524,6 +1524,7 @@ pub fn verify_standalone_minimal_passport_artifacts(
     verifier_policy_bytes: &[u8],
     artifacts: &BTreeMap<String, Vec<u8>>,
     trusted_root_signer_keys: &[PublicKey],
+    expected_trust_domain: &str,
 ) -> Result<TransactionVerifierReport, TransactionPassportError> {
     verify_transaction_passport_signature(passport, trusted_root_signer_keys)?;
     // Root signers are not checkpoint signers; see
@@ -1536,6 +1537,7 @@ pub fn verify_standalone_minimal_passport_artifacts(
         artifacts,
         trusted_root_signer_keys,
         &[],
+        expected_trust_domain,
     )
 }
 
@@ -1549,6 +1551,7 @@ pub fn verify_standalone_minimal_passport_artifacts_with_transparency_anchors(
     verifier_policy_bytes: &[u8],
     artifacts: &BTreeMap<String, Vec<u8>>,
     trust_anchors: TransactionTrustAnchors<'_>,
+    expected_trust_domain: &str,
 ) -> Result<TransactionVerifierReport, TransactionPassportError> {
     verify_transaction_passport_signature(passport, trust_anchors.passport_root_signers)?;
     trust_anchors.validate()?;
@@ -1560,6 +1563,7 @@ pub fn verify_standalone_minimal_passport_artifacts_with_transparency_anchors(
         artifacts,
         trust_anchors.passport_root_signers,
         trust_anchors.checkpoint_signers,
+        expected_trust_domain,
     )
 }
 
@@ -1571,6 +1575,7 @@ fn verify_standalone_minimal_passport_artifacts_bound(
     artifacts: &BTreeMap<String, Vec<u8>>,
     trusted_root_signer_keys: &[PublicKey],
     trusted_checkpoint_signer_keys: &[PublicKey],
+    expected_trust_domain: &str,
 ) -> Result<TransactionVerifierReport, TransactionPassportError> {
     let report = verify_minimal_passport_artifacts_with_anchor_inputs(
         passport,
@@ -1603,6 +1608,7 @@ fn verify_standalone_minimal_passport_artifacts_bound(
         &evidence_graph,
         artifacts,
         trusted_root_signer_keys,
+        expected_trust_domain,
     )?;
     let claim_results = validate_claim_set_bytes(
         artifacts,

@@ -267,6 +267,8 @@ fn verifier_policy_with_rich_gates(gates: Value) -> Vec<u8> {
 }
 
 const GOVERNED_ACTION_ROOT_SEED: [u8; 32] = [54u8; 32];
+/// The trust domain the fixture trust roots name and every verifier pins.
+const FIRST_RUN_TRUST_DOMAIN: &str = "chio-proof-room:first-run";
 
 /// First-run trust roots signed by the pinned ProofBundleIssuer root (seed
 /// 54). Role-table-ruled section 8: the minimal governed action keeps only
@@ -289,7 +291,7 @@ fn first_run_trust_roots() -> chio_transaction_passport::FirstRunTrustRoots {
     let mut trust_roots = chio_transaction_passport::FirstRunTrustRoots {
         schema: chio_transaction_passport::FIRST_RUN_TRUST_ROOTS_SCHEMA_ID.to_string(),
         id: "trust-roots-first-run".to_string(),
-        trust_domain: "chio-proof-room:first-run".to_string(),
+        trust_domain: FIRST_RUN_TRUST_DOMAIN.to_string(),
         signer: signer.public_key().id(),
         roots,
         dsse_signer_ids: vec![dsse_signer.public_key().id()],
@@ -556,6 +558,7 @@ fn trust_roots_error(bytes: &[u8]) -> String {
     chio_transaction_passport::verify_first_run_trust_roots(
         bytes,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("trust roots must fail closed")
     .to_string()
@@ -566,6 +569,7 @@ fn trust_roots_verify_under_the_pinned_issuer() {
     let verified = chio_transaction_passport::verify_first_run_trust_roots(
         &first_run_trust_roots_bytes(),
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("signed trust roots verify under the pinned root");
     assert_eq!(verified, first_run_trust_roots_with_signature(&verified));
@@ -589,6 +593,7 @@ fn trust_roots_refuse_unknown_member_and_unsorted_roots() {
         let error = chio_transaction_passport::verify_first_run_trust_roots(
             &bytes,
             &governed_action_trusted_root_keys(),
+            FIRST_RUN_TRUST_DOMAIN,
         )
         .test_expect_err("a retired trust roots member must be refused");
         assert!(
@@ -633,6 +638,7 @@ fn trust_roots_refuse_unpinned_signer() {
     let error = chio_transaction_passport::verify_first_run_trust_roots(
         &first_run_trust_roots_bytes(),
         &[Keypair::from_seed(&[55u8; 32]).public_key()],
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("trust roots signed outside the pinned set must be refused")
     .to_string();
@@ -644,6 +650,7 @@ fn trust_roots_refuse_unpinned_signer() {
     let error = chio_transaction_passport::verify_first_run_trust_roots(
         &first_run_trust_roots_bytes(),
         &[],
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("trust roots without pinned roots must be refused")
     .to_string();
@@ -681,6 +688,62 @@ fn sign_body_under(unsigned: &Value, schema_id: &str, keypair: &Keypair) -> Stri
     )
     .test_expect("body signs under the requested schema id");
     outcome.signature.to_text()
+}
+
+#[test]
+fn trust_roots_from_another_trust_domain_is_refused() {
+    // The file is validly signed by a pinned root; only the pinned domain
+    // differs.
+    let error = chio_transaction_passport::verify_first_run_trust_roots(
+        &first_run_trust_roots_bytes(),
+        &governed_action_trusted_root_keys(),
+        "chio-proof-room:another-operator",
+    )
+    .test_expect_err("trust roots for another domain must be refused")
+    .to_string();
+    assert!(
+        error.contains("trust roots trust domain does not match the pinned trust domain"),
+        "{error}"
+    );
+
+    for malformed in ["", "first-run", "did:chio:proof-room-collected:first-run"] {
+        let error = chio_transaction_passport::verify_first_run_trust_roots(
+            &first_run_trust_roots_bytes(),
+            &governed_action_trusted_root_keys(),
+            malformed,
+        )
+        .test_expect_err("a malformed pinned domain must be refused")
+        .to_string();
+        assert!(
+            error.contains("expected trust domain is malformed"),
+            "{malformed}: {error}"
+        );
+    }
+}
+
+#[test]
+fn standalone_minimal_passport_from_another_trust_domain_is_refused() {
+    let artifacts = governed_action_artifacts();
+    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
+    let verifier_policy_bytes = valid_verifier_policy_bytes();
+    let passport =
+        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
+
+    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
+        &passport,
+        "transaction-passport.json".to_string(),
+        &evidence_graph_bytes,
+        verifier_policy_bytes,
+        &artifacts,
+        &governed_action_trusted_root_keys(),
+        "chio-proof-room:another-operator",
+    )
+    .test_expect_err("a bundle for another trust domain must be refused")
+    .to_string();
+    assert!(
+        error.contains("trust roots trust domain does not match the pinned trust domain"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -732,6 +795,7 @@ fn trust_roots_key_id_that_is_a_public_key_hex_of_another_length_is_refused() {
         let error = chio_transaction_passport::verify_first_run_trust_roots(
             &bytes,
             &governed_action_trusted_root_keys(),
+            FIRST_RUN_TRUST_DOMAIN,
         )
         .test_expect_err("a hex public key is not a KeyId");
         assert!(
@@ -841,6 +905,7 @@ fn trust_roots_body_digest_is_independent_of_the_signature() {
         chio_transaction_passport::verify_first_run_trust_roots(
             &bytes,
             &governed_action_trusted_root_keys(),
+            FIRST_RUN_TRUST_DOMAIN,
         )
         .test_expect("each signature verifies");
     }
@@ -886,6 +951,7 @@ fn re_signed_trust_roots_under_a_stale_graph_digest_is_refused() {
         verifier_policy_bytes,
         &substituted,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("a substituted trust roots file must fail the graph digest");
     assert!(
@@ -909,6 +975,7 @@ fn re_signed_trust_roots_under_a_stale_graph_digest_is_refused() {
         verifier_policy_bytes,
         &substituted,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("rebuilt commitments verify");
 }
@@ -940,6 +1007,7 @@ fn standalone_minimal_passport_rejects_legacy_trust_root_schema() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("the retired chio.trust.root.v1 node must not satisfy the trust root");
 
@@ -1131,6 +1199,7 @@ fn standalone_minimal_passport_rejects_missing_governed_action_evidence() {
         verifier_policy_bytes,
         &BTreeMap::new(),
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must prove a governed action");
 
@@ -1154,6 +1223,7 @@ fn standalone_minimal_passport_accepts_governed_action_evidence() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("standalone minimal passport should accept governed action evidence");
 
@@ -1231,6 +1301,7 @@ fn standalone_minimal_passport_preserves_nonbinary_claim_result_statuses() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("standalone verifier should preserve claim result statuses");
 
@@ -1292,6 +1363,7 @@ fn standalone_minimal_passport_emits_all_registered_transaction_claims() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("standalone verifier should emit all registered transaction claims");
 
@@ -1405,6 +1477,7 @@ fn standalone_minimal_passport_rejects_unsigned_omission_policy() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("omitted policy claims must be signed into the passport");
 
@@ -1440,6 +1513,7 @@ fn standalone_minimal_passport_accepts_signed_omission_policy() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("signed omission policy should satisfy omitted claims");
 
@@ -1474,6 +1548,7 @@ fn standalone_minimal_passport_rejects_tampered_signed_omission_policy() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("tampered omission policy must break the passport signature");
 
@@ -1498,6 +1573,7 @@ fn standalone_minimal_passport_rejects_tampered_passport_signature() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must verify the signed root");
 
@@ -1525,6 +1601,7 @@ fn standalone_minimal_passport_rejects_unpinned_trust_root_signer() {
         verifier_policy_bytes,
         &artifacts,
         &[],
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must require pinned transaction roots");
 
@@ -1592,6 +1669,7 @@ fn standalone_minimal_passport_rejects_evidence_node_id_digest_mismatch() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must reject non-content evidence node id");
 
@@ -1643,6 +1721,7 @@ fn standalone_minimal_passport_rejects_advisory_authority_edge() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must reject advisory authority evidence");
 
@@ -1673,6 +1752,7 @@ fn standalone_minimal_passport_rejects_unregistered_transaction_claim() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must reject unregistered transaction claim");
 
@@ -1705,6 +1785,7 @@ fn standalone_minimal_passport_rejects_policy_disallowed_issuer() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("verifier policy issuer allowlist must fail closed");
 
@@ -1737,6 +1818,7 @@ fn standalone_minimal_passport_rejects_missing_policy_required_role() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("verifier policy required evidence role must fail closed");
 
@@ -1769,6 +1851,7 @@ fn standalone_minimal_passport_rejects_policy_transparency_state_mismatch() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("verifier policy transparency state must fail closed");
 
@@ -1801,6 +1884,7 @@ fn standalone_minimal_passport_report_surfaces_transparency_state() {
         &verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("verifier policy accepted transparency state passes");
 
@@ -1876,6 +1960,7 @@ fn standalone_minimal_passport_accepts_packaged_verifier_policy_node_path() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect("standalone minimal passport should accept packaged verifier policy path");
 }
@@ -1899,6 +1984,7 @@ fn standalone_minimal_passport_rejects_missing_governed_action_artifacts() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("standalone minimal passport must verify graph artifact bytes");
 
@@ -1926,6 +2012,7 @@ fn standalone_minimal_passport_rejects_detached_verifier_policy_node() {
         verifier_policy_bytes,
         &artifacts,
         &governed_action_trusted_root_keys(),
+        FIRST_RUN_TRUST_DOMAIN,
     )
     .test_expect_err("evidence graph verifier policy node must match passport policy digest");
 
@@ -2107,6 +2194,7 @@ fn verify_standalone_anchored_with_checkpoint_keys(
             passport_root_signers: &governed_action_trusted_root_keys(),
             checkpoint_signers: trusted_checkpoint_signer_keys,
         },
+        FIRST_RUN_TRUST_DOMAIN,
     )
 }
 
