@@ -101,6 +101,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 ## Nested chat attenuation
 
 AutoGen supports nested chats where an agent spawns a sub-conversation.

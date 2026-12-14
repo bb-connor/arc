@@ -1,6 +1,6 @@
 {
   "schema": "chio.verifier-trust.v1",
-  "kernel_keys": [],
+  "kernels": [],
   "exchange_keys": [
     "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
   ],
@@ -22,7 +22,6 @@
   "pep_keys": {
     "kong-prod-eu": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1"
   },
-  "checkpoint_keys": [],
   "required_columns": [
     "identity_root",
     "delegation_chain",

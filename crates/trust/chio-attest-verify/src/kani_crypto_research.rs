@@ -3,7 +3,7 @@
 //! No successful proof is claimed. This opt-in module is excluded from the
 //! production gate. See formal/rust-verification/crypto-proof-scope.toml.
 
-use super::kani_public_harnesses::public_key;
+use super::kani_public_harnesses::kernel_key_id;
 use crate::quote::{expect_report_data, QuoteVerificationContext};
 
 #[kani::proof]
@@ -19,10 +19,10 @@ pub fn public_expect_report_data_determinism_under_input_change() {
     kani::assume((flip_index as usize) < receipt_root.len());
     receipt_root[flip_index as usize] = 1;
 
-    let kernel_pk = public_key(kernel_seed);
+    let kernel_key = kernel_key_id(kernel_seed);
 
-    let first = expect_report_data(&kernel_pk, &receipt_root);
-    let second = expect_report_data(&kernel_pk, &receipt_root);
+    let first = expect_report_data(&kernel_key, &receipt_root);
+    let second = expect_report_data(&kernel_key, &receipt_root);
     assert_eq!(first, second);
 
     // (2) Right-pad invariant. Bytes 32..64 of the slot MUST be zero
@@ -40,17 +40,16 @@ pub fn public_expect_report_data_determinism_under_input_change() {
     // inequality on the digest range.
     let mut tampered_root = receipt_root;
     tampered_root[flip_index as usize] ^= 0x01;
-    let tampered = expect_report_data(&kernel_pk, &tampered_root);
+    let tampered = expect_report_data(&kernel_key, &tampered_root);
     assert_ne!(first[..32], tampered[..32]);
 
     // (4) `QuoteVerificationContext::expected_report_data` is a real
     // `pub fn` thin wrapper around `expect_report_data`. Pin the
     // invariant that the wrapper agrees with the free function so a
     // future regression that diverged the two paths is caught here.
-    let context = QuoteVerificationContext::new(&kernel_pk, &receipt_root);
+    let context = QuoteVerificationContext::new(&kernel_key, &receipt_root);
     let via_context = context.expected_report_data();
     assert_eq!(via_context, first);
-    core::mem::forget(kernel_pk);
     kani::cover!(
         true,
         "public_expect_report_data_determinism_under_input_change"

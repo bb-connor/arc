@@ -324,8 +324,9 @@ impl SqliteKeyLogStore {
         stored.checkpoint.seal_wrapper()
     }
 
-    /// Verifies `head` against the local checkpoint it names before storing
-    /// it. Every seal is refused until seal delegations exist (w2a B1).
+    /// Checks `head` against the local checkpoint it names, then refuses it:
+    /// the store does not hold seals yet. A sealed head is accepted only by
+    /// [`crate::SealedKeyLog::verify`] over the complete history.
     pub fn attach_seal(&self, head: SealedKeyLogHead) -> Result<()> {
         let stored = load_checkpoints_from(&*self.connection()?)?
             .into_iter()
@@ -333,7 +334,7 @@ impl SqliteKeyLogStore {
             .ok_or(KeyringError::SealRejected(
                 "seal names a checkpoint the local store does not hold",
             ))?;
-        head.verify(&stored.checkpoint, &self.policy.cold_root)
+        head.refuse_import(&stored.checkpoint, &self.policy.cold_root)
     }
 
     #[must_use]

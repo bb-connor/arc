@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::admission_operation::MAX_ADMISSION_IDENTIFIER_BYTES;
 
-const WORD_BITS: usize = u64::BITS as usize;
+const WORD_BITS: usize = core::mem::size_of::<u64>() * 8;
 const MAX_REQUESTS: usize = 1 << 23; // At most one MiB per kernel.
 
 pub(super) struct RequestIds {
@@ -54,7 +54,9 @@ impl RequestIds {
         let bit = 1u64 << (index % WORD_BITS);
         // Only the previous value of this bit matters. No other state is
         // published by this reservation.
-        self.used[index / WORD_BITS].fetch_or(bit, Ordering::Relaxed) & bit == 0
+        self.used
+            .get(index / WORD_BITS)
+            .is_some_and(|word| word.fetch_or(bit, Ordering::Relaxed) & bit == 0)
     }
 }
 

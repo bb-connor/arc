@@ -96,6 +96,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 At runtime:
 
 * `POST /v1/evaluate` reserves the call with the workflow's complete

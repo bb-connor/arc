@@ -111,7 +111,7 @@
       "signerKey": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
       "signature": "1694047a94cbf480d8686653da7ed0b900bd209ea362ef97381fdb606e75d9eeffb025acac4eeefcbdd0c729c6dcfe53c7b3ede538606be85976907580f89909"
     },
-    "settlement_path": "merkle_proof",
+    "settlement_path": "release_authorization",
     "settlement_amount": {
       "units": 150,
       "currency": "USD"

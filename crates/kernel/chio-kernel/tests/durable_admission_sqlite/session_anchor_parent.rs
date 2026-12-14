@@ -36,7 +36,7 @@ fn sqlite_kernel(
     receipts: &std::path::Path,
     invocations: &Arc<AtomicU64>,
 ) -> Result<(ChioKernel, PublicKey), Box<dyn Error>> {
-    let config = kernel_config(keypair.clone());
+    let config = kernel_config(keypair.clone())?;
     let pin = config
         .authorities
         .receipt()?

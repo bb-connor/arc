@@ -1,5 +1,17 @@
 use super::*;
 
+fn namespace_digest(
+    kernel: &ChioKernel,
+    snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+    tenant: Option<&str>,
+) -> Result<String, KernelError> {
+    Ok(kernel
+        .authenticated_receipt_namespace(snapshot, tenant)?
+        .digest()
+        .as_str()
+        .to_owned())
+}
+
 #[test]
 fn identical_request_ids_do_not_merge_authenticated_namespaces() {
     let kernel = make_kernel(make_config());
@@ -13,26 +25,26 @@ fn identical_request_ids_do_not_merge_authenticated_namespaces() {
     let tenant_a = {
         let _scope =
             kernel.scope_receipt_tenant_id_for_request("shared-id", Some("tenant-a".into()));
-        kernel
-            .receipt_request_namespace_digest(
-                &snapshot,
-                kernel
-                    .receipt_tenant_id_for_request(Some("shared-id"))
-                    .as_deref(),
-            )
-            .unwrap()
+        namespace_digest(
+            &kernel,
+            &snapshot,
+            kernel
+                .receipt_tenant_id_for_request(Some("shared-id"))
+                .as_deref(),
+        )
+        .unwrap()
     };
     let tenant_b = {
         let _scope =
             kernel.scope_receipt_tenant_id_for_request("shared-id", Some("tenant-b".into()));
-        kernel
-            .receipt_request_namespace_digest(
-                &snapshot,
-                kernel
-                    .receipt_tenant_id_for_request(Some("shared-id"))
-                    .as_deref(),
-            )
-            .unwrap()
+        namespace_digest(
+            &kernel,
+            &snapshot,
+            kernel
+                .receipt_tenant_id_for_request(Some("shared-id"))
+                .as_deref(),
+        )
+        .unwrap()
     };
     assert!(kernel
         .receipt_tenant_id_for_request(Some("shared-id"))
@@ -72,22 +84,22 @@ fn namespace_is_stable_across_requests_for_the_same_authority() {
             .unwrap()
     );
     assert_eq!(
-        first
-            .receipt_request_namespace_digest(
-                &first_snapshot,
-                first
-                    .receipt_tenant_id_for_request(Some("first-request"))
-                    .as_deref()
-            )
-            .unwrap(),
-        second
-            .receipt_request_namespace_digest(
-                &second_snapshot,
-                second
-                    .receipt_tenant_id_for_request(Some("second-request"))
-                    .as_deref()
-            )
-            .unwrap()
+        namespace_digest(
+            &first,
+            &first_snapshot,
+            first
+                .receipt_tenant_id_for_request(Some("first-request"))
+                .as_deref()
+        )
+        .unwrap(),
+        namespace_digest(
+            &second,
+            &second_snapshot,
+            second
+                .receipt_tenant_id_for_request(Some("second-request"))
+                .as_deref()
+        )
+        .unwrap()
     );
 }
 
@@ -97,7 +109,7 @@ fn missing_or_reserved_tenant_never_selects_local_system() {
     let snapshot = kernel.authority_snapshot();
     let missing = kernel.receipt_tenant_id_for_request(Some("unknown-request"));
     assert!(matches!(
-        kernel.receipt_request_namespace_digest(&snapshot, missing.as_deref()),
+        namespace_digest(&kernel, &snapshot, missing.as_deref()),
         Err(KernelError::DurableAdmission(reason)) if reason == "authenticated receipt tenant is missing"
     ));
     for tenant in [

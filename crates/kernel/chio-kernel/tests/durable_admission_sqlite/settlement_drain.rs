@@ -36,7 +36,7 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     let keypair = Keypair::from_seed(&[117; 32]);
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(keypair.clone()),
+        kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_receipt_store_handle(receipts.clone())?;
@@ -81,8 +81,8 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
             }})),
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
         let receipt = ChioReceipt::sign(body, &keypair)?;
         assert!(receipt.verify_integrity_embedded_key()?);

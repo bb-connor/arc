@@ -14,7 +14,8 @@
 //! Three properties hold everywhere in here:
 //!
 //! - **Preparation is not publication.** [`plan_finding_impairment`] composes
-//!   the shipped [`prepare_bond_impair`](crate::prepare_bond_impair) and
+//!   the single bond settlement
+//!   ([`prepare_bond_settlement`](crate::prepare_bond_settlement)) and
 //!   returns a frozen intent plus a prepared call. Nothing in this module
 //!   opens a socket; broadcast belongs to an injected
 //!   [`FindingImpairmentPublisher`].

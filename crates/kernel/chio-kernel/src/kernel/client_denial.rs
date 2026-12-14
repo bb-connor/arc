@@ -248,6 +248,7 @@ impl KernelError {
             | Self::SecurityDispatchOutcomeRecoveryRequired(_)
             | Self::Clock(_)
             | Self::Internal(_)
+            | Self::FederationCosignUnavailable
             | Self::SyncBridgeIncompatibleWithCurrentThreadRuntime
             | Self::ReceiptWriterUnavailable(_) => Code::KernelUnavailable,
             Self::OutputWithheld

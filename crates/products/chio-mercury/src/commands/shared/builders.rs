@@ -22,16 +22,19 @@ pub(crate) fn build_proof_package(
     .map_err(|error| CliError::Other(error.to_string()))
 }
 
-/// The kernel keys a Mercury verdict pins. Mercury enforces `kernel_keys`
+/// The kernel keys a Mercury verdict pins. Mercury enforces `kernels[].receipt`
 /// only, so a trust file that sets a member the bundle verifier would also
-/// enforce (`checkpoint_keys`, `checkpoint_trust_anchor`, `required_columns`)
+/// enforce (`kernels[].checkpoint`, `checkpoint_trust_anchor`, `required_columns`)
 /// is refused: a Mercury verdict never accepts what `chio-verify` refuses
 /// with the same file.
 pub(crate) fn trusted_kernel_key_set(
     trust: &chio_core::root_authority::VerifierTrust,
 ) -> Result<BTreeSet<String>, CliError> {
     let unenforced = [
-        ("checkpoint_keys", !trust.checkpoint_keys.is_empty()),
+        (
+            "kernels[].checkpoint",
+            trust.checkpoint_keys().next().is_some(),
+        ),
         (
             "checkpoint_trust_anchor",
             trust.checkpoint_trust_anchor.is_some(),
@@ -40,13 +43,12 @@ pub(crate) fn trusted_kernel_key_set(
     ];
     if let Some((member, _)) = unenforced.into_iter().find(|(_, set)| *set) {
         return Err(chio_bundle_verify::BundleVerifyError::unsupported(format!(
-            "Mercury enforces only `kernel_keys`; the trust file sets `{member}`"
+            "Mercury enforces only `kernels[].receipt`; the trust file sets `{member}`"
         ))
         .into());
     }
     Ok(trust
-        .kernel_keys
-        .iter()
+        .receipt_keys()
         .map(chio_core::crypto::PublicKey::to_hex)
         .collect())
 }

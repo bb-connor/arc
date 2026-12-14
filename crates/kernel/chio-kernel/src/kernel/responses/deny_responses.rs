@@ -112,8 +112,12 @@ impl ChioKernel {
         let (matched_grant_index, financial_metadata) =
             self.monetary_deny_metadata(matching_grants, cap)?;
         if let Some(matched_grant_index) = matched_grant_index {
-            let extra_metadata =
-                self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
+            let extra_metadata = self.prepare_refusal_receipt_metadata(
+                authority.snapshot(),
+                authority.tenant(),
+                &request.request_id,
+                extra_metadata,
+            )?;
             let deny_extra_metadata =
                 merge_metadata_objects(financial_metadata.clone(), extra_metadata.clone());
             // This estimate uses the first monetary grant, before any hold.
@@ -285,8 +289,12 @@ impl ChioKernel {
                 "pre-execution charge differs from the verified capability".into(),
             ));
         }
-        let extra_metadata =
-            self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
+        let extra_metadata = self.prepare_refusal_receipt_metadata(
+            authority.snapshot(),
+            authority.tenant(),
+            &request.request_id,
+            extra_metadata,
+        )?;
         let financial_metadata =
             Self::pre_execution_financial_metadata(charge, committed_cost_after_release, cap)?;
         let deny_extra_metadata =
@@ -366,6 +374,8 @@ impl ChioKernel {
             authority.verified(request)?
         };
         let extra_metadata = self.prepare_refusal_receipt_metadata(
+            authority.snapshot(),
+            authority.tenant(),
             &request.request_id,
             RefusalReceiptMetadata::new(extra_metadata, IdentityDisposition::Reusable),
         )?;
@@ -729,8 +739,12 @@ impl ChioKernel {
             } else {
                 authority.verified(request)?
             };
-        let extra_metadata =
-            self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
+        let extra_metadata = self.prepare_refusal_receipt_metadata(
+            authority.snapshot(),
+            authority.tenant(),
+            &request.request_id,
+            extra_metadata,
+        )?;
         let cap = &request.capability;
         let receipt_content = receipt_content_for_output(None, None)?;
 

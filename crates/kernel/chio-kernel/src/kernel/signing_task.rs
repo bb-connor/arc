@@ -11,8 +11,7 @@
 //! A request that exceeds the aggregate budget or meets backpressure signs
 //! inline with the very same snapshot. The worker never loads a newer one.
 //!
-//! Each admitted allow carries its original one-use native permit. Both
-//! paths consume that permit and the content under the selected Receipt key.
+//! Both paths sign the content under the selected Receipt slot.
 //! Persistence retains the original signed envelope.
 //!
 //! ## Crash recovery contract
@@ -41,7 +40,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use chio_core_types::crypto::AuthorityRole;
-use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::ReceiptSigningError;
 use chio_log_redact::redacted;
@@ -51,7 +49,6 @@ use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
 use super::authorities::KernelAuthoritySnapshot;
-use super::evaluation::receipt_permit::NativeAllowPermit;
 use crate::{ChioReceipt, ChioReceiptBody, KernelError, DEFAULT_MAX_STREAM_TOTAL_BYTES};
 
 /// Default bounded capacity for the signing-task mpsc channel.
@@ -194,23 +191,17 @@ enum EnqueueOutcome {
     Closed(SigningInput),
 }
 
-/// Keep all inputs to one signing attempt together. An admitted allow
-/// carries its original permit through queueing or inline fallback.
+/// Keep all inputs to one signing attempt together through queueing or
+/// inline fallback.
 struct SigningInput {
     snapshot: Arc<KernelAuthoritySnapshot>,
-    permit: Option<NativeAllowPermit>,
     body: ChioReceiptBody,
     canonical_content: Vec<u8>,
 }
 
 impl SigningInput {
     fn sign(self) -> Result<ChioReceipt, KernelError> {
-        match self.permit {
-            Some(permit) => {
-                sign_one_admitted(&self.snapshot, permit, self.body, self.canonical_content)
-            }
-            None => sign_one(&self.snapshot, self.body, self.canonical_content),
-        }
+        sign_one(&self.snapshot, self.body, self.canonical_content)
     }
 }
 
@@ -560,7 +551,7 @@ impl SigningTaskHandle {
         }
     }
 
-    /// Submit a subjectless receipt. This path cannot attest a subject.
+    /// Submit a receipt for signing under the snapshot's Receipt slot.
     pub(crate) async fn sign(
         &self,
         snapshot: Arc<KernelAuthoritySnapshot>,
@@ -569,25 +560,6 @@ impl SigningTaskHandle {
     ) -> Result<ChioReceipt, KernelError> {
         self.submit(SigningInput {
             snapshot,
-            permit: None,
-            body,
-            canonical_content,
-        })
-        .await
-    }
-
-    /// Consume the host permit issued for this invocation. Only an unsent
-    /// request can move to the inline signer. A lost reply never starts a retry.
-    pub(super) async fn sign_admitted(
-        &self,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        permit: NativeAllowPermit,
-        body: ChioReceiptBody,
-        canonical_content: Vec<u8>,
-    ) -> Result<ChioReceipt, KernelError> {
-        self.submit(SigningInput {
-            snapshot,
-            permit: Some(permit),
             body,
             canonical_content,
         })
@@ -681,7 +653,7 @@ impl SigningTaskHandle {
         input.sign()
     }
 
-    /// Try to submit a subjectless receipt without blocking on backpressure.
+    /// Try to submit a receipt without blocking on backpressure.
     /// Callers that might retry must retain a clone of this same snapshot.
     ///
     /// Returns `Err((body, canonical_content))` immediately when the channel is
@@ -743,7 +715,6 @@ impl SigningTaskHandle {
         let request = SignRequest {
             input: SigningInput {
                 snapshot,
-                permit: None,
                 body,
                 canonical_content,
             },
@@ -913,30 +884,10 @@ async fn run_signing_task(mut receiver: mpsc::Receiver<SignRequest>) {
     debug!("signing task exited (channel closed)");
 }
 
-/// Without an admission, the signer can only sign a subjectless receipt.
+/// Sign under the snapshot's Receipt slot. The body's signer must name that
+/// slot; the subject is bound by the body assembled from verified admission.
 pub(crate) fn sign_one(
     snapshot: &KernelAuthoritySnapshot,
-    body: ChioReceiptBody,
-    canonical_content: Vec<u8>,
-) -> Result<ChioReceipt, KernelError> {
-    sign_bound(snapshot, None, body, canonical_content)
-}
-
-/// Consume the host permit for an ordinary post-effect allow. The host
-/// projects the verified subject during assembly. The native signer binds
-/// the projection and request fields before creating a signature.
-pub(super) fn sign_one_admitted(
-    snapshot: &KernelAuthoritySnapshot,
-    permit: NativeAllowPermit,
-    body: ChioReceiptBody,
-    canonical_content: Vec<u8>,
-) -> Result<ChioReceipt, KernelError> {
-    sign_bound(snapshot, Some(permit), body, canonical_content)
-}
-
-fn sign_bound(
-    snapshot: &KernelAuthoritySnapshot,
-    permit: Option<NativeAllowPermit>,
     body: ChioReceiptBody,
     canonical_content: Vec<u8>,
 ) -> Result<ChioReceipt, KernelError> {
@@ -949,31 +900,9 @@ fn sign_bound(
             claimed: mismatch.claimed,
         })
     })?;
-    if permit.is_some() != body.subject.is_some() {
-        return Err(signing_error(ReceiptSigningError::AdmissionMismatch));
-    }
     let authorities = snapshot.authorities();
     if authorities.key_id(AuthorityRole::Receipt) != Some(body.signer) {
         return Err(signing_error(ReceiptSigningError::SignerKeyMismatch));
-    }
-    if let Some(permit) = permit {
-        // A new snapshot may reuse the same Receipt key. Only the original
-        // request selection can consume this permit. Durable terminal and
-        // protocol outbox decisions require their own evidence.
-        if !permit.belongs_to(snapshot)
-            || !matches!(body.decision, Some(Decision::Allow))
-            || body.metadata.as_ref().is_some_and(|metadata| {
-                metadata.get("admission_operation").is_some()
-                    || metadata.get("protocol_admission").is_some()
-            })
-        {
-            return Err(signing_error(ReceiptSigningError::AdmissionMismatch));
-        }
-        return authorities
-            .native_receipt()
-            .map_err(signing_error)?
-            .sign_with_handle(permit, body, handle)
-            .map_err(signing_error);
     }
     let signer = authorities
         .receipt()
@@ -1008,14 +937,17 @@ pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
 mod admission_tests {
     use super::super::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
     use super::{
-        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, Decision, KernelAuthoritySnapshot,
+        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, KernelAuthoritySnapshot,
         KernelError, SigningTaskHandle,
     };
     use chio_core_types::crypto::{
         sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
         SigningOutcome,
     };
-    use chio_core_types::receipt::{decision::ToolCallAction, kinds::TrustLevel};
+    use chio_core_types::receipt::{
+        decision::{Decision, ToolCallAction},
+        kinds::TrustLevel,
+    };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::Arc;
@@ -1094,50 +1026,66 @@ mod admission_tests {
         })
     }
 
-    fn refused(result: Result<ChioReceipt, KernelError>) {
-        assert!(matches!(
-            result,
-            Err(KernelError::ReceiptSigningFailed(reason))
-                if reason == "receipt body does not match verified admission"
-        ));
+    fn denial() -> Decision {
+        Decision::Deny {
+            guard: "kernel".into(),
+            reason: "refused".into(),
+        }
     }
 
     #[test]
-    fn signing_requires_a_permit_for_a_supplied_subject_after_the_content_check() -> TestResult {
+    fn subject_bearing_receipts_sign_after_the_content_check() -> TestResult {
         let (snapshot, backend) = install()?;
         let signer = backend.key.public_key().id();
         let subject = Keypair::from_seed(&[44; 32]).public_key().id();
-        let projection = body(signer, Some(subject), Decision::Allow)?;
+        let allow = body(signer, Some(subject), Decision::Allow)?;
         assert!(matches!(
-            sign_one(&snapshot, projection.clone(), b"other".to_vec()),
+            sign_one(&snapshot, allow.clone(), b"other".to_vec()),
             Err(KernelError::ReceiptSigningFailed(reason))
                 if reason.starts_with("receipt content_hash mismatch:")
         ));
-        refused(sign_one(&snapshot, projection, CONTENT.to_vec()));
-        let denial = || Decision::Deny {
-            guard: "kernel".into(),
-            reason: "refused".into(),
-        };
-        refused(sign_one(
-            &snapshot,
-            body(signer, Some(subject), denial())?,
-            CONTENT.to_vec(),
-        ));
         assert_eq!(backend.calls.load(SeqCst), 0);
 
-        let receipt = sign_one(&snapshot, body(signer, None, denial())?, CONTENT.to_vec())?;
-        assert_eq!(receipt.subject, None);
-        assert_eq!(receipt.decision, Some(denial()));
-        assert!(receipt.verify_signature(&backend.key.public_key())?);
-        assert_eq!(backend.calls.load(SeqCst), 1);
+        for (decision, subject) in [
+            (Decision::Allow, Some(subject)),
+            (denial(), Some(subject)),
+            (denial(), None),
+        ] {
+            let receipt = sign_one(
+                &snapshot,
+                body(signer, subject, decision.clone())?,
+                CONTENT.to_vec(),
+            )?;
+            assert_eq!(receipt.subject, subject);
+            assert_eq!(receipt.decision, Some(decision));
+            assert!(receipt.verify_signature(&backend.key.public_key())?);
+        }
+        assert_eq!(backend.calls.load(SeqCst), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_naming_another_signer_is_refused_before_signing() -> TestResult {
+        let (snapshot, backend) = install()?;
+        let other = Keypair::from_seed(&[45; 32]).public_key().id();
+        assert!(matches!(
+            sign_one(
+                &snapshot,
+                body(other, None, Decision::Allow)?,
+                CONTENT.to_vec()
+            ),
+            Err(KernelError::ReceiptSigningFailed(_))
+        ));
+        assert_eq!(backend.calls.load(SeqCst), 0);
         Ok(())
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn queued_and_inline_signing_refuse_a_subject_without_its_permit() -> TestResult {
+    async fn queued_and_inline_signing_sign_a_subject_bearing_allow() -> TestResult {
         let (snapshot, backend) = install()?;
+        let pinned = backend.key.public_key();
         let projection = body(
-            backend.key.public_key().id(),
+            pinned.id(),
             Some(Keypair::from_seed(&[44; 32]).public_key().id()),
             Decision::Allow,
         )?;
@@ -1148,23 +1096,14 @@ mod admission_tests {
             let queued = task
                 .try_sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
                 .map_err(|_| "first signing request was not queued")?;
-            refused(
-                task.sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
-                    .await,
-            );
-            assert_eq!(
-                task.aggregate_byte_budget.available_permits(),
-                budget - CONTENT.len()
-            );
-            refused(queued.await?);
+            let inline = task
+                .sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
+                .await?;
+            assert!(inline.verify_signature(&pinned)?);
+            assert!(queued.await??.verify_signature(&pinned)?);
             assert_eq!(task.aggregate_byte_budget.available_permits(), budget);
             task.shutdown().await;
         }
-        let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, 1);
-        refused(task.sign(snapshot, projection, CONTENT.to_vec()).await);
-        assert!(!task.is_spawned());
-        task.shutdown().await;
-        assert_eq!(backend.calls.load(SeqCst), 0);
         Ok(())
     }
 
