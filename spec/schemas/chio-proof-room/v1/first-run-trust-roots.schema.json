@@ -2,33 +2,47 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://chio.world/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json",
   "title": "Chio Proof Room First Run Trust Roots",
+  "description": "The ProofBundleIssuer roots and bundle-manifest DSSE signers of one proof bundle. The signer must equal the key_id of one root, and dsse_signer_ids must be disjoint from every root key_id; the verifier checks both because the schema cannot.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "id", "trust_domain", "roots", "signature"],
+  "required": [
+    "schema",
+    "id",
+    "trust_domain",
+    "signer",
+    "roots",
+    "dsse_signer_ids",
+    "signature"
+  ],
   "properties": {
     "schema": { "const": "chio.proof.first-run.trust-roots.v1" },
-    "id": { "type": "string", "minLength": 1 },
-    "trust_domain": { "type": "string", "minLength": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "trust_domain": { "type": "string", "pattern": "^chio-proof-room:[A-Za-z0-9._:-]{1,240}$" },
+    "signer": { "$ref": "#/$defs/keyId" },
     "roots": {
       "type": "array",
       "items": { "$ref": "#/$defs/trustRoot" },
-      "minItems": 1
+      "minItems": 1,
+      "maxItems": 16
     },
-    "signature": { "type": "string", "minLength": 1 }
+    "dsse_signer_ids": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/keyId" },
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   },
   "$defs": {
-    "sha256": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
-    },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "trustRoot": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["subject", "key_id", "key_digest"],
+      "required": ["label", "key_id"],
       "properties": {
-        "subject": { "type": "string", "minLength": 1 },
-        "key_id": { "$ref": "#/$defs/sha256" },
-        "key_digest": { "$ref": "#/$defs/sha256" }
+        "label": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "key_id": { "$ref": "#/$defs/keyId" }
       }
     }
   }
