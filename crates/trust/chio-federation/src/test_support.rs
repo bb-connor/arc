@@ -10,7 +10,7 @@
 //! reader. Nothing here bypasses a check.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chio_core_types::crypto::{
     sign_wrapped, AuthorityRole, DisjointRoleKeys, KeyId, KeySet, Keypair, PublicKey, RoleSigner,
@@ -172,12 +172,6 @@ impl QuorumFixture {
     }
 
     fn build(&self, action: &QuorumActionPreimageV1, scope_id: &str) -> Result<Issued> {
-        action.validate()?;
-        if action.domain() != self.domain {
-            return Err(QuorumFixtureError::Request(
-                "the action is not in the fixture's domain",
-            ));
-        }
         let roster = self.genesis_roster(scope_id)?;
         let link = self.roster_link(roster)?;
         let authorization = self.certificate(action, &link.roster)?;
@@ -211,16 +205,7 @@ impl QuorumFixture {
                 rotation_action: None,
             },
         )])));
-        let pins = DisjointRoleKeys::from_pins([
-            (AuthorityRole::EpochAnchor, self.epoch_anchor.public_key()?),
-            (AuthorityRole::SlotAnchor, self.slot_anchor.public_key()?),
-        ])?;
-        let trust = Arc::new(QuorumTrustStore::new(
-            [(scope_id.to_string(), roster_digest)],
-            &pins,
-            vec![self.epoch_anchor.public_key()?.id()],
-            vec![self.slot_anchor.public_key()?.id()],
-        )?);
+        let trust = Arc::new(self.trust_store_for(scope_id, roster_digest)?);
         let log = Arc::new(SealedQuorumLog::new(log.seal()?)?);
         let slot = QuorumAnchoredSlot {
             checkpoint: completed_slot.clone(),
@@ -303,11 +288,17 @@ impl QuorumFixture {
         })
     }
 
-    fn certificate(
+    fn authorization_body(
         &self,
         action: &QuorumActionPreimageV1,
         roster: &QuorumRosterV1,
-    ) -> Result<QuorumAuthorizationV1> {
+    ) -> Result<QuorumAuthorizationBodyV1> {
+        action.validate()?;
+        if action.domain() != self.domain {
+            return Err(QuorumFixtureError::Request(
+                "the action is not in the fixture's domain",
+            ));
+        }
         let row = quorum_registration(self.domain);
         let mut body = QuorumAuthorizationBodyV1 {
             schema: CHIO_QUORUM_AUTHORIZATION_BODY_SCHEMA.into(),
@@ -330,17 +321,33 @@ impl QuorumFixture {
         };
         body.authorization_id = body.recompute_authorization_id()?;
         body.validate_action_preimage(action)?;
-        let signatures = self
-            .members
+        Ok(body)
+    }
+
+    /// Every member's signature over `body`, in seat order.
+    fn member_signatures(
+        &self,
+        body: &QuorumAuthorizationBodyV1,
+    ) -> Result<Vec<QuorumMemberSignatureV1>> {
+        self.members
             .iter()
-            .take(usize::from(row.size.threshold()))
             .map(|(member_id, key)| {
                 Ok(QuorumMemberSignatureV1 {
                     member_id: member_id.clone(),
-                    signature: sign(key, CHIO_QUORUM_AUTHORIZATION_SCHEMA, &body)?,
+                    signature: sign(key, CHIO_QUORUM_AUTHORIZATION_SCHEMA, body)?,
                 })
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect()
+    }
+
+    fn certificate(
+        &self,
+        action: &QuorumActionPreimageV1,
+        roster: &QuorumRosterV1,
+    ) -> Result<QuorumAuthorizationV1> {
+        let body = self.authorization_body(action, roster)?;
+        let mut signatures = self.member_signatures(&body)?;
+        signatures.truncate(usize::from(quorum_registration(self.domain).size.threshold()));
         let authorization = QuorumAuthorizationV1 {
             schema: CHIO_QUORUM_AUTHORIZATION_SCHEMA.into(),
             signatures: QuorumSignatures::try_from(signatures)?,
@@ -371,11 +378,12 @@ impl QuorumFixture {
         })
     }
 
-    fn slot_checkpoints(
+    /// The slot anchor's signed binding of `body` at `clock`.
+    fn bound_slot(
         &self,
-        proof: &QuorumAuthorizationV1,
-    ) -> Result<(QuorumSlotCheckpointV1, QuorumSlotCheckpointV1)> {
-        let body = &proof.body;
+        body: &QuorumAuthorizationBodyV1,
+        clock: u64,
+    ) -> Result<QuorumSlotCheckpointV1> {
         let bound = QuorumSlotCheckpointBodyV1 {
             schema: CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA.into(),
             anchor_id: "slot".into(),
@@ -394,29 +402,63 @@ impl QuorumFixture {
             key_epoch: body.key_epoch,
             session_id: quorum_authorization_session_id(body)?,
             signing_message_digest: signing_message_digest(body)?,
-            clock_high_water: QUORUM_FIXTURE_BOUND_AT,
+            clock_high_water: clock,
             anchor_key_id: self.slot_anchor.public_key()?.id(),
             state: QuorumSlotState::Bound,
         };
-        let bound = QuorumSlotCheckpointV1 {
+        Ok(QuorumSlotCheckpointV1 {
             signature: sign(&self.slot_anchor, CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA, &bound)?,
             body: bound,
-        };
-        let completed = QuorumSlotCheckpointBodyV1 {
+        })
+    }
+
+    /// The slot anchor's signed terminal successor of `bound`.
+    fn successor(
+        &self,
+        bound: &QuorumSlotCheckpointV1,
+        clock: u64,
+        state: QuorumSlotState,
+    ) -> Result<QuorumSlotCheckpointV1> {
+        let body = QuorumSlotCheckpointBodyV1 {
             slot_version: 2,
             predecessor_checkpoint_id: Some(bound.checkpoint_id()?),
-            clock_high_water: QUORUM_FIXTURE_COMPLETED_AT,
-            state: QuorumSlotState::Completed {
+            clock_high_water: clock,
+            state,
+            ..bound.body.clone()
+        };
+        Ok(QuorumSlotCheckpointV1 {
+            signature: sign(&self.slot_anchor, CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA, &body)?,
+            body,
+        })
+    }
+
+    fn slot_checkpoints(
+        &self,
+        proof: &QuorumAuthorizationV1,
+    ) -> Result<(QuorumSlotCheckpointV1, QuorumSlotCheckpointV1)> {
+        let bound = self.bound_slot(&proof.body, QUORUM_FIXTURE_BOUND_AT)?;
+        let completed = self.successor(
+            &bound,
+            QUORUM_FIXTURE_COMPLETED_AT,
+            QuorumSlotState::Completed {
                 signer_set_digest: proof.signatures.signer_set_digest()?,
                 availability_receipt: "archive".into(),
             },
-            ..bound.body.clone()
-        };
-        let completed = QuorumSlotCheckpointV1 {
-            signature: sign(&self.slot_anchor, CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA, &completed)?,
-            body: completed,
-        };
+        )?;
         Ok((bound, completed))
+    }
+
+    fn trust_store_for(&self, scope_id: &str, roster_digest: Digest32) -> Result<QuorumTrustStore> {
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::EpochAnchor, self.epoch_anchor.public_key()?),
+            (AuthorityRole::SlotAnchor, self.slot_anchor.public_key()?),
+        ])?;
+        Ok(QuorumTrustStore::new(
+            [(scope_id.to_string(), roster_digest)],
+            &pins,
+            vec![self.epoch_anchor.public_key()?.id()],
+            vec![self.slot_anchor.public_key()?.id()],
+        )?)
     }
 
     /// Issue `action` in `scope_id` if needed, and verify it through
@@ -541,5 +583,322 @@ impl QuorumSlotAnchor for QuorumFixture {
             }
             _ => Err(QuorumVerificationError::MissingEvidence),
         }
+    }
+}
+
+struct OpenSlots {
+    log: TestKeyLog,
+    slots: BTreeMap<Digest32, QuorumAnchoredSlot>,
+}
+
+/// A sealed genesis roster and anchored epoch for one scope, with no slot
+/// bound yet, for driving bind, collection, completion and burn through the
+/// production transition checks.
+///
+/// The fixture is the epoch anchor and an in-memory slot anchor writer. The
+/// writer signs each bound, completed or burned checkpoint with the pinned
+/// slot anchor key and enforces absent, then bound, then exactly one of
+/// completed or burned. A completion appends its leaf to the key log and
+/// seals the new head under the same cold-root delegation, and the reader
+/// advances to that sealed view, so the completed slot's inclusion verifies
+/// like any other.
+pub struct QuorumSlotFixture {
+    quorum: QuorumFixture,
+    scope_id: String,
+    roster: QuorumRosterV1,
+    epoch: QuorumAnchoredEpoch,
+    links: Arc<Links>,
+    log: Arc<AdvancingSealedQuorumLog>,
+    trust: Arc<QuorumTrustStore>,
+    open: Mutex<OpenSlots>,
+}
+
+impl QuorumSlotFixture {
+    pub fn new(domain: QuorumAuthorizationDomain, scope_id: &str) -> Result<Self> {
+        let quorum = QuorumFixture::new(domain)?;
+        let link = quorum.roster_link(quorum.genesis_roster(scope_id)?)?;
+        let epoch = quorum.epoch_checkpoint(&link.roster)?;
+        let mut log = TestKeyLog::new(AuthorityRole::EpochAnchor)?;
+        let roster_index = log.push(KeyLogLeafKind::QuorumRosterLink, canonical(&link.roster)?)?;
+        let epoch_index = log.push(KeyLogLeafKind::QuorumEpochCheckpoint, canonical(&epoch.body)?)?;
+        let epoch = QuorumAnchoredEpoch {
+            inclusion: QuorumLogInclusion {
+                proof: log.inclusion_proof(epoch_index)?,
+                leaf_kind: QuorumLogLeafKind::EpochCheckpoint,
+            },
+            checkpoint: epoch,
+        };
+        let roster = link.roster.clone();
+        let links = Arc::new(Links(BTreeMap::from([(
+            roster.roster_digest,
+            ResolvedQuorumRosterLink {
+                inclusion: QuorumLogInclusion {
+                    proof: log.inclusion_proof(roster_index)?,
+                    leaf_kind: QuorumLogLeafKind::RosterLink,
+                },
+                link,
+                rotation_action: None,
+            },
+        )])));
+        let trust = Arc::new(quorum.trust_store_for(scope_id, roster.roster_digest)?);
+        let sealed = AdvancingSealedQuorumLog::new(SealedQuorumLog::new(log.seal()?)?);
+        Ok(Self {
+            quorum,
+            scope_id: scope_id.to_string(),
+            roster,
+            epoch,
+            links,
+            log: Arc::new(sealed),
+            trust,
+            open: Mutex::new(OpenSlots {
+                log,
+                slots: BTreeMap::new(),
+            }),
+        })
+    }
+
+    #[must_use]
+    pub fn scope_id(&self) -> &str {
+        &self.scope_id
+    }
+
+    /// The unsigned authorization body for `action` under the genesis
+    /// roster, valid over
+    /// `[QUORUM_FIXTURE_ISSUED_AT, QUORUM_FIXTURE_EXPIRES_AT)`.
+    pub fn authorization_body(
+        &self,
+        action: &QuorumActionPreimageV1,
+    ) -> Result<QuorumAuthorizationBodyV1> {
+        self.quorum.authorization_body(action, &self.roster)
+    }
+
+    /// Every roster member's signature over `body`, in seat order.
+    pub fn member_signatures(
+        &self,
+        body: &QuorumAuthorizationBodyV1,
+    ) -> Result<Vec<QuorumMemberSignatureV1>> {
+        self.quorum.member_signatures(body)
+    }
+
+    pub fn expected<'a>(
+        &'a self,
+        action: &'a QuorumActionPreimageV1,
+    ) -> Result<ExpectedQuorumAuthorization<'a>> {
+        let row = quorum_registration(action.domain());
+        Ok(ExpectedQuorumAuthorization {
+            domain: action.domain(),
+            ladder_action_class: row.ladder_action_class,
+            ladder_contract_digest: row.ladder_contract_digest()?,
+            scope_id: &self.scope_id,
+            resource_id: action.resource_id(),
+            resource_version: action.resource_version(),
+            resource_fence: action.resource_fence(),
+            action_digest: action.action_digest()?,
+        })
+    }
+
+    #[must_use]
+    pub fn history(&self) -> QuorumHistoryContext<'_> {
+        QuorumHistoryContext {
+            resolver: self.links.as_ref(),
+            log: self.log.as_ref(),
+            trust: self.trust.as_ref(),
+        }
+    }
+
+    /// Execution context with this fixture as the epoch anchor and the slot
+    /// anchor.
+    #[must_use]
+    pub fn execution(&self, signing_time: u64) -> QuorumExecutionContext<'_> {
+        QuorumExecutionContext {
+            history: self.history(),
+            epoch_anchor: self,
+            slot_anchor: self,
+            signing_time,
+        }
+    }
+
+    #[must_use]
+    pub fn slot_anchor(&self) -> &dyn QuorumSlotAnchorWriter {
+        self
+    }
+
+    #[must_use]
+    pub fn roster_resolver(&self) -> Arc<dyn QuorumRosterLinkResolver + Send + Sync> {
+        self.links.clone()
+    }
+
+    #[must_use]
+    pub fn sealed_log(&self) -> Arc<dyn SealedLogRoots + Send + Sync> {
+        self.log.clone()
+    }
+
+    #[must_use]
+    pub fn trust_store(&self) -> Arc<QuorumTrustStore> {
+        self.trust.clone()
+    }
+
+    fn open(&self) -> std::result::Result<std::sync::MutexGuard<'_, OpenSlots>, QuorumVerificationError> {
+        self.open.lock().map_err(|_| QuorumVerificationError::Slot)
+    }
+
+    /// The slot bound with checkpoint id `expected`, if it is still bound.
+    fn bound_with(
+        open: &OpenSlots,
+        expected: Digest32,
+    ) -> std::result::Result<(Digest32, QuorumAnchoredSlot), QuorumVerificationError> {
+        for (slot_id, slot) in &open.slots {
+            let bound = slot.bound.as_ref().unwrap_or(&slot.checkpoint);
+            if bound.checkpoint_id()? == expected {
+                return Ok((*slot_id, slot.clone()));
+            }
+        }
+        Err(QuorumVerificationError::Slot)
+    }
+}
+
+fn writer_error(_: QuorumFixtureError) -> QuorumVerificationError {
+    QuorumVerificationError::Log(QuorumLogError::Unsealed)
+}
+
+impl QuorumEpochAnchor for QuorumSlotFixture {
+    fn resolve_epoch_checkpoint(
+        &self,
+        scope_id: &str,
+    ) -> std::result::Result<QuorumAnchoredEpoch, QuorumVerificationError> {
+        if scope_id != self.scope_id {
+            return Err(QuorumVerificationError::MissingEvidence);
+        }
+        Ok(self.epoch.clone())
+    }
+}
+
+impl QuorumSlotAnchor for QuorumSlotFixture {
+    fn resolve_authorization_slot(
+        &self,
+        scope_id: &str,
+        slot_id: &Digest32,
+    ) -> std::result::Result<QuorumAnchoredSlot, QuorumVerificationError> {
+        if scope_id != self.scope_id {
+            return Err(QuorumVerificationError::MissingEvidence);
+        }
+        self.open()?
+            .slots
+            .get(slot_id)
+            .cloned()
+            .ok_or(QuorumVerificationError::MissingEvidence)
+    }
+}
+
+impl QuorumSlotAnchorWriter for QuorumSlotFixture {
+    fn compare_and_swap_bind(
+        &self,
+        bind: VerifiedQuorumAuthorizationSlotBind,
+    ) -> std::result::Result<QuorumAnchoredSlot, QuorumVerificationError> {
+        let mut open = self.open()?;
+        if let Some(existing) = open.slots.get(&bind.slot_id()) {
+            // A repeated bind of the same session returns the stored
+            // binding; anything else lost the race.
+            let bound = existing.bound.as_ref().unwrap_or(&existing.checkpoint);
+            if existing.checkpoint.body.state == QuorumSlotState::Bound
+                && bound.body.session_id == bind.session_id()
+                && bound.body.signing_message_digest == bind.signing_message_digest()
+            {
+                return Ok(existing.clone());
+            }
+            return Err(QuorumVerificationError::Slot);
+        }
+        let bound = self
+            .quorum
+            .bound_slot(bind.body(), bind.clock_high_water())
+            .map_err(writer_error)?;
+        if bound.body.slot_id != bind.slot_id() || bound.body.session_id != bind.session_id() {
+            return Err(QuorumVerificationError::Slot);
+        }
+        let slot = QuorumAnchoredSlot {
+            checkpoint: bound,
+            bound: None,
+            authorization_blob: None,
+            inclusion: None,
+        };
+        open.slots.insert(bind.slot_id(), slot.clone());
+        Ok(slot)
+    }
+
+    fn compare_and_swap_complete(
+        &self,
+        completion: VerifiedQuorumAuthorizationSlotCompletion,
+    ) -> std::result::Result<QuorumAnchoredSlot, QuorumVerificationError> {
+        let mut open = self.open()?;
+        let (slot_id, slot) = Self::bound_with(&open, completion.expected_bound_checkpoint_id())?;
+        let state = QuorumSlotState::Completed {
+            signer_set_digest: completion.signer_set_digest(),
+            availability_receipt: completion.availability_receipt().to_string(),
+        };
+        if slot.checkpoint.body.state != QuorumSlotState::Bound {
+            // Completed once with this exact certificate: return it.
+            if slot.checkpoint.body.state == state
+                && slot.authorization_blob.as_deref() == Some(completion.authorization_blob())
+            {
+                return Ok(slot);
+            }
+            return Err(QuorumVerificationError::Slot);
+        }
+        let completed = self
+            .quorum
+            .successor(&slot.checkpoint, completion.clock_high_water(), state)
+            .map_err(writer_error)?;
+        let leaf = canonical(&completed.body).map_err(writer_error)?;
+        let index = open
+            .log
+            .push(KeyLogLeafKind::QuorumCompletedSlot, leaf)
+            .map_err(|error| writer_error(error.into()))?;
+        let sealed = open
+            .log
+            .seal()
+            .map_err(|error| writer_error(error.into()))
+            .and_then(SealedQuorumLog::new)?;
+        self.log.advance(sealed)?;
+        let proof = open
+            .log
+            .inclusion_proof(index)
+            .map_err(|error| writer_error(error.into()))?;
+        let terminal = QuorumAnchoredSlot {
+            checkpoint: completed,
+            bound: Some(slot.checkpoint),
+            authorization_blob: Some(completion.authorization_blob().to_vec()),
+            inclusion: Some(QuorumLogInclusion {
+                proof,
+                leaf_kind: QuorumLogLeafKind::CompletedSlot,
+            }),
+        };
+        open.slots.insert(slot_id, terminal.clone());
+        Ok(terminal)
+    }
+
+    fn compare_and_swap_burn(
+        &self,
+        burn: VerifiedQuorumAuthorizationSlotBurn,
+    ) -> std::result::Result<QuorumAnchoredSlot, QuorumVerificationError> {
+        let mut open = self.open()?;
+        let (slot_id, slot) = Self::bound_with(&open, burn.expected_bound_checkpoint_id())?;
+        if slot.checkpoint.body.state != QuorumSlotState::Bound {
+            if slot.checkpoint.body.state == QuorumSlotState::Burned {
+                return Ok(slot);
+            }
+            return Err(QuorumVerificationError::Slot);
+        }
+        let burned = self
+            .quorum
+            .successor(&slot.checkpoint, burn.clock_high_water(), QuorumSlotState::Burned)
+            .map_err(writer_error)?;
+        let terminal = QuorumAnchoredSlot {
+            checkpoint: burned,
+            bound: Some(slot.checkpoint),
+            authorization_blob: None,
+            inclusion: None,
+        };
+        open.slots.insert(slot_id, terminal.clone());
+        Ok(terminal)
     }
 }
