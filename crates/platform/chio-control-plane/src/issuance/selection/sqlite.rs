@@ -164,6 +164,57 @@ impl CapabilityIssuanceSource {
         self.sqlite.as_ref().map(|source| &source.host)
     }
 
+    fn bind_elected_sqlite(
+        &self,
+        host: &SqliteAuthorityHost,
+        leader: &str,
+        term: u64,
+    ) -> Result<(Installation, CapabilityIssuerLease), KernelError> {
+        let source = self.sqlite.as_ref().ok_or(KernelError::UntrustedIssuer)?;
+        let term = NonZeroU64::new(term).ok_or(KernelError::UntrustedIssuer)?;
+        if leader.trim().is_empty()
+            || !host.is_issuer()
+            || host.is_bound()
+            || !source.host.same_host(host)
+            || !Arc::ptr_eq(&self.clock, &host.clock())
+        {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        let (selected, snapshot) = source.bind(&self.view)?;
+        if selected.head.election() != Some((leader, term)) {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        Ok((selected, snapshot))
+    }
+
+    /// Hold one elected publication and kernel view through the operation.
+    /// Only the bound host may open the catalog or supply nested leases.
+    ///
+    /// # Errors
+    /// Refuse a different owner, election or issuer. Withhold a successful
+    /// result if custody or the kernel publication changed during the call.
+    pub(crate) fn with_sqlite_issuer<T>(
+        &self,
+        host: &SqliteAuthorityHost,
+        leader: &str,
+        term: u64,
+        operation: impl FnOnce(&SqliteCapabilityAuthority) -> Result<T, crate::CliError>,
+    ) -> Result<T, crate::CliError> {
+        let (selected, snapshot) = self.bind_elected_sqlite(host, leader, term)?;
+        let authority = selected.bound.open_existing()?;
+        let require_current = || {
+            selected.check(&self.view, &snapshot)?;
+            if authority.authority_key_id()? != snapshot.issuer().id() {
+                return Err(KernelError::UntrustedIssuer);
+            }
+            selected.check(&self.view, &snapshot)
+        };
+        require_current()?;
+        let result = operation(&authority)?;
+        require_current()?;
+        Ok(result)
+    }
+
     /// Check custody and the authenticated clock floor before the listener
     /// starts. Startup cannot assume an election has already taken place.
     pub(crate) fn observe_sqlite_startup(&self) -> Result<(), KernelError> {

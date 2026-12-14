@@ -61,8 +61,8 @@ fn consent_refusal(detail: &str) -> Response {
 
 impl LocalAuthorizationServer {
     fn issue_consent_nonce(&self, request: &AuthorizationRequest) -> Result<String, Response> {
-        let entropy = Keypair::generate().public_key().to_hex();
-        let nonce = format!("consent-{}", sha256_hex(entropy.as_bytes()));
+        let entropy = random_32().map_err(entropy_unavailable)?;
+        let nonce = format!("consent-{}", sha256_hex(&entropy));
         let mut consents = self
             .consents
             .lock()
@@ -90,7 +90,12 @@ impl LocalAuthorizationServer {
         Ok(nonce)
     }
 
-    fn take_pending_consent(&self, nonce: Option<&str>) -> Result<AuthorizationRequest, Response> {
+    fn take_pending_consent(
+        &self,
+        nonce: Option<&str>,
+        approve: bool,
+        draw_code: impl FnOnce() -> Result<String, Response>,
+    ) -> Result<(AuthorizationRequest, Option<String>), Response> {
         let nonce = nonce
             .filter(|nonce| !nonce.is_empty())
             .ok_or_else(|| consent_refusal("missing consent_nonce"))?;
@@ -102,18 +107,36 @@ impl LocalAuthorizationServer {
         let pending = consents
             .get_mut(nonce)
             .ok_or_else(|| consent_refusal("unknown or answered consent_nonce"))?;
-        match pending.deadline.remaining(reading) {
+        // Check a copy so a failed code draw leaves even the observed clock unchanged.
+        let mut deadline = pending.deadline;
+        match deadline.remaining(reading) {
             Ok(_) => {}
             Err(ClockError::Expired) => {
                 consents.remove(nonce);
                 return Err(consent_refusal("consent_nonce expired"));
             }
-            Err(error) => return Err(clock::rejection(error)),
+            Err(error) => {
+                pending.deadline = deadline;
+                return Err(clock::rejection(error));
+            }
         }
+        let code = approve.then(draw_code).transpose()?;
         consents
             .remove(nonce)
-            .map(|pending| pending.request)
+            .map(|pending| (pending.request, code))
             .ok_or_else(|| consent_refusal("unknown or answered consent_nonce"))
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail_consent_code_draw_for_test(&self, nonce: Option<&str>) -> Response {
+        match self.take_pending_consent(nonce, true, || {
+            Err(entropy_unavailable(chio_core::rng::RngError(
+                "injected draw failure",
+            )))
+        }) {
+            Err(response) => response,
+            Ok(_) => panic!("consent consumed without fresh entropy"),
+        }
     }
 
     pub(super) fn authorization_page(
@@ -191,15 +214,19 @@ impl LocalAuthorizationServer {
         ))
     }
 
-    /// Answers a rendered consent page. The nonce is consumed by the first
-    /// answer, approve or deny; the approved request is the one stored when
-    /// the page was rendered, never fields from the submission.
+    /// An answer consumes the nonce once. If an approval cannot draw a code,
+    /// the nonce remains pending. Approval uses the request stored when the
+    /// page was rendered, never fields from the submission.
     pub(super) fn approve_authorization(
         &self,
         form: AuthorizationApprovalForm,
     ) -> Result<Redirect, Response> {
-        let request = self.take_pending_consent(form.consent_nonce.as_deref())?;
-        if form.decision != "approve" {
+        let (request, code) = self.take_pending_consent(
+            form.consent_nonce.as_deref(),
+            form.decision == "approve",
+            generate_authorization_code,
+        )?;
+        let Some(code) = code else {
             return Err(redirect_oauth_error(
                 &request.redirect_uri,
                 OAuthError::AccessDenied,
@@ -207,7 +234,7 @@ impl LocalAuthorizationServer {
                 request.state.as_deref(),
                 &self.issuer,
             ));
-        }
+        };
         let resource = validate_authorization_request(
             &self.clock,
             &request,
@@ -234,7 +261,6 @@ impl LocalAuthorizationServer {
         )?;
 
         let scopes = resolve_requested_scopes(request.scope.as_deref(), &self.supported_scopes)?;
-        let code = generate_authorization_code();
         let mut codes = self
             .codes
             .lock()
@@ -647,7 +673,7 @@ impl LocalAuthorizationServer {
             "resource": input.resource,
             "iat": now,
             "exp": expires_at,
-            "jti": generate_authorization_code(),
+            "jti": generate_authorization_code()?,
         });
         if let Some(details) = input.authorization_details {
             claims[CHIO_OAUTH_REQUEST_TIME_AUTHORIZATION_DETAILS_CLAIM] = json!(details);

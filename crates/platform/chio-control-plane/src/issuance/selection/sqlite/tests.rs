@@ -69,6 +69,13 @@ struct Fixture {
 }
 
 fn issuer(seed: u8) -> Result<Fixture, AuthorityStoreError> {
+    issuer_with_election(seed, None)
+}
+
+fn issuer_with_election(
+    seed: u8,
+    election: Option<(&str, NonZeroU64)>,
+) -> Result<Fixture, AuthorityStoreError> {
     let key = Keypair::from_seed(&[seed; 32]).public_key();
     let key_id = key.id();
     let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, key)])?;
@@ -85,12 +92,12 @@ fn issuer(seed: u8) -> Result<Fixture, AuthorityStoreError> {
     };
     let anchor = AuthorityReplicationAnchor::new("sqlite-service".into(), state)?;
     let enrollment = AuthorityEnrollment::new(anchor, pins)?;
+    let mut publication = AuthorityPublication::new(&enrollment, key_id, NonZeroU64::MIN)?;
+    if let Some((leader, term)) = election {
+        publication = publication.elected(leader.into(), term)?;
+    }
     let host = Arc::new(Host {
-        publication: Arc::new(AuthorityPublication::new(
-            &enrollment,
-            key_id,
-            NonZeroU64::MIN,
-        )?),
+        publication: Arc::new(publication),
         live: Arc::new(AtomicBool::new(true)),
         held: Arc::new(AtomicBool::new(false)),
         acquisitions: AtomicUsize::new(0),
@@ -194,5 +201,130 @@ fn an_unrelated_kernel_cannot_select_this_publication() -> Test {
         .capability_issuer_view()
         .require_current(&lease)
         .is_err());
+    Ok(())
+}
+
+const LEADER: &str = "https://leader.test";
+
+fn assert_refused(
+    source: &CapabilityIssuanceSource,
+    host: &SqliteAuthorityHost,
+    leader: &str,
+    term: u64,
+) {
+    let mut called = false;
+    let result = source.with_sqlite_issuer(host, leader, term, |_| {
+        called = true;
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(crate::CliError::Kernel(KernelError::UntrustedIssuer))
+    ));
+    assert!(!called);
+}
+
+#[test]
+fn cluster_source_requires_the_original_unbound_host_and_clock_before_selection() -> Test {
+    let (kernel, slots) = kernel()?;
+    let fixture = issuer_with_election(43, Some((LEADER, NonZeroU64::MIN)))?;
+    let mut source = CapabilityIssuanceSource::new_sqlite(
+        &kernel,
+        |clock| fixture.build(clock),
+        move || Ok(Arc::clone(&slots)),
+        None,
+    )?;
+    let host = Arc::clone(source.sqlite_host().ok_or("missing configured host")?);
+    let duplicate = fixture.build(source.clock())?;
+    let observer = SqliteAuthorityHost::observer(
+        host.path().to_owned(),
+        source.clock(),
+        host.policy(),
+        Arc::new(fixture.enrollment.observer()),
+    )?;
+    let other = CapabilityIssuanceSource::new(&kernel, || Err(KernelError::UntrustedIssuer));
+    assert_refused(&other, &host, LEADER, 1);
+    assert_refused(&source, &duplicate, LEADER, 1);
+    assert_refused(&source, &observer, LEADER, 1);
+    for (leader, term) in [("", 1), ("  ", 1), (LEADER, 0)] {
+        assert_refused(&source, &host, leader, term);
+    }
+    assert_eq!(fixture.host.acquisitions.load(SeqCst), 0);
+
+    let (bound, head) = host.bind_for_operation()?;
+    assert!(bound.same_host(&host));
+    assert_refused(&source, &bound, LEADER, 1);
+    assert_eq!(fixture.host.acquisitions.load(SeqCst), 1);
+    bound.enrollment().require_held_head(&head)?;
+    drop((bound, head));
+    assert!(!fixture.host.held.load(SeqCst));
+
+    // Keep the host exact and change only the source's clock allocation.
+    source.clock = Arc::new(chio_security_types::clock::FixedClock::new(10));
+    assert_refused(&source, &host, LEADER, 1);
+    assert_eq!(fixture.host.acquisitions.load(SeqCst), 1);
+    assert_eq!(fixture.host.signer_calls.load(SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn cluster_election_mismatch_or_missing_publication_never_opens_an_issuer() -> Test {
+    let (kernel, slots) = kernel()?;
+    for election in [None, Some((LEADER, NonZeroU64::MIN))] {
+        let fixture = issuer_with_election(43, election)?;
+        let active = Arc::clone(&slots);
+        let source = CapabilityIssuanceSource::new_sqlite(
+            &kernel,
+            |clock| fixture.build(clock),
+            move || Ok(Arc::clone(&active)),
+            None,
+        )?;
+        let host = source.sqlite_host().ok_or("missing configured host")?;
+        if election.is_none() {
+            assert_refused(&source, host, LEADER, 1);
+            assert_eq!(fixture.host.acquisitions.load(SeqCst), 1);
+        } else {
+            assert_refused(&source, host, "https://other.test", 1);
+            assert_refused(&source, host, "https://leader.test ", 1);
+            assert_refused(&source, host, LEADER, 2);
+            assert_eq!(fixture.host.acquisitions.load(SeqCst), 3);
+        }
+        assert!(!fixture.host.held.load(SeqCst));
+        fixture.host.live.store(false, SeqCst);
+        assert_refused(&source, host, LEADER, 1);
+        assert!(!fixture.host.held.load(SeqCst));
+        assert_eq!(fixture.host.signer_calls.load(SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn cluster_selection_retains_one_elected_head_and_detects_lost_kernel() -> Test {
+    let (kernel, slots) = kernel()?;
+    let fixture = issuer_with_election(43, Some((LEADER, NonZeroU64::MIN)))?;
+    let source = CapabilityIssuanceSource::new_sqlite(
+        &kernel,
+        |clock| fixture.build(clock),
+        move || Ok(Arc::clone(&slots)),
+        None,
+    )?;
+    let host = source.sqlite_host().ok_or("missing configured host")?;
+    let (selected, snapshot) = source.bind_elected_sqlite(host, LEADER, 1)?;
+    assert_eq!(selected.head.election(), Some((LEADER, NonZeroU64::MIN)));
+    let nested = selected
+        .bound
+        .enrollment()
+        .observe_head()?
+        .ok_or("missing nested head")?;
+    selected.bound.enrollment().require_held_head(&nested)?;
+    selected.check(&source.view, &snapshot)?;
+    drop(kernel);
+    assert!(selected.check(&source.view, &snapshot).is_err());
+    assert_eq!(fixture.host.acquisitions.load(SeqCst), 1);
+    assert_eq!(fixture.host.signer_calls.load(SeqCst), 0);
+    drop((selected, snapshot));
+    assert!(fixture.host.held.load(SeqCst));
+    drop(nested);
+    assert!(!fixture.host.held.load(SeqCst));
     Ok(())
 }

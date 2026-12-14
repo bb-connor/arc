@@ -10,8 +10,12 @@ use chio_store_sqlite::authority::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod budget;
+pub use self::budget::{BudgetAnchorSource, SelectedBudgetAnchor};
+
 /// An immutable host for an existing authority catalog. An issuer retains a
-/// source of fresh signing leases. Only the store acquires a signing handle.
+/// source of fresh authority signing leases for the store. Budget anchor
+/// custody is configured separately before the host is shared.
 pub struct SqliteAuthorityHost {
     origin: Arc<HostInputs>,
     enrollment: Arc<AuthorityEnrollment>,
@@ -24,6 +28,7 @@ struct HostInputs {
     clock: Arc<dyn Clock>,
     policy: AuthorityEnvelopeClockPolicy,
     signers: Option<Arc<dyn AuthoritySignerSource>>,
+    budget_anchors: Option<Arc<dyn BudgetAnchorSource>>,
 }
 
 impl SqliteAuthorityHost {
@@ -76,6 +81,7 @@ impl SqliteAuthorityHost {
                 clock,
                 policy,
                 signers,
+                budget_anchors: None,
             }),
             enrollment,
         }))

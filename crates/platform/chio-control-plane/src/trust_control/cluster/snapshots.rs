@@ -1,6 +1,11 @@
 use super::deltas::receipt_preflight;
 use super::*;
 
+#[path = "snapshots/authority.rs"]
+mod authority;
+#[path = "snapshots/budget.rs"]
+mod budget;
+
 #[derive(Default)]
 struct RevocationSnapshotExport {
     records: Vec<RevocationRecordView>,
@@ -20,11 +25,29 @@ pub(crate) async fn handle_internal_cluster_snapshot(
             "cluster replication is not configured",
         );
     }
-    match build_cluster_state_snapshot(&state) {
-        Ok(snapshot) => Json(snapshot).into_response(),
-        Err(_) => plain_http_error(
+    // Use the existing bounded full-history export worker. Authority-only
+    // inspections have their own lane, so a refused envelope cannot starve
+    // revocations, receipts or the other independent streams.
+    let Ok(permit) = state.evidence_export_lane.clone().try_acquire_owned() else {
+        return plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cluster snapshot at capacity",
+        );
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        build_cluster_state_snapshot(&state)
+    })
+    .await
+    {
+        Ok(Ok(snapshot)) => Json(snapshot).into_response(),
+        Ok(Err(_)) => plain_http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "cluster snapshot unavailable",
+        ),
+        Err(_) => plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cluster snapshot did not complete",
         ),
     }
 }
@@ -56,31 +79,21 @@ pub(crate) async fn handle_internal_authority_snapshot(
     if let Err(response) = require_peer_grant(grant.as_ref(), Scope::ClusterReplicate) {
         return response;
     }
-    if let Some(path) = state.config.authority_db_path.as_deref() {
-        let authority = match SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-            path,
-            state.finding_challenge_clock.clone(),
-            match state.config.authority_replication_clock_policy() {
-                Ok(policy) => policy,
-                Err(error) => {
-                    return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
-                }
-            },
-        ) {
-            Ok(authority) => authority,
-            Err(error) => {
-                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-            }
+    if state.config.authority_db_path.is_some() {
+        return match run_blocking_authority_task(&state, |state| {
+            authority::direct(state).map_err(|_| {
+                plain_http_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cluster authority snapshot unavailable",
+                )
+            })
+        })
+        .await
+        {
+            Ok(snapshot) => Json(snapshot).into_response(),
+            Err(response) => response,
         };
-        let snapshot = match authority.signed_snapshot() {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-            }
-        };
-        return Json(snapshot).into_response();
     }
-
     plain_http_error(
         StatusCode::CONFLICT,
         "clustered authority replication requires --authority-db",
@@ -134,24 +147,13 @@ pub(crate) fn cluster_replication_heads(
 /// streams in the snapshot never wait on authority.
 fn export_signed_authority(
     state: &TrustServiceState,
-    path: &Path,
+    election: Option<&authority::Election>,
 ) -> Option<AuthoritySnapshotView> {
-    let exported = state
-        .config
-        .authority_replication_clock_policy()
-        .and_then(|policy| {
-            SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-                path,
-                state.finding_challenge_clock.clone(),
-                policy,
-            )
-            .map_err(CliError::from)
-        })
-        .and_then(|authority| authority.signed_snapshot().map_err(CliError::from));
-    match exported {
+    state.config.authority_db_path.as_ref()?;
+    match authority::signed(state, election) {
         Ok(envelope) => Some(envelope),
-        Err(error) => {
-            warn!(%error, "cluster snapshot carries no signed authority envelope");
+        Err(_) => {
+            warn!("cluster snapshot carries no signed authority envelope");
             None
         }
     }
@@ -168,15 +170,13 @@ pub(crate) fn build_cluster_state_snapshot(
         .as_deref()
         .map(|store| receipt_preflight::ReceiptSelection::new(state, store))
         .transpose()?;
-    let clock_now = unix_timestamp_now()?;
-    let generated_at = clock_now;
-    let consensus = cluster_consensus_view(state);
-    let authority_lease = cluster_authority_lease_view(state);
-    let authority = state
-        .config
-        .authority_db_path
-        .as_deref()
-        .and_then(|path| export_signed_authority(state, path));
+    let (consensus, authority_lease) = cluster_consensus_and_authority_lease_view(state)
+        .map_or((None, None), |(view, lease)| (Some(view), lease));
+    let generated_at = unix_timestamp_now()?;
+    let election = consensus
+        .as_ref()
+        .zip(authority_lease.as_ref())
+        .and_then(|(view, lease)| authority::Election::select(view, lease, generated_at).ok());
 
     let revocation_export = if let Some(store) = state
         .optional_revocation_store()
@@ -210,7 +210,7 @@ pub(crate) fn build_cluster_state_snapshot(
     let (
         budgets,
         budget_usage_history_anchors,
-        budget_anchor_provenance,
+        anchor_digest,
         budget_mutation_events,
         budget_abandoned_seq_ranges,
         budget_covered_head,
@@ -220,49 +220,16 @@ pub(crate) fn build_cluster_state_snapshot(
         .map_err(|error| CliError::cli_other_error(error.to_string()))?
     {
         let snapshot = store.export_budget_snapshot()?;
-        let budget_anchor_provenance = if snapshot.usage_history_anchors.is_empty() {
-            None
+        let anchor_digest = if !snapshot.usage_history_anchors.is_empty()
+            && consensus
+                .as_ref()
+                .is_some_and(|view| view.leader_url.as_deref() == Some(view.self_url.as_str()))
+        {
+            Some(budget_snapshot_anchor_set_digest(
+                &snapshot.usage_history_anchors,
+            )?)
         } else {
-            let self_url = cluster_self_url(state);
-            let leader_url = current_leader_url(state);
-            if self_url.is_some() && self_url == leader_url {
-                let leader_url = leader_url.ok_or_else(|| {
-                    CliError::cli_other_error(
-                        "budget snapshot anchor provenance requires an elected leader".to_string(),
-                    )
-                })?;
-                let authority_path =
-                    state.config.authority_db_path.as_deref().ok_or_else(|| {
-                        CliError::cli_other_error(
-                            "budget snapshot anchor provenance requires --authority-db".to_string(),
-                        )
-                    })?;
-                let anchor_set_digest =
-                    budget_snapshot_anchor_set_digest(&snapshot.usage_history_anchors)?;
-                let authority = SqliteCapabilityAuthority::open(authority_path)?;
-                let chain = authority.commit_budget_snapshot_anchor_set(
-                    &anchor_set_digest,
-                    &leader_url,
-                    consensus
-                        .as_ref()
-                        .map(|view| view.election_term)
-                        .unwrap_or(0),
-                    generated_at,
-                )?;
-                let node_key = state.config.access.node_keypair().ok_or_else(|| {
-                    CliError::cli_other_error(
-                        "budget snapshot anchor provenance requires a cluster node key".to_string(),
-                    )
-                })?;
-                let cluster_authenticator = budget_snapshot_anchor_authenticator(node_key, &chain)?;
-                Some(BudgetSnapshotAnchorProvenance {
-                    schema: "chio.budget-snapshot-anchor-provenance.v1".to_string(),
-                    chain,
-                    cluster_authenticator,
-                })
-            } else {
-                None
-            }
+            None
         };
         (
             snapshot.usages.into_iter().map(budget_usage_view).collect(),
@@ -271,7 +238,7 @@ pub(crate) fn build_cluster_state_snapshot(
                 .into_iter()
                 .map(budget_usage_view)
                 .collect(),
-            budget_anchor_provenance,
+            anchor_digest,
             snapshot
                 .mutation_events
                 .into_iter()
@@ -318,6 +285,28 @@ pub(crate) fn build_cluster_state_snapshot(
 
     if let Some(selection) = &selection {
         selection.current()?;
+    }
+    // Finish fallible stream conversion first. When both signed artifacts
+    // are needed, one issuer acquisition covers both and the final readback.
+    let (authority, budget_anchor_provenance) = if let Some(digest) = anchor_digest {
+        let elected = election
+            .as_ref()
+            .ok_or_else(|| CliError::cli_other_error("budget snapshot requires a live election"))?;
+        let (envelope, provenance) = budget::export(state, &digest, elected)?;
+        (envelope, Some(provenance))
+    } else {
+        (export_signed_authority(state, election.as_ref()), None)
+    };
+    if let Some(selection) = &selection {
+        selection.current()?;
+    }
+    if budget_anchor_provenance.is_some()
+        || (authority.is_some() && state.config.capability_issuance.is_some())
+    {
+        election
+            .as_ref()
+            .ok_or_else(|| CliError::cli_other_error("snapshot election unavailable"))?
+            .require_current(state)?;
     }
     Ok(ClusterStateSnapshotResponse {
         generated_at,
@@ -466,40 +455,14 @@ pub(super) fn recover_cluster_snapshot(
                 .collect(),
         };
         if let Some(provenance) = budget_anchor_provenance.as_ref() {
-            let elected_leader = current_leader_url(state).ok_or_else(|| {
-                CliError::cli_other_error(
-                    "budget snapshot anchor provenance arrived without an elected leader"
-                        .to_string(),
-                )
-            })?;
-            let local_term = cluster_consensus_view(state)
-                .map(|view| view.election_term)
-                .unwrap_or(0);
-            if peer_url != elected_leader {
-                return Err(CliError::cli_other_error(format!(
-                    "budget snapshot anchor provenance came from `{peer_url}`, not elected leader `{elected_leader}`"
-                )));
-            }
-            let leader_node_key = state
-                .config
-                .access
-                .peers()
-                .get(&elected_leader)
-                .map(|peer| peer.public_key.clone())
-                .ok_or_else(|| {
-                    CliError::cli_other_error(format!(
-                        "elected leader `{elected_leader}` is not a pinned cluster peer"
-                    ))
-                })?;
-            store
-                .import_budget_snapshot_with_anchor_provenance(
-                    &budget_snapshot,
-                    provenance,
-                    &elected_leader,
-                    local_term,
-                    &leader_node_key,
-                )
-                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+            budget::import(
+                state,
+                peer_url,
+                election_term,
+                &store,
+                &budget_snapshot,
+                provenance,
+            )?;
         } else {
             store
                 .import_budget_snapshot(&budget_snapshot)
@@ -519,9 +482,16 @@ pub(super) fn recover_cluster_snapshot(
         );
     }
 
-    let authority = import_snapshot_authority(state, peer_url, authority, &authority_context);
-
-    seed_cluster_authority_from_snapshot(state, election_term, authority_lease.as_ref())?;
+    let has_envelope = authority.is_some();
+    let mut authority = import_snapshot_authority(state, peer_url, authority, &authority_context);
+    if state.config.authority_db_path.is_some() {
+        if has_envelope && authority.is_ok() {
+            authority =
+                authority::seed_observer(state, peer_url, election_term, authority_lease.as_ref());
+        }
+    } else {
+        seed_cluster_authority_from_snapshot(state, election_term, authority_lease.as_ref())?;
+    }
 
     if let Some(receipts) = &admitted {
         receipts
@@ -647,17 +617,6 @@ fn seed_cluster_authority_from_snapshot(
     }
 
     let snapshot_leader = authority_lease.map(|lease| lease.leader_url.clone());
-    if let Some(path) = state.config.authority_db_path.as_deref() {
-        let authority = SqliteCapabilityAuthority::open_with_clock_and_replication_policy(
-            path,
-            state.finding_challenge_clock.clone(),
-            state.config.authority_replication_clock_policy()?,
-        )
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        authority
-            .seed_cluster_fence(snapshot_leader.as_deref(), snapshot_term)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    }
     let seed_guard = |guard: &mut ClusterRuntimeState| {
         let conflicting_same_term_self_leader = snapshot_term == guard.election_term
             && guard

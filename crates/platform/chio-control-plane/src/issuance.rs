@@ -17,7 +17,7 @@ pub use self::selection::{
     CapabilityIssuanceSource, CapabilityRotationGuard, PreparedSqliteRotation,
     SelectedCapabilityAuthority, SqliteAuthorityRotation,
 };
-pub use self::sqlite_host::SqliteAuthorityHost;
+pub use self::sqlite_host::{BudgetAnchorSource, SelectedBudgetAnchor, SqliteAuthorityHost};
 pub use self::types::{
     ImportedTrustReport, LocalReputationInspection, LocalReputationTierView, ProbationaryStatus,
     ReputationScoringSource,

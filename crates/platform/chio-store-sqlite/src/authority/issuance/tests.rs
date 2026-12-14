@@ -1,6 +1,7 @@
 use super::*;
 use crate::authority::test_support::TestAuthorityHost;
 use chio_core::capability::scope::{Operation, ToolGrant};
+use chio_security_types::clock::FixedClock;
 use std::num::NonZeroU64;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -20,6 +21,78 @@ fn scope() -> ChioScope {
         resource_grants: vec![],
         prompt_grants: vec![],
     }
+}
+
+pub(in crate::authority) fn elected_authority(
+    path: &Path,
+) -> Result<SqliteCapabilityAuthority, AuthorityStoreError> {
+    let election = Some(("leader", NonZeroU64::new(7).ok_or_else(|| refused("term"))?));
+    let host = TestAuthorityHost::with_elections(2, 10, election, election)?;
+    let authority = SqliteCapabilityAuthority::provision(
+        path,
+        Arc::new(FixedClock::from_millis(13_000)),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Some(host.signers()),
+    )?;
+    assert!(authority.seed_cluster_fence(Some("leader"), 7)?);
+    Ok(authority)
+}
+
+// Apply the same final-write faults to issuance, append and replay. The
+// first two pass ordinary election and monotonic clock validation.
+pub(in crate::authority) const AFTER_CLOCK_WRITE: [(&str, &str); 5] = [
+    (
+        "CREATE TEMP TRIGGER touch_fence AFTER UPDATE OF observed_ms ON main.authority_state
+         BEGIN UPDATE authority_cluster_fence SET updated_at = updated_at + 1; END;",
+        "authority signing state readback mismatch",
+    ),
+    (
+        "CREATE TEMP TRIGGER lower_floor AFTER UPDATE OF observed_ms ON main.authority_state
+         WHEN NEW.observed_ms = 13000
+         BEGIN UPDATE authority_state SET observed_ms = observed_ms - 1; END;",
+        "authority signing clock readback mismatch",
+    ),
+    (
+        "CREATE TEMP TRIGGER change_term AFTER UPDATE OF observed_ms ON main.authority_state
+         BEGIN UPDATE authority_cluster_fence SET election_term = election_term + 1; END;",
+        "authority election differs from the enrolled signing head",
+    ),
+    (
+        "CREATE TEMP TRIGGER move_head AFTER UPDATE OF observed_ms ON main.authority_state
+         BEGIN UPDATE authority_state SET generation = generation + 1; END;",
+        "local authority differs from authenticated history",
+    ),
+    (
+        "CREATE TEMP TRIGGER replace_history AFTER UPDATE OF observed_ms ON main.authority_state
+         BEGIN UPDATE authority_replication SET head_commitment = lower(hex(zeroblob(32))); END;",
+        "authority head commitment differs from history",
+    ),
+];
+
+#[test]
+fn issuance_rolls_back_changes_at_the_clock_write_before_returning_a_token() -> TestResult {
+    let (_dir, path) = chio_test_support::temp_sqlite_path("chio-authority-issuance");
+    let authority = elected_authority(&path)?;
+    let connection = SqliteCapabilityAuthority::open_connection(&authority.custody)?;
+    let subject = Keypair::from_seed(&[55; 32]).public_key();
+    let issuer = Keypair::from_seed(&[2; 32]).public_key();
+    let original = replication::read_snapshot(&connection)?;
+    let fence = authority.cluster_fence()?;
+    let floor = lifecycle::persisted_time_floor(&connection)?;
+    for (trigger, expected) in AFTER_CLOCK_WRITE {
+        let result = test_fault::during(trigger, || {
+            authority.issue_with_lease(&subject, scope(), 60)
+        });
+        assert!(matches!(result, Err(AuthorityStoreError::Fence(message)) if message == expected));
+        assert_eq!(lifecycle::persisted_time_floor(&connection)?, floor);
+        assert_eq!(replication::read_snapshot(&connection)?, original);
+        assert_eq!(authority.cluster_fence()?, fence);
+    }
+    let token = authority.issue_with_lease(&subject, scope(), 60)?;
+    assert_eq!(token.issuer, issuer.id());
+    assert!(token.verify_signature(&issuer)?);
+    Ok(())
 }
 
 #[test]

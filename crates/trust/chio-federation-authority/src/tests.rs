@@ -9,7 +9,7 @@ use chio_attest_buyer_core::trust_bundle::{
     WORKFLOW_AGGREGATE_PUBLISH_ACTION_CLASS_ID, WORKFLOW_GRANT_ISSUE_ACTION_CLASS_ID,
 };
 use chio_core_types::crypto::{Keypair, PublicKey};
-use chio_federation::{bilateral_dsse::Keyid, trust_establishment::LadderManifestRef};
+use chio_federation::trust_establishment::LadderManifestRef;
 use chio_governance::authorization::GovernanceReceiptCaseKind;
 use chio_governance::lease::CapabilityLeaseActionClass;
 
@@ -28,7 +28,7 @@ fn key(seed: u8) -> Keypair {
 }
 
 fn key_id(public_key: &PublicKey) -> String {
-    Keyid::from_public_key(public_key).0
+    public_key.id().to_hex()
 }
 
 fn different_key_id(public_key: &PublicKey) -> String {
@@ -218,6 +218,107 @@ fn authority_profile_rejects_runtime_policy_issuer_overlapping_authority_keys() 
     assert!(error.to_string().contains(
         "runtime policy issuer key must be distinct from lease, governance, and revocation authority keys"
     ));
+}
+
+#[test]
+fn aliased_profile_roles_refused() {
+    let mut valid = profile();
+    valid.revocation_authority.authority_id = "did:chio:buyer-revocation".to_string();
+    valid.validate().expect("distinct profile keys");
+    let lease = &valid.lease_authorities[0];
+    let governance = &valid.governance_authorities[0];
+    let refused = |document: &AuthorityProfileDocument| {
+        let error = document.validate().unwrap_err();
+        assert!(matches!(
+            error,
+            crate::ChioAuthorityError::Profile(message) if message ==
+                "authority keys must be distinct across lease, governance, and revocation entries"
+        ));
+    };
+
+    // Each declared ID follows its key, so only key reuse can cause this refusal.
+    let mut document = valid.clone();
+    document.governance_authorities[0].public_key = lease.public_key.clone();
+    document.governance_authorities[0].key_id = lease.key_id.clone();
+    refused(&document);
+
+    for alias in [&lease.public_key, &governance.public_key] {
+        let mut document = valid.clone();
+        document.revocation_authority.public_key = alias.clone();
+        document.revocation_authority.key_id = key_id(alias);
+        refused(&document);
+    }
+
+    let mut document = valid.clone();
+    let mut second_lease = lease.clone();
+    second_lease.issuer = "did:chio:second-lease".to_string();
+    document.lease_authorities.push(second_lease);
+    refused(&document);
+
+    let mut document = valid.clone();
+    let mut second_governance = governance.clone();
+    second_governance.authorizing_kernel = "did:chio:second-governance".to_string();
+    document.governance_authorities.push(second_governance);
+    refused(&document);
+}
+
+#[test]
+fn runtime_policy_keys_are_distinct_and_redacted() {
+    let valid = profile();
+    valid.validate().expect("distinct runtime policy issuer");
+    let overlap = "runtime policy issuer key must be distinct from lease, governance, and revocation authority keys";
+    for (alias, expected) in [
+        (&valid.lease_authorities[0].public_key, overlap),
+        (&valid.governance_authorities[0].public_key, overlap),
+        (&valid.revocation_authority.public_key, overlap),
+        (
+            &valid.runtime_policy_issuer_public_keys[0],
+            "duplicate runtime policy issuer public key",
+        ),
+    ] {
+        let mut document = valid.clone();
+        document
+            .runtime_policy_issuer_public_keys
+            .push(alias.clone());
+        let error = document.validate().unwrap_err();
+        let message = error.to_string();
+        assert!(!message.contains(&alias.to_text()));
+        assert!(!message.contains(&hex::encode(alias.as_bytes())));
+        assert!(matches!(
+            error,
+            crate::ChioAuthorityError::Profile(reason) if reason.starts_with(expected)
+        ));
+    }
+}
+
+#[test]
+fn noncanonical_profile_key_ids_refused() {
+    let valid = profile();
+    let uppercase = |key: &PublicKey| {
+        let canonical = key_id(key);
+        let noncanonical = canonical.to_ascii_uppercase();
+        assert_ne!(noncanonical, canonical);
+        noncanonical
+    };
+    let mut lease = valid.clone();
+    lease.lease_authorities[0].key_id = Some(uppercase(&valid.lease_authorities[0].public_key));
+    let mut governance = valid.clone();
+    governance.governance_authorities[0].key_id =
+        Some(uppercase(&valid.governance_authorities[0].public_key));
+    let mut revocation = valid.clone();
+    revocation.revocation_authority.key_id = uppercase(&valid.revocation_authority.public_key);
+
+    for (document, field) in [
+        (lease, "leaseAuthorities.keyId"),
+        (governance, "governanceAuthorities.keyId"),
+        (revocation, "revocationAuthority.keyId"),
+    ] {
+        assert!(matches!(
+            document.validate().unwrap_err(),
+            crate::ChioAuthorityError::Profile(message)
+                if message == format!("{field} does not match public key")
+        ));
+    }
 }
 
 #[test]

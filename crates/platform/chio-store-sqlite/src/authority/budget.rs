@@ -94,8 +94,9 @@ impl SqliteCapabilityAuthority {
         let mut connection = Self::open_connection(&self.custody)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.clock.unix_millis()?;
-        let snapshot = self.signing_state(&tx, &lease, now)?;
-        if approval.authority() != &snapshot || committed_at > now.as_secs() {
+        let selected = self.signing_state(&tx, &lease, now)?;
+        let snapshot = &selected.snapshot;
+        if approval.authority() != snapshot || committed_at > now.as_secs() {
             return Err(refused(
                 "budget anchor authority or time differs from the current selection",
             ));
@@ -124,7 +125,7 @@ impl SqliteCapabilityAuthority {
                 .verify_proposed(&chain, &proposal)
                 .map_err(unauthorized)?;
             lease.check_backend()?;
-            lease.require_current(&snapshot)?;
+            lease.require_current(snapshot)?;
             approval.require_current().map_err(unauthorized)?;
             let (outcome, _) =
                 sign_wrapped_for_identity(lease.signer(), lease.head().issuer(), SCHEMA, &proposal)
@@ -132,7 +133,7 @@ impl SqliteCapabilityAuthority {
                         refused("budget authority did not sign the selected commitment")
                     })?;
             lease.check_backend()?;
-            lease.require_current(&snapshot)?;
+            lease.require_current(snapshot)?;
             self.enrollment
                 .keys()
                 .verify_single_role(
@@ -143,6 +144,7 @@ impl SqliteCapabilityAuthority {
                     &outcome.signature,
                 )
                 .map_err(|_| refused("budget authority returned an invalid signature"))?;
+            let (floor, _) = lifecycle::persisted_time_floor(&tx)?;
             approval.require_current().map_err(unauthorized)?;
             write_authority_row(
                 &tx,
@@ -163,7 +165,14 @@ impl SqliteCapabilityAuthority {
                     outcome.signature.to_text(),
                 ],
             )?;
-            chain = Self::read_budget_anchor_commit_chain(&tx)?;
+            // The exact signature is part of this result even if a different
+            // signature for the same approved body would also verify.
+            chain.push(SignedBudgetSnapshotAnchorCommitment {
+                body: proposal,
+                signature: outcome.signature,
+            });
+            Self::require_retained_chain(&tx, &chain)?;
+            self.require_signing_readback(&tx, &lease, &selected, now, floor)?;
         }
         let retained = approval.verify_commitments(&chain).map_err(unauthorized)?;
         if !intended.matches(retained) || retained.committed_at > now.as_secs() {
@@ -175,15 +184,30 @@ impl SqliteCapabilityAuthority {
                 "budget authority clock regressed during commitment",
             ));
         }
-        self.require_live_signer(&lease, &snapshot, after)?;
+        self.require_live_signer(&lease, snapshot, after)?;
         lifecycle::persist_observed_time(&tx, after)?;
+        self.require_signing_readback(&tx, &lease, &selected, after, after.get())?;
+        Self::require_retained_chain(&tx, &chain)?;
         self.custody.validate(&tx)?;
         approval.require_current().map_err(unauthorized)?;
-        lease.require_current(&snapshot)?;
+        lease.require_current(snapshot)?;
         tx.commit()?;
+        self.custody.validate(&connection)?;
         approval.require_current().map_err(unauthorized)?;
-        lease.require_current(&snapshot)?;
+        lease.require_current(snapshot)?;
         Ok(chain)
+    }
+
+    fn require_retained_chain(
+        connection: &Connection,
+        expected: &[SignedBudgetSnapshotAnchorCommitment],
+    ) -> Result<(), AuthorityStoreError> {
+        if Self::read_budget_anchor_commit_chain(connection)?.as_slice() != expected {
+            return Err(refused(
+                "stored budget commitments differ from the signed chain",
+            ));
+        }
+        Ok(())
     }
 
     fn read_budget_anchor_commit_chain(

@@ -80,6 +80,7 @@ pub use migration::{
     EnterpriseMigrationScopeKind, EnterpriseMigrationState, EnterpriseMigrationStateStore,
     EnterpriseMigrationTransition, EnterpriseMigrationTransitionBody,
     EnterpriseMigrationTransitionValidationError, CAGE_MIGRATION_POSTURE_SCHEMA,
+    ENTERPRISE_MIGRATION_SIGNATURE_TEXT_PREFIX, ENTERPRISE_MIGRATION_SIGNER_TEXT_PREFIX,
     ENTERPRISE_MIGRATION_STATE_SCHEMA_VERSION, ENTERPRISE_MIGRATION_TRANSITION_SIGNATURE_DOMAIN,
     MAX_ENTERPRISE_MIGRATION_SIGNATURE_BYTES, MAX_ENTERPRISE_MIGRATION_SIGNER_BYTES,
 };

@@ -91,6 +91,7 @@ name = "chio-composed-baseline"
 version = "0.1.0"
 dependencies = [
  "chio-core-types",
+ "rand_core 0.6.4",
  "rusqlite",
  "serde",
  "serde_json",

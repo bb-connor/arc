@@ -1,4 +1,5 @@
 use super::*;
+use crate::authority::issuance::tests::{elected_authority, AFTER_CLOCK_WRITE};
 use crate::budget_store::budget_snapshot_anchor_authenticator;
 use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
 use std::cell::Cell;
@@ -89,6 +90,101 @@ fn signed(
         body: body.clone(),
         signature: signature.signature,
     })
+}
+
+#[test]
+fn budget_append_and_replay_roll_back_changes_after_verification() -> Check {
+    let (_dir, path) = chio_test_support::temp_sqlite_path("chio-authority-budget");
+    let authority = elected_authority(&path)?;
+    let mut approval = approved()?;
+    let second = approval
+        .permitted
+        .pop()
+        .ok_or("missing second commitment")?;
+    let first = authority.commit_budget_snapshot_anchor_set(
+        &"ab".repeat(32),
+        "leader",
+        7,
+        11,
+        &approval,
+    )?;
+    assert_eq!(first.len(), 1);
+    approval.permitted.push(second);
+    let connection = SqliteCapabilityAuthority::open_connection(&authority.custody)?;
+    let fence = authority.cluster_fence()?;
+    let floor = lifecycle::persisted_time_floor(&connection)?;
+    let submit = || {
+        authority.commit_budget_snapshot_anchor_set(&"cd".repeat(32), "leader", 7, 12, &approval)
+    };
+    let check_rollback = |before: &[SignedBudgetSnapshotAnchorCommitment],
+                          trigger: &'static str,
+                          expected: &str|
+     -> Check {
+        let result = test_fault::during(trigger, submit);
+        assert!(matches!(result, Err(AuthorityStoreError::Fence(message)) if message == expected));
+        assert_eq!(lifecycle::persisted_time_floor(&connection)?, floor);
+        assert_eq!(replication::read_snapshot(&connection)?, approval.snapshot);
+        assert_eq!(authority.cluster_fence()?, fence);
+        assert_eq!(
+            SqliteCapabilityAuthority::read_budget_anchor_commit_chain(&connection)?,
+            before
+        );
+        Ok(())
+    };
+    // The ordinary clock write would otherwise hide the changed floor.
+    check_rollback(
+        &first,
+        "
+        CREATE TEMP TRIGGER lower_floor AFTER INSERT ON main.authority_budget_anchor_commits
+        BEGIN UPDATE authority_state SET observed_ms = observed_ms - 1; END;",
+        "authority signing clock readback mismatch",
+    )?;
+    let mismatch = "stored budget commitments differ from the signed chain";
+    let append_early = "
+        CREATE TEMP TRIGGER append_early AFTER INSERT ON main.authority_budget_anchor_commits
+        WHEN NEW.commit_sequence = 2
+        BEGIN
+            INSERT INTO authority_budget_anchor_commits
+            VALUES (3, NEW.chain_digest, lower(hex(zeroblob(32))), NEW.anchor_set_digest,
+                    NEW.leader_url, NEW.election_term, NEW.committed_at, NEW.signer_key_id, NEW.signature);
+        END;
+        CREATE TEMP TRIGGER forbid_late_check BEFORE UPDATE OF observed_ms ON main.authority_state
+        BEGIN SELECT RAISE(ABORT, 'unexpected chain reached clock write'); END;";
+    check_rollback(&first, append_early, mismatch)?;
+    let append_late = "
+        CREATE TEMP TRIGGER append_late AFTER UPDATE OF observed_ms ON main.authority_state
+        BEGIN
+            INSERT INTO authority_budget_anchor_commits
+            SELECT 3, chain_digest, lower(hex(zeroblob(32))), anchor_set_digest, leader_url,
+                   election_term, committed_at, signer_key_id, signature
+            FROM authority_budget_anchor_commits WHERE commit_sequence = 2;
+        END;";
+    let check_final_write = |before: &[SignedBudgetSnapshotAnchorCommitment]| -> Check {
+        for (trigger, expected) in AFTER_CLOCK_WRITE {
+            check_rollback(before, trigger, expected)?;
+        }
+        check_rollback(before, append_late, mismatch)
+    };
+    check_final_write(&first)?;
+    let appended = submit()?;
+    assert_eq!(appended.len(), 2);
+    assert!(appended.starts_with(&first));
+    check_final_write(&appended)?;
+    assert_eq!(submit()?, appended);
+
+    // A fresh hedged signature for the same approved body is valid, but it
+    // cannot substitute for either the retained prefix or the signed head.
+    for (index, original) in appended.iter().enumerate() {
+        let mut replacement = appended.clone();
+        replacement[index] = signed(&original.body, 2)?;
+        assert_ne!(replacement[index].signature, original.signature);
+        AnchorSelection::new(&approval)?.verify_commitments(&replacement)?;
+        assert!(matches!(
+            SqliteCapabilityAuthority::require_retained_chain(&connection, &replacement),
+            Err(AuthorityStoreError::Fence(message)) if message == mismatch
+        ));
+    }
+    Ok(())
 }
 
 #[test]

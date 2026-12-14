@@ -8,6 +8,14 @@ fn refused(reason: &'static str) -> AuthorityStoreError {
     AuthorityStoreError::Fence(reason.into())
 }
 
+/// An IMMEDIATE transaction excludes other writers, but its own writes may
+/// change even fields that are not part of the current election predicate.
+#[derive(PartialEq, Eq)]
+pub(super) struct SigningState {
+    pub(super) snapshot: AuthoritySnapshot,
+    fence: AuthorityClusterFence,
+}
+
 impl SqliteCapabilityAuthority {
     pub(super) fn select_signer(&self) -> Result<AuthoritySigningLease, AuthorityStoreError> {
         let source = self
@@ -45,7 +53,7 @@ impl SqliteCapabilityAuthority {
         transaction: &Connection,
         lease: &AuthoritySigningLease,
         now: UnixMillis,
-    ) -> Result<AuthoritySnapshot, AuthorityStoreError> {
+    ) -> Result<SigningState, AuthorityStoreError> {
         let snapshot = replication::read_snapshot(transaction)?;
         replication::authenticated_read(
             transaction,
@@ -59,7 +67,28 @@ impl SqliteCapabilityAuthority {
         self.require_live_signer(lease, &snapshot, now)?;
         let fence = Self::read_cluster_fence_from_connection(transaction)?;
         check_election(&fence, &snapshot, lease.head())?;
-        Ok(snapshot)
+        Ok(SigningState { snapshot, fence })
+    }
+
+    pub(super) fn require_signing_readback(
+        &self,
+        transaction: &Connection,
+        lease: &AuthoritySigningLease,
+        selected: &SigningState,
+        now: UnixMillis,
+        expected_floor: u64,
+    ) -> Result<(), AuthorityStoreError> {
+        if lifecycle::persisted_time_floor(transaction)?
+            != (expected_floor, selected.snapshot.rotated_at)
+        {
+            return Err(refused("authority signing clock readback mismatch"));
+        }
+        // Reauthenticate the stored history under the original publication.
+        // Never select a new signer or accept a different valid election.
+        if &self.signing_state(transaction, lease, now)? != selected {
+            return Err(refused("authority signing state readback mismatch"));
+        }
+        Ok(())
     }
 
     fn issue_with_lease(
@@ -72,7 +101,7 @@ impl SqliteCapabilityAuthority {
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.clock.unix_millis()?;
-        let snapshot = self.signing_state(&transaction, &lease, now)?;
+        let selected = self.signing_state(&transaction, &lease, now)?;
         let token = issue_bound(&lease, subject, scope, ttl_seconds, now)?;
         let after = self.clock.unix_millis()?;
         if after.get() < now.get() || after.as_secs() >= token.expires_at {
@@ -80,12 +109,14 @@ impl SqliteCapabilityAuthority {
                 "authority clock regressed or issued capability expired",
             ));
         }
-        self.require_live_signer(&lease, &snapshot, after)?;
+        self.require_live_signer(&lease, &selected.snapshot, after)?;
         lifecycle::persist_observed_time(&transaction, after)?;
+        self.require_signing_readback(&transaction, &lease, &selected, after, after.get())?;
         self.custody.validate(&transaction)?;
-        lease.require_current(&snapshot)?;
+        lease.require_current(&selected.snapshot)?;
         transaction.commit()?;
-        lease.require_current(&snapshot)?;
+        self.custody.validate(&connection)?;
+        lease.require_current(&selected.snapshot)?;
         Ok(token)
     }
 }
@@ -164,9 +195,9 @@ impl CapabilityAuthority for SqliteCapabilityAuthority {
             let mut connection = Self::open_connection(&self.custody)?;
             let transaction = connection.transaction()?;
             let now = self.clock.unix_millis()?;
-            let snapshot = self.signing_state(&transaction, &lease, now)?;
+            let selected = self.signing_state(&transaction, &lease, now)?;
             transaction.commit()?;
-            lease.require_current(&snapshot)?;
+            lease.require_current(&selected.snapshot)?;
             Ok(lease.key_id())
         };
         read().map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
@@ -220,4 +251,4 @@ impl CapabilityAuthority for SqliteCapabilityAuthority {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

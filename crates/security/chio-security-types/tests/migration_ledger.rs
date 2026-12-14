@@ -1,7 +1,7 @@
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationHead, EnterpriseMigrationKey,
-    EnterpriseMigrationScopeKind, EnterpriseMigrationTransitionBody,
+    EnterpriseMigrationScopeKind, EnterpriseMigrationTransition, EnterpriseMigrationTransitionBody,
     EnterpriseMigrationTransitionValidationError,
 };
 use serde_json::{json, Value};
@@ -31,8 +31,15 @@ fn body() -> Result<EnterpriseMigrationTransitionBody, Box<dyn std::error::Error
         Digest32::new([3; 32]),
         Digest32::new([4; 32]),
         1,
-        "signer".to_string(),
+        format!("pk1.{}", "A".repeat(3456)),
     )?)
+}
+
+fn transition() -> Result<EnterpriseMigrationTransition, Box<dyn std::error::Error>> {
+    Ok(EnterpriseMigrationTransition {
+        body: body()?,
+        signature: format!("sig1.{}", "A".repeat(6170)),
+    })
 }
 
 fn unknown_field(error: &serde_json::Error, field: &str) -> bool {
@@ -122,6 +129,78 @@ fn registration_shape_refusals_are_exact() -> TestResult {
     assert_eq!(
         untrusted.validate_shape(),
         Err(EnterpriseMigrationTransitionValidationError::UntrustedTime)
+    );
+    Ok(())
+}
+
+#[test]
+fn migration_transition_with_a_non_pk1_signer_is_refused() -> TestResult {
+    assert_eq!(transition()?.validate_shape(), Ok(()));
+    let hex_key = "ab".repeat(32);
+    for signer in [
+        "",
+        "pk1.",
+        hex_key.as_str(),
+        "ed25519:AAAA",
+        "p256:AAAA",
+        "hybrid:pk1.AAAA",
+        "PK1.AAAA",
+        " pk1.AAAA",
+        "pk1.AAAA=",
+        "pk1.AA AA",
+        "sig1.AAAA",
+    ] {
+        let mut transition = transition()?;
+        transition.body.signer_public_key = signer.to_string();
+        assert_eq!(
+            transition.validate_shape(),
+            Err(EnterpriseMigrationTransitionValidationError::SignerEncoding),
+            "{signer:?}"
+        );
+    }
+    let mut oversized = transition()?;
+    oversized.body.signer_public_key = format!(
+        "pk1.{}",
+        "A".repeat(chio_security_types::MAX_ENTERPRISE_MIGRATION_SIGNER_BYTES)
+    );
+    assert_eq!(
+        oversized.validate_shape(),
+        Err(EnterpriseMigrationTransitionValidationError::SignerEncoding)
+    );
+    Ok(())
+}
+
+#[test]
+fn migration_transition_with_a_non_sig1_signature_is_refused() -> TestResult {
+    let hex_signature = "cd".repeat(64);
+    for signature in [
+        "",
+        "sig1.",
+        hex_signature.as_str(),
+        "ed25519:AAAA",
+        "p384:AAAA",
+        "hybrid:sig1.AAAA",
+        "SIG1.AAAA",
+        "sig1.AAAA==",
+        "sig1.AA+A",
+        "pk1.AAAA",
+    ] {
+        let mut transition = transition()?;
+        transition.signature = signature.to_string();
+        assert_eq!(
+            transition.validate_shape(),
+            Err(EnterpriseMigrationTransitionValidationError::SignatureEncoding),
+            "{signature:?}"
+        );
+    }
+    let mut oversized = transition()?;
+    oversized.signature = format!(
+        "sig1.{}",
+        "A".repeat(chio_security_types::MAX_ENTERPRISE_MIGRATION_SIGNATURE_BYTES)
+    );
+    assert_eq!(
+        oversized.validate_shape(),
+        Err(EnterpriseMigrationTransitionValidationError::SignatureEncoding)
     );
     Ok(())
 }

@@ -27,6 +27,9 @@ path = "src/bin/run_composed_baseline.rs"
 # difference between the two is a difference in what they check, never a
 # difference in whose Ed25519 or whose RFC 8785 encoder was linked.
 chio-core-types = { path = "../../crates/core/chio-core-types" }
+# OS CSPRNG for authorization handles. Already in the lockfile through
+# chio-core-types.
+rand_core = { version = "0.6", features = ["getrandom"] }
 rusqlite = { version = "0.39", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

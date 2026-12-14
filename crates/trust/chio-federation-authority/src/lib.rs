@@ -22,9 +22,8 @@ use chio_attest_buyer_core::trust_bundle::{
     WORKFLOW_AGGREGATE_PUBLISH_ACTION_CLASS_ID, WORKFLOW_GRANT_ISSUE_ACTION_CLASS_ID,
 };
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId, Keypair, PublicKey};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
-use chio_federation::bilateral_dsse::Keyid;
 use chio_governance::authorization::{
     GovernanceReceiptArtifact, GovernanceReceiptCaseKind, SignedGovernanceReceipt,
     GOVERNANCE_RECEIPT_SCHEMA_V1,
@@ -864,8 +863,7 @@ fn validate_key_id_matches_public_key(
 ) -> Result<(), String> {
     let key_id = value.ok_or_else(|| format!("{field} is required"))?;
     validate_non_empty(key_id, field)?;
-    let expected = Keyid::from_public_key(public_key).0;
-    if key_id != expected {
+    if KeyId::from_hex(key_id).ok() != Some(public_key.id()) {
         return Err(format!("{field} does not match public key"));
     }
     Ok(())

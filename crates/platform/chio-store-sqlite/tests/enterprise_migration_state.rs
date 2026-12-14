@@ -2,7 +2,10 @@ use std::error::Error;
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use chio_core::Keypair;
+use chio_core::{
+    canonical_json_bytes, sign_wrapped, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey,
+    RoleSigner, Signature, PUBLIC_KEY_TEXT_LEN, SIGNATURE_TEXT_LEN,
+};
 use chio_security_types::ports::{Digest32, PortErrorKind, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationHead, EnterpriseMigrationKey,
@@ -17,6 +20,7 @@ use chio_store_sqlite::{
     SqliteEnterpriseMigrationStateStoreError,
 };
 use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -40,20 +44,35 @@ const fn digest(byte: u8) -> Digest32 {
     Digest32::new([byte; 32])
 }
 
-fn signer() -> Keypair {
-    Keypair::from_seed(&[0x51; 32])
+// Establish the ledger's pin before constructing any transition. No record
+// supplies a verification key or changes the operator's enrollment.
+struct LedgerSigner {
+    operator: RoleSigner,
+    pinned: PublicKey,
+    enrolled: DisjointRoleKeys,
+}
+
+fn ledger_signer(seed: u8) -> chio_core::Result<LedgerSigner> {
+    let key = Keypair::from_seed(&[seed; 32]);
+    let pinned = key.public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::OperatorConfig, pinned.clone())])?;
+    Ok(LedgerSigner {
+        operator: RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(key)),
+        pinned,
+        enrolled,
+    })
 }
 
 fn policy(
-    signer: &Keypair,
+    signer: &LedgerSigner,
     heads: Vec<EnterpriseMigrationHead>,
 ) -> Result<SqliteEnterpriseMigrationOpenPolicy, SqliteEnterpriseMigrationStateStoreError> {
-    SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.public_key()], heads)
+    SqliteEnterpriseMigrationOpenPolicy::new(vec![signer.pinned.clone()], heads, &signer.enrolled)
 }
 
 fn registration(
     key: EnterpriseMigrationKey,
-    signer: &Keypair,
+    signer: &LedgerSigner,
     seed: u8,
 ) -> Result<EnterpriseMigrationTransition, Box<dyn Error>> {
     let body = EnterpriseMigrationTransitionBody::enforced(
@@ -63,9 +82,13 @@ fn registration(
         digest(seed.wrapping_add(2)),
         digest(seed.wrapping_add(3)),
         100,
-        signer.public_key().to_hex(),
+        signer.pinned.to_text(),
     )?;
-    Ok(sign_enterprise_migration_transition(body, signer)?)
+    Ok(sign_enterprise_migration_transition(
+        body,
+        &signer.operator,
+        &policy(signer, Vec::new())?,
+    )?)
 }
 
 fn register(
@@ -83,10 +106,10 @@ fn register(
 
 fn insert_raw_row(
     connection: &Connection,
-    key: &EnterpriseMigrationKey,
-    signer: &Keypair,
-    seed: u8,
+    transition: &EnterpriseMigrationTransition,
+    transition_digest: Digest32,
 ) -> rusqlite::Result<usize> {
+    let body = &transition.body;
     connection.execute(
         r#"
         INSERT INTO enterprise_migration_transitions (
@@ -95,19 +118,20 @@ fn insert_raw_row(
             intent_digest, trusted_at_unix_ms, signer_public_key, signature,
             transition_digest
         ) VALUES (?1, 'provider', ?2, 'broker_credential_custody', ?3,
-                  1, ?4, ?5, ?6, ?7, 200, ?8, ?9, ?10)
+                  1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
         "#,
         params![
-            key.deployment_id.as_str(),
-            key.scope_id.as_str(),
-            ENTERPRISE_MIGRATION_TRANSITION_SIGNATURE_DOMAIN,
-            digest(seed).as_bytes().as_slice(),
-            digest(seed.wrapping_add(1)).as_bytes().as_slice(),
-            digest(seed.wrapping_add(2)).as_bytes().as_slice(),
-            digest(seed.wrapping_add(3)).as_bytes().as_slice(),
-            signer.public_key().to_hex(),
-            "00".repeat(64),
-            digest(seed.wrapping_add(4)).as_bytes().as_slice(),
+            body.key.deployment_id.as_str(),
+            body.key.scope_id.as_str(),
+            body.signature_domain,
+            body.posture_digest.as_bytes().as_slice(),
+            body.evidence_digest.as_bytes().as_slice(),
+            body.authorization_digest.as_bytes().as_slice(),
+            body.intent_digest.as_bytes().as_slice(),
+            body.trusted_at_unix_ms,
+            body.signer_public_key,
+            transition.signature,
+            transition_digest.as_bytes().as_slice(),
         ],
     )
 }
@@ -117,14 +141,14 @@ fn enforced_registration_survives_reopen_under_its_head() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
     let key = migration_key()?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
 
     let transition = registration(key.clone(), &signer, 1)?;
     let enforced = register(&store, &transition)?;
     assert_eq!(
         enforced.transition_digest,
-        enterprise_migration_transition_digest(&transition)?
+        enterprise_migration_transition_digest(&transition, &policy(&signer, Vec::new())?)?
     );
     drop(store);
 
@@ -138,10 +162,261 @@ fn enforced_registration_survives_reopen_under_its_head() -> TestResult {
 }
 
 #[test]
+fn enterprise_migration_transition_digest_is_the_body_digest() -> TestResult {
+    let signer = ledger_signer(0x51)?;
+    let ledger = policy(&signer, Vec::new())?;
+    let key = migration_key()?;
+    let first = registration(key.clone(), &signer, 1)?;
+    let second =
+        sign_enterprise_migration_transition(first.body.clone(), &signer.operator, &ledger)?;
+    assert_ne!(
+        first.signature, second.signature,
+        "expected two hedged signings"
+    );
+
+    // Construct the signed body independently of the local pk1. storage record.
+    assert_eq!(
+        ENTERPRISE_MIGRATION_TRANSITION_SIGNATURE_DOMAIN,
+        "chio.enterprise-migration-transition.v1"
+    );
+    let unsigned = serde_json::json!({
+        "signature_domain": ENTERPRISE_MIGRATION_TRANSITION_SIGNATURE_DOMAIN,
+        "schema_version": 1,
+        "key": key,
+        "posture_digest": digest(1),
+        "evidence_digest": digest(2),
+        "authorization_digest": digest(3),
+        "intent_digest": digest(4),
+        "trusted_at_unix_ms": 100,
+        "signer": signer.pinned.id()
+    });
+    let expected = Digest32::new(
+        Sha256::new()
+            .chain_update(b"chio.enterprise-migration.transition.body-digest.v1\0")
+            .chain_update(canonical_json_bytes(&unsigned)?)
+            .finalize()
+            .into(),
+    );
+    for signed in [&first, &second] {
+        signer.enrolled.verify_single_role(
+            AuthorityRole::OperatorConfig,
+            &signer.pinned,
+            ENTERPRISE_MIGRATION_TRANSITION_SIGNATURE_DOMAIN,
+            &unsigned,
+            &Signature::from_text(&signed.signature)?,
+        )?;
+        assert_eq!(
+            enterprise_migration_transition_digest(signed, &ledger)?,
+            expected
+        );
+    }
+
+    let directory = tempfile::tempdir()?;
+    let path = test_path(&directory, "enterprise-migration.sqlite3")?;
+    let store = SqliteEnterpriseMigrationStateStore::open(&path, ledger)?;
+    let registered = register(&store, &first)?;
+    assert_eq!(registered.transition_digest, expected);
+    assert!(matches!(
+        store.register(&second)?,
+        EnterpriseMigrationRegisterOutcome::Existing(state) if state == registered
+    ));
+    // A known body digest cannot authorize an unverified retry.
+    let mut forged = second;
+    forged.signature = registration(key.clone(), &signer, 5)?.signature;
+    let error = store
+        .register(&forged)
+        .err()
+        .ok_or("invalid retry accepted")?;
+    assert_eq!(error.kind(), PortErrorKind::InvalidData);
+    drop(store);
+    let reopened = SqliteEnterpriseMigrationStateStore::open(
+        &path,
+        policy(&signer, vec![registered.head()])?,
+    )?;
+    assert_eq!(reopened.load(&key)?, Some(registered));
+    let connection = Connection::open(&path)?;
+    let signatures = connection
+        .prepare("SELECT signature FROM enterprise_migration_transitions")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(signatures, [first.signature]);
+    Ok(())
+}
+
+#[test]
+fn migration_transition_key_is_refused_for_key_log_events() -> TestResult {
+    let signer = ledger_signer(0x51)?;
+    let ledger = policy(&signer, Vec::new())?;
+    let transition = registration(migration_key()?, &signer, 1)?;
+    let signature = Signature::from_text(&transition.signature)?;
+    for (role, schema) in [
+        (AuthorityRole::KeyLogRecovery, "chio.key-log.event.v1"),
+        (AuthorityRole::Capability, "chio.capability.v1"),
+        (
+            AuthorityRole::AuthorityRecovery,
+            "chio.authority-recovery.v1",
+        ),
+        (AuthorityRole::FlowRecovery, "chio.recovery.grant.v1"),
+        (
+            AuthorityRole::SemanticRootRecovery,
+            "chio.recovery.signed-semantic-package.v1",
+        ),
+    ] {
+        chio_core::ensure_schema_role(schema, role)?;
+        assert!(matches!(
+            sign_wrapped(&signer.operator, schema, &transition.body),
+            Err(chio_core::Error::RoleRefusedSchema {
+                role: AuthorityRole::OperatorConfig
+            })
+        ));
+        assert!(matches!(
+            signer.enrolled.verify_single_role(
+                role,
+                &signer.pinned,
+                schema,
+                &transition.body,
+                &signature
+            ),
+            Err(chio_core::Error::SignerKeyMismatch)
+        ));
+        // Keep the public identity fixed so an identity mismatch cannot mask
+        // either a wrong enrollment role or a wrong signing handle.
+        let wrong = DisjointRoleKeys::from_pins([(role, signer.pinned.clone())])?;
+        assert!(matches!(
+            SqliteEnterpriseMigrationOpenPolicy::new(
+                vec![signer.pinned.clone()],
+                Vec::new(),
+                &wrong
+            ),
+            Err(SqliteEnterpriseMigrationStateStoreError::InvalidOpenPolicy)
+        ));
+        let handle = RoleSigner::new(role, Arc::new(Keypair::from_seed(&[0x51; 32])));
+        assert!(matches!(
+            sign_enterprise_migration_transition(transition.body.clone(), &handle, &ledger),
+            Err(SqliteEnterpriseMigrationStateStoreError::Cryptography)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn enterprise_migration_transition_signed_outside_trusted_signers_is_refused() -> TestResult {
+    let trusted = ledger_signer(0x51)?;
+    let foreign = ledger_signer(0x72)?;
+    assert!(matches!(
+        SqliteEnterpriseMigrationOpenPolicy::new(
+            vec![foreign.pinned.clone()],
+            Vec::new(),
+            &trusted.enrolled
+        ),
+        Err(SqliteEnterpriseMigrationStateStoreError::InvalidOpenPolicy)
+    ));
+    // Both operators are legitimate in the host policy. Only one is pinned
+    // for this ledger, even when a foreign record has a valid signature.
+    let operators = DisjointRoleKeys::from_pins([
+        (AuthorityRole::OperatorConfig, trusted.pinned.clone()),
+        (AuthorityRole::OperatorConfig, foreign.pinned.clone()),
+    ])?;
+    let ledger = SqliteEnterpriseMigrationOpenPolicy::new(
+        vec![trusted.pinned.clone()],
+        Vec::new(),
+        &operators,
+    )?;
+    let key = migration_key()?;
+    let transition = registration(key.clone(), &foreign, 1)?;
+    let valid_digest =
+        enterprise_migration_transition_digest(&transition, &policy(&foreign, Vec::new())?)?;
+    assert!(matches!(
+        sign_enterprise_migration_transition(transition.body.clone(), &foreign.operator, &ledger),
+        Err(SqliteEnterpriseMigrationStateStoreError::Cryptography)
+    ));
+    assert!(matches!(
+        enterprise_migration_transition_digest(&transition, &ledger),
+        Err(SqliteEnterpriseMigrationStateStoreError::Cryptography)
+    ));
+    let directory = tempfile::tempdir()?;
+    let path = test_path(&directory, "enterprise-migration.sqlite3")?;
+    let store = SqliteEnterpriseMigrationStateStore::open(&path, ledger)?;
+    let error = store
+        .register(&transition)
+        .err()
+        .ok_or("foreign signer accepted")?;
+    assert_eq!(error.kind(), PortErrorKind::InvalidData);
+    assert!(store.load(&key)?.is_none());
+    let connection = Connection::open(&path)?;
+    assert_eq!(insert_raw_row(&connection, &transition, valid_digest)?, 1);
+    let error = store.load(&key).err().ok_or("foreign row accepted")?;
+    assert_eq!(error.kind(), PortErrorKind::IntegrityFailure);
+    Ok(())
+}
+
+#[test]
+fn migration_ledger_requires_canonical_key_and_signature_text() -> TestResult {
+    let signer = ledger_signer(0x51)?;
+    let ledger = policy(&signer, Vec::new())?;
+    let transition = registration(migration_key()?, &signer, 1)?;
+    let key = &transition.body.signer_public_key;
+    let sig = &transition.signature;
+    assert_eq!(key.len(), PUBLIC_KEY_TEXT_LEN);
+    assert_eq!(sig.len(), SIGNATURE_TEXT_LEN);
+    assert_eq!(
+        PublicKey::from_text(key)?.as_bytes(),
+        signer.pinned.as_bytes()
+    );
+    assert_eq!(Signature::from_text(sig)?.to_text(), *sig);
+    let refuse = |bad: &EnterpriseMigrationTransition| {
+        assert!(matches!(
+            enterprise_migration_transition_digest(bad, &ledger),
+            Err(SqliteEnterpriseMigrationStateStoreError::Cryptography)
+        ));
+    };
+    for replacement in [
+        hex::encode(signer.pinned.as_bytes()),
+        key.replacen("pk1.", "PK1.", 1),
+        format!("{key}="),
+    ] {
+        let mut bad = transition.clone();
+        bad.body.signer_public_key = replacement;
+        assert!(bad.validate_shape().is_err());
+        refuse(&bad);
+    }
+    for replacement in [
+        hex::encode(Signature::from_text(sig)?.as_bytes()),
+        sig.replacen("sig1.", "SIG1.", 1),
+        format!("{sig}="),
+    ] {
+        let mut bad = transition.clone();
+        bad.signature = replacement;
+        assert!(bad.validate_shape().is_err());
+        refuse(&bad);
+    }
+    // The transport accepts labeled base64url text. The ledger must additionally
+    // reject short values and alternate encodings of the same signature bytes.
+    let mut short_key = transition.clone();
+    short_key.body.signer_public_key = "pk1.A".into();
+    let mut short_sig = transition.clone();
+    short_sig.signature = "sig1.A".into();
+    let mut alias = transition.clone();
+    let last = match alias.signature.pop() {
+        Some('A') => 'B',
+        Some('Q') => 'R',
+        Some('g') => 'h',
+        Some('w') => 'x',
+        _ => return Err("noncanonical signature tail from signer".into()),
+    };
+    alias.signature.push(last);
+    for malformed in [short_key, short_sig, alias] {
+        malformed.validate_shape()?;
+        refuse(&malformed);
+    }
+    Ok(())
+}
+
+#[test]
 fn runtime_binding_rejects_posture_rebinding_and_state_replacement() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let store: Arc<dyn EnterpriseMigrationStateStore> = Arc::new(
         SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?,
@@ -175,7 +450,7 @@ fn runtime_binding_rejects_posture_rebinding_and_state_replacement() -> TestResu
 fn duplicate_registration_is_classified_without_replace() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
     let first = registration(key.clone(), &signer, 1)?;
@@ -203,8 +478,8 @@ fn duplicate_registration_is_classified_without_replace() -> TestResult {
 fn valid_signature_from_untrusted_signer_is_rejected() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let trusted = signer();
-    let untrusted = Keypair::from_seed(&[0x72; 32]);
+    let trusted = ledger_signer(0x51)?;
+    let untrusted = ledger_signer(0x72)?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&trusted, Vec::new())?)?;
     let transition = registration(migration_key()?, &untrusted, 1)?;
     let error = store
@@ -219,7 +494,7 @@ fn valid_signature_from_untrusted_signer_is_rejected() -> TestResult {
 fn two_connections_race_one_registration_and_one_conflict() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let first = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
     let second = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
@@ -259,7 +534,7 @@ fn two_connections_race_one_registration_and_one_conflict() -> TestResult {
 fn raw_sql_cannot_update_delete_or_add_a_second_registration() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
     let enforced = register(&store, &registration(key.clone(), &signer, 1)?)?;
@@ -274,7 +549,10 @@ fn raw_sql_cannot_update_delete_or_add_a_second_registration() -> TestResult {
     assert!(connection
         .execute("DELETE FROM enterprise_migration_transitions", [])
         .is_err());
-    assert!(insert_raw_row(&connection, &key, &signer, 50).is_err());
+    let competing = registration(key.clone(), &signer, 50)?;
+    let other_digest =
+        enterprise_migration_transition_digest(&competing, &policy(&signer, Vec::new())?)?;
+    assert!(insert_raw_row(&connection, &competing, other_digest).is_err());
 
     assert_eq!(
         store.load(&key)?.ok_or("registration disappeared")?,
@@ -287,17 +565,33 @@ fn raw_sql_cannot_update_delete_or_add_a_second_registration() -> TestResult {
 fn load_rejects_raw_row_with_invalid_signature() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
 
     let connection = Connection::open(&path)?;
-    insert_raw_row(&connection, &key, &signer, 60)?;
+    // Keep the correct authenticated body digest and a well-formed signature,
+    // but transplant that signature from another body under the same key.
+    let mut row = registration(key.clone(), &signer, 60)?;
+    let expected = enterprise_migration_transition_digest(&row, &policy(&signer, Vec::new())?)?;
+    row.signature = registration(key.clone(), &signer, 61)?.signature;
+    row.validate_shape()?;
+    assert_eq!(insert_raw_row(&connection, &row, expected)?, 1);
     let error = store
         .load(&key)
         .err()
         .ok_or("invalid raw signature unexpectedly verified")?;
     assert_eq!(error.kind(), PortErrorKind::IntegrityFailure);
+    drop(connection);
+    drop(store);
+    let head = EnterpriseMigrationHead {
+        key,
+        transition_digest: expected,
+    };
+    assert!(matches!(
+        SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, vec![head])?),
+        Err(SqliteEnterpriseMigrationStateStoreError::Integrity)
+    ));
     Ok(())
 }
 
@@ -306,7 +600,7 @@ fn independently_anchored_head_rejects_another_valid_registration() -> TestResul
     let directory = tempfile::tempdir()?;
     let restored_path = test_path(&directory, "restored.sqlite3")?;
     let current_path = test_path(&directory, "current.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
 
     let restored =
@@ -342,7 +636,7 @@ fn staged_transition_table_is_rejected() -> TestResult {
     )?;
     drop(connection);
 
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     assert!(matches!(
         SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?),
         Err(SqliteEnterpriseMigrationStateStoreError::Integrity)
@@ -354,7 +648,7 @@ fn staged_transition_table_is_rejected() -> TestResult {
 fn schema_trigger_removal_is_detected_before_load() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = test_path(&directory, "enterprise-migration.sqlite3")?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let key = migration_key()?;
     let store = SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?)?;
     register(&store, &registration(key.clone(), &signer, 1)?)?;
@@ -385,7 +679,7 @@ fn retired_mutable_row_table_is_rejected() -> TestResult {
     )?;
     drop(connection);
 
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     assert!(matches!(
         SqliteEnterpriseMigrationStateStore::open(&path, policy(&signer, Vec::new())?),
         Err(SqliteEnterpriseMigrationStateStoreError::Integrity)
@@ -395,9 +689,9 @@ fn retired_mutable_row_table_is_rejected() -> TestResult {
 
 #[test]
 fn volatile_and_relative_paths_are_rejected() -> TestResult {
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     assert!(matches!(
-        SqliteEnterpriseMigrationOpenPolicy::new(Vec::new(), Vec::new()),
+        SqliteEnterpriseMigrationOpenPolicy::new(Vec::new(), Vec::new(), &signer.enrolled),
         Err(SqliteEnterpriseMigrationStateStoreError::MissingTrustedSigner)
     ));
     assert!(matches!(
@@ -442,7 +736,7 @@ fn symlink_hardlink_and_live_path_replacement_are_rejected() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let directory = tempfile::tempdir()?;
-    let signer = signer();
+    let signer = ledger_signer(0x51)?;
     let base = std::fs::canonicalize(directory.path())?;
     let real_directory = base.join("real");
     std::fs::create_dir(&real_directory)?;

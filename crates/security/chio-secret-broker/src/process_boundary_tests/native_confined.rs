@@ -345,10 +345,11 @@ impl ConfinedFactory {
             &inputs,
         )?;
         let path = self.directory.join("cage-migration.sqlite3");
-        let store = SqliteEnterpriseMigrationStateStore::open(
-            &path,
-            SqliteEnterpriseMigrationOpenPolicy::new(vec![self.signer.public_key()], Vec::new())?,
-        )?;
+        // The cage manifest signer stays part of the posture only.
+        let (pin, enrolled, operator) = crate::migration::test_operator::enroll(235)?;
+        let policy =
+            SqliteEnterpriseMigrationOpenPolicy::new(vec![pin.clone()], Vec::new(), &enrolled)?;
+        let store = SqliteEnterpriseMigrationStateStore::open(&path, policy.clone())?;
         let registration = EnterpriseMigrationTransitionBody::enforced(
             key.clone(),
             posture,
@@ -356,21 +357,19 @@ impl ConfinedFactory {
             digest(b"boundary cage approval"),
             digest(b"boundary cage evidence"),
             1,
-            self.signer.public_key().to_hex(),
+            pin.to_text(),
         )?;
         store.register(&sign_enterprise_migration_transition(
             registration,
-            &self.signer,
+            &operator,
+            &policy,
         )?)?;
         let head = store.load(&key)?.ok_or("cage registration absent")?.head();
         drop(store);
         let store: Arc<dyn EnterpriseMigrationStateStore> =
             Arc::new(SqliteEnterpriseMigrationStateStore::open(
                 &path,
-                SqliteEnterpriseMigrationOpenPolicy::new(
-                    vec![self.signer.public_key()],
-                    vec![head],
-                )?,
+                SqliteEnterpriseMigrationOpenPolicy::new(vec![pin], vec![head], &enrolled)?,
             )?);
         Ok(EnterpriseMigrationRuntimeBinding::load(
             &store, &key, posture,

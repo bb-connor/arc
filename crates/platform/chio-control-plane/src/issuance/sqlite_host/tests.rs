@@ -259,3 +259,176 @@ fn unavailable_signer_refuses_issuer_open_before_catalog_access() -> TestResult 
     assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 1);
     Ok(())
 }
+
+mod budget_tests {
+    use super::*;
+    use chio_core::crypto::{PublicKey, Signer, SigningMessage, SigningOutcome};
+    use chio_kernel::BudgetStoreError;
+    use chio_store_sqlite::budget_store::{
+        BudgetAnchorAuthorization, BudgetSnapshotAnchorCommitment,
+    };
+
+    // Host admission inspects the role and lease freshness only. No signing
+    // backend, elected key, database or peer message is needed in these tests.
+    struct NoBackend;
+
+    impl Signer for NoBackend {
+        fn public_key(&self) -> Result<PublicKey, chio_core::Error> {
+            panic!("host selection contacted the signing backend")
+        }
+
+        fn sign(&self, _: SigningMessage<'_>) -> Result<SigningOutcome, chio_core::Error> {
+            panic!("host selection requested a signature")
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Probe {
+        selections: Arc<AtomicUsize>,
+        checks: Arc<AtomicUsize>,
+        retired: Arc<AtomicBool>,
+        unavailable: Arc<AtomicBool>,
+        role: Option<AuthorityRole>,
+    }
+
+    impl BudgetAnchorSource for Probe {
+        fn select(&self) -> Result<SelectedBudgetAnchor, AuthorityStoreError> {
+            self.selections.fetch_add(1, SeqCst);
+            if self.unavailable.load(SeqCst) {
+                return Err(AuthorityStoreError::Fence("private provider detail".into()));
+            }
+            Ok(SelectedBudgetAnchor::new(
+                Box::new(self.clone()),
+                self.role
+                    .map(|role| RoleSigner::new(role, Arc::new(NoBackend))),
+            ))
+        }
+    }
+
+    impl BudgetAnchorAuthorization for Probe {
+        fn policy(&self) -> &DisjointRoleKeys {
+            panic!("host selection requested a policy")
+        }
+
+        fn authority(&self) -> &AuthoritySnapshot {
+            panic!("host selection requested authority history")
+        }
+
+        fn commitments(&self) -> &[(BudgetSnapshotAnchorCommitment, PublicKey)] {
+            panic!("host selection requested commitments")
+        }
+
+        fn elected_leader(&self) -> (&str, u64, &PublicKey) {
+            panic!("host selection requested the leader")
+        }
+
+        fn require_current(&self) -> Result<u64, BudgetStoreError> {
+            self.checks.fetch_add(1, SeqCst);
+            if self.retired.load(SeqCst) {
+                return Err(BudgetStoreError::Invariant("private lease detail".into()));
+            }
+            Ok(10)
+        }
+    }
+
+    #[test]
+    fn installation_is_exclusive_and_never_acquires_a_lease() -> TestResult {
+        let input = Inputs::new()?;
+        let host = input.issuer(PATH, input.local.clone())?;
+        let probe = Arc::new(Probe::default());
+        assert!(host.select_budget_anchor().is_err());
+        assert!(host.clone().with_budget_anchors(probe.clone()).is_err());
+        let weak = Arc::downgrade(&host);
+        assert!(host.with_budget_anchors(probe.clone()).is_err());
+        assert!(weak.upgrade().is_none());
+
+        let installed = input
+            .issuer(PATH, input.local.clone())?
+            .with_budget_anchors(probe.clone())?;
+        assert!(installed.with_budget_anchors(probe.clone()).is_err());
+        assert_eq!(probe.selections.load(SeqCst), 0);
+        assert_eq!(input.backend.counts.observations.load(SeqCst), 0);
+        assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn neither_side_of_a_held_origin_can_install_a_source() -> TestResult {
+        let input = Inputs::new()?;
+        let host = input.issuer(PATH, input.local.clone())?;
+        let (bound, _head) = host.bind_for_operation()?;
+        let probe = Arc::new(Probe::default());
+        // Each outer Arc is unique. The first call still shares the origin.
+        assert!(host.with_budget_anchors(probe.clone()).is_err());
+        // The original host has now dropped, leaving only the bound operation.
+        assert!(bound.with_budget_anchors(probe.clone()).is_err());
+        assert_eq!(probe.selections.load(SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn verification_reselects_and_refuses_stale_or_unavailable_custody() -> TestResult {
+        let input = Inputs::new()?;
+        for host in [
+            input.issuer(PATH, input.local.clone())?,
+            input.observer(PATH, Arc::new(input.local.observer()))?,
+        ] {
+            let probe = Arc::new(Probe::default());
+            let host = host.with_budget_anchors(probe.clone())?;
+            assert_eq!(probe.selections.load(SeqCst), 0);
+            let selected = host.select_budget_anchor()?;
+            assert!(selected.signer().is_none());
+            assert_eq!(probe.checks.load(SeqCst), 1);
+
+            probe.retired.store(true, SeqCst);
+            assert!(selected.authorization().require_current().is_err());
+            assert!(matches!(host.select_budget_anchor(),
+                Err(AuthorityStoreError::Fence(message)) if message == "budget anchor authorization is stale"
+            ));
+            probe.unavailable.store(true, SeqCst);
+            assert!(matches!(host.select_budget_anchor(),
+                Err(AuthorityStoreError::Fence(message)) if message == "budget anchor source is unavailable"
+            ));
+            assert_eq!(probe.selections.load(SeqCst), 3);
+            assert_eq!(probe.checks.load(SeqCst), 3);
+        }
+        assert_eq!(input.backend.counts.observations.load(SeqCst), 0);
+        assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn only_issuing_hosts_accept_capability_signers_including_bound_operations() -> TestResult {
+        let input = Inputs::new()?;
+        let capability = Arc::new(Probe {
+            role: Some(AuthorityRole::Capability),
+            ..Default::default()
+        });
+        let observer = input
+            .observer(PATH, Arc::new(input.local.observer()))?
+            .with_budget_anchors(capability.clone())?;
+        assert!(observer.select_budget_anchor().is_err());
+        let wrong = input
+            .issuer(PATH, input.local.clone())?
+            .with_budget_anchors(Arc::new(Probe {
+                role: Some(AuthorityRole::Receipt),
+                ..Default::default()
+            }))?;
+        assert!(wrong.select_budget_anchor().is_err());
+
+        let issuer = input
+            .issuer(PATH, input.local.clone())?
+            .with_budget_anchors(capability)?;
+        let (operation, _head) = issuer.bind_for_operation()?;
+        for host in [issuer, operation] {
+            let selected = host.select_budget_anchor()?;
+            assert_eq!(
+                selected.signer().map(RoleSigner::role),
+                Some(AuthorityRole::Capability)
+            );
+        }
+        assert_eq!(input.backend.counts.observations.load(SeqCst), 1);
+        assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
+        Ok(())
+    }
+}
