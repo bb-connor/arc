@@ -21,11 +21,13 @@ fn channel_terminal_projection_rebases_immutable_evidence_over_a_later_checkpoin
         &kernel.receipt_signer()?,
         &original,
     )?;
+    let kernel_key = kernel.receipt_key().public_key();
     let outcome = verify_channel_terminal_outcome_commitment(
         &signed_outcome,
-        &kernel.receipt_key().public_key(),
+        &kernel_key.id(),
         &fixture.base.reservation,
         fixture.base.receipt.receipt(),
+        &super::receipt_pins(&kernel_key)?,
     )?;
     let mut later_view = fixture.base.advance.current_view().view().clone();
     later_view.checkpoint_sequence = later_view

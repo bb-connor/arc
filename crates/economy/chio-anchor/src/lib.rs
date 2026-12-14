@@ -11,7 +11,6 @@
 #![cfg(feature = "web3")]
 
 mod automation;
-mod batch;
 mod bitcoin;
 mod bundle;
 mod discovery;
@@ -20,7 +19,6 @@ mod functions;
 pub mod metrics;
 mod ops;
 mod solana;
-mod witness;
 
 #[cfg(kani)]
 mod kani_public_harnesses;
@@ -53,13 +51,6 @@ pub use automation::{
     assess_anchor_automation_execution, build_anchor_publication_job, AnchorAutomationExecution,
     AnchorAutomationExecutionOutcome, AnchorAutomationJob, AnchorAutomationTriggerKind,
     CHIO_ANCHOR_AUTOMATION_JOB_SCHEMA,
-};
-pub use batch::{
-    build_anchor_batch, build_anchor_batch_body, verify_anchor_batch, AnchorBatch, AnchorBatchBody,
-    AnchorBatchInclusion, AnchorBatchWitness, AnchorBatchWitnessKind,
-};
-pub use batch::{
-    verify_anchor_batch_with_witness_policy, verify_anchor_batch_with_witness_policy_async,
 };
 pub use bitcoin::{
     attach_bitcoin_anchor, inspect_ots_proof, prepare_ots_submission,
@@ -101,15 +92,6 @@ pub use solana::{
     prepare_solana_memo_publication, verify_solana_anchor, PreparedSolanaMemoPublication,
     SolanaMemoAnchorRecord, SOLANA_MEMO_PROGRAM_ID,
 };
-pub use witness::ots::{
-    build_ots_inclusion_proof, build_ots_inclusion_proof_b64,
-    build_ots_inclusion_proof_with_forged_digest, OtsClient,
-};
-pub use witness::{
-    batch_body_hash, batch_body_hash_from_body, evaluate_witness_policy,
-    evaluate_witness_policy_with_verifier, AnchorWitnessClient, AnchorWitnessError, BatchHashInput,
-    VerifiedWitnessCache, WitnessPolicy, WitnessPolicyError, WitnessReceipt, WitnessState,
-};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnchorError {
@@ -132,13 +114,6 @@ pub enum AnchorError {
     /// that role. Raised before any signature is verified.
     #[error("anchor_signer_untrusted: signer {0} is not the key pinned for its role")]
     SignerUntrusted(String),
-
-    /// when the caller passes a [`crate::WitnessPolicy`] with
-    /// `require_public_witness=true`. Per PROTOCOL.md section
-    /// [`crate::verify_anchor_batch_with_witness_policy_async`]. The sync
-    /// wrapper is reserved for advisory mode (`require_public_witness=false`).
-    #[error("synchronous witness-policy path requires advisory mode (require_public_witness=false); use verify_anchor_batch_with_witness_policy_async")]
-    SyncRouteRequiresAdvisoryPolicy,
 }
 
 impl From<Web3ContractError> for AnchorError {
