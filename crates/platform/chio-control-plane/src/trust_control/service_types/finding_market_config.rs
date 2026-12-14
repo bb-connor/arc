@@ -45,7 +45,7 @@ pub const FINDING_STATUS_OPERATOR_ROLE: &str = "finding_status_operator";
 pub struct FindingAuthorityPin {
     pub authority_id: String,
     /// Canonical `pk1.` text of the ML-DSA-87 key.
-    pub key_hex: String,
+    pub public_key: String,
     pub key_epoch: u64,
     pub valid_from: u64,
     pub valid_until: u64,
@@ -59,10 +59,10 @@ impl FindingAuthorityPin {
                 "finding-market {label} authority id must be non-empty"
             )));
         }
-        let key = PublicKey::from_text(&self.key_hex).map_err(|_| {
+        let key = PublicKey::from_text(&self.public_key).map_err(|_| {
             CliError::cli_other_error(format!("finding-market {label} key is not valid"))
         })?;
-        if key.to_text() != self.key_hex {
+        if key.to_text() != self.public_key {
             return Err(CliError::cli_other_error(format!(
                 "finding-market {label} key must be a canonical ML-DSA-87 key"
             )));
@@ -110,7 +110,7 @@ impl FindingAuthorityPin {
             })?;
         Ok(Self {
             authority_id: policy.authority_id.clone(),
-            key_hex: key.to_text(),
+            public_key: key.to_text(),
             key_epoch: policy.key_epoch,
             valid_from: policy.valid_from,
             valid_until: policy.valid_until,
@@ -121,7 +121,7 @@ impl FindingAuthorityPin {
     /// The parsed pinned key. Only meaningful after `validate` accepted
     /// the enclosing configuration; parse failures afterward still deny.
     pub fn key(&self) -> Result<PublicKey, CliError> {
-        PublicKey::from_text(&self.key_hex)
+        PublicKey::from_text(&self.public_key)
             .map_err(|_| CliError::cli_other_error("pinned finding-market key is not valid"))
     }
 
@@ -610,13 +610,13 @@ impl FindingMarketConfig {
             ));
         }
         let mut fee_schedule_operators = Vec::with_capacity(self.fee_schedule_operator_keys.len());
-        for key_hex in &self.fee_schedule_operator_keys {
-            let key = PublicKey::from_text(key_hex).map_err(|_| {
+        for public_key in &self.fee_schedule_operator_keys {
+            let key = PublicKey::from_text(public_key).map_err(|_| {
                 CliError::cli_other_error(
                     "finding-market fee schedule operator key is not valid".to_string(),
                 )
             })?;
-            if key.to_text() != *key_hex {
+            if key.to_text() != *public_key {
                 return Err(CliError::cli_other_error(
                     "finding-market fee schedule operator key must be a canonical ML-DSA-87 key"
                         .to_string(),
@@ -827,8 +827,8 @@ impl FindingMarketConfig {
     pub fn fee_schedule_operators(&self) -> Result<Vec<PublicKey>, CliError> {
         self.fee_schedule_operator_keys
             .iter()
-            .map(|key_hex| {
-                PublicKey::from_text(key_hex).map_err(|_| {
+            .map(|public_key| {
+                PublicKey::from_text(public_key).map_err(|_| {
                     CliError::cli_other_error(
                         "pinned finding-market fee schedule operator key is not valid".to_string(),
                     )
@@ -907,7 +907,7 @@ mod status_feed_config_tests {
             role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
             authority: FindingAuthorityPin {
                 authority_id: "status-operator".to_string(),
-                key_hex: Keypair::from_seed(&[91; 32]).public_key().to_text(),
+                public_key: Keypair::from_seed(&[91; 32]).public_key().to_text(),
                 key_epoch: 7,
                 valid_from: 100,
                 valid_until: 500,

@@ -46,14 +46,14 @@ pub struct FindingHostedProfile {
     pub identity: FindingHostedIdentityProfile,
     pub market: FindingMarketConfig,
     /// Signs the worker job capabilities.
-    pub worker_capability_public_key_hex: String,
+    pub worker_capability_public_key: String,
     /// Signs the kernel receipts the server accepts.
-    pub kernel_receipt_public_key_hex: String,
+    pub kernel_receipt_public_key: String,
     pub signers: Vec<FindingHostedSignerProfile>,
     pub payment: FindingHostedAcpProfile,
     pub bond_observer: FindingHostedBondObserverProfile,
     pub impairment_publisher: FindingHostedImpairmentPublisherProfile,
-    pub worker_public_key_hex: String,
+    pub worker_public_key: String,
     pub worker: FindingHostedWorkerProfile,
     pub tenants: Vec<FindingHostedTenantProfile>,
     pub release: FindingHostedReleaseProfile,
@@ -199,7 +199,7 @@ impl FindingHostedSigningRole {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FindingHostedSignerProfile {
     pub role: FindingHostedSigningRole,
-    pub public_key_hex: String,
+    pub public_key: String,
     /// Absolute path of the owner-only seed file bound to this signer's
     /// authority role.
     pub seed_path: String,
@@ -310,7 +310,7 @@ pub enum FindingHostedPrincipalRole {
 pub struct FindingHostedPrincipalProfile {
     pub principal_id: String,
     pub role: FindingHostedPrincipalRole,
-    pub capability_public_key_hex: Option<String>,
+    pub capability_public_key: Option<String>,
     pub enabled: bool,
 }
 
@@ -521,7 +521,7 @@ impl FindingHostedProfile {
             .iter()
             .find(|candidate| candidate.role == role)
             .ok_or_else(|| "hosted signer role is missing".to_owned())?;
-        let expected = parse_key(&signer.public_key_hex, "hosted signer public key")?;
+        let expected = parse_key(&signer.public_key, "hosted signer public key")?;
         let authority_role = self.authority_role(role, &expected)?;
         let loaded = chio_keyring::load_role_seed_signer(&signer.seed_path, authority_role)
             .map_err(|_| "hosted signer seed is unavailable or bound to another role".to_owned())?;
@@ -604,7 +604,7 @@ impl FindingHostedProfile {
                 max_open_files: self.worker.max_open_files,
                 guest_vsock_port: self.worker.guest_vsock_port,
                 capability_authority: parse_key(
-                    &self.worker_capability_public_key_hex,
+                    &self.worker_capability_public_key,
                     "worker capability authority",
                 )?,
             },
@@ -768,7 +768,7 @@ impl FindingHostedProfile {
             if !seed_paths.insert(signer.seed_path.as_str()) {
                 return Err("hosted signing roles must use distinct seed files".to_owned());
             }
-            let key = parse_key(&signer.public_key_hex, "hosted signer public key")?;
+            let key = parse_key(&signer.public_key, "hosted signer public key")?;
             if !public_keys.insert(key.id()) {
                 return Err("hosted signing roles must use distinct public keys".to_owned());
             }
@@ -842,15 +842,15 @@ impl FindingHostedProfile {
             }
             FindingHostedSigningRole::WorkerCapability => {
                 return parse_key(
-                    &self.worker_capability_public_key_hex,
+                    &self.worker_capability_public_key,
                     "worker capability public key",
                 )
             }
             FindingHostedSigningRole::KernelReceipt => {
-                return parse_key(&self.kernel_receipt_public_key_hex, "kernel receipt public key")
+                return parse_key(&self.kernel_receipt_public_key, "kernel receipt public key")
             }
             FindingHostedSigningRole::Worker => {
-                return parse_key(&self.worker_public_key_hex, "worker public key")
+                return parse_key(&self.worker_public_key, "worker public key")
             }
         };
         pin.key().map_err(|error| error.to_string())
@@ -1041,7 +1041,7 @@ impl FindingHostedProfile {
                     return Err("hosted tenant principal ids must be unique".to_owned());
                 }
                 any_enabled |= principal.enabled;
-                if let Some(key) = principal.capability_public_key_hex.as_deref() {
+                if let Some(key) = principal.capability_public_key.as_deref() {
                     let key = parse_key(key, "principal custody key")?;
                     if !capability_keys.insert(key.id()) {
                         return Err("principal custody keys must be globally unique".to_owned());
@@ -1055,7 +1055,7 @@ impl FindingHostedProfile {
                     && !tenant
                         .principals
                         .iter()
-                        .any(|principal| principal.capability_public_key_hex.is_some())
+                        .any(|principal| principal.capability_public_key.is_some())
             {
                 return Err("hosted tenant has no usable principal".to_owned());
             }

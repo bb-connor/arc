@@ -653,9 +653,15 @@ impl FindingPurchaseCoordinator {
             return Err(reject("authority-status signer window is not live"));
         }
         let body = &authorization.body;
+        let issuer = chio_core::crypto::RoleKeyResolver::resolve(
+            self.role_keys.as_ref(),
+            chio_core::crypto::AuthorityRole::Subject,
+            &body.issuer,
+        )
+        .ok_or_else(|| reject("seller authorization issuer is not an enrolled Subject"))?;
         let pin = FindingAuthorityPin {
             authority_id: body.authorization_id.clone(),
-            key_hex: body.issuer.to_hex(),
+            public_key: issuer.to_text(),
             key_epoch: FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
             valid_from: body.issued_at,
             valid_until: body.expires_at,

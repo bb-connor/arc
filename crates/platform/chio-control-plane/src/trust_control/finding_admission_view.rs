@@ -171,7 +171,7 @@ pub(super) fn verify_current_admission_authorities(
     }
     let seller_pin = FindingAuthorityPin {
         authority_id: authorization.body.authorization_id.clone(),
-        key_hex: seller_key.to_text(),
+        public_key: seller_key.to_text(),
         key_epoch: FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
         valid_from: authorization.body.issued_at,
         valid_until: authorization.body.expires_at,

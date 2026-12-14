@@ -229,7 +229,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_text(),
+        public_key: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -2985,7 +2985,7 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
         .finding_market
         .as_mut()
         .ok_or_else(|| missing("finding market config"))?;
-    rotated_purchase.purchase.key_hex = keypair(18).public_key().to_text();
+    rotated_purchase.purchase.public_key = keypair(18).public_key().to_text();
     rotated_purchase.purchase.key_epoch = 2;
     purchase_clock.store(replay_now, Ordering::SeqCst);
     let (status, replay_body) = send(&state, buyer_post(&path, request_body)?).await?;

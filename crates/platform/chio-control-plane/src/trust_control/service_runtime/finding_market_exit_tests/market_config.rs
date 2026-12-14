@@ -86,10 +86,10 @@ fn finding_market_config_rejects_fee_schedule_role_aliases() {
     let mut config = market_config();
     assert!(config.validate().is_ok());
 
-    config.fee_schedule_operator_keys = vec![config.listing.key_hex.clone()];
+    config.fee_schedule_operator_keys = vec![config.listing.public_key.clone()];
     assert!(config.validate().is_err());
 
-    config.fee_schedule_operator_keys = vec![config.collateral.key_hex.clone()];
+    config.fee_schedule_operator_keys = vec![config.collateral.public_key.clone()];
     assert!(config.validate().is_err());
 
     let fee_operator = keypair(39).public_key().to_text();

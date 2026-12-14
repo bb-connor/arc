@@ -326,7 +326,7 @@ fn secure_directory(path: &std::path::Path) -> TestResult {
 fn authority_pin(seed: u8, id: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: id.to_string(),
-        key_hex: keypair(seed).public_key().to_text(),
+        public_key: keypair(seed).public_key().to_text(),
         key_epoch: PINNED_KEY_EPOCH,
         valid_from: 1,
         valid_until: I_JSON_MAX_SAFE_INTEGER,

@@ -544,7 +544,7 @@ impl FindingStatusEpochPublisher {
             .store
             .list_publication_candidates(
                 &self.operator.feed_id,
-                &self.operator.authority.key_hex,
+                &self.operator.authority.public_key,
                 &self.operator.authorization_sha256,
                 now,
                 200,
