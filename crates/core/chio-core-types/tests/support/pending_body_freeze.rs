@@ -51,6 +51,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "chio.web3-bond-release-key-offer.v1",
         "CR-4 binds the bond release key to the operator's Subject signature pending body freeze",
     ),
+    (
+        "chio.holder-key-binding.v1",
+        "CR-1 binds the holder's portable JWS key to its native Subject key pending body freeze",
+    ),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].
