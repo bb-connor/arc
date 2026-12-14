@@ -35,7 +35,7 @@ pub(super) fn verify_operator_inputs<'a>(
             binding.certificate.chio_key.to_hex(),
         ));
     }
-    let checkpoint_signer = checkpoint.body.kernel_key.id();
+    let checkpoint_signer = checkpoint.body.signer;
     if checkpoint_signer != expected_operator.checkpoint {
         return Err(AnchorError::SignerUntrusted(checkpoint_signer.to_hex()));
     }

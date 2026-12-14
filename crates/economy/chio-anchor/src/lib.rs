@@ -174,7 +174,7 @@ pub fn ensure_checkpoint_statement_matches_kernel(
     let tree_size = u64::try_from(body.tree_size).map_err(|_| {
         AnchorError::Verification("kernel checkpoint tree_size does not fit u64".to_string())
     })?;
-    if statement.signer != body.kernel_key.id() {
+    if statement.signer != body.signer {
         return Err(AnchorError::SignerUntrusted(statement.signer.to_hex()));
     }
     if statement.schema != body.schema
@@ -262,9 +262,9 @@ pub fn build_anchor_inclusion_proof_from_evidence_bundle(
     let record = exactly_one_tool_receipt(bundle, receipt_id)?;
     let inclusion = exactly_one_inclusion_proof(bundle, record.seq, receipt_id)?;
     let checkpoint = exactly_one_checkpoint(bundle, inclusion.checkpoint_seq, receipt_id)?;
-    if checkpoint.body.kernel_key.id() != expected_operator.checkpoint {
+    if checkpoint.body.signer != expected_operator.checkpoint {
         return Err(AnchorError::SignerUntrusted(
-            checkpoint.body.kernel_key.id().to_hex(),
+            checkpoint.body.signer.to_hex(),
         ));
     }
     ensure_checkpoint_statement_matches_kernel(&checkpoint_statement, checkpoint)?;
@@ -1123,8 +1123,9 @@ mod tests {
     fn operator_key_id_mismatch_is_refused_before_any_signature_is_verified() {
         // A valid signature from an unrelated key of the pinned set does not
         // stand in for the role it was not pinned for.
+        // Pin a Checkpoint key the proof was not signed by.
         let mut pins = operator_pins();
-        pins.checkpoint = pins.receipt;
+        pins.checkpoint = Keypair::from_seed(&[71; 32]).public_key().id();
         let error =
             verify_proof_bundle(&sample_bitcoin_bundle(), &pins, &fixture_keys()).test_unwrap_err();
         assert!(
