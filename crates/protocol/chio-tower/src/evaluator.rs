@@ -393,6 +393,9 @@ struct DurableAdmissionStores {
     store: std::sync::Arc<dyn chio_kernel::QualifiedAdmissionProjectionStore>,
     outcome_store: std::sync::Arc<dyn chio_kernel::tool_outcome::QualifiedToolOutcomeStore>,
     fence: chio_kernel::admission_operation::StoreMutationFence,
+    original_authorities:
+        std::sync::Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+    original_tool_recoveries: std::sync::Arc<dyn chio_kernel::OriginalToolRecoveries>,
 }
 
 impl ChioEvaluatorBuilder {
@@ -411,17 +414,26 @@ impl ChioEvaluatorBuilder {
         self
     }
 
+    /// Attach durable admission stores with the host's custody of original
+    /// admission authorities and tool recoveries. The kernel never defaults
+    /// that custody.
     #[must_use]
     pub fn durable_admission_stores(
         mut self,
         store: std::sync::Arc<dyn chio_kernel::QualifiedAdmissionProjectionStore>,
         outcome_store: std::sync::Arc<dyn chio_kernel::tool_outcome::QualifiedToolOutcomeStore>,
         fence: chio_kernel::admission_operation::StoreMutationFence,
+        original_authorities: std::sync::Arc<
+            dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities,
+        >,
+        original_tool_recoveries: std::sync::Arc<dyn chio_kernel::OriginalToolRecoveries>,
     ) -> Self {
         self.durable_admission = Some(DurableAdmissionStores {
             store,
             outcome_store,
             fence,
+            original_authorities,
+            original_tool_recoveries,
         });
         self
     }
@@ -492,6 +504,8 @@ impl ChioEvaluatorBuilder {
                 durable.store,
                 durable.outcome_store,
                 durable.fence,
+                durable.original_authorities,
+                durable.original_tool_recoveries,
             );
         }
         let authority = builder
@@ -691,6 +705,7 @@ mod tests {
         )?;
         let admission_store = std::sync::Arc::new(authority_store.admission_operation_store());
         let outcome_store = std::sync::Arc::new(authority_store.tool_outcome_store());
+        let custody = chio_kernel::test_support::RetainedTestOrigins::new();
         let evaluator = ChioEvaluator::builder(
             test_signers(&Keypair::generate()),
             chio_core_types::crypto::sha256_hex(b"test-policy"),
@@ -701,6 +716,8 @@ mod tests {
             admission_store,
             outcome_store,
             authority_store.mutation_fence(),
+            custody.clone(),
+            custody,
         )
         .build()?;
         assert!(!evaluator.is_fail_open());

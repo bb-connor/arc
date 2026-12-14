@@ -294,6 +294,8 @@ struct DurableAdmissionStores {
     store: Arc<dyn chio_kernel::QualifiedAdmissionProjectionStore>,
     outcome_store: Arc<dyn chio_kernel::tool_outcome::QualifiedToolOutcomeStore>,
     fence: chio_kernel::admission_operation::StoreMutationFence,
+    original_authorities: Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+    original_tool_recoveries: Arc<dyn chio_kernel::OriginalToolRecoveries>,
 }
 
 /// Role-disjoint signers of an HTTP authority and its embedded kernel. The
@@ -341,17 +343,24 @@ impl HttpAuthorityBuilder {
         self
     }
 
+    /// Attach durable admission stores with the host's custody of original
+    /// admission authorities and tool recoveries. The kernel never defaults
+    /// that custody.
     #[must_use]
     pub fn durable_admission_stores(
         mut self,
         store: Arc<dyn chio_kernel::QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn chio_kernel::tool_outcome::QualifiedToolOutcomeStore>,
         fence: chio_kernel::admission_operation::StoreMutationFence,
+        original_authorities: Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+        original_tool_recoveries: Arc<dyn chio_kernel::OriginalToolRecoveries>,
     ) -> Self {
         self.durable_admission = Some(DurableAdmissionStores {
             store,
             outcome_store,
             fence,
+            original_authorities,
+            original_tool_recoveries,
         });
         self
     }
@@ -482,7 +491,13 @@ impl HttpAuthorityBuilder {
         }
         if let Some(durable) = self.durable_admission {
             kernel
-                .set_durable_admission_store(durable.store, durable.outcome_store, durable.fence)
+                .set_durable_admission_store(
+                    durable.store,
+                    durable.outcome_store,
+                    durable.fence,
+                    durable.original_authorities,
+                    durable.original_tool_recoveries,
+                )
                 .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?;
         }
         if let Some(authority) = self.dpop_replay_authority {

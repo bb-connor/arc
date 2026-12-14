@@ -312,6 +312,7 @@ fn builder_with_durable_stores_evaluates_without_persistence_deny(
     )?;
     let admission_store = Arc::new(authority_store.admission_operation_store());
     let outcome_store = Arc::new(authority_store.tool_outcome_store());
+    let custody = chio_kernel::test_support::RetainedTestOrigins::new();
     let authority = HttpAuthority::builder()
         .receipt_store(receipt_store)
         .revocation_store(revocation_store)
@@ -319,6 +320,8 @@ fn builder_with_durable_stores_evaluates_without_persistence_deny(
             admission_store,
             outcome_store,
             authority_store.mutation_fence(),
+            custody.clone(),
+            custody,
         )
         .build(role_signers(), sha256_hex(b"policy"))?;
 
