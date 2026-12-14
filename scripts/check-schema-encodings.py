@@ -32,12 +32,10 @@ except `signed-artifact-examples/`, `registry.json` and the table itself.
 3. an unmapped site has a pattern that carries a key or signature label
    (`pk1.`, `sig1.`, `rpk1.`, `rsig1.`), a retired classical form (`p256:`,
    `hybrid:`, `{128}`) or `did:chio:`;
-4. an unmapped site sits at one of the known key id locations
-   (`KEY_LOCATIONS` below; `^[0-9a-f]{64}$` is also the SHA-256 digest
-   pattern, so key id sites are listed by location);
-4a. an unmapped site with pattern `^[0-9a-f]{64}$` or `^[0-9a-fA-F]{64}$` has
+4. an unmapped site with pattern `^[0-9a-f]{64}$` or `^[0-9a-fA-F]{64}$` has
    a key-like member name (`KEY_NAME` below) and the map's `exempt` list does
-   not name it with a reason;
+   not name it with a reason (`^[0-9a-f]{64}$` is also the SHA-256 digest
+   pattern, so key ids are told from digests by member name);
 5. a definition is used by no site;
 6. the map is unsorted or lists a site twice.
 
@@ -61,10 +59,10 @@ codegen output.
 `--init-sites` builds the map from the tree and refuses to run when the map
 exists. A pattern that contains one of the rule 3 markers maps to the
 definition with the identical pattern, and the run stops on a pattern no
-definition has. `KEY_LOCATIONS` entries map by location, and the run stops on
-an entry that is missing or has another pattern. `KEY_EXEMPT` entries are
-written to `exempt`, and the run stops on any other key-named 64-hex site, so
-the author decides between mapping and exempting it in this file, in review.
+definition has. A key-named `^[0-9a-f]{64}$` site maps to `keyId`, a
+key-named any-case 64-hex site stops the run, and `KEY_EXEMPT` entries are
+written to `exempt`, so the author decides between mapping and exempting it
+in this file, in review.
 """
 
 from __future__ import annotations
@@ -101,64 +99,7 @@ KEY_NAME = re.compile(
 )
 INDEX = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
 
-# Key id sites, by location. Each maps to `keyId` with pattern HEX64. A
-# location is (file, pointer) or, in the generator input,
-# (file, artifact id, override key, pointer inside the fragment).
-_FINDING_KEY_DEFS = (
-    "admission",
-    "audit-epoch",
-    "audit-report",
-    "audit-round-authorization",
-    "authority-status",
-    "bond-backing",
-    "challenge-enforcement",
-    "challenge-outcome",
-    "challenge-verifier-profile",
-    "challenge",
-    "failed-delivery",
-    "finalized-bond-snapshot",
-    "key-revocation",
-    "market-penalty",
-    "pool-allocation",
-    "purchase-record",
-    "seller-authorization",
-    "status-epoch",
-    "verifier-report",
-)
-_FINCRED_ATTESTATION = (
-    "/properties/evidence/properties/sourceCompletenessAttestations/items"
-)
-_FINCRED_FILE = "spec/schemas/chio-wire/v1/trust/fincred-settlement-reliability-body.schema.json"
-_FINCRED_ARTIFACT = "chio.fincred.settlement-reliability.v1"
-_FINCRED_OVERRIDE = "/evidence/sourceCompletenessAttestations"
-_TOKEN = "spec/schemas/chio-wire/v1/capability/token.schema.json"
-_SETTLEMENT_BUNDLE = "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json"
-KEY_LOCATIONS: tuple[tuple[str, ...], ...] = (
-    *((f"spec/schemas/chio-finding/v1/{stem}.schema.json", "/$defs/ed25519PublicKey") for stem in _FINDING_KEY_DEFS),
-    ("spec/schemas/chio-finding/v1/bond-observation-request.schema.json", "/$defs/keyId"),
-    ("spec/schemas/chio-finding/v1/finding.schema.json", "/properties/issuer"),
-    ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/body/properties/seller"),
-    ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-runtime/v1/peer-weights.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-runtime/v1/pheromone-policy.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-trust/v1/financial-agent-passport-source-manifest.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-trust/v1/financial-passport-presentation-challenge.schema.json", "/properties/signerKey"),
-    (_SETTLEMENT_BUNDLE, "/$defs/bundleSignature/properties/signer_key"),
-    (_SETTLEMENT_BUNDLE, "/$defs/identityBinding/properties/certificate/properties/chio_public_key"),
-    (_TOKEN, "/$defs/delegationLink/properties/delegatee"),
-    (_TOKEN, "/$defs/delegationLink/properties/delegator"),
-    (_TOKEN, "/properties/issuer"),
-    (_TOKEN, "/properties/subject"),
-    ("spec/schemas/chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json", "/properties/signatures/items/properties/keyid"),
-    (_FINCRED_FILE, f"{_FINCRED_ATTESTATION}/properties/body/properties/sourceSignerKey"),
-    (_FINCRED_FILE, f"{_FINCRED_ATTESTATION}/properties/body/properties/checkpointAuthorityKey"),
-    (_FINCRED_FILE, f"{_FINCRED_ATTESTATION}/properties/signerKey"),
-    ("spec/schemas/fiscal-defs.v1.schema.json", "/$defs/publicKey"),
-    (GENERATOR_INPUT, _FINCRED_ARTIFACT, _FINCRED_OVERRIDE, "/items/properties/body/properties/sourceSignerKey"),
-    (GENERATOR_INPUT, _FINCRED_ARTIFACT, _FINCRED_OVERRIDE, "/items/properties/body/properties/checkpointAuthorityKey"),
-    (GENERATOR_INPUT, _FINCRED_ARTIFACT, _FINCRED_OVERRIDE, "/items/properties/signerKey"),
-)
-KEY_LOCATION_DEF = "keyId"
+KEY_ID_DEF = "keyId"
 
 # Key-named 64-hex sites that are deliberately left unmapped, with the reason
 # `--init-sites` records in the map's `exempt` list.
@@ -601,8 +542,8 @@ def has_marker(pattern: str) -> bool:
     return MARKER.search(pattern) is not None
 
 
-def key_locations() -> set[Location]:
-    return {Location.from_tuple(parts) for parts in KEY_LOCATIONS}
+def is_key_id_site(site: Site) -> bool:
+    return site.pattern in (HEX64, HEX64_ANY_CASE) and KEY_NAME.search(site.member_name()) is not None
 
 
 def site_differences(site: Site, definition: dict[str, object]) -> list[str]:
@@ -646,7 +587,6 @@ def check(root: Path, *, show_counts: bool = True) -> int:
         for key in site_differences(site, definitions[name]):
             errors.append(f"{label}: {key} differs from definition {name}; run --write after editing {ENCODINGS}")
 
-    locations = key_locations()
     exempt: set[Location] = set()
     for location, reason in site_map.exempt:
         exempt.add(location)
@@ -658,7 +598,7 @@ def check(root: Path, *, show_counts: bool = True) -> int:
             errors.append(f"{label}: is both mapped and exempt")
         if site is None:
             errors.append(f"{label}: exempt site does not exist")
-        elif site.pattern not in (HEX64, HEX64_ANY_CASE) or not KEY_NAME.search(site.member_name()):
+        elif not is_key_id_site(site):
             errors.append(f"{label}: exempt site is not a key-named 64-hex site")
 
     for location, site in sorted(tree.sites.items()):
@@ -669,13 +609,7 @@ def check(root: Path, *, show_counts: bool = True) -> int:
             errors.append(
                 f"{label}: unmapped key or signature pattern {site.pattern!r}; map it in {SITES}"
             )
-        if location in locations:
-            errors.append(f"{label}: unmapped site at a known key id location; map it in {SITES}")
-        elif (
-            site.pattern in (HEX64, HEX64_ANY_CASE)
-            and KEY_NAME.search(site.member_name())
-            and location not in exempt
-        ):
+        if is_key_id_site(site) and location not in exempt:
             errors.append(
                 f"{label}: unmapped 64-hex site with key-like member name {site.member_name()!r}; "
                 f"map it, or exempt it with a reason in {SITES} ({LIMIT_NOTE})"
@@ -795,32 +729,23 @@ def init_sites(root: Path) -> int:
                 errors.append(f"{location.label()}: unknown key or signature pattern {site.pattern!r}")
             else:
                 sites[location] = name
-    for location in sorted(key_locations()):
-        site = tree.sites.get(location)
-        if site is None:
-            errors.append(f"{location.label()}: key id location does not exist")
-        elif site.pattern != HEX64:
-            errors.append(f"{location.label()}: key id location has pattern {site.pattern!r}, expected {HEX64!r}")
-        elif KEY_LOCATION_DEF not in definitions:
-            errors.append(f"{location.label()}: definition {KEY_LOCATION_DEF} is not in {ENCODINGS}")
-        else:
-            sites[location] = KEY_LOCATION_DEF
     exempt = {Location.from_tuple(parts): reason for parts, reason in KEY_EXEMPT}
     for location in exempt:
         site = tree.sites.get(location)
-        if site is None or site.pattern not in (HEX64, HEX64_ANY_CASE) or not KEY_NAME.search(site.member_name()):
+        if site is None or not is_key_id_site(site):
             errors.append(f"{location.label()}: KEY_EXEMPT entry is not a key-named 64-hex site")
     for location, site in sorted(tree.sites.items()):
-        if (
-            location not in sites
-            and location not in exempt
-            and site.pattern in (HEX64, HEX64_ANY_CASE)
-            and KEY_NAME.search(site.member_name())
-        ):
+        if location in sites or location in exempt or not is_key_id_site(site):
+            continue
+        if site.pattern != HEX64:
             errors.append(
-                f"{location.label()}: 64-hex site with key-like member name {site.member_name()!r}; "
-                "add it to KEY_LOCATIONS or KEY_EXEMPT in this script"
+                f"{location.label()}: key-named 64-hex site with pattern {site.pattern!r}; "
+                f"give it the {KEY_ID_DEF} pattern or add it to KEY_EXEMPT in this script"
             )
+        elif KEY_ID_DEF not in definitions:
+            errors.append(f"{location.label()}: definition {KEY_ID_DEF} is not in {ENCODINGS}")
+        else:
+            sites[location] = KEY_ID_DEF
     if errors:
         for error in errors:
             print(f"schema encodings: {error}", file=sys.stderr)

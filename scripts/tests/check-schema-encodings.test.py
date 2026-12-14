@@ -17,7 +17,7 @@ SITES = "scripts/schema-encoding-sites.json"
 ENCODINGS = "spec/schemas/crypto-encodings.v1.schema.json"
 ENCODINGS_ID = "https://chio.world/schemas/crypto-encodings.v1.schema.json"
 TOKEN = "spec/schemas/chio-wire/v1/capability/token.schema.json"
-# A file whose key id definition is a known key id location.
+# A file with a key-named key id definition.
 KEYS = "spec/schemas/chio-finding/v1/admission.schema.json"
 GENERATOR = "spec/schemas/signed-artifact-schemas.json"
 EXAMPLE = "spec/schemas/signed-artifact-examples/chio.example.v1/captured-1.json"
@@ -183,12 +183,12 @@ class SchemaEncodingsTests(unittest.TestCase):
         self.assertIn("keyId: 3", lines)
         self.assertEqual(lines[-1], "schema encodings: 7 sites in 3 files match 4 definitions")
 
-    def test_real_tree_passes_and_reports_263_sites_in_150_files(self) -> None:
+    def test_real_tree_passes_and_reports_287_sites_in_173_files(self) -> None:
         result = self.run_script("--check", root=ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             result.stdout.splitlines()[-1],
-            "schema encodings: 263 sites in 150 files match 5 definitions",
+            "schema encodings: 287 sites in 173 files match 7 definitions",
         )
 
     def test_init_sites_rebuilds_the_committed_map_from_the_real_tree(self) -> None:
@@ -245,7 +245,7 @@ class SchemaEncodingsTests(unittest.TestCase):
         data = site_map()
         data["sites"] = [entry for entry in data["sites"] if entry["file"] != KEYS]
         self.write(SITES, data)
-        self.assert_red(f"{KEYS}#/$defs/ed25519PublicKey: unmapped site at a known key id location")
+        self.assert_red(f"{KEYS}#/$defs/ed25519PublicKey: unmapped 64-hex site with key-like member name")
 
     def test_unmapped_64_hex_site_with_key_like_name_fails(self) -> None:
         self.edit_token(delegatorKeyId=string(HEX64))
