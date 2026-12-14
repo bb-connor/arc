@@ -35,8 +35,13 @@ impl FindingChallengeCoordinator {
             now,
             "historical venue",
         )?;
-        verify_signed_admission(&admission, &venue_authority, &self.venue_id)
-            .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
+        verify_signed_admission(
+            &admission,
+            &venue_authority.id(),
+            &self.venue_id,
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
         let bindings: [(&str, &str, &'static str); 6] = [
             (
                 &admission.body.finding_id,

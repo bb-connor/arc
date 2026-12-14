@@ -1570,7 +1570,7 @@ mod capital_and_liability_tests {
         let rail = CapitalExecutionRail {
             kind: chio_kernel::CapitalExecutionRailKind::Manual,
             rail_id: "reserve-manual-1".to_string(),
-            custody_provider_id: custodian.public_key().to_hex(),
+            custody_provider_id: custodian.public_key().id().to_hex(),
             source_account_ref: Some("reserve-book-main".to_string()),
             destination_account_ref: None,
             jurisdiction: None,

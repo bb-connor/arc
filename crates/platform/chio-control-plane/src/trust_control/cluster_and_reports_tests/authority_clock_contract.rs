@@ -545,7 +545,7 @@ async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
     sync_peer(&state, &exporter.url).test_unwrap();
     let status = load_authority_status_for_state(&state).test_unwrap();
     assert_eq!(status.generation, Some(2));
-    assert!(!status.trusted_public_keys.contains(&old_issuer.to_hex()));
+    assert!(!status.trusted_public_keys.contains(&old_issuer.to_text()));
     assert_eq!(
         status.trusted_public_keys,
         vec![recovered.status().test_unwrap().public_key.to_hex()]

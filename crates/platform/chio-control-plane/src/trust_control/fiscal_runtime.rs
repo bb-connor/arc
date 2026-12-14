@@ -11,7 +11,6 @@ use chio_fiscal::{
     VerifiedFiscalProposalAdmission, VerifiedFiscalSchedule,
 };
 use chio_kernel::admission_operation::StoreMutationFence;
-use chio_open_market::fiscal_adapter::FiscalFeeScheduleBinding;
 use chio_store_sqlite::fiscal_store::SqliteFiscalStore;
 
 use crate::fiscal_runtime_readiness::production_fiscal_runtime_assembler;
@@ -28,6 +27,7 @@ pub(crate) struct TrustFiscalRuntime {
     fence: StoreMutationFence,
     anchor: Arc<dyn FiscalStateAnchor>,
     policy: FiscalGenesisPolicy,
+    enrollment: chio_fiscal::FiscalEnrollment,
     registry: FiscalRuntimeAdapterRegistry,
     admission_authority_id: String,
     admission_signer_key_epoch: u64,
@@ -54,6 +54,7 @@ impl TrustFiscalRuntime {
             &self.store,
             self.anchor.as_ref(),
             &self.policy,
+            &self.enrollment,
             &self.registry,
             &self.fence,
         )
@@ -507,42 +508,6 @@ impl TrustFiscalRuntime {
         }))
     }
 
-    pub(crate) fn fee_schedule_binding(
-        &self,
-        fiscal_schedule_id: &str,
-    ) -> Result<Option<FiscalFeeScheduleBinding>, TrustFiscalOperationError> {
-        match self.store.load_fee_schedule_binding(fiscal_schedule_id) {
-            Ok(binding) => Ok(Some(FiscalFeeScheduleBinding {
-                fiscal_schedule_id: binding.fiscal_schedule_id,
-                envelope_digest: binding.envelope_digest,
-            })),
-            Err(chio_store_sqlite::fiscal_store::FiscalStoreError::NotFound) => Ok(None),
-            Err(error) => Err(TrustFiscalOperationError::Store(error)),
-        }
-    }
-
-    /// Binds the signed `envelope` to its governed schedule only if `admit` accepts it
-    /// inside the binding write transaction, immediately before commit. A
-    /// refusal returns `Ok(Err(_))` with nothing persisted; fiscal failures
-    /// stay `Err(_)`.
-    pub(crate) fn bind_fee_schedule_admitted<E>(
-        &self,
-        fiscal_schedule_id: &str,
-        envelope: &chio_fiscal::fee_schedule::SignedOpenMarketFeeSchedule,
-        admit: impl FnOnce() -> Result<(), E>,
-    ) -> Result<Result<(), E>, TrustFiscalOperationError> {
-        let startup = self
-            .reconcile()
-            .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        let schedule = self
-            .store
-            .load_verified_schedule(fiscal_schedule_id, &startup.charters)
-            .map_err(TrustFiscalOperationError::Store)?;
-        self.store
-            .bind_fee_schedule_admitted(envelope, &schedule, &self.fence, admit)
-            .map_err(TrustFiscalOperationError::Store)
-    }
-
     fn activation_history(
         &self,
         startup: &FiscalRuntimeStartup,
@@ -812,7 +777,7 @@ pub(crate) fn compose_trust_fiscal_runtime(
     })?;
     let store = authority.fiscal_store();
     let charters = store
-        .load_charter_registry()
+        .load_charter_registry(&config.enrollment)
         .map_err(fiscal_startup_error)?;
     let anchor = compose_fiscal_state_anchor(RemoteFiscalStateAnchorConfig {
         base_url: config.anchor_url.clone(),
@@ -852,6 +817,7 @@ pub(crate) fn compose_trust_fiscal_runtime_with_anchor(
         &store,
         anchor.as_ref(),
         &config.genesis_policy,
+        &config.enrollment,
         &registry,
         &fence,
     )
@@ -861,6 +827,7 @@ pub(crate) fn compose_trust_fiscal_runtime_with_anchor(
         fence,
         anchor,
         policy: config.genesis_policy.clone(),
+        enrollment: config.enrollment.clone(),
         registry,
         admission_authority_id: config.admission_authority_id.clone(),
         admission_signer_key_epoch: config.admission_signer_key_epoch,
@@ -988,6 +955,10 @@ mod tests {
         )?;
         let config = TrustFiscalRuntimeConfig {
             genesis_policy: policy,
+            enrollment: chio_fiscal::FiscalEnrollment::new(
+                Arc::new(chio_core::crypto::DisjointRoleKeys::from_pins([])?),
+                [charter.signed().body_ref()?],
+            ),
             anchor_url: "https://fiscal-anchor.example".to_owned(),
             anchor_bearer_token: "fixture-token".to_owned(),
             anchor_timeout: Duration::from_secs(1),

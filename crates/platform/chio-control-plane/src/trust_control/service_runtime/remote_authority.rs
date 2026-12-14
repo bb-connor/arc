@@ -1194,7 +1194,7 @@ mod tests {
 
     #[test]
     fn status_readers_require_canonical_public_keys() -> Result<(), Box<dyn std::error::Error>> {
-        use super::super::issuance::{admitted_signers_from_status, AUTHORITY_KEY_MALFORMED};
+        use super::super::issuance::{admitted_authority_from_status, AUTHORITY_KEY_MALFORMED};
 
         let current = Keypair::generate().public_key();
         let text = current.to_text();
@@ -1208,7 +1208,7 @@ mod tests {
             applies_to_future_sessions_only: true,
             trusted_public_keys: vec![text.clone()],
         };
-        assert!(admitted_signers_from_status(&status)?.admits_signer(&current));
+        admitted_authority_from_status(&status)?;
         let cache = AuthorityKeyCache::from_status(&status)?;
         validate_authority_pins(&cache, &current, std::slice::from_ref(&current))?;
 
@@ -1221,7 +1221,7 @@ mod tests {
         ] {
             status.public_key = Some(invalid.clone());
             assert_eq!(
-                admitted_signers_from_status(&status).map(|_| ()),
+                admitted_authority_from_status(&status),
                 Err(AUTHORITY_KEY_MALFORMED)
             );
             assert!(AuthorityKeyCache::from_status(&status).is_err());
@@ -1229,7 +1229,7 @@ mod tests {
             status.public_key = Some(text.clone());
             status.trusted_public_keys = vec![text.clone(), invalid];
             assert_eq!(
-                admitted_signers_from_status(&status).map(|_| ()),
+                admitted_authority_from_status(&status),
                 Err(AUTHORITY_KEY_MALFORMED)
             );
             assert!(AuthorityKeyCache::from_status(&status).is_err());

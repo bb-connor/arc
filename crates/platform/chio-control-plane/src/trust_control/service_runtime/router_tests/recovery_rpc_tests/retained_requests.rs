@@ -30,7 +30,7 @@ fn original(
     )?;
     let request: chio_kernel::ToolCallRequest = serde_json::from_value(json!({
         "request_id": request_id, "capability": capability,
-        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().to_hex(),
+        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().id().to_hex(),
         "arguments": {"private_argument": "retained-rpc-request"},
     }))?;
     let profile = AdmissionAuthorityProfileV1::new(AdmissionAuthoritySelectionV1 {

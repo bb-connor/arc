@@ -4,6 +4,9 @@ use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedK
 #[derive(Clone)]
 pub struct TrustFiscalRuntimeConfig {
     pub genesis_policy: chio_fiscal::FiscalGenesisPolicy,
+    /// Independent fiscal role keys and approved charter refs from local
+    /// configuration. Never built from incoming evidence.
+    pub enrollment: chio_fiscal::FiscalEnrollment,
     pub anchor_url: String,
     pub anchor_bearer_token: String,
     pub anchor_timeout: Duration,
@@ -17,6 +20,7 @@ impl std::fmt::Debug for TrustFiscalRuntimeConfig {
         formatter
             .debug_struct("TrustFiscalRuntimeConfig")
             .field("policy_id", &self.genesis_policy.policy_id)
+            .field("enrollment", &self.enrollment)
             .field("anchor_url", &self.anchor_url)
             .field("anchor_bearer_token", &"[REDACTED]")
             .field("anchor_timeout", &self.anchor_timeout)
@@ -36,6 +40,7 @@ impl std::fmt::Debug for TrustFiscalRuntimeConfig {
 impl TrustFiscalRuntimeConfig {
     pub fn from_policy_file(
         policy_path: &Path,
+        enrollment: chio_fiscal::FiscalEnrollment,
         anchor_url: String,
         anchor_bearer_token: String,
         anchor_timeout: Duration,
@@ -55,6 +60,7 @@ impl TrustFiscalRuntimeConfig {
                 .map_err(CliError::from)?;
         Ok(Self {
             genesis_policy,
+            enrollment,
             anchor_url,
             anchor_bearer_token,
             anchor_timeout,
@@ -101,6 +107,9 @@ pub struct TrustServiceConfig {
     pub fiscal_runtime: Option<TrustFiscalRuntimeConfig>,
     pub enterprise_providers_file: Option<PathBuf>,
     pub federation_policies_file: Option<PathBuf>,
+    /// Enrolled own-organization FederationIdentity keys. `None` refuses
+    /// every federation admission policy.
+    pub federation_identity: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
     pub verifier_challenge_db_path: Option<PathBuf>,
@@ -138,6 +147,18 @@ pub struct TrustServiceConfig {
 const MIN_RECEIPT_QUERY_SNAPSHOT_QUOTA_BYTES: u64 = 1024 * 1024;
 
 impl TrustServiceConfig {
+    /// The one resolver for federation admission policy signers.
+    pub(crate) fn federation_identity_keys(
+        &self,
+    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
+        self.federation_identity.as_deref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "federation admission policies require enrolled federation identity keys"
+                    .to_string(),
+            )
+        })
+    }
+
     /// Isolated configuration tests have no issuing kernel. Supply only a
     /// fixed, separately enrolled Receipt key. Tests of live signed history
     /// must use the pins of their own provisioned producer instead.
@@ -510,6 +531,7 @@ mod service_config_tests {
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
@@ -643,8 +665,16 @@ mod service_config_tests {
     fn fiscal_runtime_config() -> TrustFiscalRuntimeConfig {
         let policy_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../spec/schemas/chio-fiscal/v1/fixtures/genesis-policy.positive.json");
+        let enrollment = chio_fiscal::FiscalEnrollment::new(
+            Arc::new(
+                chio_core::crypto::DisjointRoleKeys::from_pins([])
+                    .test_expect("empty fiscal enrollment"),
+            ),
+            [],
+        );
         TrustFiscalRuntimeConfig::from_policy_file(
             &policy_path,
+            enrollment,
             "https://fiscal-anchor.example".to_owned(),
             "fiscal-anchor-token".to_owned(),
             Duration::from_secs(5),

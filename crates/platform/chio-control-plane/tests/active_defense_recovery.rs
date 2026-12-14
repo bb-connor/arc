@@ -186,7 +186,7 @@ fn request_for_guard() -> ToolCallRequest {
     .unwrap_or_else(|error| panic!("sign guard capability: {error}"));
     ToolCallRequest {
         request_id: "request-active-defense-recovery".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         capability,
         tool_name: "tool-active-defense-recovery".to_string(),
         server_id: "server-active-defense-recovery".to_string(),

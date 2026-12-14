@@ -103,6 +103,7 @@ pub(super) struct SecretSeedsCustody {
     venue: SecretText,
     listing: SecretText,
     governance_root: SecretText,
+    governance_authority: SecretText,
     authority_status: SecretText,
     verifier_report: SecretText,
     collateral: SecretText,
@@ -118,6 +119,8 @@ pub(super) struct SecretSeedsCustody {
     status_feed_operator: SecretText,
     fee_schedule_operator: SecretText,
     kernel: SecretText,
+    dispatch: SecretText,
+    checkpoint: SecretText,
 }
 impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
     fn from(value: SecretSeedsCustody) -> Self {
@@ -125,6 +128,7 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             venue: value.venue.into_owned(),
             listing: value.listing.into_owned(),
             governance_root: value.governance_root.into_owned(),
+            governance_authority: value.governance_authority.into_owned(),
             authority_status: value.authority_status.into_owned(),
             verifier_report: value.verifier_report.into_owned(),
             collateral: value.collateral.into_owned(),
@@ -140,6 +144,8 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             status_feed_operator: value.status_feed_operator.into_owned(),
             fee_schedule_operator: value.fee_schedule_operator.into_owned(),
             kernel: value.kernel.into_owned(),
+            dispatch: value.dispatch.into_owned(),
+            checkpoint: value.checkpoint.into_owned(),
         }
     }
 }
@@ -148,6 +154,7 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.venue.zeroize();
         self.listing.zeroize();
         self.governance_root.zeroize();
+        self.governance_authority.zeroize();
         self.authority_status.zeroize();
         self.verifier_report.zeroize();
         self.collateral.zeroize();
@@ -163,6 +170,8 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.status_feed_operator.zeroize();
         self.fee_schedule_operator.zeroize();
         self.kernel.zeroize();
+        self.dispatch.zeroize();
+        self.checkpoint.zeroize();
     }
 }
 impl Drop for FindingOperatorSecretSeeds {

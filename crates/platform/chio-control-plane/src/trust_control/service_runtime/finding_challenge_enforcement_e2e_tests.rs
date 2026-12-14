@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use super::finding_evidence_test_support::{log_checkpoint, log_transparency};
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{Request as HttpRequest, StatusCode};
@@ -82,9 +83,8 @@ use chio_finding_challenge::{
     FindingResolvedReproduction,
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
-use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel_core::evidence_verify::{
-    build_checkpoint_transparency, build_inclusion_proof, checkpoint_body_sha256, checkpoint_log_id,
+    build_inclusion_proof, checkpoint_body_sha256, checkpoint_log_id,
 };
 use chio_open_market::bidding::{
     AcceptedBid, BidRequest, RequestedScope, ReservationReceipt, SignedAcceptedBid,
@@ -326,7 +326,7 @@ fn secure_directory(path: &std::path::Path) -> TestResult {
 fn authority_pin(seed: u8, id: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: id.to_string(),
-        key_hex: keypair(seed).public_key().to_hex(),
+        key_hex: keypair(seed).public_key().to_text(),
         key_epoch: PINNED_KEY_EPOCH,
         valid_from: 1,
         valid_until: I_JSON_MAX_SAFE_INTEGER,
@@ -408,6 +408,7 @@ fn market_config() -> FindingMarketConfig {
         venue: authority_pin(6, "venue"),
         listing: authority_pin(24, "listing"),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
@@ -460,7 +461,26 @@ fn market_config() -> FindingMarketConfig {
             evidence_sha256: digest("status-bond-venue-challenge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![fee_schedule_keypair().public_key().to_hex()],
+        fee_schedule_operator_keys: vec![fee_schedule_keypair().public_key().to_text()],
+        receipt_signer_keys: vec![
+            production_kernel().public_key().to_text(),
+            delivery_kernel().public_key().to_text(),
+            replay_kernel().public_key().to_text(),
+        ],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![
+            production_log_signer().public_key().to_text(),
+            delivery_log_signer().public_key().to_text(),
+            replay_log_signer().public_key().to_text(),
+        ],
+        // The Finding issuer, the seller and both buyers, who also file
+        // buyer challenges.
+        party_keys: vec![
+            keypair(9).public_key().to_text(),
+            keypair(22).public_key().to_text(),
+            keypair(41).public_key().to_text(),
+            keypair(42).public_key().to_text(),
+        ],
     }
 }
 
@@ -922,6 +942,7 @@ fn deployment_publishing_terms_and_rounds(
         &FindingRecordInput {
             finding_id: &challenged.finding.finding_id,
             artifact_json: &challenged.raw_finding,
+            artifact_ref: finding_ref(&challenged.finding)?,
             topic: &challenged.finding.descriptor.topic,
             context_sha256: &challenged.finding.descriptor.context_sha256,
             issued_at: challenged.finding.issued_at,
@@ -973,18 +994,21 @@ fn deployment_publishing_terms_and_rounds(
         .publish_terms(&narrow_bond_terms()?)?
         .publish_admission(&admission, config.venue.clone())?
         .publish_profile_policy(&verifier_profile()?, config.governance_root.clone())?
-        .publish_governance_policy(&retained_governance.charter, config.governance_root.clone())?
+        .publish_governance_policy(
+            &retained_governance.charter,
+            config.governance_authority.clone(),
+        )?
         .publish_governance_policy(
             &retained_governance.activation,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?
         .publish_governance_policy(
             &retained_governance.sanction_case,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?
         .publish_governance_policy(
             &retained_governance.appeal_case,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?;
     for terms in extra_terms {
         filings = filings.publish_terms(terms)?;
@@ -1282,7 +1306,7 @@ fn production_log_signer() -> Keypair {
 }
 
 fn delivery_log_signer() -> Keypair {
-    keypair(24)
+    keypair(26)
 }
 
 fn replay_log_signer() -> Keypair {
@@ -1292,7 +1316,7 @@ fn replay_log_signer() -> Keypair {
 fn key_policy(key: &PublicKey, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: key.clone(),
+        key: key.id(),
         key_epoch: 1,
         valid_from: KEY_VALID_FROM,
         valid_until: KEY_VALID_UNTIL,
@@ -1441,8 +1465,8 @@ fn signed_receipt(
         metadata,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: kernel.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().id(),
+        subject: None,
     };
     Ok(ChioReceipt::sign(body, kernel)?)
 }
@@ -1467,7 +1491,7 @@ fn resolve(
 /// The local log identity a kernel key publishes under, derived through
 /// the same helper the checkpoint verifier uses.
 fn log_id_for(kernel: &Keypair) -> Result<String, AnyError> {
-    let probe = build_checkpoint(1, 1, 1, &[b"probe".to_vec()], kernel)?;
+    let probe = log_checkpoint(1, 1, 1, &[b"probe".to_vec()], kernel)?;
     Ok(checkpoint_log_id(&probe))
 }
 
@@ -1495,7 +1519,7 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, AnyError>
     let mut body = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_string(),
         profile_id: String::new(),
-        governance_authority: governing_keypair().public_key(),
+        governance_authority: governance_root_keypair().public_key(),
         operator: VENUE_ID.to_string(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
@@ -1553,7 +1577,10 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, AnyError>
         expires_at: KEY_VALID_UNTIL,
     };
     body.profile_id = compute_profile_id(&body)?;
-    Ok(SignedExportEnvelope::sign(body, &governing_keypair())?)
+    Ok(SignedExportEnvelope::sign(
+        body,
+        &governance_root_keypair(),
+    )?)
 }
 
 /// The execution environment the recipe commits to. Every reproduction
@@ -1671,7 +1698,7 @@ fn production_evidence(shape: ProductionShape) -> Result<ProductionEvidence, Any
     for receipt in &receipts {
         leaves.push(canonical_json_bytes(receipt)?);
     }
-    let checkpoint = build_checkpoint(
+    let checkpoint = log_checkpoint(
         EVIDENCE_CHECKPOINT_SEQ,
         EVIDENCE_FIRST_SEQ,
         EVIDENCE_LAST_SEQ,
@@ -1746,13 +1773,13 @@ fn challenged_finding() -> Result<ChallengedFinding, AnyError> {
         status_feed_ref: "status-feed/venue-challenge".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: issuer.public_key().id(),
         issued_at: PUBLISHED_AT,
         expires_at: KEY_VALID_UNTIL,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding)?;
-    let finding = sign_finding(finding, &issuer)?;
+    let finding = sign_finding(finding, &finding_issuer_role())?;
     let raw_finding = String::from_utf8(canonical_json_bytes(&finding)?)?;
     let finding_artifact_sha256 = sha256_hex(raw_finding.as_bytes());
     Ok(ChallengedFinding {
@@ -1773,6 +1800,24 @@ fn challenged_finding() -> Result<ChallengedFinding, AnyError> {
 fn finding_artifact() -> Result<(Finding, String), AnyError> {
     let challenged = challenged_finding()?;
     Ok((challenged.finding, challenged.raw_finding))
+}
+
+/// The seller key that issues the challenged finding, under Subject.
+fn finding_issuer_role() -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(keypair(9)),
+    )
+}
+
+/// The verified signed-body reference the market store binds at publish.
+fn finding_ref(finding: &Finding) -> Result<chio_core::receipt::lineage::SignedBodyRef, AnyError> {
+    let issuer = keypair(9).public_key();
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Subject,
+        issuer.clone(),
+    )])?;
+    Ok(chio_finding::verify_finding(finding, &issuer.id(), &keys)?)
 }
 
 /// Which authorization branch a challenge is filed under.
@@ -1972,7 +2017,7 @@ fn digest_mismatch_case(
         Some(serde_json::Value::Object(metadata)),
     )?;
     let leaves = vec![canonical_json_bytes(&receipt)?];
-    let deny_checkpoint = build_checkpoint(
+    let deny_checkpoint = log_checkpoint(
         DENY_CHECKPOINT_SEQ,
         DENY_RECEIPT_SEQ,
         DENY_RECEIPT_SEQ,
@@ -2051,7 +2096,7 @@ fn digest_mismatch_case(
             reservation_id: DENY_RESERVATION_ID,
             purchase_intent_id: DENY_INTENT_ID,
             authoritative_payment_operation_id: DENY_PAYMENT_ID,
-            payer_hex: &keypair(41).public_key().to_hex(),
+            payer_hex: &keypair(41).public_key().id().to_hex(),
             agent_id: "agent-buyer-01",
             payout_destination: EVM_BUYER_DESTINATION,
             finding_id: &challenged.finding.finding_id,
@@ -2105,10 +2150,7 @@ fn digest_mismatch_case(
         ),
         Filing::VenueAudit => (challenged.venue_authorization()?, Vec::new()),
     };
-    let deny_checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&deny_checkpoint),
-        std::slice::from_ref(&deny_checkpoint.body.kernel_key),
-    )?;
+    let deny_checkpoint_transparency = log_transparency(&deny_checkpoint, &delivery_log_signer())?;
     Ok(DigestMismatchCase {
         challenge: challenged.sign_challenge(authorization, evidence, affected)?,
         failed_delivery,
@@ -2219,7 +2261,7 @@ fn evidence_invalid_case(
         .first()
         .ok_or("the finding names its production evidence")?
         .clone();
-    let unresolved_checkpoint = build_checkpoint(
+    let unresolved_checkpoint = log_checkpoint(
         EVIDENCE_CHECKPOINT_SEQ,
         EVIDENCE_FIRST_SEQ,
         EVIDENCE_LAST_SEQ,
@@ -2247,14 +2289,9 @@ fn evidence_invalid_case(
         ),
         Filing::VenueAudit => (challenged.venue_authorization()?, Vec::new()),
     };
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&evidence.checkpoint),
-        std::slice::from_ref(&evidence.checkpoint.body.kernel_key),
-    )?;
-    let unresolved_checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&unresolved_checkpoint),
-        std::slice::from_ref(&unresolved_checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency = log_transparency(&evidence.checkpoint, &production_log_signer())?;
+    let unresolved_checkpoint_transparency =
+        log_transparency(&unresolved_checkpoint, &production_log_signer())?;
     let production_log_id = log_id_for(&production_log_signer())?;
     let checkpoint_policy = challenged
         .profile
@@ -2422,7 +2459,7 @@ fn replay_case(
         receipts.push(receipt);
         observation_texts.push(text);
     }
-    let checkpoint = build_checkpoint(
+    let checkpoint = log_checkpoint(
         REPLAY_CHECKPOINT_SEQ,
         REPLAY_FIRST_SEQ,
         REPLAY_FIRST_SEQ + receipts.len() as u64 - 1,
@@ -2469,10 +2506,7 @@ fn replay_case(
         ),
         &checkpoint_ref,
     )];
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency = log_transparency(&checkpoint, &replay_log_signer())?;
     let replay_policy = challenged
         .profile
         .body
@@ -2803,7 +2837,7 @@ fn settle_purchase_with(
         41
     });
     let settlement_destination = &refund_destination;
-    let buyer_hex = buyer.public_key().to_hex();
+    let buyer_hex = buyer.public_key().id().to_hex();
     let ask_digest = digest(&format!("ask-{tag}"));
     let bid_request = SignedExportEnvelope::sign(
         BidRequest {
@@ -2996,8 +3030,29 @@ struct Governance {
     appeal_case: SignedGenericGovernanceCase,
 }
 
+/// Signs registry governance records under `GovernanceAuthority`. It is
+/// not the governance root, which signs verifier profiles under `Subject`.
 fn governing_keypair() -> Keypair {
+    keypair(60)
+}
+
+/// `signer` under `GovernanceAuthority`, the role registry governance
+/// records carry.
+fn governance_authority_role(signer: &Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::GovernanceAuthority,
+        Arc::new(signer.clone()),
+    )
+}
+
+/// Signs verifier profiles and audit authorizations under `Subject`.
+fn governance_root_keypair() -> Keypair {
     keypair(1)
+}
+
+/// The venue listing key, the namespace owner the listing pin names.
+fn listing_keypair() -> Keypair {
+    keypair(24)
 }
 
 /// The pinned fee-schedule operator. It is deliberately not the
@@ -3026,7 +3081,7 @@ fn governance_signed_by(
         &hex64('6'),
         &signed_envelope_sha256(&fee_schedule)?,
     )?;
-    let listing = sample_listing(&signer)?;
+    let listing = sample_listing(&listing_keypair())?;
     let activation = sample_activation(&signer, &listing)?;
     let charter = sample_charter(&signer)?;
     let sanction_case = sample_case(
@@ -3096,7 +3151,7 @@ fn sample_listing(signer: &Keypair) -> Result<SignedGenericListing, AnyError> {
             owner_id: OPERATOR_ID.to_string(),
             owner_name: Some("Registry Operator".to_string()),
             registry_url: NAMESPACE.to_string(),
-            signer_public_key: signer.public_key(),
+            signer: signer.public_key().id(),
             registered_at: 100,
             transferred_from_owner_id: None,
         },
@@ -3125,7 +3180,13 @@ fn sample_listing(signer: &Keypair) -> Result<SignedGenericListing, AnyError> {
         },
         boundary: GenericListingBoundary::default(),
     };
-    Ok(SignedGenericListing::sign(listing, signer)?)
+    Ok(SignedGenericListing::sign(
+        listing,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::new(signer.clone()),
+        ),
+    )?)
 }
 
 fn sample_activation(
@@ -3167,7 +3228,10 @@ fn sample_activation(
         },
         NOW - 900,
     )?;
-    Ok(SignedGenericTrustActivation::sign(artifact, signer)?)
+    Ok(SignedGenericTrustActivation::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 fn sample_charter(signer: &Keypair) -> Result<SignedGenericGovernanceCharter, AnyError> {
@@ -3193,7 +3257,10 @@ fn sample_charter(signer: &Keypair) -> Result<SignedGenericGovernanceCharter, An
         },
         NOW - 700,
     )?;
-    Ok(SignedGenericGovernanceCharter::sign(artifact, signer)?)
+    Ok(SignedGenericGovernanceCharter::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 fn sample_case(
@@ -3261,7 +3328,10 @@ fn sample_case_at(
         },
         opened_at,
     )?;
-    Ok(SignedGenericGovernanceCase::sign(artifact, signer)?)
+    Ok(SignedGenericGovernanceCase::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 /// The one schedule this venue published, signed by the pinned
@@ -3788,6 +3858,7 @@ async fn finding_challenge_live_route_submits_to_the_durable_coordinator_exactly
         &FindingRecordInput {
             finding_id: &finding.finding_id,
             artifact_json: &raw_finding,
+            artifact_ref: finding_ref(&finding)?,
             topic: &finding.descriptor.topic,
             context_sha256: &finding.descriptor.context_sha256,
             issued_at: finding.issued_at,
@@ -3945,6 +4016,7 @@ async fn finding_challenge_live_route_defers_historical_audit_authority_resoluti
         &FindingRecordInput {
             finding_id: &finding.finding_id,
             artifact_json: &raw_finding,
+            artifact_ref: finding_ref(&finding)?,
             topic: &finding.descriptor.topic,
             context_sha256: &finding.descriptor.context_sha256,
             issued_at: finding.issued_at,
@@ -4003,7 +4075,7 @@ fn finding_challenge_buyer_submission_charges_the_challenge_administration_pool(
         "the dispute fee must never reach the audit pool"
     );
     assert_eq!(charge.amount_units, 25);
-    assert_eq!(charge.payer, buyer.public_key().to_hex());
+    assert_eq!(charge.payer, buyer.public_key().id().to_hex());
 
     let fee_key = submitted
         .dispute_fee_intent_key
@@ -4244,13 +4316,19 @@ fn finding_challenge_reconciles_a_debited_bond_before_expired_recovery() -> Test
     let funding_key =
         derive_dispute_bond_funding_intent_key(&challenge_id, &submission.dispute_lock_ref.lock_id);
     assert_eq!(instructions[1].idempotency_key, funding_key);
-    assert_eq!(instructions[1].payer, keypair(41).public_key().to_hex());
+    assert_eq!(
+        instructions[1].payer,
+        keypair(41).public_key().id().to_hex()
+    );
     let returned = instructions
         .last()
         .ok_or("the expired funded bond return reached the rail")?;
     assert_eq!(returned.payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(returned.pool_principal_id, CHALLENGE_POOL_PRINCIPAL);
-    assert_eq!(returned.rail_destination, keypair(41).public_key().to_hex());
+    assert_eq!(
+        returned.rail_destination,
+        keypair(41).public_key().id().to_hex()
+    );
     assert_eq!(returned.amount_units, 40);
     assert_eq!(
         deployment
@@ -4328,7 +4406,7 @@ fn finding_challenge_reconciles_a_debited_fee_before_expired_recovery() -> TestR
     assert_eq!(instructions[1].payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(
         instructions[1].rail_destination,
-        keypair(41).public_key().to_hex()
+        keypair(41).public_key().id().to_hex()
     );
     assert_eq!(
         deployment
@@ -5408,7 +5486,10 @@ fn finding_challenge_upheld_verdict_returns_the_dispute_bond() -> TestResult {
         .ok_or("return instruction is recorded")?;
     assert_eq!(returned.payer, CHALLENGE_POOL_PRINCIPAL);
     assert_eq!(returned.pool_principal_id, CHALLENGE_POOL_PRINCIPAL);
-    assert_eq!(returned.rail_destination, keypair(41).public_key().to_hex());
+    assert_eq!(
+        returned.rail_destination,
+        keypair(41).public_key().id().to_hex()
+    );
     assert_eq!(returned.amount_units, lock.amount_units);
     Ok(())
 }
@@ -6591,7 +6672,7 @@ fn finding_challenge_appeal_accepts_a_retained_activation_across_governance_rota
         .filings
         .retain_governance_policy(&appeal_case, rotated_policy.clone())?;
     let mut rotated_config = market_config();
-    rotated_config.governance_root = rotated_policy;
+    rotated_config.governance_authority = rotated_policy;
     let coordinator = case
         .deployment
         .coordinator_under(&rotated_config, FindingDisputeLockDisposition::Forfeited)?;

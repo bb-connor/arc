@@ -405,9 +405,11 @@ fn verify_signature(
     partner: &RevocationPartner,
     root: &SignedEpochRoot,
 ) -> Result<(), PartnerRevocationError> {
-    root.verify(&passport_revocation_root_verifier(
-        &partner.authority_public_key,
-    ))
+    chio_revocation_oracle::verify_epoch_root(
+        &root,
+        &passport_revocation_root_verifier(&partner.authority_public_key),
+    )
+    .map(|_| ())
     .map_err(|_| PartnerRevocationError::UnverifiableRoot(partner.partner_id.clone()))
 }
 
