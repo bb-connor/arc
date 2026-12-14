@@ -920,9 +920,13 @@ fn compose_keyring_runtime(
     let artifact_time = parse_keyring_public_keys(config.artifact_time_public_keys, |value| {
         chio_keyring::AnchorId::new(value)
     })?;
-    let artifact_time_inner: Arc<dyn Signer> = Arc::new(load_private_seed_backend(
-        &config.artifact_time_seed_file_path,
-    )?);
+    let artifact_time_inner: Arc<dyn Signer> = Arc::new(
+        chio_keyring::load_role_seed_signer(
+            &config.artifact_time_seed_file_path,
+            AuthorityRole::KeyLogTimeAnchor,
+        )
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+    );
     let artifact_time_key = artifact_time_inner
         .public_key()
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -1037,8 +1041,13 @@ fn compose_keyring_runtime(
             "operator, witnesses, and auditors must use independently durable storage".to_string(),
         ));
     }
-    let operator_inner: Arc<dyn Signer> =
-        Arc::new(load_private_seed_backend(&config.operator_seed_file_path)?);
+    let operator_inner: Arc<dyn Signer> = Arc::new(
+        chio_keyring::load_role_seed_signer(
+            &config.operator_seed_file_path,
+            AuthorityRole::KeyLogOperator,
+        )
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+    );
     migration_pins.require_distinct(
         &operator_inner
             .public_key()
@@ -1672,19 +1681,6 @@ fn read_private_file(
         ));
     }
     Ok((bytes, expected_identity))
-}
-
-fn load_private_seed_backend(path: &Path) -> Result<chio_core::crypto::Keypair, CliError> {
-    let (bytes, _) = read_private_file(path, 32)?;
-    if bytes.len() != 32 {
-        return Err(CliError::cli_other_error(
-            "signing seed must contain exactly 32 bytes".to_string(),
-        ));
-    }
-    let mut seed = Zeroizing::new([0_u8; 32]);
-    seed.copy_from_slice(&bytes);
-    let keypair = Keypair::from_seed(&seed);
-    Ok(keypair)
 }
 
 fn private_file_identity(path: &Path) -> Result<PrivateFileIdentity, std::io::Error> {
