@@ -12,7 +12,10 @@ use chio_kernel::ReceiptStoreError;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
-use super::super::support::{context, keypair, other_keypair, Fixture, Spec};
+use super::super::support::{
+    checkpoint_keypair, checkpoint_signer, context, keypair, other_checkpoint_keypair,
+    other_keypair, Fixture, Spec,
+};
 use super::{
     attrs, divisor, emit, full_count_check, per_second, projected, reset_peak_rss, rounded, scaled,
     ProcMemory, StepCounter, SIGNER,
@@ -28,7 +31,7 @@ use crate::receipt_query_snapshot::service::{
 };
 use crate::receipt_query_snapshot::walk::{observe, WalkContext, WalkError, WalkLimits};
 use crate::receipt_store::support::receipt_signature_verifications;
-use crate::receipt_store::{BackgroundCheckpointSigner, SqliteReceiptStore};
+use crate::receipt_store::SqliteReceiptStore;
 
 const LINUX_FILE: &str = "linux-file";
 const SIGNED_RECEIPTS: u64 = 1_000_000;
@@ -98,13 +101,11 @@ fn append_signed(fixture: &Fixture, indexes: std::ops::Range<u64>, key: &Keypair
     fixture.flush();
 }
 
+/// Switch the background writer to the `Checkpoint` key `key`.
 fn set_signer(fixture: &Fixture, key: Keypair, max_batch: u64) {
     fixture
         .store
-        .enable_background_checkpoints(BackgroundCheckpointSigner {
-            keypair: Arc::new(key),
-            max_batch,
-        })
+        .enable_background_checkpoints(checkpoint_signer(key, max_batch))
         .unwrap();
     fixture.flush();
 }
@@ -129,11 +130,11 @@ fn signed_history(receipts: u64) -> History {
     let fixture = Fixture::new(small);
     let started = Instant::now();
     append_signed(&fixture, 0..prefix, &keypair());
-    set_signer(&fixture, keypair(), large);
+    set_signer(&fixture, checkpoint_keypair(), large);
     append_signed(&fixture, prefix..prefix + large, &keypair());
     set_signer(
         &fixture,
-        other_keypair(),
+        other_checkpoint_keypair(),
         (ROLLOVER_BATCH / divisor()).max(1),
     );
     append_signed(&fixture, prefix + large..receipts, &other_keypair());
@@ -838,10 +839,10 @@ fn linux_file_large_checkpoint_and_rotation_holds() {
     // One checkpoint covers the whole uncheckpointed history, and a rotation
     // archives it while the snapshot settles it.
     let due = Instant::now();
-    set_signer(&fixture, keypair(), tail);
+    set_signer(&fixture, checkpoint_keypair(), tail);
     let large = settle(&service, &fixture, 1, due, cutoff(tail));
     // A signer rollover, then a second large checkpoint and rotation.
-    set_signer(&fixture, other_keypair(), rollover);
+    set_signer(&fixture, other_checkpoint_keypair(), rollover);
     append_signed(&fixture, tail..tail + rollover, &other_keypair());
     let rolled = settle(
         &service,
@@ -1033,7 +1034,7 @@ fn linux_file_large_covered_range_staging() {
     // The covered range: signed and checkpointed while extension is paused,
     // so none of it has been published.
     service.pause_extension_for_test(true);
-    set_signer(&fixture, keypair(), covered);
+    set_signer(&fixture, checkpoint_keypair(), covered);
     let started = Instant::now();
     append_signed(&fixture, prefix..prefix + covered, &keypair());
     await_checkpoint(&fixture, limits, 2, prefix + covered);
@@ -1081,7 +1082,7 @@ fn linux_file_large_covered_range_staging() {
     // A second covered range, cancelled after part of it is published.
     let cancel_range = scaled(CANCEL_RANGE);
     service.pause_extension_for_test(true);
-    set_signer(&fixture, keypair(), cancel_range);
+    set_signer(&fixture, checkpoint_keypair(), cancel_range);
     let start = prefix + covered;
     append_signed(&fixture, start..start + cancel_range, &keypair());
     await_checkpoint(&fixture, limits, 3, start + cancel_range);

@@ -10,10 +10,10 @@ use super::super::db::{SnapshotDb, COUNT_TOTAL, SCOPE_ALL};
 use super::super::pass::{build_snapshot, Pass, PassMode, PassProgress};
 use super::super::walk::{copy_claims, WalkError};
 use super::support::{
-    context, keypair, limits, other_keypair, per_call, substitute, target, Fixture, Spec,
+    checkpoint_signer, context, keypair, limits, other_checkpoint_keypair, other_keypair, per_call,
+    substitute, target, Fixture, Spec,
 };
 use crate::receipt_store::support::receipt_signature_verifications;
-use crate::receipt_store::BackgroundCheckpointSigner;
 
 fn build(fixture: &Fixture) -> Result<SnapshotDb, WalkError> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -209,7 +209,7 @@ fn a_receipt_signed_by_another_key_inside_a_checkpointed_batch_is_refused() {
     substitute(&fixture, &original, &replacement);
     let message = integrity(build(&fixture));
     assert!(
-        message.contains("does not match receipt signer key"),
+        message.contains("mixed receipt signer range"),
         "{message}"
     );
 }
@@ -220,10 +220,7 @@ fn a_signer_rollover_between_batches_is_accepted() {
     fixture.append_varied(0..4);
     fixture
         .store
-        .enable_background_checkpoints(BackgroundCheckpointSigner {
-            keypair: Arc::new(other_keypair()),
-            max_batch: 4,
-        })
+        .enable_background_checkpoints(checkpoint_signer(other_checkpoint_keypair(), 4))
         .unwrap();
     for index in 4..8 {
         fixture
