@@ -91,15 +91,21 @@ impl ReceiptStore for CrashReceiptStore {
 
 pub fn run_crash_reopen(boundary: CrashBoundary) -> Result<(), String> {
     let files = CrashFiles::new(boundary);
+    let receipt = Keypair::generate();
+    let receipt_key = receipt.public_key();
     let sqlite_receipts = Arc::new(
-        SqliteReceiptStore::open(&files.receipts)
+        SqliteReceiptStore::open(&files.receipts, receipt_trust(receipt_key.clone())?)
             .map_err(|error| format!("open receipt database: {error}"))?,
     );
     let sqlite_budget = Arc::new(
         SqliteBudgetStore::open(&files.budget)
             .map_err(|error| format!("open budget database: {error}"))?,
     );
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(), chio_test_support::clock::clock());
+    let mut kernel = ChioKernel::new_with_clock(
+        kernel_config_with_receipt(receipt)?,
+        chio_test_support::clock::clock(),
+    )
+    .map_err(|error| error.to_string())?;
     configure_ephemeral_dst_kernel(&mut kernel)?;
     let crash_store: Arc<dyn ReceiptStore> = Arc::new(CrashReceiptStore {
         inner: Arc::clone(&sqlite_receipts),
@@ -145,8 +151,9 @@ pub fn run_crash_reopen(boundary: CrashBoundary) -> Result<(), String> {
     drop(sqlite_receipts);
     drop(sqlite_budget);
 
-    let reopened_receipts = SqliteReceiptStore::open_existing(&files.receipts)
-        .map_err(|error| format!("reopen receipt database: {error}"))?;
+    let reopened_receipts =
+        SqliteReceiptStore::open_existing(&files.receipts, receipt_trust(receipt_key)?)
+            .map_err(|error| format!("reopen receipt database: {error}"))?;
     let recovered = reopened_receipts
         .list_tool_receipts(8, Some(&capability.id), None, None, None)
         .map_err(|error| format!("read recovered receipts: {error}"))?;
@@ -192,7 +199,9 @@ pub fn run_child_flush_mutation(seed: u64, suppress_child_append: bool) -> Resul
         suppress_child_append,
     ));
     let budget = Arc::new(InMemoryBudgetStore::new());
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(), chio_test_support::clock::clock());
+    let mut kernel =
+        ChioKernel::new_with_clock(kernel_config()?, chio_test_support::clock::clock())
+            .map_err(|error| error.to_string())?;
     configure_ephemeral_dst_kernel(&mut kernel)?;
     let receipt_handle: Arc<dyn ReceiptStore> = receipt_store.clone();
     kernel

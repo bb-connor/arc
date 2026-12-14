@@ -138,10 +138,14 @@ fn completed_return_inner(
         },
         clock,
     )?;
+    // One kernel per completed return, so host custody starts empty.
+    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
     kernel.set_durable_admission_store(
         Arc::new(fixture.operations.clone()),
         Arc::new(fixture.outcomes.clone()),
         fixture.fence.clone(),
+        origins.clone(),
+        origins,
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     kernel.set_revocation_store_handle(Arc::new(fixture.authority.revocation_store()));

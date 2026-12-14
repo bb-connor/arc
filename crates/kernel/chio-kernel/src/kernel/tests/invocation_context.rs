@@ -95,7 +95,6 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
         let agent = make_keypair();
         let scope = make_scope(vec![make_grant("caller-context", "work")]);
         set_capability_trust_root_for_scope(&kernel, &scope);
-        let snapshot = kernel.authority_snapshot();
         let cap = make_capability(&kernel, &agent, scope, 300);
         let request = make_request_with_arguments(
             "context-call",

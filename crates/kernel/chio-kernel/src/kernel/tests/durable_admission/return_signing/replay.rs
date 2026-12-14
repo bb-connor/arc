@@ -1,4 +1,4 @@
-use super::super::recovery::{checking_server, enrolled, evaluation, RecoveryFixture};
+use super::super::recovery::{checking_server, enrolled, RecoveryFixture};
 use super::*;
 use crate::admission_operation::AdmissionRecoveryError;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
@@ -94,7 +94,6 @@ fn compensated_replay_retains_signer(cancelled: bool) -> TestResult {
         },
         replacement,
     ) = rotating_fixture("compensated-signing-authority")?;
-    let retry = evaluation(&kernel, &evidence.snapshot, &request)?;
 
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -142,7 +141,7 @@ fn compensated_replay_retains_signer(cancelled: bool) -> TestResult {
     let receipts_before = kernel.receipt_log().len();
     assert_eq!(response.receipt.signer, evidence.receipt.id());
     rotate_receipt(&kernel, &evidence.snapshot, replacement)?;
-    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(replay
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
@@ -184,7 +183,6 @@ fn completed_replay_rejects_changed_arguments_after_signer_rotation() -> TestRes
     // operation conflict as well, without authorizing a changed lookup.
     let mut changed = request.clone();
     changed.arguments["value"] = serde_json::json!("changed");
-    let rejected = evaluation(&kernel, &evidence.snapshot, &changed)?;
     let mut other = make_kernel(evidence.restart_config);
     let registry = TestAdmissionEnrollment::empty();
     other.set_durable_admission_store(
@@ -211,10 +209,8 @@ fn completed_replay_rejects_changed_arguments_after_signer_rotation() -> TestRes
         &second_verified,
         &evidence.subject,
     )?;
-    let second = evaluation(&other, &second_snapshot, &changed)?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
 
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
@@ -224,7 +220,7 @@ fn completed_replay_rejects_changed_arguments_after_signer_rotation() -> TestRes
     rotate_receipt(&kernel, &evidence.snapshot, replacement.clone())?;
     rotate_receipt(&other, &second_snapshot, replacement)?;
     let refused = kernel
-        .evaluate_tool_call_blocking(rejected, &changed)
+        .evaluate_tool_call_blocking(&changed)
         .expect_err("original registry fences changed arguments");
     assert!(
         matches!(
@@ -239,7 +235,7 @@ fn completed_replay_rejects_changed_arguments_after_signer_rotation() -> TestRes
     assert_eq!(store.operation(), original);
     let other_receipts_before = other.receipt_log().len();
     let error = other
-        .evaluate_tool_call_blocking(second, &changed)
+        .evaluate_tool_call_blocking(&changed)
         .err()
         .ok_or("changed arguments must refuse replay")?;
     assert!(
@@ -279,10 +275,8 @@ fn completed_replay_requires_retained_request_after_signer_rotation() -> TestRes
         },
         replacement,
     ) = rotating_fixture("rotated-signer-missing-request")?;
-    let retry = evaluation(&kernel, &evidence.snapshot, &request)?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
 
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
@@ -296,7 +290,7 @@ fn completed_replay_requires_retained_request_after_signer_rotation() -> TestRes
         .map_err(|_| "state lock")?
         .retained_request = None;
     let error = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("missing retained request must refuse replay")?;
     assert!(
@@ -335,10 +329,8 @@ fn completed_replay_rejects_stale_fence_after_signer_rotation() -> TestResult {
         },
         replacement,
     ) = rotating_fixture("rotated-signer-stale-fence")?;
-    let retry = evaluation(&kernel, &evidence.snapshot, &request)?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
 
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
@@ -352,7 +344,7 @@ fn completed_replay_rejects_stale_fence_after_signer_rotation() -> TestResult {
         ..fence
     });
     let error = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("stale fence must refuse replay")?;
     assert!(
@@ -394,10 +386,8 @@ fn completed_replay_rejects_failed_lookup_after_signer_rotation() -> TestResult 
         },
         replacement,
     ) = rotating_fixture("rotated-signer-failed-lookup")?;
-    let retry = evaluation(&kernel, &evidence.snapshot, &request)?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
 
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
@@ -407,7 +397,7 @@ fn completed_replay_rejects_failed_lookup_after_signer_rotation() -> TestResult 
     rotate_receipt(&kernel, &evidence.snapshot, replacement)?;
     store.fail_next_replay_read.store(true, Ordering::SeqCst);
     let error = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("failed lookup must refuse replay")?;
     assert!(
@@ -450,7 +440,6 @@ fn completed_replay_rejects_another_operation_from_lookup() -> TestResult {
         },
         replacement,
     ) = rotating_fixture("rotated-signer-selector")?;
-    let retry = evaluation(&kernel, &evidence.snapshot, &request)?;
     let RecoveryFixture {
         kernel: other_kernel,
         request: other_request,
@@ -458,17 +447,15 @@ fn completed_replay_rejects_another_operation_from_lookup() -> TestResult {
         calls: other_invocations,
         original: other_origin,
     } = super::super::recovery::plain("rotated-signer-other-selector")?;
-    let other_owner = evaluation(&other_kernel, &other_origin.snapshot, &other_request)?;
-    let first = evaluation(&kernel, &evidence.snapshot, &request)?;
 
-    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert!(response
         .receipt
         .verify_signature_for_subject(&evidence.receipt, &evidence.subject.id())?);
     assert_eq!(response.verdict, Verdict::Allow);
     let original = store.operation();
     let receipts_before = kernel.receipt_log().len();
-    let other_response = other_kernel.evaluate_tool_call_blocking(other_owner, &other_request)?;
+    let other_response = other_kernel.evaluate_tool_call_blocking(&other_request)?;
     assert!(other_response
         .receipt
         .verify_signature_for_subject(&other_origin.receipt, &other_origin.subject.id())?);
@@ -482,7 +469,7 @@ fn completed_replay_rejects_another_operation_from_lookup() -> TestResult {
         .lock()
         .map_err(|_| "replay lookup override lock")? = Some(other_operation.clone());
     let error = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .err()
         .ok_or("another operation must refuse replay")?;
     assert!(

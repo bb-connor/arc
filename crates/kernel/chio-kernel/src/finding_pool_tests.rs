@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleKeyResolver};
 use chio_core::receipt::lineage::ChildRequestReceipt;
 
 use super::*;
@@ -1172,8 +1172,12 @@ pub(crate) fn purchase() -> crate::finding_purchase::VerifiedFindingPurchase {
     }
 }
 
-fn pool_mutation_from_receipt(receipt: &ChioReceipt) -> FindingPoolMutation {
-    assert!(matches!(receipt.verify_integrity_embedded_key(), Ok(true)));
+fn pool_mutation_from_receipt(kernel: &ChioKernel, receipt: &ChioReceipt) -> FindingPoolMutation {
+    let pin = kernel
+        .authority_snapshot()
+        .resolve(AuthorityRole::FindingPool, &receipt.signer)
+        .unwrap_or_else(|| panic!("pool mutation receipt must name the FindingPool slot"));
+    assert!(matches!(receipt.verify_signature(&pin), Ok(true)));
     serde_json::from_value(
         receipt
             .metadata
@@ -1189,10 +1193,10 @@ fn recorded_pool_mutation(kernel: &ChioKernel) -> FindingPoolMutation {
     let receipts = kernel.receipt_log().receipts();
     assert_eq!(receipts.len(), 2);
     assert_eq!(
-        pool_mutation_from_receipt(&receipts[0]).kind,
+        pool_mutation_from_receipt(kernel, &receipts[0]).kind,
         FindingPoolMutationKind::Claim
     );
-    pool_mutation_from_receipt(&receipts[1])
+    pool_mutation_from_receipt(kernel, &receipts[1])
 }
 
 #[test]
@@ -1220,30 +1224,21 @@ fn recovered_pool_mutation_receipt_uses_its_persisted_tenant() {
         .unwrap_or_else(|error| panic!("sign recovered pool mutation: {error}"));
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-recovery"));
     assert_eq!(
-        pool_mutation_from_receipt(&receipt).tenant_id.as_deref(),
+        pool_mutation_from_receipt(&kernel, &receipt)
+            .tenant_id
+            .as_deref(),
         Some("tenant-recovery")
     );
 }
 
 #[test]
-fn pool_allocation_authority_rejects_non_ed25519_and_weak_keys_at_configuration() {
+fn pool_allocation_authority_rejects_non_ml_dsa_keys_before_configuration() {
     let mut kernel = kernel_without_receipt_store(91, 92);
     let mut p256_bytes = [0_u8; 65];
     p256_bytes[0] = 0x04;
-    let p256 = PublicKey::from_p256_sec1(&p256_bytes)
-        .unwrap_or_else(|error| panic!("construct P-256 test key: {error}"));
-    assert_eq!(
-        kernel.set_finding_pool_allocation_authority(p256),
-        Err(FindingPoolLedgerError::InvalidAllocationAuthority)
-    );
-
-    let weak =
-        PublicKey::from_hex("0100000000000000000000000000000000000000000000000000000000000000")
-            .unwrap_or_else(|error| panic!("construct weak Ed25519 test key: {error}"));
-    assert_eq!(
-        kernel.set_finding_pool_allocation_authority(weak),
-        Err(FindingPoolLedgerError::InvalidAllocationAuthority)
-    );
+    assert!(PublicKey::from_bytes(&p256_bytes).is_err());
+    assert!(PublicKey::from_bytes(&[1_u8; 32]).is_err());
+    assert_eq!(kernel.finding_pool_allocation_authority(), None);
 
     let valid = Keypair::from_seed(&[93; 32]).public_key();
     assert_eq!(
@@ -1671,7 +1666,7 @@ fn dispatch_claims_the_configured_pool_reservation() {
         .unwrap_or_else(|error| panic!("signed claim outbox must be readable: {error}"));
     assert_eq!(pending.len(), 1);
     assert_eq!(
-        pool_mutation_from_receipt(&pending[0]).kind,
+        pool_mutation_from_receipt(&kernel, &pending[0]).kind,
         FindingPoolMutationKind::Claim
     );
     assert!(kernel.receipt_log().is_empty());
@@ -1793,7 +1788,7 @@ fn pre_dispatch_recovery_releases_the_bound_pool_claim() {
     let receipts = kernel.receipt_log().receipts();
     assert_eq!(receipts.len(), 2);
     assert_eq!(
-        pool_mutation_from_receipt(&receipts[1]).occurred_at_unix_ms,
+        pool_mutation_from_receipt(&kernel, &receipts[1]).occurred_at_unix_ms,
         "50000"
     );
     assert!(ledger
@@ -1827,7 +1822,7 @@ fn verified_post_commit_no_effect_releases_the_bound_pool_claim() {
     let receipts = kernel.receipt_log().receipts();
     assert_eq!(receipts.len(), 2);
     assert_eq!(
-        pool_mutation_from_receipt(&receipts[1]).occurred_at_unix_ms,
+        pool_mutation_from_receipt(&kernel, &receipts[1]).occurred_at_unix_ms,
         "50000"
     );
     assert!(ledger
@@ -1861,7 +1856,7 @@ fn unknown_dispatch_recovery_finalizes_the_bound_pool_claim() {
     let receipts = kernel.receipt_log().receipts();
     assert_eq!(receipts.len(), 2);
     assert_eq!(
-        pool_mutation_from_receipt(&receipts[1]).occurred_at_unix_ms,
+        pool_mutation_from_receipt(&kernel, &receipts[1]).occurred_at_unix_ms,
         "50000"
     );
     assert!(ledger
@@ -1913,6 +1908,48 @@ fn pool_ledger_requires_a_durable_ordinary_receipt_store_at_configuration() {
         .is_empty());
     assert!(ledger
         .acknowledged
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty());
+}
+
+#[test]
+fn pool_ledger_is_refused_without_a_finding_pool_signer() {
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let ledger = Arc::new(RecordingLedger::default());
+    let role = |role, salt: u8| {
+        let mut bytes = [91; 32];
+        bytes[0] = salt;
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&bytes)))
+    };
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role(AuthorityRole::Receipt, 1),
+            dispatch: role(AuthorityRole::Dispatch, 2),
+            capability: role(AuthorityRole::Capability, 3),
+            checkpoint: Some(role(AuthorityRole::Checkpoint, 4)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap_or_else(|error| panic!("install test slots without a pool signer: {error}"));
+    let mut config = finding_market_config(91, 92, "finding-pool-terminal-test", None);
+    config.authorities = Arc::new(authorities);
+    let mut kernel = finding_market_kernel(config);
+    assert!(kernel
+        .set_receipt_store_handle(Arc::new(RecordingReceiptStore::new(
+            "receipt-sink:no-pool-signer".to_owned(),
+        )))
+        .is_ok());
+
+    assert_eq!(
+        kernel.set_finding_pool_ledger(ledger.clone()),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    );
+    assert!(ledger
+        .claims
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .is_empty());
@@ -2688,6 +2725,10 @@ mod debit_authorities {
                 },
                 &buyer,
             )?;
+            // Owned by this iteration so the stale envelope borrows nothing from `initial`.
+            let stale_authorization = initial
+                .as_ref()
+                .map(|(_, _, authorization)| authorization.clone());
             let mut request = FindingPoolDebitRequest {
                 operation_context: &operation,
                 allocation,
@@ -2741,7 +2782,9 @@ mod debit_authorities {
             ));
             let reference = verified.allocation.body_ref;
             let binding = verified.debit_request_binding_sha256;
-            if let Some((first_ref, first_binding, first_authorization)) = &initial {
+            if let (Some((first_ref, first_binding, _)), Some(first_authorization)) =
+                (&initial, &stale_authorization)
+            {
                 assert_eq!(*first_ref == reference, same_statement);
                 assert_eq!(*first_binding == binding, same_statement);
                 // A stable replay identity never authorizes a stale physical envelope.
@@ -2798,7 +2841,7 @@ fn delivery_lookup_refuses_unproven_mutations_without_advancing_state(
     let key = Keypair::from_seed(&[61; 32]);
     let pin = key.public_key();
     let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
-    let signer = ReceiptSigner::new(&role)?;
+    let signer = ReceiptSigner::new(&role).map_err(|error| format!("{error:?}"))?;
     // Ordinary delivery evidence only. Never enroll this key for pool mutations.
     let delivery = |id: &str| -> Result<ChioReceipt, Box<dyn std::error::Error>> {
         let content = br#"{"ok":true}"#;
@@ -2830,7 +2873,8 @@ fn delivery_lookup_refuses_unproven_mutations_without_advancing_state(
             },
             &signer,
             content,
-        )?;
+        )
+        .map_err(|error| format!("{error:?}"))?;
         assert!(receipt.verify_signature(&pin)?);
         Ok(receipt)
     };

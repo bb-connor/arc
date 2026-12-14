@@ -1,7 +1,9 @@
 use super::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::receipt::{
     body::ChioReceiptBody, decision::Decision, decision::ToolCallAction, kinds::TrustLevel,
 };
@@ -228,8 +230,14 @@ fn timed_atomic_projection_requires_timeout_support() {
 #[test]
 fn unsupported_durability_surfaces_fail_closed() -> Result<(), Box<dyn std::error::Error>> {
     let store = AppendOnlyStore;
-    let checkpoint =
-        crate::checkpoint::build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &Keypair::generate())?;
+    let role = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()));
+    let checkpoint = crate::checkpoint::build_checkpoint(
+        1,
+        1,
+        1,
+        &[b"receipt".to_vec()],
+        CheckpointSigner::new(&role)?,
+    )?;
 
     assert!(matches!(
         store.receipts_canonical_bytes_range(1, 1),

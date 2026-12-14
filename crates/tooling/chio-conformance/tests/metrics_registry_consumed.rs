@@ -241,8 +241,8 @@ fn sample_receipt(keypair: &Keypair) -> Result<ChioReceipt, chio_core::Error> {
         metadata: None,
         trust_level: Default::default(),
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
     ChioReceipt::sign(body, keypair)
 }

@@ -80,7 +80,7 @@ zeroize = { workspace = true, features = ["derive"] }
 rusqlite = { workspace = true, features = ["limits", "trace"] }
 base64.workspace = true
 async-trait = { workspace = true }
-chio-kernel = { workspace = true, features = ["admission-test-support"] }
+chio-kernel = { workspace = true, features = ["admission-test-support", "test-support"] }
 chio-quarantine = { workspace = true }
 # Benches and integration tests link the regular (non-`cfg(test)`) library;
 # this self edge enables the security admission store under `cargo test` and

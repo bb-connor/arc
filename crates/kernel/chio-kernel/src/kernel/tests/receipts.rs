@@ -1962,7 +1962,7 @@ impl ReceiptStore for CheckpointCapableWithBackgroundStore {
 
     fn enable_background_checkpoints(
         &self,
-        _keypair: Keypair,
+        _signer: RoleSigner,
         _max_batch: u64,
     ) -> Result<bool, ReceiptStoreError> {
         // Genuinely installs a signer.

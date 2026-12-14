@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 #[test]
 fn durable_admission_runtime_defaults_closed_and_off_requires_explicit_unsafe_ephemeral_mode() {
@@ -41,7 +42,7 @@ fn financial_dispatch_without_durable_admission_is_refused(
 
     for nested in [false, true] {
         let mut kernel =
-            ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock());
+            ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock())?;
         kernel.configure_durable_admission(DurableAdmissionMode::Off, true)?;
         let invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         kernel.register_tool_server(Box::new(CountingMonetaryServer {
@@ -67,6 +68,7 @@ fn financial_dispatch_without_durable_admission_is_refused(
             );
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -142,9 +144,18 @@ fn side_effecting_mode_exempts_only_explicitly_read_only_tools() {
     .expect("matching read-only grant");
 
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            current_unix_timestamp_ms() / 1000,
+        )
+        .expect("verified read-only capability");
     assert!(kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -185,8 +196,17 @@ fn finding_memory_lineage_requires_a_durable_terminal_projection() {
     .expect("matching Finding memory grant");
 
     let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            &snapshot,
+            &request.capability,
+            None,
+            current_unix_timestamp_ms() / 1000,
+        )
+        .expect("verified Finding memory capability");
     let error = match kernel.begin_durable_tool_admission(
         &snapshot,
+        &verified,
         crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
         &request,
         &matching,

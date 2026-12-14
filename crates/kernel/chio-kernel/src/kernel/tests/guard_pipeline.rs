@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core::crypto::AuthorityRole;
 
 // Install the fixture's single invocation grant before issuance. Keep this
@@ -40,7 +39,7 @@ fn guard_denies_request() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "dangerous")]);
-    let snapshot = guard_snapshot(&kernel, &scope);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "dangerous", "srv-a");
 
@@ -463,7 +462,7 @@ fn guard_error_treated_as_deny() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "tool")]);
-    let snapshot = guard_snapshot(&kernel, &scope);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "tool", "srv-a");
 
@@ -714,7 +713,7 @@ fn async_evaluate_current_thread_runtime_bypasses_sync_bridge() {
         let agent_kp = Keypair::generate();
         kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
         let scope = make_scope(vec![make_grant("srv", "echo")]);
-        let snapshot = guard_snapshot(&kernel, &scope);
+        set_capability_trust_root_for_scope(&kernel, &scope);
         let cap = kernel
             .issue_capability(&agent_kp.public_key(), scope, 3600)
             .unwrap();
@@ -739,7 +738,7 @@ fn blocking_evaluate_current_thread_runtime_fails_before_receipt_side_effects() 
         let agent_kp = Keypair::generate();
         kernel.register_tool_server(Box::new(EchoServer::new("srv", vec!["echo"])));
         let scope = make_scope(vec![make_grant("srv", "echo")]);
-        let snapshot = guard_snapshot(&kernel, &scope);
+        set_capability_trust_root_for_scope(&kernel, &scope);
         let cap = kernel
             .issue_capability(&agent_kp.public_key(), scope, 3600)
             .unwrap();
@@ -786,7 +785,8 @@ fn async_tool_server_event_drain_preserves_partial_events_after_error() {
 
     rt.block_on(async {
         let mut kernel =
-            ChioKernel::new_with_clock(make_config(), chio_test_support::clock::clock());
+            ChioKernel::new_with_clock(make_config(), chio_test_support::clock::clock())
+                .unwrap();
         kernel.register_tool_server(Box::new(EventDrainServer::new(
             "events",
             vec![ToolServerEvent::ResourcesListChanged],

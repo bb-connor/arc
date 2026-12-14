@@ -1,5 +1,8 @@
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
 #[path = "support/role_authorities.rs"]
 mod role_authorities;
+use receipt_trust::receipt_trust;
 use role_authorities::role_authorities;
 
 use std::error::Error;
@@ -14,6 +17,7 @@ use chio_core::crypto::{sha256_hex, Keypair};
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::settlement_observer::{run_observer, SettlementObserverStatus};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, PaymentAdapter, PaymentAuthorization,
     PaymentAuthorizationState, PaymentAuthorizeRequest, PaymentError, PaymentRailMode,
@@ -242,9 +246,15 @@ impl SettlementHook for AcceptingHook {
     }
 }
 
+/// The kernel's Receipt key. The receipt store and the settlement observer
+/// pin it independently of any receipt.
+fn receipt_keypair() -> Keypair {
+    Keypair::from_seed(&[0x52; 32])
+}
+
 fn kernel_config() -> Result<KernelConfig, KernelError> {
     Ok(KernelConfig {
-        authorities: role_authorities(Keypair::generate())
+        authorities: role_authorities(receipt_keypair())
             .map_err(|error| KernelError::Internal(error.to_string()))?,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
@@ -294,7 +304,7 @@ fn request(request_id: &str, capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "charge".to_string(),
         server_id: "settlement".to_string(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({ "units": 100 }),
         dpop_proof: None,
         execution_nonce: None,
@@ -314,13 +324,14 @@ fn kernel(
     outcomes: Arc<dyn SettlementOutcomeStore>,
     hook: Arc<dyn SettlementHook>,
     authority: &SqliteAuthorityStore,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> Result<(ChioKernel, CapabilityToken), KernelError> {
-    let (mut kernel, capability) = unsettled_kernel(receipts, authority)?;
+    let (mut kernel, capability) = unsettled_kernel(receipts, authority, origins)?;
     kernel.set_settlement_observer_runtime(
         hook,
         outcomes,
         RetryPolicy::default(),
-        chio_kernel::SettlementDrainTrust::from(kernel.public_key()),
+        chio_kernel::SettlementDrainTrust::from(receipt_keypair().public_key()),
     )?;
     Ok((kernel, capability))
 }
@@ -328,6 +339,7 @@ fn kernel(
 fn unsettled_kernel(
     receipts: &Arc<SqliteReceiptStore>,
     authority: &SqliteAuthorityStore,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> Result<(ChioKernel, CapabilityToken), KernelError> {
     let mut kernel =
         ChioKernel::new_with_clock(kernel_config()?, chio_test_support::clock::clock())
@@ -339,6 +351,8 @@ fn unsettled_kernel(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_payment_adapter(Box::new(ReversibleTestPaymentAdapter));
@@ -367,10 +381,11 @@ fn recover_accepted(
     observed_at_ms: u64,
 ) -> Result<SettlementRoute, Box<dyn Error>> {
     let hook_handle: Arc<dyn SettlementHook> = hook.clone();
+    let receipt_key = receipt_keypair().public_key();
     let status = run_observer(
         Some(&hook_handle),
         receipt,
-        std::slice::from_ref(&receipt.kernel_key),
+        std::slice::from_ref(&receipt_key),
         &chio_settle::SettlementIdempotencyKey {
             receipt_id: claim.receipt_id.clone(),
             row_version: claim.row_version,
@@ -409,10 +424,11 @@ fn simulate_crash(
             let claim =
                 claim?.ok_or_else(|| std::io::Error::other("settlement work was not claimable"))?;
             let hook_handle: Arc<dyn SettlementHook> = hook.clone();
+            let receipt_key = receipt_keypair().public_key();
             let status = run_observer(
                 Some(&hook_handle),
                 receipt,
-                std::slice::from_ref(&receipt.kernel_key),
+                std::slice::from_ref(&receipt_key),
                 &chio_settle::SettlementIdempotencyKey {
                     receipt_id: claim.receipt_id.clone(),
                     row_version: claim.row_version,
@@ -442,6 +458,7 @@ fn exercise_crash_mode(
     receipts: &Arc<SqliteReceiptStore>,
     outcomes: &Arc<SqliteSettlementOutcomeStore>,
     authority: &SqliteAuthorityStore,
+    origins: &Arc<RetainedTestOrigins>,
     mode: CrashMode,
     label: &str,
     initial_hook_calls: usize,
@@ -453,7 +470,7 @@ fn exercise_crash_mode(
     let hook = Arc::new(AcceptingHook::default());
     let outcome_handle: Arc<dyn SettlementOutcomeStore> = crash_store.clone();
     let hook_handle: Arc<dyn SettlementHook> = hook.clone();
-    let (kernel, capability) = kernel(receipts, outcome_handle, hook_handle, authority)?;
+    let (kernel, capability) = kernel(receipts, outcome_handle, hook_handle, authority, origins)?;
     let receipt = execute(&kernel, &capability, label)?;
     simulate_crash(&crash_store, &hook, &receipt, mode, CRASH_NOW_MS)?;
 
@@ -522,13 +539,18 @@ fn settlement_routing_sqlite_recovery_reclaims_work_and_rejects_stale_claims(
         &lock_root,
         chio_test_support::clock::clock(),
     )?;
-    let receipts = Arc::new(SqliteReceiptStore::open(&path)?);
+    let receipts = Arc::new(SqliteReceiptStore::open(
+        &path,
+        receipt_trust(receipt_keypair().public_key())?,
+    )?);
+    let origins = RetainedTestOrigins::new();
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
 
     exercise_crash_mode(
         &receipts,
         &outcomes,
         &authority,
+        &origins,
         CrashMode::BeforeClaim,
         "before-claim",
         0,
@@ -537,6 +559,7 @@ fn settlement_routing_sqlite_recovery_reclaims_work_and_rejects_stale_claims(
         &receipts,
         &outcomes,
         &authority,
+        &origins,
         CrashMode::AfterClaim,
         "after-claim",
         0,
@@ -545,6 +568,7 @@ fn settlement_routing_sqlite_recovery_reclaims_work_and_rejects_stale_claims(
         &receipts,
         &outcomes,
         &authority,
+        &origins,
         CrashMode::AfterHook,
         "after-hook",
         1,
@@ -559,6 +583,7 @@ fn settlement_routing_sqlite_recovery_reclaims_work_and_rejects_stale_claims(
 struct SqliteFixture {
     _root: tempfile::TempDir,
     authority: SqliteAuthorityStore,
+    origins: Arc<RetainedTestOrigins>,
     receipts: Arc<SqliteReceiptStore>,
     outcomes: Arc<SqliteSettlementOutcomeStore>,
 }
@@ -582,11 +607,13 @@ fn sqlite_fixture() -> Result<SqliteFixture, Box<dyn Error>> {
     )?;
     let receipts = Arc::new(SqliteReceiptStore::open(
         root.path().join("receipts.sqlite3"),
+        receipt_trust(receipt_keypair().public_key())?,
     )?);
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     Ok(SqliteFixture {
         _root: root,
         authority,
+        origins: RetainedTestOrigins::new(),
         receipts,
         outcomes,
     })
@@ -606,12 +633,13 @@ fn settlement_ledger_records_one_reconciliation_for_a_settled_durable_receipt(
 ) -> Result<(), Box<dyn Error>> {
     let _clock = chio_test_support::clock::scope_unix_secs(LEDGER_FIXTURE_UNIX_SECS);
     let fixture = sqlite_fixture()?;
-    let (mut kernel, capability) = unsettled_kernel(&fixture.receipts, &fixture.authority)?;
+    let (mut kernel, capability) =
+        unsettled_kernel(&fixture.receipts, &fixture.authority, &fixture.origins)?;
     let outcomes: Arc<dyn SettlementOutcomeStore> = fixture.outcomes.clone();
     kernel.install_settlement_ledger(
         outcomes,
         RetryPolicy::default(),
-        chio_kernel::SettlementDrainTrust::from(kernel.public_key()),
+        chio_kernel::SettlementDrainTrust::from(receipt_keypair().public_key()),
     )?;
 
     let receipt = execute(&kernel, &capability, "ledger-settled")?;
@@ -678,7 +706,13 @@ fn settlement_drain_reruns_a_retryable_attempt_once_it_is_due() -> Result<(), Bo
     let hook_handle: Arc<dyn SettlementHook> = hook.clone();
     let outcomes: Arc<dyn SettlementOutcomeStore> = fixture.outcomes.clone();
     let (kernel, capability) =
-        kernel(&fixture.receipts, outcomes, hook_handle, &fixture.authority)?;
+        kernel(
+            &fixture.receipts,
+            outcomes,
+            hook_handle,
+            &fixture.authority,
+            &fixture.origins,
+        )?;
 
     execute(&kernel, &capability, "drain-retry")?;
     assert_eq!(hook.calls.load(Ordering::SeqCst), 0);
@@ -709,6 +743,7 @@ fn settlement_drain_fails_on_a_completion_write_and_keeps_the_row_for_reclaim(
         outcome_handle,
         hook_handle,
         &fixture.authority,
+        &fixture.origins,
     )?;
     let receipt = execute(&kernel, &capability, "drain-completion-failure")?;
 

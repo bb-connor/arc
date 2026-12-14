@@ -1,6 +1,6 @@
 use super::*;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::receipt_identity::ReceiptTenant;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::tests::drop_guard_proptest::{drop_owned_post_effect, issue_drop_capability};
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 use chio_core_types::crypto::AuthorityRole;
@@ -347,7 +347,6 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
         std::sync::Arc::clone(&invocations),
     )));
 
-    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let agent_kp = make_keypair();
     let subject = agent_kp.public_key().id();
     let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
@@ -363,7 +362,6 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        let snapshot = std::sync::Arc::clone(&snapshot);
         tokio::spawn(async move {
             kernel.evaluate_tool_call(&request).await
         })
@@ -433,7 +431,6 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
         continuation_id: Some("continuation-drop-retained"),
     }));
 
-    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let agent_kp = make_keypair();
     let subject = agent_kp.public_key().id();
     let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
@@ -449,7 +446,6 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        let snapshot = std::sync::Arc::clone(&snapshot);
         tokio::spawn(async move {
             kernel.evaluate_tool_call(&request).await
         })
@@ -928,7 +924,13 @@ fn dispatch_not_registered_retains_full_budget_state_nested_flow(
     let response = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     })?;
     assert_eq!(response.verdict, Verdict::Deny);
@@ -1065,7 +1067,13 @@ fn non_durable_url_elicitation_retains_full_budget_state_nested_flow(
     let result = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
     assert!(

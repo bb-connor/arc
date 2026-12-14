@@ -31,7 +31,7 @@ fn signed_refusal_receipt(
     context: &AdmissionProjectionContext,
     projected_state: AdmissionOperationState,
     decision: Decision,
-    kernel: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> ChioReceipt {
     let compensation = if projected_state == AdmissionOperationState::CompensatedBeforeDispatch {
         AdmissionCompensationStatus::CompensatedBeforeDispatch
@@ -56,14 +56,14 @@ fn signed_refusal_receipt(
     )
     .body();
     body.content_hash = sha256_hex(b"null");
-    ChioReceipt::sign(body, kernel).expect("refusal receipt signs")
+    ChioReceipt::sign(body, kernel.receipt_key()).expect("refusal receipt signs")
 }
 
 fn verified_refusal_receipt(
     operation: &AdmissionOperationV1,
     context: &AdmissionProjectionContext,
     projected_state: AdmissionOperationState,
-    kernel: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> VerifiedAdmissionReceipt {
     let decision = Decision::Deny {
         reason: "operation refused".to_owned(),
@@ -77,7 +77,7 @@ fn verified_refusal_receipt(
             decision.clone(),
             kernel,
         ),
-        &kernel.public_key(),
+        &original_authority(operation, kernel),
         &decision,
         TOOL_SERVER,
         TOOL_NAME,
@@ -91,7 +91,7 @@ fn verified_refusal_receipt(
 fn signed_authorization_source(
     operation: &AdmissionOperationV1,
     receipt: &ChioReceipt,
-    kernel: &Keypair,
+    kernel: &TestOriginalReceipt,
 ) -> ChioReceipt {
     let mut body = receipt.body();
     body.action = ToolCallAction::from_parameters(serde_json::json!({
@@ -104,7 +104,7 @@ fn signed_authorization_source(
         "request_id": operation.binding().request_id(),
         "authorization_capability_hash": operation.binding().authorization_capability_hash(),
     }}));
-    ChioReceipt::sign(body, kernel).expect("signed authorization source")
+    ChioReceipt::sign(body, kernel.receipt_key()).expect("signed authorization source")
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn completed_projection_cannot_omit_required_atomic_sidecars() {
     );
     metadata.tool_outcome_id = Some(outcome_id.clone());
     metadata.tool_outcome_version = Some(outcome_version);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(80);
     let receipt = verify_completed_receipt(
         &operation,
         &context,
@@ -179,7 +179,6 @@ fn completed_projection_cannot_omit_required_atomic_sidecars() {
         &operation,
         &context,
         receipt.receipt(),
-        &kernel.public_key(),
         &source,
         AuthorizationReceiptConsumption {
             authorization_receipt_id: source.id.clone(),
@@ -197,6 +196,8 @@ fn completed_projection_cannot_omit_required_atomic_sidecars() {
         },
         outcome_id.clone(),
         outcome_version,
+        &original_authority(&operation, &kernel),
+        AdmissionAuthorityUse::Fresh,
     )
     .expect("authorization consumption must be source verified");
     let observer_work = ObservationAttemptZero::from_verified(
@@ -271,7 +272,12 @@ fn completed_projection_cannot_omit_required_atomic_sidecars() {
         ),
     ] {
         assert_eq!(
-            operation.apply_terminal_projection(&projection, &capabilities),
+            operation.apply_terminal_projection(
+                &projection,
+                &capabilities,
+                &original_authority(&operation, &kernel),
+                AdmissionAuthorityUse::Fresh,
+            ),
             Err(AdmissionOperationError::MissingProjectionCapability { capability })
         );
     }
@@ -292,7 +298,7 @@ fn economic_obligation_projection_requires_exact_signed_payee_authority() {
     let context = projection_context(&operation);
     let outcome_id = digest("outcome_id", POLICY_HASH);
     let outcome_version = 3;
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(81);
     let payee_binding_digest =
         derive_obligation_payee_binding_digest("creditor-1", "acct:creditor-1")
             .expect("payee binding must derive");
@@ -389,7 +395,8 @@ fn economic_obligation_projection_requires_exact_signed_payee_authority() {
                 }
             }),
         );
-        let receipt = ChioReceipt::sign(body, &kernel).expect("economic receipt must sign");
+        let receipt =
+            ChioReceipt::sign(body, kernel.receipt_key()).expect("economic receipt must sign");
         verify_completed_receipt(
             &operation,
             &context,
@@ -467,7 +474,7 @@ fn completed_channel_projection_requires_store_capability() -> Result<(), Admiss
     );
     metadata.tool_outcome_id = Some(outcome_id.clone());
     metadata.tool_outcome_version = Some(outcome_version);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(82);
     let receipt = verify_completed_receipt(
         &operation,
         &context,
@@ -528,7 +535,7 @@ fn terminal_participant_evidence_rejects_cross_binding_and_substitution() {
     );
     metadata.tool_outcome_id = Some(outcome_id.clone());
     metadata.tool_outcome_version = Some(outcome_version);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(83);
     let receipt = verify_completed_receipt(
         &operation,
         &context,
@@ -583,7 +590,7 @@ fn terminal_participant_evidence_rejects_cross_binding_and_substitution() {
         ),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
-    let other_kernel = Keypair::generate();
+    let other_kernel = test_kernel(120);
     let mut other_metadata = receipt_metadata(
         &operation,
         &context,
@@ -712,7 +719,7 @@ fn authorization_and_attempt_zero_are_exact_source_verified_contracts() {
     );
     metadata.tool_outcome_id = Some(outcome_id.clone());
     metadata.tool_outcome_version = Some(outcome_version);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(84);
     let receipt = verify_completed_receipt(
         &operation,
         &context,
@@ -736,22 +743,31 @@ fn authorization_and_attempt_zero_are_exact_source_verified_contracts() {
             .to_owned(),
         consumed_at_unix_ms: context.trusted_time_unix_ms,
     };
+    let authority = original_authority(&operation, &kernel);
     let verify = |consumption| {
         VerifiedAuthorizationReceiptConsumption::from_signed_source(
             &operation,
             &context,
             receipt.receipt(),
-            &kernel.public_key(),
             &source,
             consumption,
             outcome_id.clone(),
             outcome_version,
+            &authority,
+            AdmissionAuthorityUse::Fresh,
         )
     };
     let verified = verify(base.clone()).expect("exact source consumption must qualify");
     assert_eq!(verified.consumption(), &base);
     assert_eq!(
-        verified.validate_against(&operation, &context, &receipt, &outcome_id, 4),
+        verified.validate_against(
+            &operation,
+            &context,
+            &receipt,
+            (&outcome_id, 4),
+            &authority,
+            AdmissionAuthorityUse::Fresh,
+        ),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
     let mut substitutions = Vec::new();
@@ -817,7 +833,7 @@ fn terminal_projection_accepts_new_owner_fence_only_on_the_same_store() {
         lease_id: "owner-lease-2".to_string(),
         owner_epoch: retained_dispatch_commit.store_fence.owner_epoch + 1,
     };
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(85);
     let metadata = receipt_metadata(
         &operation,
         &recovered_context,
@@ -845,7 +861,12 @@ fn terminal_projection_accepts_new_owner_fence_only_on_the_same_store() {
             channel_terminal: None,
         }));
     let terminal = operation
-        .apply_terminal_projection(&recovered, &full_projection_capabilities())
+        .apply_terminal_projection(
+            &recovered,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        )
         .expect("same-store recovery fence must terminalize");
     assert_eq!(
         terminal.dispatch_commit.as_ref(),
@@ -917,7 +938,7 @@ fn denied_after_delivery_projection_round_trips_through_the_signed_envelope() {
     let context = projection_context(&operation);
     let outcome_id = digest("tool_outcome_id", POLICY_HASH);
     let outcome_version = 3;
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(86);
     let decision = Decision::Deny {
         reason: "delivered output does not match the committed output digest".to_string(),
         guard: "delivery_contract".to_string(),
@@ -958,15 +979,16 @@ fn denied_after_delivery_projection_round_trips_through_the_signed_envelope() {
             })),
             trust_level: Default::default(),
             tenant_id: Some("tenant-123".to_string()),
-            signer: kernel.public_key().id(),
+            signer: kernel.receipt_key().public_key().id(),
             subject: None,
         },
-        &kernel,
+        kernel.receipt_key(),
     )
     .expect("deny receipt must sign");
+    let authority = original_authority(&operation, &kernel);
     let receipt = VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         receipt,
-        &kernel.public_key(),
+        &authority,
         &decision,
         TOOL_SERVER,
         TOOL_NAME,
@@ -1009,29 +1031,27 @@ fn denied_after_delivery_projection_round_trips_through_the_signed_envelope() {
         payment_evidence: Some(Box::new(payment_evidence)),
         observer_work: Some(Box::new(observer_work)),
     };
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )
-    .expect("denied projection must produce a signed envelope");
+    let envelope = kernel
+        .sign(&operation, &projection, &full_projection_capabilities())
+        .expect("denied projection must produce a signed envelope");
 
     let mismatched_replay = envelope
         .clone()
         .with_replay_receipt_id_for_test(
             identifier("tampered_receipt_id", "other-receipt"),
-            &kernel,
+            &kernel
+                .receipt_signer()
+                .expect("the original Receipt slot must sign"),
         )
         .expect("the test envelope must be re-signed");
     assert_eq!(
-        mismatched_replay.verify_integrity_embedded_key(),
+        mismatched_replay.verify(&authority, AdmissionAuthorityUse::Fresh),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch),
         "the terminal replay must identify the projected receipt"
     );
 
     let verified = envelope
-        .verify_integrity_embedded_key()
+        .verify(&authority, AdmissionAuthorityUse::Fresh)
         .expect("denied terminal envelope must import");
     assert_eq!(verified.source_operation(), &operation);
     assert_eq!(
@@ -1060,7 +1080,7 @@ fn denied_after_delivery_projection_round_trips_through_the_signed_envelope() {
 fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
     let operation = finalizing_active_operation();
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(87);
     let metadata = receipt_metadata(
         &operation,
         &context,
@@ -1087,15 +1107,12 @@ fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
             obligation: None,
             channel_terminal: None,
         }));
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )
-    .expect("verified projection must produce a signed envelope");
+    let envelope = kernel
+        .sign(&operation, &projection, &full_projection_capabilities())
+        .expect("verified projection must produce a signed envelope");
+    let authority = original_authority(&operation, &kernel);
     let verified = envelope
-        .verify_integrity_embedded_key()
+        .verify(&authority, AdmissionAuthorityUse::Fresh)
         .expect("untampered terminal envelope must verify");
     assert_eq!(verified.source_operation(), &operation);
     assert_eq!(
@@ -1104,7 +1121,8 @@ fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
     );
 
     let encoded = serde_json::to_value(&envelope).expect("envelope must encode");
-    for (label, signature) in crate::wrapper_refusals::refused_signatures(&kernel, &encoded["body"])
+    for (label, signature) in
+        crate::wrapper_refusals::refused_signatures(kernel.receipt_key(), &encoded["body"])
     {
         let mut refused = encoded.clone();
         refused["signature"] = serde_json::to_value(signature).expect("signature must encode");
@@ -1112,7 +1130,7 @@ fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
             serde_json::from_value(refused).expect("refused wire value must decode structurally");
         assert!(
             matches!(
-                refused.verify_integrity_embedded_key(),
+                refused.verify(&authority, AdmissionAuthorityUse::Fresh),
                 Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
             ),
             "{label}"
@@ -1124,7 +1142,7 @@ fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
     let tampered: SignedAdmissionTerminalProjectionV1 =
         serde_json::from_value(encoded).expect("tampered wire value must decode structurally");
     assert!(matches!(
-        tampered.verify_integrity_embedded_key(),
+        tampered.verify(&authority, AdmissionAuthorityUse::Fresh),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     ));
 }
@@ -1133,7 +1151,7 @@ fn signed_terminal_projection_envelope_rejects_canonical_body_tampering() {
 fn resigned_compensation_envelope_rejects_semantically_tampered_release_proof(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = prepared_refusal_operation("req-123");
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(88);
     let context = projection_context(&operation);
     let receipt = verified_refusal_receipt(
         &operation,
@@ -1141,14 +1159,11 @@ fn resigned_compensation_envelope_rejects_semantically_tampered_release_proof(
         AdmissionOperationState::CompensatedBeforeDispatch,
         &kernel,
     );
-    let projection = verified_pre_dispatch_compensation_projection(&operation, context, receipt)?;
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )?;
-    envelope.verify_integrity_embedded_key()?;
+    let authority = original_authority(&operation, &kernel);
+    let projection =
+        verified_pre_dispatch_compensation_projection(&operation, context, receipt, &authority)?;
+    let envelope = kernel.sign(&operation, &projection, &full_projection_capabilities())?;
+    envelope.verify(&authority, AdmissionAuthorityUse::Fresh)?;
 
     let mut encoded = serde_json::to_value(envelope)?;
     let record = encoded["body"]["records"]
@@ -1197,13 +1212,13 @@ fn resigned_compensation_envelope_rejects_semantically_tampered_release_proof(
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
     *replay_digest = serde_json::Value::String(chio_core::crypto::sha256_hex(&manifest_bytes));
 
-    encoded["signature"] = serde_json::to_value(kernel.sign_wrapped(
+    encoded["signature"] = serde_json::to_value(kernel.receipt_key().sign_wrapped(
         "chio.signed-admission-terminal-projection.v1",
         &chio_core::canonical::CanonicalBytes::from_serializable(&encoded["body"])?,
     )?)?;
     let tampered: SignedAdmissionTerminalProjectionV1 = serde_json::from_value(encoded)?;
     assert_eq!(
-        tampered.verify_integrity_embedded_key(),
+        tampered.verify(&authority, AdmissionAuthorityUse::Fresh),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
     Ok(())
@@ -1214,7 +1229,7 @@ fn signed_terminal_projection_rejects_channel_attachment_substitution(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = finalizing_tool_operation_with(channel_requirements());
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(89);
     let incident = AdmissionIncident::from_verified(
         &operation,
         &context,
@@ -1233,12 +1248,8 @@ fn signed_terminal_projection_rejects_channel_attachment_substitution(
         incident: Box::new(incident),
         receipt: Box::new(receipt),
     };
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )?;
+    let authority = original_authority(&operation, &kernel);
+    let envelope = kernel.sign(&operation, &projection, &full_projection_capabilities())?;
 
     let mut encoded = serde_json::to_value(&envelope)?;
     let attachments = encoded["body"]["source_operation"]["attachments"]
@@ -1249,13 +1260,13 @@ fn signed_terminal_projection_rejects_channel_attachment_substitution(
         .find(|attachment| attachment.get("ChannelReservationDigest").is_some())
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
     reservation["ChannelReservationDigest"] = serde_json::Value::String(AUTH_HASH.to_owned());
-    encoded["signature"] = serde_json::to_value(kernel.sign_wrapped(
+    encoded["signature"] = serde_json::to_value(kernel.receipt_key().sign_wrapped(
         "chio.signed-admission-terminal-projection.v1",
         &chio_core::canonical::CanonicalBytes::from_serializable(&encoded["body"])?,
     )?)?;
     let tampered: SignedAdmissionTerminalProjectionV1 = serde_json::from_value(encoded)?;
     assert_eq!(
-        tampered.verify_integrity_embedded_key(),
+        tampered.verify(&authority, AdmissionAuthorityUse::Fresh),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
     Ok(())
@@ -1265,7 +1276,7 @@ fn signed_terminal_projection_rejects_channel_attachment_substitution(
 fn signed_terminal_projection_envelope_rejects_signer_substitution() {
     let operation = finalizing_active_operation();
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(90);
     let metadata = receipt_metadata(
         &operation,
         &context,
@@ -1292,13 +1303,9 @@ fn signed_terminal_projection_envelope_rejects_signer_substitution() {
             obligation: None,
             channel_terminal: None,
         }));
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )
-    .expect("verified projection must produce a signed envelope");
+    let envelope = kernel
+        .sign(&operation, &projection, &full_projection_capabilities())
+        .expect("verified projection must produce a signed envelope");
 
     let mut encoded = serde_json::to_value(&envelope).expect("envelope must encode");
     encoded["body"]["signer_key"] =
@@ -1306,7 +1313,10 @@ fn signed_terminal_projection_envelope_rejects_signer_substitution() {
     let tampered: SignedAdmissionTerminalProjectionV1 =
         serde_json::from_value(encoded).expect("tampered wire value must decode structurally");
     assert!(matches!(
-        tampered.verify_integrity_embedded_key(),
+        tampered.verify(
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        ),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     ));
 }
@@ -1440,7 +1450,7 @@ fn terminal_replay_reference_is_typed_and_retained() {
         digest("incident_digest", POLICY_HASH),
     )
     .expect("incident must bind to the exact terminal projection");
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(91);
     let receipt = verified_refusal_receipt(
         &operation,
         &context,
@@ -1496,7 +1506,12 @@ fn terminal_replay_reference_is_typed_and_retained() {
         projection_digest: canonical_projection.projection_digest().clone(),
     };
     operation = operation
-        .apply_terminal_projection(&projection, &full_projection_capabilities())
+        .apply_terminal_projection(
+            &projection,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        )
         .expect("closed terminal projection must apply");
     assert_eq!(operation.dispatch_commit.as_ref(), Some(&dispatch_commit));
     assert!(operation.has_attachment(AdmissionAttachmentKind::ToolOutcome));
@@ -1535,7 +1550,7 @@ fn denied_after_delivery_projection_requires_participant_evidence() {
         reason: "delivered output does not match the committed output digest".to_string(),
         guard: "delivery_contract".to_string(),
     };
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(92);
     let receipt = VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         signed_projection_receipt_with_decision(
             &operation,
@@ -1549,7 +1564,7 @@ fn denied_after_delivery_projection_requires_participant_evidence() {
             denied_decision.clone(),
             &kernel,
         ),
-        &kernel.public_key(),
+        &original_authority(&operation, &kernel),
         &denied_decision,
         TOOL_SERVER,
         TOOL_NAME,
@@ -1642,12 +1657,22 @@ fn denied_after_delivery_projection_requires_participant_evidence() {
         ),
     ] {
         assert_eq!(
-            operation.apply_terminal_projection(&projection, &capabilities),
+            operation.apply_terminal_projection(
+                &projection,
+                &capabilities,
+                &original_authority(&operation, &kernel),
+                AdmissionAuthorityUse::Fresh,
+            ),
             Err(AdmissionOperationError::MissingProjectionCapability { capability })
         );
     }
     let terminal = operation
-        .apply_terminal_projection(&projection, &full_projection_capabilities())
+        .apply_terminal_projection(
+            &projection,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        )
         .expect("the complete denied projection must apply");
     assert_eq!(
         terminal.state(),
@@ -1689,7 +1714,12 @@ fn denied_after_delivery_projection_requires_participant_evidence() {
         observer_work: None,
     };
     assert_eq!(
-        operation.apply_terminal_projection(&stripped, &full_projection_capabilities()),
+        operation.apply_terminal_projection(
+            &stripped,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        ),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     );
 
@@ -1727,16 +1757,16 @@ fn refusal_receipt_qualification_rejects_foreign_or_success_evidence() {
     let operation = prepared_refusal_operation("req-123");
     let context = projection_context(&operation);
     let state = AdmissionOperationState::CompensatedBeforeDispatch;
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(93);
     let decision = Decision::Deny {
         reason: "operation refused".to_owned(),
         guard: "kernel".to_owned(),
     };
     let receipt = signed_refusal_receipt(&operation, &context, state, decision.clone(), &kernel);
-    let qualify = |receipt, expected_key: &chio_core::crypto::PublicKey| {
+    let qualify = |receipt, expected: &TestOriginalReceipt| {
         VerifiedAdmissionReceipt::from_kernel_verified_refusal(
             receipt,
-            expected_key,
+            &original_authority(&operation, expected),
             &decision,
             TOOL_SERVER,
             TOOL_NAME,
@@ -1745,9 +1775,9 @@ fn refusal_receipt_qualification_rejects_foreign_or_success_evidence() {
             state,
         )
     };
-    assert!(qualify(receipt.clone(), &kernel.public_key()).is_ok());
+    assert!(qualify(receipt.clone(), &kernel).is_ok());
     assert!(matches!(
-        qualify(receipt.clone(), &Keypair::generate().public_key()),
+        qualify(receipt.clone(), &test_kernel(121)),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     ));
     for change in 0..7 {
@@ -1772,10 +1802,10 @@ fn refusal_receipt_qualification_rejects_foreign_or_success_evidence() {
             }
             _ => unreachable!(),
         }
-        let changed = ChioReceipt::sign(body, &kernel).expect("changed receipt signs");
+        let changed = ChioReceipt::sign(body, kernel.receipt_key()).expect("changed receipt signs");
         assert!(
             matches!(
-                qualify(changed, &kernel.public_key()),
+                qualify(changed, &kernel),
                 Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
             ),
             "change {change}"
@@ -1786,7 +1816,7 @@ fn refusal_receipt_qualification_rejects_foreign_or_success_evidence() {
     };
     assert!(VerifiedAdmissionReceipt::from_kernel_verified_refusal(
         signed_refusal_receipt(&operation, &context, state, cancellation.clone(), &kernel),
-        &kernel.public_key(),
+        &original_authority(&operation, &kernel),
         &cancellation,
         TOOL_SERVER,
         TOOL_NAME,
@@ -1835,7 +1865,12 @@ fn tool_compensation_rejects_public_incident_projection() -> Result<(), Box<dyn 
     };
 
     assert_eq!(
-        operation.apply_terminal_projection(&projection, &full_projection_capabilities()),
+        operation.apply_terminal_projection(
+            &projection,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &test_kernel(97)),
+            AdmissionAuthorityUse::Fresh,
+        ),
         Err(AdmissionOperationError::TerminalReplayMismatch)
     );
     Ok(())
@@ -1845,16 +1880,22 @@ fn tool_compensation_rejects_public_incident_projection() -> Result<(), Box<dyn 
 fn tool_compensation_rejects_persisted_incident_replay() -> Result<(), Box<dyn std::error::Error>> {
     let operation = prepared_refusal_operation("persisted-incident-tool-compensation");
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(94);
     let receipt = verified_refusal_receipt(
         &operation,
         &context,
         AdmissionOperationState::CompensatedBeforeDispatch,
         &kernel,
     );
-    let projection = verified_pre_dispatch_compensation_projection(&operation, context, receipt)?;
-    let terminal =
-        operation.apply_terminal_projection(&projection, &full_projection_capabilities())?;
+    let authority = original_authority(&operation, &kernel);
+    let projection =
+        verified_pre_dispatch_compensation_projection(&operation, context, receipt, &authority)?;
+    let terminal = operation.apply_terminal_projection(
+        &projection,
+        &full_projection_capabilities(),
+        &authority,
+        AdmissionAuthorityUse::Fresh,
+    )?;
     assert!(matches!(
         terminal.terminal_replay(),
         Some(AdmissionTerminalReplay::Receipt { .. })
@@ -1876,7 +1917,7 @@ fn tool_compensation_rejects_persisted_incident_replay() -> Result<(), Box<dyn s
 fn compensation_projection_rejects_a_receipt_from_another_operation() {
     let operation = prepared_refusal_operation("req-123");
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(95);
     let receipt = verified_refusal_receipt(
         &operation,
         &context,
@@ -1888,7 +1929,8 @@ fn compensation_projection_rejects_a_receipt_from_another_operation() {
         verified_pre_dispatch_compensation_projection(
             &foreign,
             projection_context(&foreign),
-            receipt
+            receipt,
+            &original_authority(&foreign, &kernel),
         ),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     ));
@@ -1899,7 +1941,7 @@ fn unknown_terminal_envelope_requires_receipt_and_closed_body_shape(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = finalizing_tool_operation_with(channel_requirements());
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(96);
     let incident = AdmissionIncident::from_verified(
         &operation,
         &context,
@@ -1918,13 +1960,9 @@ fn unknown_terminal_envelope_requires_receipt_and_closed_body_shape(
         incident: Box::new(incident),
         receipt: Box::new(receipt),
     };
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-        &operation,
-        &projection,
-        &full_projection_capabilities(),
-        &kernel,
-    )?;
-    let verified = envelope.verify_integrity_embedded_key()?;
+    let authority = original_authority(&operation, &kernel);
+    let envelope = kernel.sign(&operation, &projection, &full_projection_capabilities())?;
+    let verified = envelope.verify(&authority, AdmissionAuthorityUse::Fresh)?;
     assert_eq!(
         verified.terminal_operation().attachments(),
         operation.attachments()
@@ -1961,13 +1999,13 @@ fn unknown_terminal_envelope_requires_receipt_and_closed_body_shape(
         encoded["body"]["manifest_json"] = serde_json::json!(STANDARD.encode(&manifest_bytes));
         encoded["body"]["terminal_operation"]["terminal_replay"]["receipt"]["projection_digest"] =
             serde_json::json!(sha256_hex(&manifest_bytes));
-        encoded["signature"] = serde_json::to_value(kernel.sign_wrapped(
+        encoded["signature"] = serde_json::to_value(kernel.receipt_key().sign_wrapped(
             "chio.signed-admission-terminal-projection.v1",
             &chio_core::canonical::CanonicalBytes::from_serializable(&encoded["body"])?,
         )?)?;
         let tampered: SignedAdmissionTerminalProjectionV1 = serde_json::from_value(encoded)?;
         assert_eq!(
-            tampered.verify_integrity_embedded_key(),
+            tampered.verify(&authority, AdmissionAuthorityUse::Fresh),
             Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
         );
     }

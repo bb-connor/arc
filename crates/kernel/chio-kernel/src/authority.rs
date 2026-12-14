@@ -714,7 +714,7 @@ pub(crate) mod tests {
         RoleSigner::new(AuthorityRole::Capability, Arc::new(key.clone()))
     }
 
-    fn local_snapshot() -> Result<KernelAuthoritySnapshot, Box<dyn std::error::Error>> {
+    pub(super) fn local_snapshot() -> Result<KernelAuthoritySnapshot, Box<dyn std::error::Error>> {
         let slots = KernelAuthorities::derive_local(&LocalRootSeed::new([42; 32]))?;
         Ok(KernelAuthoritySnapshot::new(
             Arc::new(slots),
