@@ -2090,11 +2090,6 @@ files = ["crates/platform/chio-control-plane/src/trust_control/finding_challenge
 first_seen = "b6daa36f52"
 
 [[schema]]
-value = "chio.finding.current-listing-assertion.v1"
-files = ["crates/economy/chio-open-market/src/finding_pheromone.rs"]
-first_seen = "a2ff5292e4"
-
-[[schema]]
 value = "chio.finding.defect.v1"
 files = ["crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs"]
 first_seen = "b6daa36f52"

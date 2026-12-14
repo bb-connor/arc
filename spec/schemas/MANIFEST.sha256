@@ -1,4 +1,4 @@
-a1b3c07a8810996f74f833489f1a10eeeffceb2e90fd173bacdbb3d5c2fb7e04  spec/schemas/MANIFEST.sha256
+7a7dd169d6b2964f6ab88023c4f0b8e9a9974bf0fb073558996070a57c047006  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -423,7 +423,6 @@ a1ea294e00a23ced0d2b7e03e7d97015296bcf8622d3f6b964559f90f218a1ee  spec/schemas/c
 01274d2e1a55b3a8bb8d6f9b0df3c4ede097a4c2b2920564772e382305a34f03  spec/schemas/chio-wire/v1/finding/anchor-checkpoint-publication.schema.json
 05981805831c975203484b2c1a9f6a62669527ec2219e190667032f56e576d10  spec/schemas/chio-wire/v1/finding/audit-seed-witness.schema.json
 92e854eaeb27becaadc356f84e409f99dad16f410f6c06e9da4777e5d1283af3  spec/schemas/chio-wire/v1/finding/bond-store-snapshot.schema.json
-afb6fcaa68e8ec066a03e8852da83f262b197bb3a7b9d5e6ef2ce8f40fa40e74  spec/schemas/chio-wire/v1/finding/current-listing-assertion.schema.json
 1e9ea66002781965983ebec6c6728a1f3a411c498164198331ce3817995de7ce  spec/schemas/chio-wire/v1/finding/finding-admission-body.schema.json
 b2f6f2bb476691428796813f47c85c62f1b06edbd5ceefa68682af2e50b2142c  spec/schemas/chio-wire/v1/finding/finding-audit-epoch-body.schema.json
 c084640d63f7719cbdc7b8d09a32916695177726d312578070f8ba6a8855377e  spec/schemas/chio-wire/v1/finding/finding-audit-report-body.schema.json
@@ -866,4 +865,4 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 fbb770c373b9131b308cc12b6ca546da169ec7c65394e2f70fa7427c1784249c  spec/schemas/financial-credential-defs.v1.schema.json
 d73935014aa104f305f1d199d95e25a460bb2762aaacb6270d911e1a52a18b52  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
-03df0ec9b80b12a04b042aa70c37accc555c4823dccb2dc518c53b6e89a23ad9  spec/schemas/registry.json
+3323c0d50c16b819dfbb4f7c26292c5be32557e322f59adb72b67909e9132953  spec/schemas/registry.json

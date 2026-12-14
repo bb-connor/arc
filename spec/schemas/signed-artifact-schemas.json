@@ -1718,13 +1718,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-finding/v1/claim-allocation.schema.json"
     },
     {
-      "schema": "chio.finding.current-listing-assertion.v1",
-      "artifactKind": "finding_current_listing_assertion",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/current-listing-assertion.schema.json",
-      "title": "Chio finding current listing assertion signed body"
-    },
-    {
       "schema": "chio.finding.failed-delivery.v1",
       "artifactKind": "finding_failed_delivery",
       "introducedBy": "finding-market-v1",

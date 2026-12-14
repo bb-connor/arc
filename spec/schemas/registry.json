@@ -2674,12 +2674,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/finding/finding-claim-allocation-body.schema.json"
     },
     {
-      "schema": "chio.finding.current-listing-assertion.v1",
-      "artifactKind": "finding_current_listing_assertion",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/current-listing-assertion.schema.json"
-    },
-    {
       "schema": "chio.finding.failed-delivery.v1",
       "artifactKind": "finding_failed_delivery",
       "introducedBy": "finding-market-v1",

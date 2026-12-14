@@ -200,7 +200,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.finding.challenge-verifier-profile.v1`: `finding/finding-challenge-verifier-profile-body.schema.json`
 - `chio.finding.challenge.v1`: `finding/finding-challenge-body.schema.json`
 - `chio.finding.claim-allocation.v1`: `finding/finding-claim-allocation-body.schema.json`
-- `chio.finding.current-listing-assertion.v1`: `finding/current-listing-assertion.schema.json`
 - `chio.finding.failed-delivery.v1`: `finding/finding-failed-delivery-body.schema.json`
 - `chio.finding.finalized-bond-snapshot.v1`: `finding/finding-finalized-bond-snapshot-body.schema.json`
 - `chio.finding.hosted-api-key-lifecycle.v1`: `finding/hosted-api-key-lifecycle.schema.json`

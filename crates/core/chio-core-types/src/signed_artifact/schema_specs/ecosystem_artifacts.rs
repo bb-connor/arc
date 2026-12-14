@@ -314,10 +314,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "finding_bond_store_snapshot",
     ),
     signing_wrapper(
-        "chio.finding.current-listing-assertion.v1",
-        "finding_current_listing_assertion",
-    ),
-    signing_wrapper(
         "chio.finding.hosted-api-key-lifecycle.v1",
         "finding_hosted_api_key_lifecycle",
     ),

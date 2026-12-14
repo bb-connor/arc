@@ -1434,7 +1434,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 290);
 }
 
 #[test]
@@ -1712,9 +1712,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (291, 2, 0, 73, 49, 1)
+        (290, 2, 0, 73, 49, 1)
     );
-    assert_eq!(registry.len(), 416);
+    assert_eq!(registry.len(), 415);
 }
 
 #[test]
