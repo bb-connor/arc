@@ -6,9 +6,11 @@ use std::sync::Arc;
 
 use chio_core_types::{
     canonical_json_bytes, AuthorityRole, Hash, Keypair, MerkleTree, PublicKey, RoleSigner,
-    SealPublicKey, Signer as _,
+    Signer as _,
 };
 use chio_test_support::prelude::*;
+
+use crate::test_support::{enrolled_genesis_policy, test_cold_root, UNDERIVED_LOG_ID};
 
 use super::{synchronization_page, verify_retained_history, KeyLogPin, KeyLogSyncResponse};
 use crate::{
@@ -50,10 +52,28 @@ fn long_log() -> Log {
         Arc::new(Keypair::from_seed(&[0x12; 32])),
     );
     let witness = Keypair::from_seed(&[0x13; 32]);
-    let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+    let active = lifecycle_key(0);
+    let mut genesis = KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+        log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
+        sequence: 0,
+        event_id: EventId::new("event.0").test_unwrap(),
+        previous_event_hash: None,
+        authority_id: AuthorityId::new("authority.paging").test_unwrap(),
+        key_id: active.public_key().id(),
+        public_key: active.public_key(),
+        operation: KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        effective_at: START,
+        verify_until: None,
+        reason: None,
+        issued_at: START,
+    };
+    let config = KeyLogPolicyConfig {
         role: AuthorityRole::Receipt,
-        cold_root: SealPublicKey::from_bytes(&[0x5a; 64]).test_unwrap(),
-        log_id: LogId::new("log.paging").test_unwrap(),
+        cold_root: test_cold_root().test_unwrap().public_key().clone(),
+        log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
         authority_id: AuthorityId::new("authority.paging").test_unwrap(),
         bootstrap_key: bootstrap.public_key(),
         operator_key: operator.public_key().test_unwrap(),
@@ -66,10 +86,9 @@ fn long_log() -> Log {
         recovery_keys: BTreeMap::new(),
         recovery_threshold: 0,
         max_checkpoint_future_skew: 0,
-    })
-    .test_unwrap();
+    };
+    let policy = enrolled_genesis_policy(config, &mut genesis).test_unwrap();
     let roster_binding = policy.witness_roster_binding().test_unwrap();
-    let active = lifecycle_key(0);
 
     let body = |sequence: usize,
                 previous: Option<Hash>,
@@ -91,7 +110,6 @@ fn long_log() -> Log {
     };
 
     let mut events = Vec::with_capacity(LOG_EVENTS);
-    let genesis = body(0, None, &active.public_key(), KeyLogOperation::Genesis);
     events.push(SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
             BootstrapAuthorization::sign(&genesis, &bootstrap).test_unwrap(),

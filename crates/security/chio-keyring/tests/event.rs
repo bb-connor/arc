@@ -105,7 +105,7 @@ fn recovery_authorizations_are_sorted_and_bounded_before_vector_growth() {
 }
 
 fn genesis(bootstrap: &Keypair, authority: &Keypair) -> SignedKeyLogEvent {
-    let body = KeyLogEventBody {
+    let mut body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: LogId::new("log.enterprise.test").test_unwrap(),
         sequence: 0,
@@ -114,12 +114,15 @@ fn genesis(bootstrap: &Keypair, authority: &Keypair) -> SignedKeyLogEvent {
         authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
         key_id: authority.public_key().id(),
         public_key: authority.public_key(),
-        operation: KeyLogOperation::Genesis,
+        operation: KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
         effective_at: 1_000,
         verify_until: None,
         reason: Some(EventReason::new("initial authority key").test_unwrap()),
         issued_at: 1_000,
     };
+    body.log_id = chio_keyring::genesis_derived_log_id(&body).test_unwrap();
     let authorization = BootstrapAuthorization::sign(&body, bootstrap).test_unwrap();
     SignedKeyLogEvent {
         body,

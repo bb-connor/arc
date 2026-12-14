@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core_types::crypto::SignedOperatorEnrolment;
 use chio_core_types::{AuthorityRole, Hash, KeyId, PublicKey, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,6 @@ use crate::{
 mod mixed;
 mod prepare;
 
-pub use prepare::genesis_derived_log_id;
 
 pub use mixed::KeyLogHistoryLeaf;
 use mixed::{HistoryEntry, KeyEventTip};
@@ -35,6 +35,11 @@ pub struct KeyLogPolicy {
     pub(crate) auditor_keys: BTreeMap<String, PublicKey>,
     pub(crate) independent_role_key_ids: BTreeSet<KeyId>,
     pub(crate) max_checkpoint_future_skew: u64,
+    /// The cold root's out-of-log enrolment of `bootstrap_key` for
+    /// `log_id`, and every known revocation of it (w2a B2). Detached
+    /// evidence: outside the configuration binding.
+    pub(crate) bootstrap_enrolment: Option<SignedOperatorEnrolment>,
+    pub(crate) bootstrap_enrolment_revocations: Vec<SignedOperatorEnrolment>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +115,8 @@ impl KeyLogPolicy {
             auditor_keys: BTreeMap::new(),
             independent_role_key_ids: role_key_ids,
             max_checkpoint_future_skew,
+            bootstrap_enrolment: None,
+            bootstrap_enrolment_revocations: Vec::new(),
         })
     }
 
@@ -236,6 +243,22 @@ impl KeyLogPolicy {
             max_checkpoint_future_skew: self.max_checkpoint_future_skew,
         })?;
         Ok(chio_core_types::sha256(&canonical))
+    }
+
+    /// Install the cold root's enrolment of the bootstrap key and every
+    /// known revocation of it, once. They are checked whenever a Genesis is
+    /// authorized or replayed, not here.
+    pub fn with_bootstrap_enrolment(
+        mut self,
+        enrolment: SignedOperatorEnrolment,
+        revocations: Vec<SignedOperatorEnrolment>,
+    ) -> Result<Self> {
+        if self.bootstrap_enrolment.is_some() {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        self.bootstrap_enrolment = Some(enrolment);
+        self.bootstrap_enrolment_revocations = revocations;
+        Ok(self)
     }
 
     /// Install the time roots once. Replacing them would leave obsolete
@@ -798,10 +821,14 @@ impl KeyLogState {
                 ));
             }
             match &event.body.operation {
-                KeyLogOperation::Genesis => {
+                KeyLogOperation::Genesis { role } => {
+                    if *role != policy.role {
+                        return Err(KeyringError::RoleRefused);
+                    }
                     if expected_sequence != 0 || state.current_key_id.is_some() {
                         return Err(KeyringError::StateInvariant("genesis must be first"));
                     }
+                    policy.verify_genesis_enrolment(&event.body)?;
                     event.verify_genesis(&policy.bootstrap_key)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
                     state.keys.insert(

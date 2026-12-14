@@ -5,38 +5,14 @@
 //! for its position or lifecycle. It signs nothing. Append replays the
 //! signed event inside the write transaction, and that replay decides.
 
+use chio_core_types::crypto::{OperatorEnrolmentAction, OperatorEnrolmentBody};
 use chio_core_types::PublicKey;
 
 use super::{KeyLogPolicy, KeyLogState};
-use crate::event::domain_hash;
 use crate::{
-    EventId, EventReason, KeyAuthorizationSlot, KeyLogEventBody, KeyLogOperation, KeyStatus,
+    genesis_derived_log_id, EventId, EventReason, KeyAuthorizationSlot, KeyLogEventBody, KeyLogOperation, KeyStatus,
     KeyringError, LogId, RecoveryAuthorizerId, Result, KEY_LOG_EVENT_SCHEMA,
 };
-
-/// Domain of the derived key-log id (f1-key-log, K7).
-const LOG_ID_DOMAIN: &[u8] = b"chio.key-log.log-id.v1\0";
-
-/// The f1-key-log derived id of a Genesis body: `0x` and lowercase hex
-/// SHA-256(`chio.key-log.log-id.v1\0` || canonical body without `log_id`).
-pub fn genesis_derived_log_id(body: &KeyLogEventBody) -> Result<LogId> {
-    if body.operation != KeyLogOperation::Genesis
-        || body.sequence != 0
-        || body.previous_event_hash.is_some()
-    {
-        return Err(KeyringError::StateInvariant(
-            "only a first Genesis body derives a log id",
-        ));
-    }
-    let mut value = serde_json::to_value(body)
-        .map_err(|_| KeyringError::StateInvariant("genesis body does not serialize"))?;
-    value
-        .as_object_mut()
-        .and_then(|members| members.remove("log_id"))
-        .ok_or(KeyringError::StateInvariant("genesis body has no log id"))?;
-    let canonical = chio_core_types::canonical_json_bytes(&value)?;
-    LogId::new(domain_hash(LOG_ID_DOMAIN, &canonical)?.to_string())
-}
 
 /// The log's own id for the event at `sequence`: the operation name and
 /// the sequence, unique within one log.
@@ -54,7 +30,7 @@ impl KeyLogEventBody {
         verify_until: Option<u64>,
         issued_at: u64,
     ) -> Result<Self> {
-        let operation = KeyLogOperation::Genesis;
+        let operation = KeyLogOperation::Genesis { role: policy.role };
         let mut body = Self {
             schema: KEY_LOG_EVENT_SCHEMA.to_string(),
             log_id: policy.log_id.clone(),
@@ -116,7 +92,7 @@ impl KeyLogPolicy {
         use KeyAuthorizationSlot::{ActiveKey, Bootstrap, NewKey, OldKey};
         let Some(state) = state else {
             return match (&body.operation, slot) {
-                (KeyLogOperation::Genesis, Bootstrap) => Ok(self.bootstrap_key.clone()),
+                (KeyLogOperation::Genesis { .. }, Bootstrap) => Ok(self.bootstrap_key.clone()),
                 _ => Err(KeyringError::InvalidAuthorizationSet),
             };
         };
@@ -146,12 +122,14 @@ impl KeyLogPolicy {
         }
     }
 
-    /// K7 / w2a B2: the Genesis body names this log's derived id and a leaf
-    /// key distinct from the bootstrap and checkpoint keys, and the pinned
-    /// cold root has enrolled the bootstrap key for that id. Until the
-    /// enrolment statement is verified here every Genesis is refused: a
-    /// policy pin alone confers no trust.
+    /// K7 / w2a B2: the Genesis body names this log's role and derived id
+    /// and a leaf key distinct from every policy key, and the pinned cold
+    /// root has enrolled the bootstrap key for that id with no revocation.
+    /// A policy pin alone confers no trust.
     pub fn verify_genesis_enrolment(&self, body: &KeyLogEventBody) -> Result<()> {
+        if body.operation != (KeyLogOperation::Genesis { role: self.role }) {
+            return Err(KeyringError::RoleRefused);
+        }
         let derived = genesis_derived_log_id(body)?;
         if body.log_id != derived || self.log_id != derived {
             return Err(KeyringError::IdentityMismatch);
@@ -164,9 +142,50 @@ impl KeyLogPolicy {
             return Err(KeyringError::InvalidTimeOrdering);
         }
         self.check_new_leaf_key(body)?;
-        Err(KeyringError::SealRejected(
-            "the bootstrap key has no verified cold-root enrolment",
-        ))
+        self.verify_bootstrap_enrolment()
+    }
+
+    /// The cold root enrolled exactly this policy's bootstrap key for this
+    /// log id, and no known revocation ends it. Every revocation must be
+    /// a cold-root revocation of this same pair, whatever its order.
+    fn verify_bootstrap_enrolment(&self) -> Result<()> {
+        let enrolment = self
+            .bootstrap_enrolment
+            .as_ref()
+            .ok_or(KeyringError::SealRejected(
+                "the bootstrap key has no cold-root enrolment",
+            ))?
+            .verify(&self.cold_root)
+            .map_err(|_| KeyringError::SealRejected("enrolment is not sealed by the cold root"))?;
+        let names_this_pair = |body: &OperatorEnrolmentBody| {
+            body.log_id == self.log_id.as_str() && body.operator_key == self.bootstrap_key
+        };
+        if enrolment.body().action != OperatorEnrolmentAction::Enrol
+            || !names_this_pair(enrolment.body())
+        {
+            return Err(KeyringError::SealRejected(
+                "enrolment does not enrol this log's bootstrap key",
+            ));
+        }
+        if self.bootstrap_key == self.operator_key {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        if let Some(revocation) = self.bootstrap_enrolment_revocations.first() {
+            let revocation = revocation.verify(&self.cold_root).map_err(|_| {
+                KeyringError::SealRejected("revocation is not sealed by the cold root")
+            })?;
+            if revocation.body().action != OperatorEnrolmentAction::Revoke
+                || !names_this_pair(revocation.body())
+            {
+                return Err(KeyringError::SealRejected(
+                    "revocation evidence names another enrolment",
+                ));
+            }
+            return Err(KeyringError::SealRejected(
+                "the bootstrap key's enrolment is revoked",
+            ));
+        }
+        Ok(())
     }
 
     /// The body's leaf key is its own and differs from every policy key.
@@ -236,7 +255,7 @@ impl KeyLogState {
             Ok(())
         };
         match &body.operation {
-            KeyLogOperation::Genesis => {
+            KeyLogOperation::Genesis { .. } => {
                 Err(KeyringError::StateInvariant("genesis must be first"))
             }
             KeyLogOperation::Rotate {
