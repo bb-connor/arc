@@ -939,7 +939,7 @@ and
     },
     {
       "id": "governance.roster_rotate",
-      "title": "FROST roster rotation",
+      "title": "Quorum roster rotation",
       "mode": "receipt_backed",
       "destructive": true,
       "cross_org_visibility": "federated",
