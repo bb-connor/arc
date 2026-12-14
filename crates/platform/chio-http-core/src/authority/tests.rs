@@ -48,15 +48,15 @@ fn signed_capability_token_json_with_scope(issuer: &Keypair, id: &str, scope: Ch
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: issuer.public_key().id(),
             scope,
             issued_at: now.saturating_sub(60),
             expires_at: now + 3600,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .test_unwrap();
     serde_json::to_string(&token).test_unwrap()
@@ -72,8 +72,8 @@ fn signed_direct_v2_capability_token_json(issuer: &Keypair, id: &str) -> String 
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: issuer.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: issuer.public_key().id(),
                 scope,
                 issued_at: now.saturating_sub(60),
                 expires_at: now + 3600,
@@ -89,7 +89,7 @@ fn signed_direct_v2_capability_token_json(issuer: &Keypair, id: &str) -> String 
             },
             budget_share_bps: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .test_unwrap();
     serde_json::to_string(&token).test_unwrap()
@@ -105,25 +105,54 @@ fn caller() -> CallerIdentity {
     }
 }
 
+fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(keypair.clone()))
+}
+
+fn capability_signer(issuer: &Keypair) -> RoleSigner {
+    role_signer(AuthorityRole::Capability, issuer)
+}
+
+/// Fresh, role-disjoint signers whose Capability slot is `capability`.
+fn signers_with_capability(capability: &Keypair) -> HttpAuthoritySigners {
+    HttpAuthoritySigners {
+        receipt: role_signer(AuthorityRole::Receipt, &Keypair::generate()),
+        dispatch: role_signer(AuthorityRole::Dispatch, &Keypair::generate()),
+        capability: capability_signer(capability),
+    }
+}
+
+fn role_signers() -> HttpAuthoritySigners {
+    signers_with_capability(&Keypair::generate())
+}
+
+fn ephemeral_builder() -> HttpAuthorityBuilder {
+    HttpAuthority::builder()
+        .allow_ephemeral_receipt_log(true)
+        .allow_ephemeral_revocation_store(true)
+}
+
 fn authority() -> HttpAuthority {
-    HttpAuthority::new_ephemeral(Keypair::generate(), "policy-hash".to_string())
+    ephemeral_builder()
+        .build(role_signers(), "policy-hash".to_string())
+        .test_unwrap()
 }
 
 fn authority_with_issuer() -> (HttpAuthority, Keypair) {
     let issuer = Keypair::generate();
     (
-        HttpAuthority::new_ephemeral(issuer.clone(), "policy-hash".to_string()),
+        ephemeral_builder()
+            .build(signers_with_capability(&issuer), "policy-hash".to_string())
+            .test_unwrap(),
         issuer,
     )
 }
 
 fn authority_with_trusted_issuer(trusted_issuer: PublicKey) -> HttpAuthority {
-    HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-        Keypair::generate(),
-        "policy-hash".to_string(),
-        Arc::new(InMemoryApprovalStore::new()),
-        vec![trusted_issuer],
-    )
+    ephemeral_builder()
+        .trusted_capability_issuers(vec![trusted_issuer])
+        .build(role_signers(), "policy-hash".to_string())
+        .test_unwrap()
 }
 
 fn authority_with_strict_execution_nonce() -> HttpAuthority {
@@ -207,7 +236,9 @@ fn safe_get_input<'a>(query: &'a HashMap<String, String>) -> HttpAuthorityInput<
 
 #[test]
 fn new_is_failclosed_without_a_durable_store() {
-    let authority = HttpAuthority::new(Keypair::generate(), "policy-hash".to_string());
+    let authority = HttpAuthority::builder()
+        .build(role_signers(), "policy-hash".to_string())
+        .test_unwrap();
     let query = HashMap::new();
     let error = authority.evaluate(safe_get_input(&query)).test_unwrap_err();
     let message = error.to_string();
@@ -225,7 +256,9 @@ fn failclosed_authority_surfaces_durability_error_for_denied_projection() {
     // durability gate runs before the projection guard, so without this the
     // authority would return a signed deny receipt and silently drop the denial
     // audit record until an allowed request happened to surface the error.
-    let authority = HttpAuthority::new(Keypair::generate(), "policy-hash".to_string());
+    let authority = HttpAuthority::builder()
+        .build(role_signers(), "policy-hash".to_string())
+        .test_unwrap();
     let query = HashMap::new();
     let error = authority
         .evaluate(HttpAuthorityInput {
@@ -286,7 +319,7 @@ fn builder_with_durable_stores_evaluates_without_persistence_deny(
             outcome_store,
             authority_store.mutation_fence(),
         )
-        .build(Keypair::generate(), sha256_hex(b"policy"))?;
+        .build(role_signers(), sha256_hex(b"policy"))?;
 
     let query = HashMap::new();
     let result = authority.evaluate(safe_get_input(&query)).test_unwrap();
@@ -495,12 +528,10 @@ fn approval_store_constructor_fails_closed_without_durable_stores() {
     let issuer = Keypair::generate();
     let capability = signed_capability_token_json(&issuer, "cap-durable-gate");
 
-    let fail_closed = HttpAuthority::new_with_approval_store_and_trusted_issuers(
-        issuer.clone(),
-        "policy-hash".to_string(),
-        Arc::new(InMemoryApprovalStore::new()),
-        Vec::new(),
-    );
+    let fail_closed = HttpAuthority::builder()
+        .approval_store(Arc::new(InMemoryApprovalStore::new()))
+        .build(signers_with_capability(&issuer), "policy-hash".to_string())
+        .test_unwrap();
     let error = fail_closed
         .evaluate(HttpAuthorityInput {
             request_id: "req-fail-closed".to_string(),
@@ -528,12 +559,10 @@ fn approval_store_constructor_fails_closed_without_durable_stores() {
         "fail-closed constructor must refuse a side effect for missing durable persistence, got {error}"
     );
 
-    let ephemeral = HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers(
-        issuer.clone(),
-        "policy-hash".to_string(),
-        Arc::new(InMemoryApprovalStore::new()),
-        Vec::new(),
-    );
+    let ephemeral = ephemeral_builder()
+        .approval_store(Arc::new(InMemoryApprovalStore::new()))
+        .build(signers_with_capability(&issuer), "policy-hash".to_string())
+        .test_unwrap();
     let allowed = ephemeral
         .evaluate(HttpAuthorityInput {
             request_id: "req-ephemeral".to_string(),
@@ -720,7 +749,7 @@ fn revoked_presented_capability_denies_deny_by_default() -> Result<(), Box<dyn s
         .receipt_store(receipt_store)
         .revocation_store(revocation_store)
         .trusted_capability_issuers(vec![external_issuer.public_key()])
-        .build(Keypair::generate(), "policy-hash".to_string())?;
+        .build(role_signers(), "policy-hash".to_string())?;
 
     let capability = signed_capability_token_json(&external_issuer, "cap-revoked");
     let query = HashMap::new();
@@ -1693,15 +1722,15 @@ fn http_projection_guard_err_quotes_arguments_so_it_declares_unsafe() {
     let capability = chio_core_types::capability::token::CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-http-projection".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &capability_signer(&keypair),
     )
     .test_unwrap();
     let request = chio_kernel::ToolCallRequest {
@@ -1709,7 +1738,7 @@ fn http_projection_guard_err_quotes_arguments_so_it_declares_unsafe() {
         capability,
         tool_name: HTTP_AUTHORITY_TOOL_NAME.to_string(),
         server_id: HTTP_AUTHORITY_SERVER_ID.to_string(),
-        agent_id: keypair.public_key().to_hex(),
+        agent_id: keypair.public_key().id().to_hex(),
         arguments: serde_json::json!(marker),
         dpop_proof: None,
         execution_nonce: None,

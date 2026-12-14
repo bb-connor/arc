@@ -9,7 +9,8 @@ use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_http_core::{
     CallerIdentity, HttpAuthority, HttpAuthorityError, HttpAuthorityInput, HttpAuthorityPolicy,
-    HttpMethod, HttpReceipt, PreparedHttpEvaluation, TransportDenyInput, Verdict,
+    HttpAuthoritySigners, HttpMethod, HttpReceipt, PreparedHttpEvaluation, TransportDenyInput,
+    Verdict,
 };
 
 use crate::error::ChioTowerError;
@@ -80,34 +81,41 @@ pub struct ChioEvaluator {
 }
 
 impl ChioEvaluator {
-    /// Create a fail-closed evaluator with the given keypair and policy hash.
+    /// Create a fail-closed evaluator with the given role signers and policy
+    /// hash.
     ///
     /// No durable store is attached, so the first mediated call denies until a
     /// durable store is wired through [`ChioEvaluator::builder`]. Use
     /// [`ChioEvaluator::new_ephemeral`] for a local scaffold that intends
     /// in-memory persistence.
-    pub fn new(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            authority: HttpAuthority::new(keypair, policy_hash),
+    pub fn new(signers: HttpAuthoritySigners, policy_hash: String) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            authority: HttpAuthority::builder().build(signers, policy_hash)?,
             identity_extractor: crate::identity::extract_identity,
             route_resolver: default_route_resolver,
             fail_open: false,
             receipt_sink: None,
             allow_ephemeral: false,
-        }
+        })
     }
 
     /// Create an explicitly ephemeral evaluator (in-memory receipt log and
     /// revocation store) for local scaffolds and tests.
-    pub fn new_ephemeral(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            authority: HttpAuthority::new_ephemeral(keypair, policy_hash),
+    pub fn new_ephemeral(
+        signers: HttpAuthoritySigners,
+        policy_hash: String,
+    ) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            authority: HttpAuthority::builder()
+                .allow_ephemeral_receipt_log(true)
+                .allow_ephemeral_revocation_store(true)
+                .build(signers, policy_hash)?,
             identity_extractor: crate::identity::extract_identity,
             route_resolver: default_route_resolver,
             fail_open: false,
             receipt_sink: None,
             allow_ephemeral: true,
-        }
+        })
     }
 
     /// Start building an evaluator backed by durable receipt and revocation
