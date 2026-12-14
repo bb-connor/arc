@@ -209,6 +209,7 @@ pub(crate) async fn verify_runtime_role(pool: &PgPool) -> Result<(), HostedMarke
         || bypasses_rls
         || can_create_role
         || can_create_database
+        || can_replicate
         || inherits_roles
         || has_role_memberships
     {

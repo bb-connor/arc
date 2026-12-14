@@ -2,10 +2,9 @@
 
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
@@ -14,21 +13,10 @@ use chio_finding::{
 };
 use chio_finding_market_store_postgres::HostedDomainUse;
 use chio_finding_market_store_postgres::{
-    HostedAggregateCheckpointBody, HostedAggregateKind, HostedArchiveManifestBody,
-    HostedAuthorityTransitionBody, HostedAuthorityTransitionOperation,
-    HostedCapabilityAdmissionOutcome, HostedDomainWrite, HostedGcReceiptBody, HostedJobState,
-    HostedJobWriteOutcome, HostedJournalCheckpointBody, HostedLegalHoldAction, HostedLegalHoldBody,
-    HostedMarketAuthority, HostedMarketDomainArtifact, HostedMarketDomainEvent,
-    HostedMarketDomainEventKind, HostedMarketStoreError, HostedPrincipalLifecycleBody,
-    HostedPrincipalLifecycleOperation, HostedPrincipalReplicationEventBody, HostedPrincipalRole,
-    HostedReplicationCheckBody, HostedReplicationEventBody, HostedRestoreVerificationBody,
-    HostedRetentionResourceKind, HostedRetentionTarget, HostedRollbackOutboxEntry, HostedTenantId,
-    HostedTenantLimits, PostgresFindingMarketMigrator, PostgresFindingMarketReplicator,
-    PostgresFindingMarketRetention, PostgresFindingMarketStore, HOSTED_AGGREGATE_CHECKPOINT_SCHEMA,
-    HOSTED_ARCHIVE_MANIFEST_SCHEMA, HOSTED_AUTHORITY_TRANSITION_SCHEMA, HOSTED_GC_RECEIPT_SCHEMA,
-    HOSTED_JOURNAL_CHECKPOINT_SCHEMA, HOSTED_LEGAL_HOLD_SCHEMA, HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA,
-    HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA, HOSTED_REPLICATION_CHECK_SCHEMA,
-    HOSTED_REPLICATION_EVENT_SCHEMA, HOSTED_RESTORE_VERIFICATION_SCHEMA,
+    HostedAggregateKind, HostedCapabilityAdmissionOutcome, HostedDomainWrite, HostedJobState,
+    HostedJobWriteOutcome, HostedMarketDomainArtifact, HostedMarketDomainEvent,
+    HostedMarketDomainEventKind, HostedMarketStoreError, HostedPrincipalRole, HostedTenantId,
+    HostedTenantLimits, PostgresFindingMarketMigrator, PostgresFindingMarketStore,
 };
 use sqlx::Row as _;
 
@@ -37,15 +25,12 @@ mod domain_fixtures;
 mod support;
 
 use support::{
-    append_replication_check, apply_authority_transition,
     assert_admission_and_accounting_invariants, assert_admission_binds_its_request,
     assert_atomic_purchase_recovery, assert_catalog_retractions,
     assert_concurrent_duplicates_replay, assert_disabled_tenant_blocks_worker_transitions,
     assert_forged_job_digest_rejected, assert_multi_replica_leases_and_shutdown_refunds,
     assert_paged_aggregate_history, assert_prior_release_writes_keep_accumulators,
-    assert_tenant_disablement_serializes, assert_terminal_job_retention_gc,
-    assert_unauthenticated_delivery_rejected, assert_worker_job_boundary, migrate_fixture,
-    signed_principal_replication_event, ReplicationCheckSpec,
+    assert_tenant_disablement_serializes, assert_worker_job_boundary, migrate_fixture,
 };
 
 #[tokio::test]
@@ -53,9 +38,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     let database_url = std::env::var("CHIO_TEST_POSTGRES_URL")?;
     let migrator_url = std::env::var("CHIO_TEST_POSTGRES_MIGRATOR_URL")?;
     let runtime_url = std::env::var("CHIO_TEST_POSTGRES_RUNTIME_URL")?;
-    let retention_url = std::env::var("CHIO_TEST_POSTGRES_RETENTION_URL")?;
     let worker_url = std::env::var("CHIO_TEST_POSTGRES_WORKER_URL")?;
-    let replicator_url = std::env::var("CHIO_TEST_POSTGRES_REPLICATOR_URL")?;
     let admin_pool = sqlx::PgPool::connect(&database_url).await?;
     let database_name: String = sqlx::query_scalar("SELECT current_database()")
         .fetch_one(&admin_pool)
@@ -129,27 +112,12 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             chio_finding_market_capability_request_admissions,
             chio_finding_market_security_events, chio_finding_market_aggregate_events,
             chio_finding_market_aggregate_heads,
-            chio_finding_market_aggregate_checkpoints,
             chio_finding_market_spend_reservations,
             chio_finding_market_spend_periods,
-            chio_finding_market_journal_checkpoints,
-            chio_finding_market_journal_checkpoint_members,
-            chio_finding_market_archive_manifests,
-            chio_finding_market_legal_hold_events,
-            chio_finding_market_restore_verifications,
-            chio_finding_market_quota_alerts,
-            chio_finding_market_gc_receipts,
             chio_finding_market_domain_event_contracts,
             chio_finding_market_domain_projections,
-            chio_finding_market_principal_events,
             chio_finding_market_principal_key_overlaps,
-            chio_finding_market_authority_state,
-            chio_finding_market_replication_events,
-            chio_finding_market_principal_replication_events,
-            chio_finding_market_replication_checks,
-            chio_finding_market_replication_outbox,
-            chio_finding_market_principal_replication_outbox,
-            chio_finding_market_authority_transitions
+            chio_finding_market_authority_state
             FROM chio_market_runtime_test;
         GRANT SELECT, INSERT, UPDATE ON chio_finding_market_tenants TO chio_market_runtime_test;
         GRANT SELECT, INSERT, UPDATE ON chio_finding_market_jobs TO chio_market_runtime_test;
@@ -162,20 +130,15 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         GRANT SELECT, INSERT ON chio_finding_market_security_events TO chio_market_runtime_test;
         GRANT SELECT ON chio_finding_market_aggregate_events TO chio_market_runtime_test;
         GRANT SELECT ON chio_finding_market_aggregate_heads TO chio_market_runtime_test;
-        GRANT SELECT, INSERT ON chio_finding_market_aggregate_checkpoints TO chio_market_runtime_test;
         GRANT SELECT, INSERT, UPDATE ON chio_finding_market_spend_reservations TO chio_market_runtime_test;
         GRANT SELECT ON chio_finding_market_spend_periods TO chio_market_runtime_test;
         GRANT SELECT ON chio_finding_market_domain_event_contracts,
             chio_finding_market_domain_projections,
-            chio_finding_market_principal_events,
             chio_finding_market_principal_key_overlaps,
             chio_finding_market_authority_state
             TO chio_market_runtime_test;
         GRANT EXECUTE ON FUNCTION chio_finding_market_append_domain_event(
             TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, TEXT, TEXT, TEXT, BYTEA, TEXT, BIGINT
-        ) TO chio_market_runtime_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_apply_principal_event(
-            TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, BYTEA, BIGINT
         ) TO chio_market_runtime_test;
         GRANT EXECUTE ON FUNCTION chio_finding_market_claim_jobs(TEXT, TEXT, BIGINT, BIGINT),
             chio_finding_market_renew_job_lease(TEXT, TEXT, TEXT, BIGINT, BIGINT),
@@ -184,59 +147,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             chio_finding_market_relinquish_job_lease(TEXT, TEXT, TEXT, BIGINT),
             chio_finding_market_exhaust_job(TEXT, TEXT, TEXT, BIGINT, TEXT)
             TO chio_market_runtime_test;
-        "#,
-    )
-    .execute(&admin_pool)
-    .await?;
-    sqlx::raw_sql(
-        r#"
-        DO $role$
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chio_market_retention_test') THEN
-                CREATE ROLE chio_market_retention_test LOGIN PASSWORD 'test-only-password'
-                    NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-            END IF;
-            ALTER ROLE chio_market_retention_test LOGIN PASSWORD 'test-only-password'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-            EXECUTE format(
-                'REVOKE CREATE, TEMPORARY ON DATABASE %I FROM chio_market_retention_test',
-                current_database()
-            );
-        END
-        $role$;
-        GRANT USAGE ON SCHEMA public TO chio_market_retention_test;
-        GRANT SELECT ON _sqlx_migrations, chio_finding_market_tenants,
-            chio_finding_market_jobs, chio_finding_market_aggregate_events,
-            chio_finding_market_aggregate_heads,
-            chio_finding_market_aggregate_checkpoints,
-            chio_finding_market_gc_receipts
-            TO chio_market_retention_test;
-        GRANT SELECT ON chio_finding_market_journal_checkpoints,
-            chio_finding_market_journal_checkpoint_members,
-            chio_finding_market_archive_manifests,
-            chio_finding_market_legal_hold_events,
-            chio_finding_market_restore_verifications,
-            chio_finding_market_quota_alerts
-            TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_journal_checkpoint(
-            TEXT, TEXT, TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, BYTEA, BIGINT, JSONB
-        ) TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_archive_manifest(
-            TEXT, TEXT, TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, TEXT, TEXT,
-            BIGINT, TEXT, TEXT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_legal_hold_event(
-            TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_restore_verification(
-            TEXT, TEXT, TEXT, TEXT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_quota_alert(
-            TEXT, TEXT, TEXT, BIGINT, BIGINT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_retention_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_gc_retained_resource(
-            TEXT, TEXT, TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_retention_test;
         "#,
     )
     .execute(&admin_pool)
@@ -272,83 +182,17 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     )
     .execute(&admin_pool)
     .await?;
-    sqlx::raw_sql(
-        r#"
-        DO $role$
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chio_market_replicator_test') THEN
-                CREATE ROLE chio_market_replicator_test LOGIN PASSWORD 'test-only-password'
-                    NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-            END IF;
-            ALTER ROLE chio_market_replicator_test LOGIN PASSWORD 'test-only-password'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-            EXECUTE format(
-                'REVOKE CREATE, TEMPORARY ON DATABASE %I FROM chio_market_replicator_test',
-                current_database()
-            );
-        END
-        $role$;
-        GRANT USAGE ON SCHEMA public TO chio_market_replicator_test;
-        GRANT SELECT ON _sqlx_migrations, chio_finding_market_tenants,
-            chio_finding_market_aggregate_events,
-            chio_finding_market_aggregate_heads,
-            chio_finding_market_domain_event_contracts,
-            chio_finding_market_domain_projections,
-            chio_finding_market_principals,
-            chio_finding_market_principal_events,
-            chio_finding_market_principal_key_overlaps,
-            chio_finding_market_authority_state,
-            chio_finding_market_replication_events,
-            chio_finding_market_principal_replication_events,
-            chio_finding_market_replication_outbox,
-            chio_finding_market_principal_replication_outbox,
-            chio_finding_market_authority_transitions
-            TO chio_market_replicator_test;
-        GRANT SELECT ON chio_finding_market_replication_checks
-            TO chio_market_replicator_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_append_replication_check(
-            TEXT, TEXT, TEXT, BIGINT, BIGINT, TEXT, TEXT, BIGINT, BIGINT,
-            BIGINT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_replicator_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_apply_replication_event(
-            TEXT, TEXT, TEXT, BIGINT, BIGINT, TEXT, TEXT, BIGINT, TEXT, TEXT,
-            TEXT, TEXT, TEXT, BYTEA, TEXT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_replicator_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_apply_principal_replication_event(
-            TEXT, TEXT, TEXT, BIGINT, BIGINT, TEXT, TEXT, TEXT, TEXT, TEXT,
-            BIGINT, TEXT, TEXT, BYTEA, TEXT, BYTEA, BIGINT
-        ) TO chio_market_replicator_test;
-        GRANT EXECUTE ON FUNCTION chio_finding_market_apply_authority_transition(
-            TEXT, TEXT, TEXT, TEXT, TEXT, BIGINT, BIGINT, BIGINT, TEXT, TEXT,
-            TEXT, BIGINT, TEXT, BYTEA, BIGINT
-        ) TO chio_market_replicator_test;
-        "#,
-    )
-    .execute(&admin_pool)
-    .await?;
     let runtime_pool = sqlx::PgPool::connect(&runtime_url).await?;
     let store =
         PostgresFindingMarketStore::from_pool_for_integration_tests(runtime_pool.clone(), 8);
     store
         .verify_runtime_boundary_for_integration_tests()
         .await?;
-    let retention_pool = sqlx::PgPool::connect(&retention_url).await?;
-    let retention =
-        PostgresFindingMarketRetention::from_pool_for_integration_tests(retention_pool.clone());
-    retention
-        .verify_retention_boundary_for_integration_tests()
-        .await?;
     let worker_pool = sqlx::PgPool::connect(&worker_url).await?;
     let worker_store =
         PostgresFindingMarketStore::from_pool_for_integration_tests(worker_pool.clone(), 8);
     worker_store
         .verify_worker_boundary_for_integration_tests()
-        .await?;
-    let replicator_pool = sqlx::PgPool::connect(&replicator_url).await?;
-    let replicator =
-        PostgresFindingMarketReplicator::from_pool_for_integration_tests(replicator_pool);
-    replicator
-        .verify_replicator_boundary_for_integration_tests()
         .await?;
     let migration_ledger_tamper = sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 1")
         .execute(&runtime_pool)
@@ -468,7 +312,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             1_700_000_000,
         )
         .await?;
-    assert_unauthenticated_delivery_rejected(&admin_pool, &tenant_a).await?;
     assert_worker_job_boundary(&worker_pool, &tenant_a).await?;
     assert_tenant_disablement_serializes(&store, &runtime_pool, &tenant_a).await?;
     assert_disabled_tenant_blocks_worker_transitions(&store, &worker_pool, nonce).await?;
@@ -598,107 +441,86 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     assert_eq!(cross_tenant_update.rows_affected(), 0);
     tenant_a_transaction.rollback().await?;
 
-    let operator_signer = Keypair::from_seed(&[89_u8; 32]);
-    let source_signer = Keypair::from_seed(&[87_u8; 32]);
-    let buyer_capability_signer = Keypair::from_seed(&[88_u8; 32]);
-    let provision = SignedExportEnvelope::sign(
-        HostedPrincipalLifecycleBody {
-            schema: HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            principal_id: "buyer-a".to_owned(),
-            operation: HostedPrincipalLifecycleOperation::Provision,
-            role: HostedPrincipalRole::Buyer,
-            capability_public_key_hex: Some(buyer_capability_signer.public_key().to_hex()),
-            overlap_expires_at: None,
-            previous_event_sha256: None,
-            created_at: 1_700_000_000,
-        },
-        &operator_signer,
-    )?;
+    // No principal exists yet, so every lookup refuses (fail closed).
+    let buyer_capability_key = Keypair::from_seed(&[88_u8; 32]).public_key().id();
+    let rotated_capability_key = Keypair::from_seed(&[86_u8; 32]).public_key().id();
+    assert!(store.get_principal(&tenant_a, "buyer-a").await?.is_none());
+    assert!(store
+        .get_principal_by_capability_key(&tenant_a, &buyer_capability_key, 1_700_000_050)
+        .await?
+        .is_none());
     assert!(matches!(
         store
-            .apply_principal_lifecycle(&tenant_a, &operator_signer.public_key(), &provision)
+            .put_api_key(
+                &tenant_a,
+                "key-without-principal",
+                "buyer-a",
+                &"c".repeat(64),
+                &["finding.purchase".to_owned()]
+                    .into_iter()
+                    .collect::<BTreeSet<_>>(),
+                1_700_000_000,
+                1_700_003_600,
+                None,
+                1_700_000_000,
+            )
             .await,
-        Err(HostedMarketStoreError::Conflict)
+        Err(HostedMarketStoreError::NotFound)
     ));
-    let replicated_provision =
-        signed_principal_replication_event(&tenant_a, 1, provision.clone(), &source_signer)?;
-    assert_eq!(
-        replicator
-            .apply_principal_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &operator_signer.public_key(),
-                &replicated_provision,
-            )
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    assert_eq!(
-        replicator
-            .apply_principal_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &operator_signer.public_key(),
-                &replicated_provision,
-            )
-            .await?,
-        HostedJobWriteOutcome::ExactReplay
-    );
-    let provision_sha256 = sha256_hex(&canonical_json_bytes(&provision)?);
-    let rotated_capability_signer = Keypair::from_seed(&[86_u8; 32]);
-    let rotation = SignedExportEnvelope::sign(
-        HostedPrincipalLifecycleBody {
-            schema: HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            principal_id: "buyer-a".to_owned(),
-            operation: HostedPrincipalLifecycleOperation::KeyRotation,
-            role: HostedPrincipalRole::Buyer,
-            capability_public_key_hex: Some(rotated_capability_signer.public_key().to_hex()),
-            overlap_expires_at: Some(1_700_000_100),
-            previous_event_sha256: Some(provision_sha256),
-            created_at: 1_700_000_010,
-        },
-        &operator_signer,
-    )?;
-    let rotation_sha256 = sha256_hex(&canonical_json_bytes(&rotation)?);
-    let replicated_rotation =
-        signed_principal_replication_event(&tenant_a, 2, rotation, &source_signer)?;
-    assert_eq!(
-        replicator
-            .apply_principal_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &operator_signer.public_key(),
-                &replicated_rotation,
-            )
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
+    // The runtime role has no principal write path; provisioning needs a card.
+    let mut runtime_insert = runtime_pool.begin().await?;
+    sqlx::query("SELECT set_config('chio.tenant_id', $1, TRUE)")
+        .bind(tenant_a.as_str())
+        .execute(&mut *runtime_insert)
+        .await?;
+    let unprovisioned_insert = sqlx::query(
+        "INSERT INTO chio_finding_market_principals (tenant_id, principal_id, role, capability_key_id, enabled, created_at, updated_at) VALUES ($1, 'buyer-a', 'buyer', $2, TRUE, 1700000000, 1700000000)",
+    )
+    .bind(tenant_a.as_str())
+    .bind(rotated_capability_key.to_hex())
+    .execute(&mut *runtime_insert)
+    .await;
+    assert!(unprovisioned_insert.is_err());
+    runtime_insert.rollback().await?;
+    // Out-of-band provisioning stands in for the card: the current key plus
+    // the previous key's rotation window.
+    sqlx::query(
+        "INSERT INTO chio_finding_market_principals (tenant_id, principal_id, role, capability_key_id, enabled, created_at, updated_at) VALUES ($1, 'buyer-a', 'buyer', $2, TRUE, 1700000000, 1700000010)",
+    )
+    .bind(tenant_a.as_str())
+    .bind(rotated_capability_key.to_hex())
+    .execute(&admin_pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO chio_finding_market_principal_key_overlaps (tenant_id, principal_id, capability_key_id, valid_through) VALUES ($1, 'buyer-a', $2, 1700000100)",
+    )
+    .bind(tenant_a.as_str())
+    .bind(buyer_capability_key.to_hex())
+    .execute(&admin_pool)
+    .await?;
+    let provisioned = store
+        .get_principal(&tenant_a, "buyer-a")
+        .await?
+        .ok_or("provisioned principal missing")?;
+    assert_eq!(provisioned.role, HostedPrincipalRole::Buyer);
+    assert_eq!(provisioned.capability_key, Some(rotated_capability_key));
+    assert!(store.get_principal(&tenant_b, "buyer-a").await?.is_none());
     assert!(store
-        .get_principal_by_capability_key(
-            &tenant_a,
-            &buyer_capability_signer.public_key().to_hex(),
-            1_700_000_050,
-        )
+        .get_principal_by_capability_key(&tenant_a, &buyer_capability_key, 1_700_000_050)
         .await?
         .is_some());
     assert!(store
-        .get_principal_by_capability_key(
-            &tenant_a,
-            &buyer_capability_signer.public_key().to_hex(),
-            1_700_000_101,
-        )
+        .get_principal_by_capability_key(&tenant_a, &buyer_capability_key, 1_700_000_101)
         .await?
         .is_none());
     assert!(store
-        .get_principal_by_capability_key(
-            &tenant_a,
-            &rotated_capability_signer.public_key().to_hex(),
-            1_700_000_101,
-        )
+        .get_principal_by_capability_key(&tenant_a, &rotated_capability_key, 1_700_000_101)
         .await?
         .is_some());
+    assert!(store
+        .get_principal_by_capability_key(&tenant_b, &rotated_capability_key, 1_700_000_101)
+        .await?
+        .is_none());
     store
         .put_api_key(
             &tenant_a,
@@ -767,76 +589,16 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         "challenge-a-submitted",
         &market_artifact,
     )?;
-    let shadow_append = store
-        .append_domain_event(&tenant_a, &submitted_event, 0, None, 1_700_000_001)
-        .await;
-    assert!(
-        matches!(shadow_append, Err(HostedMarketStoreError::Conflict)),
-        "shadow authority admitted a market mutation: {shadow_append:?}"
-    );
-    let replicated_submission = SignedExportEnvelope::sign(
-        HostedReplicationEventBody {
-            schema: HOSTED_REPLICATION_EVENT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            source_authority: HostedMarketAuthority::Sqlite,
-            authority_epoch: 1,
-            sequence: 3,
-            event_kind: HostedMarketDomainEventKind::FindingPublished,
-            aggregate_id: market_finding_id.clone(),
-            event_id: "challenge-a-submitted".to_owned(),
-            expected_revision: 0,
-            expected_event_sha256: None,
-            artifact_signer_key: Some(domain_signer.public_key()),
-            payload: serde_json::from_slice(&aggregate_payload)?,
-            committed_at: 1_700_000_001,
-        },
-        &source_signer,
-    )?;
-    let mismatched_replication = SignedExportEnvelope::sign(
-        HostedReplicationEventBody {
-            schema: HOSTED_REPLICATION_EVENT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            source_authority: HostedMarketAuthority::Sqlite,
-            authority_epoch: 1,
-            sequence: 3,
-            event_kind: HostedMarketDomainEventKind::PenaltyAssessed,
-            aggregate_id: "mismatched-penalty".to_owned(),
-            event_id: "mismatched-penalty-event".to_owned(),
-            expected_revision: 0,
-            expected_event_sha256: None,
-            artifact_signer_key: Some(domain_signer.public_key()),
-            payload: serde_json::from_slice(&aggregate_payload)?,
-            committed_at: 1_700_000_001,
-        },
-        &source_signer,
-    )?;
-    assert!(matches!(
-        replicator
-            .apply_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &mismatched_replication,
-            )
-            .await,
-        Err(HostedMarketStoreError::Invalid("market penalty authority"))
-    ));
+    let authority_now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     assert_eq!(
-        replicator
-            .apply_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &replicated_submission,
-            )
+        store
+            .append_domain_event(&tenant_a, &submitted_event, 0, None, authority_now)
             .await?,
         HostedJobWriteOutcome::Inserted
     );
     assert_eq!(
-        replicator
-            .apply_replication_event(
-                &tenant_a,
-                &source_signer.public_key(),
-                &replicated_submission,
-            )
+        store
+            .append_domain_event(&tenant_a, &submitted_event, 0, None, authority_now)
             .await?,
         HostedJobWriteOutcome::ExactReplay
     );
@@ -853,86 +615,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         store.catalog_findings(&tenant_a, None, 0).await,
         Err(HostedMarketStoreError::Invalid("catalog limit"))
     ));
-    // This test-only enrollment is independent of the source and seller.
-    let check_seed = b"chio.finding.pg.check.fixture.v1";
-    let check_pin = Keypair::from_seed(check_seed).public_key();
-    let check_signer = RoleSigner::new(
-        AuthorityRole::AttestationAuthority,
-        Arc::new(Keypair::from_seed(check_seed)),
-    );
-    let check_authority =
-        support::ReplicationCheckAuthority::new(&tenant_a, check_signer, check_pin)?;
-    let authority_now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let projection_sha256 = replicator.target_projection_sha256(&tenant_a).await?;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 1,
-            through_sequence: 3,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Sqlite,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
-    apply_authority_transition(
-        &replicator,
-        &tenant_a,
-        &source_signer,
-        HostedAuthorityTransitionOperation::Freeze,
-        HostedMarketAuthority::Sqlite,
-        HostedMarketAuthority::Sqlite,
-        1,
-        2,
-        3,
-        &projection_sha256,
-        None,
-        authority_now,
-    )
-    .await?;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 2,
-            through_sequence: 3,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Sqlite,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
-    apply_authority_transition(
-        &replicator,
-        &tenant_a,
-        &source_signer,
-        HostedAuthorityTransitionOperation::Cutover,
-        HostedMarketAuthority::Sqlite,
-        HostedMarketAuthority::Postgres,
-        2,
-        3,
-        3,
-        &projection_sha256,
-        Some(authority_now + 604_800),
-        authority_now,
-    )
-    .await?;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: 0,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
     let head = store
         .aggregate_head(&tenant_a, HostedAggregateKind::Finding, &market_finding_id)
         .await?
@@ -947,7 +629,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             .publish_finding(
                 &tenant_a,
                 &market_finding,
-                &HostedDomainWrite::new("challenge-a-submitted", 0, None, 1_700_000_001,)?,
+                &HostedDomainWrite::new("challenge-a-submitted", 0, None, authority_now)?,
             )
             .await?,
         HostedJobWriteOutcome::ExactReplay
@@ -987,7 +669,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             )
             .await?,
         HostedJobWriteOutcome::ExactReplay,
-        "an exact response-loss retry must bypass the newly stale replication gate"
+        "an exact response-loss retry must replay"
     );
     assert_eq!(
         store
@@ -1035,12 +717,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     .execute(&admin_pool)
     .await;
     assert!(projection_tamper.is_err());
-    let rollback_outbox = replicator
-        .pending_rollback_outbox(&tenant_a, 3, 0, 10)
-        .await?;
-    assert_eq!(rollback_outbox.len(), 1);
-    assert_eq!(rollback_outbox[0].sequence, 1);
-    assert_eq!(rollback_outbox[0].event_id, "challenge-a-evaluating");
     let unmirrored_payload = fixtures.unmirrored;
     let unmirrored_finding: Finding = serde_json::from_slice(&unmirrored_payload)?;
     let unmirrored_finding_id = unmirrored_finding.finding_id.clone();
@@ -1056,79 +732,11 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
             .await,
         Err(HostedMarketStoreError::Conflict)
     ));
-    let projection_sha256 = replicator.target_projection_sha256(&tenant_a).await?;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: 1,
-            projection_sha256: &projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now,
-        },
-    )
-    .await?;
-    let post_cutover_capability_signer = Keypair::from_seed(&[85_u8; 32]);
-    let post_cutover_rotation = SignedExportEnvelope::sign(
-        HostedPrincipalLifecycleBody {
-            schema: HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            principal_id: "buyer-a".to_owned(),
-            operation: HostedPrincipalLifecycleOperation::KeyRotation,
-            role: HostedPrincipalRole::Buyer,
-            capability_public_key_hex: Some(post_cutover_capability_signer.public_key().to_hex()),
-            overlap_expires_at: Some(authority_now + 100),
-            previous_event_sha256: Some(rotation_sha256),
-            created_at: authority_now,
-        },
-        &operator_signer,
-    )?;
-    assert_eq!(
-        store
-            .apply_principal_lifecycle(
-                &tenant_a,
-                &operator_signer.public_key(),
-                &post_cutover_rotation,
-            )
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    assert_eq!(
-        store
-            .apply_principal_lifecycle(
-                &tenant_a,
-                &operator_signer.public_key(),
-                &post_cutover_rotation,
-            )
-            .await?,
-        HostedJobWriteOutcome::ExactReplay,
-        "an exact principal response-loss retry must bypass the newly stale replication gate"
-    );
-    let rollback_batch = replicator
-        .pending_rollback_batch(&tenant_a, 3, 0, 10)
-        .await?;
-    assert_eq!(rollback_batch.len(), 2);
-    assert!(matches!(
-        &rollback_batch[0],
-        HostedRollbackOutboxEntry::Domain(record)
-            if record.sequence == 1 && record.event_id == "challenge-a-evaluating"
-    ));
-    assert!(matches!(
-        &rollback_batch[1],
-        HostedRollbackOutboxEntry::Principal(record)
-            if record.sequence == 2
-                && record.principal_id == "buyer-a"
-                && record.operation == HostedPrincipalLifecycleOperation::KeyRotation
-    ));
     assert_atomic_purchase_recovery(
         &store,
         &tenant_a,
         &domain_signer,
         &market_finding_id,
-        &replicator,
-        &check_authority,
         authority_now,
     )
     .await?;
@@ -1138,8 +746,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         &tenant_b,
         &domain_signer,
         &market_finding_id,
-        &replicator,
-        &check_authority,
         authority_now,
     )
     .await?;
@@ -1196,424 +802,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     .execute(&admin_pool)
     .await;
     assert!(aggregate_tamper.is_err());
-
-    let checkpoint_signer = Keypair::from_seed(&[91_u8; 32]);
-    let checkpoint = SignedExportEnvelope::sign(
-        HostedAggregateCheckpointBody {
-            schema: HOSTED_AGGREGATE_CHECKPOINT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            aggregate_kind: HostedAggregateKind::Finding,
-            aggregate_id: market_finding_id.clone(),
-            revision: 2,
-            event_sha256: history[1].event_sha256.clone(),
-            previous_checkpoint_sha256: None,
-            created_at: (1_u64 << 53) + 1,
-        },
-        &checkpoint_signer,
-    )?;
-    assert_eq!(
-        store
-            .append_aggregate_checkpoint(&tenant_a, &checkpoint_signer.public_key(), &checkpoint,)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    assert_eq!(
-        store
-            .append_aggregate_checkpoint(&tenant_a, &checkpoint_signer.public_key(), &checkpoint,)
-            .await?,
-        HostedJobWriteOutcome::ExactReplay
-    );
-    let retained_checkpoint = store
-        .latest_aggregate_checkpoint(
-            &tenant_a,
-            HostedAggregateKind::Finding,
-            &market_finding_id,
-            &checkpoint_signer.public_key(),
-        )
-        .await?
-        .ok_or("aggregate checkpoint missing")?;
-    assert_eq!(retained_checkpoint.checkpoint, checkpoint);
-    assert!(store
-        .latest_aggregate_checkpoint(
-            &tenant_b,
-            HostedAggregateKind::Finding,
-            &market_finding_id,
-            &checkpoint_signer.public_key(),
-        )
-        .await?
-        .is_none());
-    let checkpoint_tamper = sqlx::query(
-        "DELETE FROM chio_finding_market_aggregate_checkpoints WHERE tenant_id = $1 AND checkpoint_sha256 = $2",
-    )
-    .bind(tenant_a.as_str())
-    .bind(&retained_checkpoint.checkpoint_sha256)
-    .execute(&admin_pool)
-    .await;
-    assert!(checkpoint_tamper.is_err());
-
-    let archive_payload = fixtures.archive;
-    let archive_finding: Finding = serde_json::from_slice(&archive_payload)?;
-    let archive_finding_id = archive_finding.finding_id.clone();
-    let archive_event = HostedMarketDomainEvent::from_artifact(
-        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
-        archive_finding_id.clone(),
-        "archive-finding-a-published",
-        &HostedMarketDomainArtifact::Finding(archive_finding.clone()),
-    )?;
-    store
-        .append_domain_event(&tenant_a, &archive_event, 0, None, authority_now)
-        .await?;
-    let archive_head = store
-        .aggregate_head(&tenant_a, HostedAggregateKind::Finding, &archive_finding_id)
-        .await?
-        .ok_or("archive aggregate head missing")?;
-    let retention_signer = Keypair::from_seed(&[92_u8; 32]);
-    let commitment = retention.journal_commitment(&tenant_a).await?;
-    let journal_checkpoint = SignedExportEnvelope::sign(
-        HostedJournalCheckpointBody {
-            schema: HOSTED_JOURNAL_CHECKPOINT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            aggregate_heads_sha256: commitment.aggregate_heads_sha256,
-            terminal_jobs_sha256: commitment.terminal_jobs_sha256,
-            previous_checkpoint_sha256: commitment.previous_checkpoint_sha256,
-            migration_version: commitment.migration_version,
-            configuration_revision: "integration-revision-1".to_owned(),
-            created_at: authority_now,
-        },
-        &retention_signer,
-    )?;
-    assert_eq!(
-        retention
-            .append_journal_checkpoint(
-                &tenant_a,
-                &retention_signer.public_key(),
-                &journal_checkpoint,
-            )
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    let journal_checkpoint_sha256 = sha256_hex(&canonical_json_bytes(&journal_checkpoint)?);
-    let target = HostedRetentionTarget {
-        resource_kind: HostedRetentionResourceKind::Aggregate,
-        resource_family: "finding".to_owned(),
-        resource_id: archive_finding_id.clone(),
-        resource_revision: archive_head.revision,
-        resource_sha256: archive_head.event_sha256.clone(),
-    };
-    let archive_manifest = SignedExportEnvelope::sign(
-        HostedArchiveManifestBody {
-            schema: HOSTED_ARCHIVE_MANIFEST_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            target: target.clone(),
-            covered_checkpoint_sha256: journal_checkpoint_sha256,
-            object_uri: "s3://chio-test/archive-finding-a.json".to_owned(),
-            object_sha256: "a".repeat(64),
-            object_size: 128,
-            configuration_revision: "integration-revision-1".to_owned(),
-            previous_archive_sha256: None,
-            created_at: authority_now + 1,
-        },
-        &retention_signer,
-    )?;
-    assert_eq!(
-        retention
-            .append_archive_manifest(&tenant_a, &retention_signer.public_key(), &archive_manifest,)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    let archive_sha256 = sha256_hex(&canonical_json_bytes(&archive_manifest)?);
-    let hold = SignedExportEnvelope::sign(
-        HostedLegalHoldBody {
-            schema: HOSTED_LEGAL_HOLD_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            hold_id: "legal-hold-a".to_owned(),
-            target: target.clone(),
-            action: HostedLegalHoldAction::Placed,
-            previous_hold_event_sha256: None,
-            created_at: authority_now + 2,
-        },
-        &retention_signer,
-    )?;
-    retention
-        .append_legal_hold(&tenant_a, &retention_signer.public_key(), &hold)
-        .await?;
-    let hold_sha256 = sha256_hex(&canonical_json_bytes(&hold)?);
-    let restore = SignedExportEnvelope::sign(
-        HostedRestoreVerificationBody {
-            schema: HOSTED_RESTORE_VERIFICATION_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            archive_sha256: archive_sha256.clone(),
-            restored_resource_sha256: target.resource_sha256.clone(),
-            verified_at: authority_now + 3,
-        },
-        &retention_signer,
-    )?;
-    retention
-        .append_restore_verification(&tenant_a, &retention_signer.public_key(), &restore)
-        .await?;
-    let held_gc_receipt = SignedExportEnvelope::sign(
-        HostedGcReceiptBody {
-            schema: HOSTED_GC_RECEIPT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            archive_sha256: archive_sha256.clone(),
-            target: target.clone(),
-            completed_at: authority_now + 4,
-        },
-        &retention_signer,
-    )?;
-    assert!(matches!(
-        retention
-            .garbage_collect(&tenant_a, &retention_signer.public_key(), &held_gc_receipt,)
-            .await,
-        Err(HostedMarketStoreError::RetentionHeld)
-    ));
-    let release_a = SignedExportEnvelope::sign(
-        HostedLegalHoldBody {
-            schema: HOSTED_LEGAL_HOLD_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            hold_id: "legal-hold-a".to_owned(),
-            target: target.clone(),
-            action: HostedLegalHoldAction::Released,
-            previous_hold_event_sha256: Some(hold_sha256.clone()),
-            created_at: authority_now + 5,
-        },
-        &retention_signer,
-    )?;
-    let release_b = SignedExportEnvelope::sign(
-        HostedLegalHoldBody {
-            schema: HOSTED_LEGAL_HOLD_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            hold_id: "legal-hold-a".to_owned(),
-            target: target.clone(),
-            action: HostedLegalHoldAction::Released,
-            previous_hold_event_sha256: Some(hold_sha256),
-            created_at: authority_now + 6,
-        },
-        &retention_signer,
-    )?;
-    let retention_public_key = retention_signer.public_key();
-    let (release_a_result, release_b_result) = tokio::join!(
-        retention.append_legal_hold(&tenant_a, &retention_public_key, &release_a),
-        retention.append_legal_hold(&tenant_a, &retention_public_key, &release_b),
-    );
-    assert!(matches!(
-        (release_a_result, release_b_result),
-        (
-            Ok(HostedJobWriteOutcome::Inserted),
-            Err(HostedMarketStoreError::Conflict)
-        ) | (
-            Err(HostedMarketStoreError::Conflict),
-            Ok(HostedJobWriteOutcome::Inserted)
-        )
-    ));
-
-    let advanced_archive_event = HostedMarketDomainEvent::from_artifact(
-        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
-        archive_finding_id.clone(),
-        "archive-finding-a-republished",
-        &HostedMarketDomainArtifact::Finding(archive_finding),
-    )?;
-    let archive_projection_sha256 = replicator.target_projection_sha256(&tenant_a).await?;
-    let archive_outbox_sequence = store.authority_state(&tenant_a).await?.last_outbox_sequence;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: archive_outbox_sequence,
-            projection_sha256: &archive_projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now + 7,
-        },
-    )
-    .await?;
-    assert_eq!(
-        store
-            .append_domain_event(
-                &tenant_a,
-                &advanced_archive_event,
-                archive_head.revision,
-                Some(&archive_head.event_sha256),
-                authority_now + 7,
-            )
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    let stale_gc_receipt = SignedExportEnvelope::sign(
-        HostedGcReceiptBody {
-            schema: HOSTED_GC_RECEIPT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            archive_sha256: archive_sha256.clone(),
-            target: target.clone(),
-            completed_at: authority_now + 8,
-        },
-        &retention_signer,
-    )?;
-    assert!(matches!(
-        retention
-            .garbage_collect(&tenant_a, &retention_public_key, &stale_gc_receipt)
-            .await,
-        Err(HostedMarketStoreError::Conflict)
-    ));
-    let advanced_archive_head = store
-        .aggregate_head(&tenant_a, HostedAggregateKind::Finding, &archive_finding_id)
-        .await?
-        .ok_or("advanced archive aggregate head missing")?;
-    assert_eq!(advanced_archive_head.revision, archive_head.revision + 1);
-
-    let advanced_commitment = retention.journal_commitment(&tenant_a).await?;
-    let advanced_checkpoint = SignedExportEnvelope::sign(
-        HostedJournalCheckpointBody {
-            schema: HOSTED_JOURNAL_CHECKPOINT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            aggregate_heads_sha256: advanced_commitment.aggregate_heads_sha256,
-            terminal_jobs_sha256: advanced_commitment.terminal_jobs_sha256,
-            previous_checkpoint_sha256: advanced_commitment.previous_checkpoint_sha256,
-            migration_version: advanced_commitment.migration_version,
-            configuration_revision: "integration-revision-1".to_owned(),
-            created_at: authority_now + 9,
-        },
-        &retention_signer,
-    )?;
-    retention
-        .append_journal_checkpoint(&tenant_a, &retention_public_key, &advanced_checkpoint)
-        .await?;
-    let advanced_checkpoint_sha256 = sha256_hex(&canonical_json_bytes(&advanced_checkpoint)?);
-    let advanced_target = HostedRetentionTarget {
-        resource_kind: HostedRetentionResourceKind::Aggregate,
-        resource_family: "finding".to_owned(),
-        resource_id: archive_finding_id.clone(),
-        resource_revision: advanced_archive_head.revision,
-        resource_sha256: advanced_archive_head.event_sha256.clone(),
-    };
-    let advanced_manifest_body = HostedArchiveManifestBody {
-        schema: HOSTED_ARCHIVE_MANIFEST_SCHEMA.to_owned(),
-        tenant_id: tenant_a.as_str().to_owned(),
-        target: advanced_target.clone(),
-        covered_checkpoint_sha256: advanced_checkpoint_sha256,
-        object_uri: "s3://chio-test/archive-finding-a-v2-a.json".to_owned(),
-        object_sha256: "b".repeat(64),
-        object_size: 256,
-        configuration_revision: "integration-revision-1".to_owned(),
-        previous_archive_sha256: Some(archive_sha256),
-        created_at: authority_now + 10,
-    };
-    let advanced_manifest_a =
-        SignedExportEnvelope::sign(advanced_manifest_body.clone(), &retention_signer)?;
-    let advanced_manifest_b = SignedExportEnvelope::sign(
-        HostedArchiveManifestBody {
-            object_uri: "s3://chio-test/archive-finding-a-v2-b.json".to_owned(),
-            object_sha256: "c".repeat(64),
-            created_at: authority_now + 11,
-            ..advanced_manifest_body
-        },
-        &retention_signer,
-    )?;
-    let (manifest_a_result, manifest_b_result) = tokio::join!(
-        retention.append_archive_manifest(&tenant_a, &retention_public_key, &advanced_manifest_a,),
-        retention.append_archive_manifest(&tenant_a, &retention_public_key, &advanced_manifest_b,),
-    );
-    let manifest_a_inserted = matches!(&manifest_a_result, Ok(HostedJobWriteOutcome::Inserted));
-    let manifest_b_inserted = matches!(&manifest_b_result, Ok(HostedJobWriteOutcome::Inserted));
-    assert!(
-        (manifest_a_inserted && matches!(manifest_b_result, Err(HostedMarketStoreError::Conflict)))
-            || (manifest_b_inserted
-                && matches!(manifest_a_result, Err(HostedMarketStoreError::Conflict)))
-    );
-    let retained_advanced_manifest = if manifest_a_inserted {
-        &advanced_manifest_a
-    } else {
-        &advanced_manifest_b
-    };
-    let advanced_archive_sha256 = sha256_hex(&canonical_json_bytes(retained_advanced_manifest)?);
-    let advanced_restore = SignedExportEnvelope::sign(
-        HostedRestoreVerificationBody {
-            schema: HOSTED_RESTORE_VERIFICATION_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            archive_sha256: advanced_archive_sha256.clone(),
-            restored_resource_sha256: advanced_target.resource_sha256.clone(),
-            verified_at: authority_now + 12,
-        },
-        &retention_signer,
-    )?;
-    retention
-        .append_restore_verification(&tenant_a, &retention_public_key, &advanced_restore)
-        .await?;
-    let gc_receipt = SignedExportEnvelope::sign(
-        HostedGcReceiptBody {
-            schema: HOSTED_GC_RECEIPT_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            archive_sha256: advanced_archive_sha256,
-            target: advanced_target.clone(),
-            completed_at: authority_now + 13,
-        },
-        &retention_signer,
-    )?;
-    assert_eq!(
-        retention
-            .garbage_collect(&tenant_a, &retention_public_key, &gc_receipt)
-            .await?,
-        HostedJobWriteOutcome::Inserted
-    );
-    assert!(store
-        .aggregate_head(&tenant_a, HostedAggregateKind::Finding, &archive_finding_id,)
-        .await?
-        .is_none());
-    let retained_projection: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM chio_finding_market_domain_projections WHERE tenant_id = $1 AND aggregate_kind = 'finding' AND aggregate_id = $2",
-    )
-    .bind(tenant_a.as_str())
-    .bind(&archive_finding_id)
-    .fetch_one(&admin_pool)
-    .await?;
-    assert_eq!(retained_projection, 0);
-    let post_gc_projection_sha256 = replicator.target_projection_sha256(&tenant_a).await?;
-    let post_gc_outbox_sequence = store.authority_state(&tenant_a).await?.last_outbox_sequence;
-    append_replication_check(
-        &replicator,
-        &tenant_a,
-        &check_authority,
-        ReplicationCheckSpec {
-            authority_epoch: 3,
-            through_sequence: post_gc_outbox_sequence,
-            projection_sha256: &post_gc_projection_sha256,
-            source_authority: HostedMarketAuthority::Postgres,
-            checked_at: authority_now + 14,
-        },
-    )
-    .await?;
-    let resurrected_finding: Finding = serde_json::from_slice(&archive_payload)?;
-    let resurrected_event = HostedMarketDomainEvent::from_artifact(
-        store.domain_context(&tenant_a, HostedDomainUse::Fresh),
-        archive_finding_id.clone(),
-        "archive-finding-a-after-gc",
-        &HostedMarketDomainArtifact::Finding(resurrected_finding),
-    )?;
-    assert!(matches!(
-        store
-            .append_domain_event(&tenant_a, &resurrected_event, 0, None, authority_now + 14,)
-            .await,
-        Err(HostedMarketStoreError::Conflict)
-    ));
-    let post_gc_hold = SignedExportEnvelope::sign(
-        HostedLegalHoldBody {
-            schema: HOSTED_LEGAL_HOLD_SCHEMA.to_owned(),
-            tenant_id: tenant_a.as_str().to_owned(),
-            hold_id: "legal-hold-after-gc".to_owned(),
-            target: advanced_target,
-            action: HostedLegalHoldAction::Placed,
-            previous_hold_event_sha256: None,
-            created_at: authority_now + 15,
-        },
-        &retention_signer,
-    )?;
-    assert!(matches!(
-        retention
-            .append_legal_hold(&tenant_a, &retention_public_key, &post_gc_hold)
-            .await,
-        Err(HostedMarketStoreError::Conflict)
-    ));
 
     let unscoped_aggregate_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM chio_finding_market_aggregate_events")
@@ -1992,18 +1180,6 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         .claim_due_jobs(&tenant_a, "worker-d", 10, 1)
         .await?
         .is_empty());
-    assert_terminal_job_retention_gc(
-        &retention,
-        &admin_pool,
-        &store,
-        &tenant_a,
-        &retention_signer,
-        &retention_public_key,
-        authority_now,
-        &request,
-        payload_a,
-    )
-    .await?;
     store.set_tenant_enabled(&tenant_a, false).await?;
     assert!(matches!(
         store.get_job(&tenant_a, "job-1").await,

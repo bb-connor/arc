@@ -456,15 +456,15 @@ pub struct PassportVerifierPolicy {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub issuer_allowlist: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_composite_score: Option<f64>,
+    pub min_composite_score_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_reliability: Option<f64>,
+    pub min_reliability_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_least_privilege: Option<f64>,
+    pub min_least_privilege_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_delegation_hygiene: Option<f64>,
+    pub min_delegation_hygiene_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_boundary_pressure: Option<f64>,
+    pub max_boundary_pressure_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_receipt_count: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -483,16 +483,6 @@ pub struct PassportVerifierPolicy {
     pub require_active_lifecycle: bool,
 }
 
-impl PassportVerifierPolicy {
-    pub fn validate(&self) -> Result<(), CredentialError> {
-        validate_unit_interval("min_composite_score", self.min_composite_score)?;
-        validate_unit_interval("min_reliability", self.min_reliability)?;
-        validate_unit_interval("min_least_privilege", self.min_least_privilege)?;
-        validate_unit_interval("min_delegation_hygiene", self.min_delegation_hygiene)?;
-        validate_unit_interval("max_boundary_pressure", self.max_boundary_pressure)?;
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -534,15 +524,15 @@ pub struct CredentialPolicyEvaluation {
     pub lineage_records: usize,
     pub uncheckpointed_receipts: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub composite_score: Option<f64>,
+    pub composite_score_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reliability: Option<f64>,
+    pub reliability_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub least_privilege: Option<f64>,
+    pub least_privilege_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegation_hygiene: Option<f64>,
+    pub delegation_hygiene_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boundary_pressure: Option<f64>,
+    pub boundary_pressure_ppm: Option<Ppm>,
     #[serde(default)]
     pub enterprise_identity_present: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

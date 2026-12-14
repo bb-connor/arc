@@ -3588,6 +3588,7 @@ dependencies = [
  "chio-security-types",
  "chio-spec-validate",
  "chio-test-support",
+ "chio-tls",
  "hex",
  "hmac 0.12.1",
  "libc",
