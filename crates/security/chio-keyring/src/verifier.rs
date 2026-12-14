@@ -167,7 +167,12 @@ impl SqlitePinnedKeyLogVerifier {
             return Err(KeyringError::EquivocationDetected);
         }
         let history = Archive::Verifier.load_history(&transaction)?;
-        let verified = history.advance(response, &self.policy, now)?;
+        let sealed_through = SealEvidence::sealed_through(
+            &self.policy,
+            history.checkpoints(),
+            &SealTable::Verifier.load(&transaction)?,
+        )?;
+        let verified = history.advance(response, &self.policy, now, sealed_through)?;
         history.persist(&transaction, &verified)?;
         transaction.commit()?;
         Ok(verified.pin)
@@ -404,19 +409,13 @@ impl SqlitePinnedKeyLogVerifier {
         &self,
         transaction: &rusqlite::Transaction<'_>,
     ) -> Result<Option<crate::sync::VerifiedKeyLog>> {
-        let Some(mut verified) = Archive::Verifier
-            .load_history(transaction)?
-            .replay(&self.policy, self.clock.unix_millis()?.get())?
-        else {
-            return Ok(None);
-        };
-        let seals = SealTable::Verifier.load(transaction)?;
-        verified.state.set_sealed_through(SealEvidence::sealed_through(
+        let history = Archive::Verifier.load_history(transaction)?;
+        let sealed_through = SealEvidence::sealed_through(
             &self.policy,
-            &verified.checkpoints,
-            &seals,
-        )?)?;
-        Ok(Some(verified))
+            history.checkpoints(),
+            &SealTable::Verifier.load(transaction)?,
+        )?;
+        history.replay(&self.policy, self.clock.unix_millis()?.get(), sealed_through)
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
