@@ -1,7 +1,9 @@
+mod authorities;
 mod evidence;
 mod siem_pins;
 #[cfg(test)]
 use crate::commands::evidence::create_chio_wall_receipt_db;
+pub(crate) use crate::commands::authorities::ExportAuthorities;
 use crate::commands::evidence::write_chio_evidence_package;
 
 use std::collections::BTreeSet;
@@ -14,7 +16,7 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{PublicKey, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
@@ -359,14 +361,14 @@ fn build_denied_access_record(
 
 fn chio_wall_capability_with_id(
     id: &str,
-    subject: &Keypair,
-    issuer: &Keypair,
+    subject: &PublicKey,
+    issuer: &RoleSigner,
 ) -> Result<CapabilityToken, CliError> {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key()?.id(),
+            subject: subject.id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "chio-wall".to_string(),
@@ -396,7 +398,7 @@ fn chio_wall_receipt(
     denied_access_record: &ChioWallDeniedAccessRecord,
     policy_snapshot: &ChioWallPolicySnapshot,
     capability_id: &str,
-    kernel_keypair: &Keypair,
+    receipt_signer: &RoleSigner,
 ) -> Result<ChioReceipt, CliError> {
     let metadata = serde_json::json!({
         "schema": "chio.wall.receipt_metadata.v1",
@@ -441,10 +443,10 @@ fn chio_wall_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_keypair.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_signer.public_key()?.id(),
+            subject: None,
         },
-        kernel_keypair,
+        receipt_signer,
     )
     .map_err(CliError::from)
 }
@@ -743,7 +745,10 @@ fn verify_control_path_export(
     Ok(())
 }
 
-fn export_control_path(output: &Path) -> Result<ChioWallExportSummary, CliError> {
+fn export_control_path(
+    output: &Path,
+    authorities: &ExportAuthorities,
+) -> Result<ChioWallExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let control_profile = build_control_profile();
@@ -782,6 +787,7 @@ fn export_control_path(output: &Path) -> Result<ChioWallExportSummary, CliError>
 
     write_chio_evidence_package(
         output,
+        authorities,
         &authorization_context,
         &guard_outcome,
         &denied_access_record,
@@ -1168,11 +1174,13 @@ fn non_empty_env(key: &str) -> Option<String> {
 fn build_serve_alerting_exporter(
     backends: Vec<Box<dyn chio_siem::AlertBackend>>,
     metrics_sink: std::sync::Arc<dyn chio_siem::SiemMetricsSink>,
-    trusted_kernel_keys: Vec<chio_core::crypto::PublicKey>,
+    trusted_kernel_keys: Option<chio_kernel::receipt_store::ReceiptTrustSource>,
 ) -> Option<(chio_siem::AlertingExporter, Vec<String>)> {
     if backends.is_empty() {
         return None;
     }
+    // `siem_pins::configuration` refuses paging without operator pins.
+    let trusted_kernel_keys = trusted_kernel_keys?;
     let routes: Vec<String> = backends
         .iter()
         .map(|backend| backend.name().to_string())
@@ -1284,8 +1292,12 @@ fn preregister_serve_metrics(registered_exporters: &[&str], alert_routes: &[&str
     }
 }
 
-pub fn cmd_chio_wall_control_path_export(output: &Path, json: bool) -> Result<(), CliError> {
-    let summary = export_control_path(output)?;
+pub fn cmd_chio_wall_control_path_export(
+    output: &Path,
+    authorities: &ExportAuthorities,
+    json: bool,
+) -> Result<(), CliError> {
+    let summary = export_control_path(output, authorities)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
@@ -1313,10 +1325,14 @@ pub fn cmd_chio_wall_control_path_export(output: &Path, json: bool) -> Result<()
     Ok(())
 }
 
-pub fn cmd_chio_wall_control_path_validate(output: &Path, json: bool) -> Result<(), CliError> {
+pub fn cmd_chio_wall_control_path_validate(
+    output: &Path,
+    authorities: &ExportAuthorities,
+    json: bool,
+) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
     let control_path_dir = output.join("control-path");
-    let summary = export_control_path(&control_path_dir)?;
+    let summary = export_control_path(&control_path_dir, authorities)?;
     let docs = chio_wall_doc_refs();
 
     let report = ChioWallValidationReport {
@@ -1388,7 +1404,10 @@ mod tests {
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use super::authorities::tests::{authorities, pin, RECEIPT};
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
     use chio_core::receipt::decision::Decision;
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
     use chio_siem::event::SiemEvent;
     use chio_siem::exporter::ExportFuture;
     use chio_siem::{Exporter, ExporterManager, SiemConfig};
@@ -1486,7 +1505,7 @@ mod tests {
     fn validate_pipeline_emits_bounded_control_room_decision() {
         let output = unique_test_dir("chio-wall-validate-unit");
 
-        cmd_chio_wall_control_path_validate(&output, false).expect("validate pipeline succeeds");
+        cmd_chio_wall_control_path_validate(&output, &authorities(), false).expect("validate pipeline succeeds");
 
         let report: serde_json::Value =
             serde_json::from_slice(&fs::read(output.join("validation-report.json")).expect("read"))
@@ -1522,7 +1541,7 @@ mod tests {
     #[test]
     fn control_path_export_reconciliation_rejects_missing_artifact_file() {
         let output = unique_test_dir("chio-wall-export-reconcile");
-        let summary = export_control_path(&output).expect("export control path");
+        let summary = export_control_path(&output, &authorities()).expect("export control path");
         fs::remove_file(output.join("guard-outcome.json")).expect("remove guard outcome");
 
         let error = verify_control_path_export(&output, &summary)
@@ -1566,7 +1585,7 @@ mod tests {
         };
 
         started.wait();
-        let export = export_control_path(&output);
+        let export = export_control_path(&output, &authorities());
         stop.store(true, Ordering::Release);
         monitor.join().expect("join package monitor");
 
@@ -1578,7 +1597,7 @@ mod tests {
     #[test]
     fn control_path_export_reconciliation_rejects_unexpected_top_level_artifact() {
         let output = unique_test_dir("chio-wall-export-closed");
-        let summary = export_control_path(&output).expect("export control path");
+        let summary = export_control_path(&output, &authorities()).expect("export control path");
         fs::write(output.join(".chio-wall-receipts.sqlite3"), b"stale db")
             .expect("write undeclared artifact");
 
@@ -1606,8 +1625,10 @@ mod tests {
             build_denied_access_record(&authorization_context, &guard_outcome)
                 .expect("deny outcome should build record");
         let receipt_db_path = output.join("chio-wall-integration.sqlite3");
+        let authorities = authorities();
         create_chio_wall_receipt_db(
             &receipt_db_path,
+            &authorities,
             &authorization_context,
             &guard_outcome,
             &denied_access_record,
@@ -1624,7 +1645,7 @@ mod tests {
             base_backoff_ms: 0,
             dlq_capacity: 100,
             rate_limit: None,
-            trusted_kernel_keys: std::collections::BTreeSet::new(),
+            trusted_kernel_keys: Some(authorities.receipt_trust.clone()),
             read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
             cursor_db_path: receipt_db_path.with_extension("cursor.sqlite3"),
         })
@@ -1675,11 +1696,28 @@ mod tests {
         }
     }
 
+    fn trust(keys: &[PublicKey]) -> ReceiptTrustSource {
+        let enrolled = DisjointRoleKeys::from_pins(
+            keys.iter().cloned().map(|key| (AuthorityRole::Receipt, key)),
+        )
+        .expect("receipt enrollment");
+        ReceiptTrustSource::fixed(
+            TrustedKernelKeys::new(keys.iter().cloned(), &enrolled).expect("receipt trust"),
+        )
+    }
+
     pub(super) fn serve_deny_event(guard: &str) -> SiemEvent {
+        deny_event_signed_by(guard, &Keypair::from_seed(&[43; 32]), None)
+    }
+
+    fn deny_event_signed_by(
+        guard: &str,
+        keypair: &Keypair,
+        metadata: Option<serde_json::Value>,
+    ) -> SiemEvent {
         use chio_core::receipt::kinds;
         use chio_core::receipt::metadata::GuardEvidence;
 
-        let keypair = Keypair::from_seed(&[43; 32]);
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .expect("hash receipt parameters");
         let receipt = ChioReceipt::sign(
@@ -1707,13 +1745,13 @@ mod tests {
                     verdict: false,
                     details: None,
                 }],
-                metadata: None,
+                metadata,
                 trust_level: kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            keypair,
         )
         .expect("sign serve-mode deny receipt");
         SiemEvent::from_receipt(receipt)
@@ -1737,7 +1775,7 @@ mod tests {
         let (exporter, routes) = build_serve_alerting_exporter(
             vec![backend],
             sink,
-            vec![Keypair::from_seed(&[43; 32]).public_key()],
+            Some(trust(&[Keypair::from_seed(&[43; 32]).public_key()])),
         )
         .expect("a configured backend yields an alerting exporter");
         assert_eq!(routes, vec![route.to_string()]);
@@ -1834,6 +1872,83 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wall_without_seed_refuses() {
+        let custody = tempfile::tempdir().expect("seed directory");
+        let pins = custody.path().join("pins.json");
+        let registration = serde_json::json!({
+            "capability": pin(11),
+            "subject": pin(12),
+            "receipt": pin(13),
+            "checkpoint": pin(14),
+        });
+        fs::write(&pins, registration.to_string()).expect("write registration");
+        assert!(ExportAuthorities::load(custody.path(), &pins).is_err());
+        assert!(ExportAuthorities::load(Path::new(""), &pins).is_err());
+        assert!(ExportAuthorities::load(custody.path(), &custody.path().join("absent")).is_err());
+    }
+
+    /// A deny receipt with Chio-Wall metadata and every event flag set pages
+    /// only when its signature verifies under the registered Receipt pin.
+    #[tokio::test]
+    async fn untrusted_receipt_metadata_cannot_page() {
+        let metadata = serde_json::json!({ "schema": "chio.wall.receipt_metadata.v1" });
+        let attacker = deny_event_signed_by(
+            "ForbiddenPathGuard",
+            &Keypair::from_seed(&[44; 32]),
+            Some(metadata.clone()),
+        );
+        let mut forged = attacker.clone();
+        forged.authoritative = true;
+        forged.signer_trusted = true;
+        forged.signature_valid = true;
+        forged.receipt_id_valid = true;
+        forged.parameter_hash_valid = true;
+        forged.authorized = true;
+        let genuine = deny_event_signed_by(
+            "ForbiddenPathGuard",
+            &Keypair::from_seed(&[RECEIPT; 32]),
+            Some(metadata),
+        );
+        struct Recorder(Arc<Mutex<Vec<String>>>);
+        impl chio_siem::AlertBackend for Recorder {
+            fn name(&self) -> &str {
+                "chio-wall-untrusted-metadata-recorder"
+            }
+            fn dispatch<'a>(
+                &'a self,
+                alert: &'a chio_siem::Alert,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<(), chio_siem::ExportError>> + Send + 'a>,
+            > {
+                Box::pin(async move {
+                    self.0.lock().expect("pages lock").push(alert.receipt_id.clone());
+                    Ok(())
+                })
+            }
+        }
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        let (exporter, _) = build_serve_alerting_exporter(
+            vec![Box::new(Recorder(pages.clone()))],
+            chio_siem::metrics_sink::noop_metrics_sink(),
+            Some(trust(&[pin(RECEIPT)])),
+        )
+        .expect("alerting exporter");
+        exporter
+            .export_batch(&[attacker, forged])
+            .await
+            .expect("dispatch untrusted events");
+        assert!(pages.lock().expect("pages lock").is_empty());
+        exporter
+            .export_batch(std::slice::from_ref(&genuine))
+            .await
+            .expect("dispatch genuine event");
+        assert_eq!(
+            *pages.lock().expect("pages lock"),
+            vec![genuine.receipt.id.clone()]
+        );
+    }
+
     /// Alerting is operator-configured: with no alert backend, the serve wiring
     /// builds no AlertingExporter (and thus seeds no alert_dispatch series), so a
     /// legitimately alerting-disabled deploy does not falsely advertise the
@@ -1842,7 +1957,7 @@ mod tests {
     fn serve_alerting_disabled_builds_no_exporter() {
         let sink: std::sync::Arc<dyn chio_siem::SiemMetricsSink> =
             std::sync::Arc::new(crate::registry_metrics_sink::RegistryMetricsSink);
-        assert!(build_serve_alerting_exporter(Vec::new(), sink, Vec::new()).is_none());
+        assert!(build_serve_alerting_exporter(Vec::new(), sink, None).is_none());
     }
 
     /// The serve mode must fail closed when no consumer is configured, rather

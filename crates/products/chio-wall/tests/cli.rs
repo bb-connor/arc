@@ -13,6 +13,71 @@ fn unique_path(prefix: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{nonce}"))
 }
 
+/// Operator custody for one export: a private seed per signing role and an
+/// independently written registration of every pin.
+struct Custody {
+    _dir: tempfile::TempDir,
+    seeds: PathBuf,
+    pins: PathBuf,
+}
+
+fn custody() -> Custody {
+    use chio_core::crypto::{AuthorityRole, Keypair};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let dir = tempfile::tempdir().expect("custody dir");
+    let seeds = dir.path().join("seeds");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&seeds)
+        .expect("seed dir");
+    let mut pins = serde_json::Map::new();
+    for (name, role, seed) in [
+        ("capability", Some(AuthorityRole::Capability), 21_u8),
+        ("subject", None, 22),
+        ("receipt", Some(AuthorityRole::Receipt), 23),
+        ("checkpoint", Some(AuthorityRole::Checkpoint), 24),
+    ] {
+        let secret = [seed; 32];
+        if let Some(role) = role {
+            let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(seeds.join(format!("{}.seed", role.as_str())))
+                .expect("create seed");
+            std::io::Write::write_all(
+                &mut file,
+                format!("chio-seed.v1 {} {hex}\n", role.as_str()).as_bytes(),
+            )
+            .expect("write seed");
+        }
+        pins.insert(
+            name.to_string(),
+            Keypair::from_seed(&secret).public_key().to_text().into(),
+        );
+    }
+    let registration = dir.path().join("pins.json");
+    fs::write(&registration, serde_json::Value::Object(pins).to_string()).expect("write pins");
+    Custody {
+        _dir: dir,
+        seeds,
+        pins: registration,
+    }
+}
+
+impl Custody {
+    fn args(&self) -> [std::ffi::OsString; 4] {
+        [
+            "--role-seed-dir".into(),
+            self.seeds.clone().into(),
+            "--authority-pins".into(),
+            self.pins.clone().into(),
+        ]
+    }
+}
+
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -24,6 +89,7 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn chio_wall_control_path_export_writes_bounded_package() {
     let output_dir = unique_path("chio-wall-export");
+    let custody = custody();
 
     let output = Command::new(env!("CARGO_BIN_EXE_chio-wall"))
         .current_dir(workspace_root())
@@ -32,6 +98,7 @@ fn chio_wall_control_path_export_writes_bounded_package() {
         .arg("export")
         .arg("--output")
         .arg(&output_dir)
+        .args(custody.args())
         .output()
         .expect("run chio-wall control-path export");
 
@@ -92,6 +159,7 @@ fn chio_wall_control_path_export_writes_bounded_package() {
 #[test]
 fn chio_wall_control_path_validate_writes_report_and_decision() {
     let output_dir = unique_path("chio-wall-validate");
+    let custody = custody();
 
     let output = Command::new(env!("CARGO_BIN_EXE_chio-wall"))
         .current_dir(workspace_root())
@@ -100,6 +168,7 @@ fn chio_wall_control_path_validate_writes_report_and_decision() {
         .arg("validate")
         .arg("--output")
         .arg(&output_dir)
+        .args(custody.args())
         .output()
         .expect("run chio-wall control-path validate");
 
@@ -162,6 +231,7 @@ fn chio_wall_control_path_export_rejects_non_empty_output_dir() {
     let output_dir = unique_path("chio-wall-export-non-empty");
     fs::create_dir_all(&output_dir).expect("create output dir");
     fs::write(output_dir.join("sentinel.txt"), b"occupied").expect("write sentinel");
+    let custody = custody();
 
     let output = Command::new(env!("CARGO_BIN_EXE_chio-wall"))
         .current_dir(workspace_root())
@@ -169,6 +239,7 @@ fn chio_wall_control_path_export_rejects_non_empty_output_dir() {
         .arg("export")
         .arg("--output")
         .arg(&output_dir)
+        .args(custody.args())
         .output()
         .expect("run chio-wall control-path export");
 

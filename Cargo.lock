@@ -5653,6 +5653,7 @@ dependencies = [
  "chio-core",
  "chio-guards",
  "chio-kernel",
+ "chio-kernel-core",
  "chio-metrics-spec",
  "chio-siem",
  "chio-store-sqlite",
