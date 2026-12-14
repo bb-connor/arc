@@ -432,11 +432,11 @@ fn abi2_resolution_errors_preserve_privacy() -> helpers::Result<()> {
     let bad_keys = json(&[(id, "bad.")])?;
     assert_eq!(
         check(call(schema, "{}", &bad_keys, &pins, signature), 1),
-        "invalid public key: public key text has the wrong length"
+        "invalid public key"
     );
     assert_eq!(
         check(call(schema, "{}", &keys, &pins, "bad."), 3),
-        "invalid signature: signature text has the wrong length"
+        "invalid signature"
     );
     check(
         call(
