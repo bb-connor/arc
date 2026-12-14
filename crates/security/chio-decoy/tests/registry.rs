@@ -329,37 +329,6 @@ fn tenant_tokens_are_domain_separated_and_ciphertext_transplant_fails() {
 }
 
 #[test]
-fn signed_watermark_public_reference_is_generated_and_never_stored_raw() {
-    let store = Arc::new(MemoryStore::default());
-    let registry = registry(Arc::clone(&store));
-    let mut request = create_request("tenant-a", "watermark-a", b"private-watermark-marker");
-    request.surface = DecoySurface::SignedWatermark;
-    let created = registry
-        .create(
-            request,
-            RecordId::new("create-watermark-a").test_expect("valid operation"),
-        )
-        .test_expect("create watermark decoy");
-    let public_ref = created
-        .public_marker_ref
-        .clone()
-        .test_expect("generated public reference");
-    let encoded_ref = public_ref.as_str();
-    assert!(encoded_ref.starts_with("wmref_"));
-    assert_eq!(encoded_ref.len(), "wmref_".len() + 48);
-    assert!(encoded_ref["wmref_".len()..]
-        .bytes()
-        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
-
-    for row in store.rows() {
-        let encoded = serde_json::to_vec(&row).test_expect("serialize sealed row");
-        assert!(!encoded
-            .windows(public_ref.as_str().len())
-            .any(|window| window == public_ref.as_str().as_bytes()));
-    }
-}
-
-#[test]
 fn privileged_export_derives_tenant_from_the_configured_authorizer() {
     let store = Arc::new(MemoryStore::default());
     let registry = registry(Arc::clone(&store));

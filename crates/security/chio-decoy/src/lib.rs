@@ -18,13 +18,6 @@ pub mod lifecycle;
 pub mod matcher;
 pub mod materialize;
 pub mod registry;
-pub mod watermark;
-
-pub use chio_security_types::ports::{WatermarkObservationStore, WatermarkSequenceStore};
-pub use chio_security_types::{
-    WatermarkObservation, WatermarkObservationResult, WatermarkSequenceKey,
-    WatermarkSequenceReservation, WatermarkSequenceReservationResult,
-};
 
 pub use lifecycle::{
     fail_transition, retry_transition, transition, ArmedReplacement, LifecycleError,
@@ -42,14 +35,4 @@ pub use registry::{
     DecoyCreateRequest, PrivateDecoyRegistry, PrivilegedExportCredential, PrivilegedExportPage,
     RegistryError, RegistryExportAuthorizer, RegistryExportGrant, RegistryKey, RegistryKeyProvider,
     SecretMaterial,
-};
-pub use watermark::{
-    Clock, InactiveWatermark, SignedWatermarkEnvelope, TrustedWatermarkKey, VerifiedWatermark,
-    WatermarkCandidateError, WatermarkEncoding, WatermarkIssueError, WatermarkIssueRequest,
-    WatermarkIssuer, WatermarkIssuerConfig, WatermarkIssuerDependencies, WatermarkIssuerPolicy,
-    WatermarkKeyResolver, WatermarkKeyStatus, WatermarkObservationContext,
-    WatermarkObservationPersistence, WatermarkPayload, WatermarkRegistryState, WatermarkScanError,
-    WatermarkScanReport, WatermarkScanVerdict, WatermarkSourceContext,
-    WatermarkSourceContextResolver, WatermarkVerifier, WatermarkVerifierDependencies,
-    MAX_IJSON_INTEGER,
 };

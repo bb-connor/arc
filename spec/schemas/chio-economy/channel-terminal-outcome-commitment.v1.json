@@ -4,7 +4,7 @@
   "title": "Chio Channel Terminal Outcome Commitment V1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body", "kernelKey", "kernelSignature"],
+  "required": ["body", "signer", "kernelSignature"],
   "properties": {
     "body": {
       "type": "object",
@@ -32,14 +32,14 @@
         "terminalizedAtUnixMs": { "$ref": "#/$defs/positiveInteger" }
       }
     },
-    "kernelKey": { "$ref": "#/$defs/publicKey" },
+    "signer": { "$ref": "#/$defs/keyId" },
     "kernelSignature": { "$ref": "#/$defs/signature" }
   },
   "$defs": {
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "text": { "type": "string", "minLength": 1, "maxLength": 2048 },
     "positiveInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "publicKey": { "type": "string", "minLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$", "maxLength": 3460 },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "signature": { "type": "string", "minLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$", "maxLength": 6175 },
     "terminalResult": {
       "type": "object",

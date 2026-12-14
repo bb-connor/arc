@@ -184,10 +184,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         )),
     ),
     signing_wrapper(
-        "chio.signed-watermark-envelope.v1",
-        "signed_watermark_envelope",
-    ),
-    signing_wrapper(
         "chio.active-response-policy-authority-request.v1",
         "active_response_policy_authority_request",
     ),
