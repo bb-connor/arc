@@ -2038,8 +2038,10 @@ fn proof_verify_rejects_local_family_malformed_verifier_policy() {
     );
 }
 
+/// w2-trust.md:236: the disclosure lineage is checked by structure only, so
+/// the run says so in its verdict and exits 3, never 0 or `verified`.
 #[test]
-fn proof_verify_accepts_disclosure_lineage_fixture() {
+fn proof_verify_reports_the_disclosure_lineage_as_a_structural_check() {
     let output = chio_with_transaction_fixture_roots()
         .arg("proof")
         .arg("verify")
@@ -2047,15 +2049,28 @@ fn proof_verify_accepts_disclosure_lineage_fixture() {
         .output()
         .test_expect("chio command runs");
 
-    assert!(output.status.success());
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    assert!(stdout.contains("\"schema\":\"chio.disclosure.lineage-verifier-report.v1\""));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout.trim()).test_expect("verifier report parses");
+    assert_eq!(report["verdict"], "structural_check_passed");
+    assert_eq!(report["state"], "structural_check_passed");
+    let disclosure = report["family_reports"]
+        .as_array()
+        .test_expect("family reports")
+        .iter()
+        .find(|family| family["schema"] == "chio.disclosure.lineage-verifier-report.v1")
+        .test_expect("disclosure family report");
+    assert_eq!(disclosure["verdict"], "structural_check_passed");
+    assert_eq!(disclosure["check"], "structural");
+    assert_eq!(disclosure["cryptographically_verified"], false);
+    assert!(disclosure.get("verified_claims").is_none());
+    assert!(!stdout.contains("\"crypto_verified\""));
+    assert!(stdout.contains("\"status\":\"structurally_checked\""));
     assert!(
         stdout.contains("\"id\":\"disclosure-lineage-verifier-report-disclosure-capsule-valid\"")
     );
-    assert!(stdout.contains("\"verdict\":\"verified\""));
     assert!(stdout.contains("\"capsule_id\":\"disclosure-capsule-valid\""));
-    assert!(stdout.contains("\"crypto_verified\":true"));
     assert!(stdout.contains("\"privacy_profile_verified\":true"));
     assert!(stdout.contains("\"claim.disclosure.lineage_subgraph_bound\""));
     assert!(stdout.contains("\"claim.disclosure.leakage_ledger_complete\""));

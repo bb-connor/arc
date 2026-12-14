@@ -283,7 +283,7 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
         } => collect::collect_proof_bundle(kind, &artifact_dir, &out, json_output),
         ProofCommands::Verify { path, out, require } => {
             match verify_transaction_passport(&path, out.as_deref(), &require) {
-                Ok(()) => Ok(()),
+                Ok(outcome) => exit_proof_verify_outcome(outcome),
                 Err(error) => exit_proof_verify_error(error, json_output),
             }
         }
@@ -320,9 +320,32 @@ pub(crate) fn dispatch_commerce(
                 &[ProofVerifyRequirement::Commerce],
                 Some(("claim.commerce.", "chio commerce verify")),
             ) {
-                Ok(()) => Ok(()),
+                Ok(outcome) => exit_proof_verify_outcome(outcome),
                 Err(error) => exit_proof_verify_error(error, json_output),
             }
+        }
+    }
+}
+
+/// How `chio proof verify` succeeded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProofVerifyOutcome {
+    /// Every family was verified.
+    Verified,
+    /// Every family passed, and at least one was a structural check only.
+    StructuralCheckOnly,
+}
+
+/// Exit status of a passing run whose report includes a structural check
+/// only. It is never 0, so no caller reads a structural check as verified.
+const PROOF_VERIFY_EXIT_STRUCTURAL_CHECK_ONLY: i32 = 3;
+
+fn exit_proof_verify_outcome(outcome: ProofVerifyOutcome) -> Result<(), CliError> {
+    match outcome {
+        ProofVerifyOutcome::Verified => Ok(()),
+        ProofVerifyOutcome::StructuralCheckOnly => {
+            std::io::stdout().flush()?;
+            std::process::exit(PROOF_VERIFY_EXIT_STRUCTURAL_CHECK_ONLY)
         }
     }
 }
@@ -434,7 +457,7 @@ fn verify_transaction_passport(
     path: &Path,
     out: Option<&Path>,
     requirements: &[ProofVerifyRequirement],
-) -> Result<(), CliError> {
+) -> Result<ProofVerifyOutcome, CliError> {
     verify_transaction_passport_with_label(path, out, requirements, None)
 }
 
@@ -443,7 +466,7 @@ fn verify_transaction_passport_with_label(
     out: Option<&Path>,
     requirements: &[ProofVerifyRequirement],
     report_label: Option<(&str, &str)>,
-) -> Result<(), CliError> {
+) -> Result<ProofVerifyOutcome, CliError> {
     let archive_root = archive::extract_proof_archive(path)?;
     let input_path = match archive_root.as_ref() {
         Some(archive_root) => archive_root.path(),
@@ -472,7 +495,11 @@ fn verify_transaction_passport_with_label(
     let mut stdout = std::io::stdout();
     serde_json::to_writer(&mut stdout, &report)?;
     stdout.write_all(b"\n")?;
-    Ok(())
+    if report.get("verdict").and_then(serde_json::Value::as_str) == Some(STRUCTURAL_CHECK_VERDICT) {
+        Ok(ProofVerifyOutcome::StructuralCheckOnly)
+    } else {
+        Ok(ProofVerifyOutcome::Verified)
+    }
 }
 
 fn relabel_report_claim_verifier(
@@ -667,16 +694,7 @@ fn ensure_verified_claim_family(
     label: &str,
     claim_prefix: &str,
 ) -> Result<(), CliError> {
-    let verified = verified_claims_array(report)
-        .map(|claims| {
-            claims.iter().any(|claim| {
-                claim
-                    .as_str()
-                    .is_some_and(|claim| claim.starts_with(claim_prefix))
-            })
-        })
-        .unwrap_or(false);
-    if verified {
+    if checked_claims(report).any(|claim| claim.starts_with(claim_prefix)) {
         Ok(())
     } else {
         Err(required_claim_missing(format!(
@@ -757,6 +775,58 @@ fn verified_claims_array(report: &serde_json::Value) -> Option<&Vec<serde_json::
         .get("verified_claims")
         .or_else(|| report.get("verifiedClaims"))
         .and_then(serde_json::Value::as_array)
+}
+
+/// Verdict of a report whose checks are structural only: no signature or
+/// proof was verified, so it never reads `verified`.
+pub(super) const STRUCTURAL_CHECK_VERDICT: &str = "structural_check_passed";
+const STRUCTURALLY_CHECKED_CLAIMS: &str = "structurally_checked_claims";
+
+fn structurally_checked_claims_array(
+    report: &serde_json::Value,
+) -> Option<&Vec<serde_json::Value>> {
+    report
+        .get(STRUCTURALLY_CHECKED_CLAIMS)
+        .and_then(serde_json::Value::as_array)
+}
+
+/// The claims a report checked, verified or structurally checked. A required
+/// claim met only structurally leaves the overall verdict at
+/// [`STRUCTURAL_CHECK_VERDICT`].
+fn checked_claims(report: &serde_json::Value) -> impl Iterator<Item = &str> {
+    verified_claims_array(report)
+        .into_iter()
+        .chain(structurally_checked_claims_array(report))
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+}
+
+/// Relabels a family report whose checks are structural only: its claims
+/// move from `verified_claims` to `structurally_checked_claims` and its
+/// verdict becomes [`STRUCTURAL_CHECK_VERDICT`].
+fn label_structural_check(report: &mut serde_json::Value) -> Result<(), CliError> {
+    let Some(object) = report.as_object_mut() else {
+        return Err(artifact_schema_invalid(
+            "proof verify: structural check report is not an object".to_string(),
+        ));
+    };
+    let claims = object
+        .remove("verified_claims")
+        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+    object.insert(STRUCTURALLY_CHECKED_CLAIMS.to_string(), claims);
+    object.insert(
+        "verdict".to_string(),
+        serde_json::Value::String(STRUCTURAL_CHECK_VERDICT.to_string()),
+    );
+    object.insert(
+        "check".to_string(),
+        serde_json::Value::String("structural".to_string()),
+    );
+    object.insert(
+        "cryptographically_verified".to_string(),
+        serde_json::Value::Bool(false),
+    );
+    Ok(())
 }
 
 fn verify_proof_room_bundle_if_present(input_path: &Path) -> Result<(), CliError> {
@@ -1228,15 +1298,18 @@ fn push_local_proof_family_report(
             push_checked_local_family_report(family_reports, claim_requirements, spec, report)
         }
         LocalProofFamilyRoute::DisclosureLineage => {
-            // The lineage and its crypto context report are unsigned and the
-            // BBS proof path is deleted: the verifier binds structure only and
-            // never reports a crypto context claim, so a policy requiring one
-            // is refused as a missing claim.
+            // w2-trust.md:236: the lineage and its crypto context report are
+            // unsigned and the BBS proof layer is deleted, so this is a
+            // structural check, never a cryptographic verification.
             let bundle =
                 load_disclosure_lineage_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
             let report = chio_selective_disclosure::verify_disclosure_lineage_bundle(&bundle)
                 .map_err(map_disclosure_lineage_proof_error)?;
-            push_checked_local_family_report(family_reports, claim_requirements, spec, report)
+            let mut report = serde_json::to_value(report).map_err(CliError::from)?;
+            ensure_required_claims_verified(claim_requirements, &report, spec.prefix, spec.label)?;
+            label_structural_check(&mut report)?;
+            family_reports.push(report);
+            Ok(())
         }
         LocalProofFamilyRoute::Swarm => {
             let bundle = load_swarm_authority_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
@@ -1429,13 +1502,36 @@ fn merge_family_verifier_reports(
             }
         }
     }
-    let claim_results = verified_claim_results(&verified_claims);
+    let mut structurally_checked_claims = Vec::new();
+    for report in &family_reports {
+        for claim in structurally_checked_claims_array(report)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+        {
+            if seen_claims.insert(claim.to_string()) {
+                structurally_checked_claims.push(claim.to_string());
+            }
+        }
+    }
+    let mut claim_results = verified_claim_results(&verified_claims);
+    claim_results.extend(structurally_checked_claims.iter().map(|claim_id| {
+        serde_json::json!({
+            "claim_id": claim_id,
+            "status": "structurally_checked",
+            "verifier_module": proof_verify_checker_for_claim(claim_id),
+        })
+    }));
     let checker_provenance = verified_claim_checker_provenance(&verified_claims);
-    let all_families_verified = family_reports.iter().all(family_report_is_verified);
-    let (verdict, accepted, state) = if all_families_verified {
+    let all_families_passed = family_reports.iter().all(family_report_passed);
+    let (verdict, accepted, state) = if !all_families_passed {
+        ("rejected", false, "rejected")
+    } else if structurally_checked_claims.is_empty()
+        && !family_reports.iter().any(family_report_is_structural)
+    {
         ("verified", true, "verified")
     } else {
-        ("rejected", false, "rejected")
+        (STRUCTURAL_CHECK_VERDICT, true, STRUCTURAL_CHECK_VERDICT)
     };
 
     serde_json::json!({
@@ -1455,15 +1551,20 @@ fn merge_family_verifier_reports(
         "verifier_policy_path": passport.verifier_policy_path.clone(),
         "transparencyState": transparency_state,
         "verified_claims": verified_claims,
+        "structurally_checked_claims": structurally_checked_claims,
         "claimResults": claim_results,
         "family_reports": family_reports,
         "checker_provenance": checker_provenance,
     })
 }
 
-fn family_report_is_verified(report: &serde_json::Value) -> bool {
-    let verdict_verified =
-        report.get("verdict").and_then(serde_json::Value::as_str) == Some("verified");
+fn family_report_is_structural(report: &serde_json::Value) -> bool {
+    report.get("verdict").and_then(serde_json::Value::as_str) == Some(STRUCTURAL_CHECK_VERDICT)
+}
+
+fn family_report_passed(report: &serde_json::Value) -> bool {
+    let verdict_verified = family_report_is_structural(report)
+        || report.get("verdict").and_then(serde_json::Value::as_str) == Some("verified");
     let accepted_ok = match report.get("accepted") {
         Some(value) => value.as_bool() == Some(true),
         None => true,
@@ -2249,11 +2350,8 @@ fn ensure_policy_required_claims_verified(
 }
 
 fn report_verifies_required_claim(report: &serde_json::Value, required_claim: &str) -> bool {
-    verified_claims_array(report).is_some_and(|claims| {
-        claims
-            .iter()
-            .any(|verified_claim| verified_claim.as_str() == Some(required_claim))
-    }) || transaction_report_verifies_claim(report, required_claim)
+    checked_claims(report).any(|claim| claim == required_claim)
+        || transaction_report_verifies_claim(report, required_claim)
 }
 
 fn transaction_report_verifies_claim(report: &serde_json::Value, required_claim: &str) -> bool {
