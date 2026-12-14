@@ -2133,21 +2133,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-attest-buyer-core"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "chio-federation",
- "chio-governance",
- "chio-selective-disclosure",
- "chio-workflow",
- "criterion",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "chio-attest-verify"
 version = "0.1.0"
 dependencies = [
@@ -2444,22 +2429,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "chio-federation-authority"
-version = "0.1.0"
-dependencies = [
- "chio-attest-buyer-core",
- "chio-core-types",
- "chio-federation",
- "chio-governance",
- "hex",
- "secrecy",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "zeroize",
 ]
 
 [[package]]
@@ -3151,7 +3120,6 @@ dependencies = [
  "chio-core-types",
  "chio-credit",
  "chio-federation",
- "chio-federation-authority",
  "chio-finding",
  "chio-fiscal",
  "chio-kernel",
@@ -3177,7 +3145,6 @@ dependencies = [
  "proptest",
  "r2d2",
  "r2d2_sqlite",
- "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "rusqlite",
  "rustix",
@@ -7729,16 +7696,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "secrecy"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
-dependencies = [
- "serde",
- "zeroize",
-]
-
-[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10022,7 +9979,6 @@ version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
 dependencies = [
- "serde",
  "zeroize_derive",
 ]
 
