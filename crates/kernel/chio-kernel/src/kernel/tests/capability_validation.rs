@@ -413,15 +413,8 @@ fn local_default_without_store_invokes_tool() {
     );
     assert_eq!(request.capability.subject, subject_id);
     assert_eq!(request.agent_id, subject_id.to_hex());
-    let original = OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("enroll original local evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("local default without a receipt store should invoke the tool");
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -536,13 +529,6 @@ fn issue_and_use_capability() {
     );
     assert_eq!(request.capability.subject, subject_id);
     assert_eq!(request.agent_id, subject_id.to_hex());
-    let original = OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("enroll original local evaluation");
 
     let receipt_id = snapshot
         .authorities()
@@ -552,7 +538,7 @@ fn issue_and_use_capability() {
         .resolve(AuthorityRole::Receipt, &receipt_id)
         .unwrap();
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .unwrap();
     assert_eq!(
         response.verdict,

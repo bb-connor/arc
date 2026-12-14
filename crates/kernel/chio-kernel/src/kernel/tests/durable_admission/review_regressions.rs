@@ -767,16 +767,9 @@ fn startup_recovery_rejects_a_changed_post_return_plan() {
     recovered_config.authorities = authorities;
     recovered_config.capability_trust_roots = snapshot.capability_trust_roots().clone();
     recovered_config.policy_hash = sha256_hex(b"durable-admission-test-policy");
-    let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("original evaluation");
     store.fail_next_evaluation_begin();
     kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash");
     assert_eq!(
         store.operation().state(),

@@ -1,4 +1,4 @@
-6a4e333f15bebe861b88465386e549389591d0b865a4122ee7e5d9fab1eae210  spec/schemas/MANIFEST.sha256
+c1ccd008f876661791dc41b6511ef906b690379dc5b7cbf228ca0bc58c444932  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -367,12 +367,9 @@ bf066678f4f0ef31631c842086ed2569f063b75a8e8c493a3c77ead6cb20efd4  spec/schemas/c
 e8f2778d4f47b5da0d4a9ed05fb924fde328ef9984ab3a3f49ef26a52a0d9309  spec/schemas/chio-transaction/v1/verifier-report.schema.json
 d24ddeb9ab605a42e546b513bbae7af39e083f192e943c38d325ec517427d09b  spec/schemas/chio-transparency/v1/inclusion-proof.schema.json
 3410bcaf04d2bfaa2717ccb5e37121526c8c652ee72ed04d3c86a675214c564c  spec/schemas/chio-transparency/v1/receipt-inclusion-proof.schema.json
-169a4ae8127c97d4930762c574af2cba808c8e825b692ed1d947ec2c3b7e67ce  spec/schemas/chio-trust/v1/financial-agent-passport-source-manifest.schema.json
-7923ea725b20073e7c1523dbf82a8111d678e70cd9c3be166680bb5b1a9ba390  spec/schemas/chio-trust/v1/financial-agent-passport.schema.json
 6864fb6e2ffadd43d25dc25a4a4bd92c7be351b77af820ee84c7c29f5855bd58  spec/schemas/chio-trust/v1/financial-credit-scorecard.schema.json
 9f2afe5b61891900413dd9067472ca02f4030afcb71302f2ef6c6caba0f2fc5a  spec/schemas/chio-trust/v1/financial-exposure-history.schema.json
 2d0c84baea1f8ee49ecc6d383485e01cf59eefce5cf0b04932ef8611a077d872  spec/schemas/chio-trust/v1/financial-loss-history.schema.json
-152b7ada04202a242cd15a387ee8843fb3032d18f2eb19d9c3175884b8e600af  spec/schemas/chio-trust/v1/financial-passport-presentation-challenge.schema.json
 6ed4ccec8251660de3c17d86ab935bfcf4ad5dda488719e28c020e9022b03474  spec/schemas/chio-trust/v1/financial-premium-history.schema.json
 9c8a57b3ae4e6d9f13b6a2f050a78069bd6aca1e68adc8cdd9ea458dbf0b8eca  spec/schemas/chio-trust/v1/financial-settlement-reliability.schema.json
 6843683b38c0c31bc8319f00d994cef19382d624bdabd10132b92af09764c205  spec/schemas/chio-trust/v1/financial-source-checkpoint.schema.json
@@ -381,7 +378,6 @@ d24ddeb9ab605a42e546b513bbae7af39e083f192e943c38d325ec517427d09b  spec/schemas/c
 a80dcbf85529967e111b684b494635dc8f0b74f2f156cbc22f8658803f6cfa5b  spec/schemas/chio-trust/v1/key-state.schema.json
 1e6016697b22efbeed0ff33f449e7f2e213b305dc5c2e9c6bbe36ca43d55a757  spec/schemas/chio-trust/v1/passport-revocation-leaves.schema.json
 53f32cbc2df08e6c42003d76fae3788501cfa3521bff43007c0aa263f8f4f6cc  spec/schemas/chio-trust/v1/passport-revocation-root.schema.json
-d6bf9ce5dc28556b94a47c3312b78eb7c7a0b4a5feb1eed4ba2b558532b95c36  spec/schemas/chio-trust/v1/presented-financial-agent-passport.schema.json
 2465d7ba11034ec21b4451f4e8dd137be0b3865eb50f7ea200c247ad56e47fc3  spec/schemas/chio-trust/v1/reputation-import-report.schema.json
 78ef587b5b79bd6b5117a88ef496e8e5ebb6044daf4ad1c1e5dec8551a8712c0  spec/schemas/chio-trust/v1/revocation-snapshot.schema.json
 82966a702b4e0f925b405af696fb75c97f15b0157398442e420349aa5a358f7e  spec/schemas/chio-trust/v1/scorecard-snapshot.schema.json
@@ -979,4 +975,4 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 fbb770c373b9131b308cc12b6ca546da169ec7c65394e2f70fa7427c1784249c  spec/schemas/financial-credential-defs.v1.schema.json
 d73935014aa104f305f1d199d95e25a460bb2762aaacb6270d911e1a52a18b52  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
-f375219bea7cf21d875c4d150e8a4c878889011e1c3917fff7fb9ca4fc8d7963  spec/schemas/registry.json
+21b8f0d7ba878a90613201d642498662e700871645a7104f59940ab8a30d80f9  spec/schemas/registry.json
