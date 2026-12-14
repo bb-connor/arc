@@ -2,7 +2,7 @@
 //! only by a fenced expected-head compare-and-swap over a verified additive
 //! extension.
 
-use chio_core::crypto::{canonical_json_bytes, sha256_hex, PublicKey};
+use chio_core::crypto::{canonical_json_bytes, sha256_hex, DisjointRoleKeys};
 use chio_core::StoreMutationFence;
 use chio_store_sqlite::work_graph_store::{
     SqliteWorkGraphStore, SqliteWorkGraphStoreError, WorkGraphIssuance,
@@ -23,7 +23,7 @@ struct Env {
     owner: SqliteAuthorityStore,
     store: SqliteWorkGraphStore,
     fence: StoreMutationFence,
-    keys: Vec<PublicKey>,
+    keys: DisjointRoleKeys,
 }
 
 impl Env {
@@ -40,7 +40,7 @@ impl Env {
             owner,
             store,
             fence,
-            keys: trusted_witness_keys(),
+            keys: trusted_witness_keys()?,
         })
     }
 

@@ -24,7 +24,6 @@ SCAN_DIRS = (
     "crates/platform/chio-finding-hosted-edge/src",
     "crates/economy/chio-anchor/src",
     "crates/trust/chio-federation/src",
-    "crates/trust/chio-pheromone-relay/src",
     "crates/guards/chio-wasm-guards/src",
     "crates/observability/chio-siem",
     "deploy/prometheus",

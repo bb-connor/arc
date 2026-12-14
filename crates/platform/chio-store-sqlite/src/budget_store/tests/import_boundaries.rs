@@ -1,4 +1,5 @@
 use super::tests::ack_head_event;
+use super::tests::anchor_approval::AnchorApproval;
 use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -66,8 +67,6 @@ fn verified_snapshot_refuses_corrupted_local_provenance_without_replacing_it() -
     crate::test_authority::secure_directory(directory.path());
     let path = directory.path().join("budget.db");
     let store = SqliteBudgetStore::open(&path)?;
-    let authority =
-        crate::authority::SqliteCapabilityAuthority::open(directory.path().join("authority.db"))?;
     let snapshot = BudgetStoreSnapshot {
         usages: vec![],
         usage_history_anchors: vec![],
@@ -76,26 +75,24 @@ fn verified_snapshot_refuses_corrupted_local_provenance_without_replacing_it() -
         covered_head: 0,
         origin_ack_heads: vec![],
     };
-    let chain = authority.commit_budget_snapshot_anchor_set(
+    let approval = AnchorApproval::new(
         &budget_snapshot_anchor_set_digest(&[])?,
         "https://leader",
         1,
         10,
     )?;
-    let leader_node = chio_core::crypto::Keypair::generate();
+    let chain = approval.chain()?;
     let provenance = BudgetSnapshotAnchorProvenance {
         schema: "chio.budget-snapshot-anchor-provenance.v1".into(),
-        cluster_authenticator: budget_snapshot_anchor_authenticator(&leader_node, &chain)?,
+        cluster_authenticator: budget_snapshot_anchor_authenticator(
+            &approval.leader_signer(),
+            &chain,
+            &approval,
+        )?,
         chain,
     };
     let import = || {
-        store.import_budget_snapshot_with_anchor_provenance(
-            &snapshot,
-            &provenance,
-            "https://leader",
-            1,
-            &leader_node.public_key(),
-        )
+        store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval)
     };
     import()?;
     let connection = Connection::open(&path)?;
@@ -134,8 +131,6 @@ fn anchor_provenance_refuses_an_unwrapped_leader_signature() -> TestResult {
     let directory = tempfile::tempdir()?;
     crate::test_authority::secure_directory(directory.path());
     let store = SqliteBudgetStore::open(directory.path().join("budget.db"))?;
-    let authority =
-        crate::authority::SqliteCapabilityAuthority::open(directory.path().join("authority.db"))?;
     let snapshot = BudgetStoreSnapshot {
         usages: vec![],
         usage_history_anchors: vec![],
@@ -144,29 +139,31 @@ fn anchor_provenance_refuses_an_unwrapped_leader_signature() -> TestResult {
         covered_head: 0,
         origin_ack_heads: vec![],
     };
-    let chain = authority.commit_budget_snapshot_anchor_set(
+    let approval = AnchorApproval::new(
         &budget_snapshot_anchor_set_digest(&[])?,
         "https://leader",
         1,
         10,
     )?;
-    let leader_node = chio_core::crypto::Keypair::generate();
-    let bare = leader_node.sign_exempt(
+    let chain = approval.chain()?;
+    // A JWS signing input carrying the same chain, signed outside the wrapper.
+    let payload = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            chio_core::canonical::canonical_json_bytes(&serde_json::json!({ "chain": chain }))?,
+        )
+    };
+    let bare = approval.leader().sign_exempt(
         chio_core::crypto::ExemptFormat::JwsSigningInput,
-        &chio_core::canonical::canonical_json_bytes(&serde_json::json!({ "chain": chain }))?,
-    );
+        format!("eyJhbGciOiJNTC1EU0EtODcifQ.{payload}").as_bytes(),
+    )?;
     let provenance = BudgetSnapshotAnchorProvenance {
         schema: "chio.budget-snapshot-anchor-provenance.v1".into(),
-        cluster_authenticator: bare.to_hex(),
+        cluster_authenticator: bare.to_text(),
         chain,
     };
-    let refused = store.import_budget_snapshot_with_anchor_provenance(
-        &snapshot,
-        &provenance,
-        "https://leader",
-        1,
-        &leader_node.public_key(),
-    );
+    let refused =
+        store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval);
     assert!(matches!(refused, Err(BudgetStoreError::Invariant(message))
         if message == "budget snapshot anchor provenance cluster authentication failed"));
     assert!(store.list_usage_history_anchors()?.is_empty());
@@ -178,8 +175,6 @@ fn anchor_provenance_accepts_a_wrapper_signature_under_its_pinned_id() -> TestRe
     let directory = tempfile::tempdir()?;
     crate::test_authority::secure_directory(directory.path());
     let store = SqliteBudgetStore::open(directory.path().join("budget.db"))?;
-    let authority =
-        crate::authority::SqliteCapabilityAuthority::open(directory.path().join("authority.db"))?;
     let snapshot = BudgetStoreSnapshot {
         usages: vec![],
         usage_history_anchors: vec![],
@@ -188,14 +183,14 @@ fn anchor_provenance_accepts_a_wrapper_signature_under_its_pinned_id() -> TestRe
         covered_head: 0,
         origin_ack_heads: vec![],
     };
-    let chain = authority.commit_budget_snapshot_anchor_set(
+    let approval = AnchorApproval::new(
         &budget_snapshot_anchor_set_digest(&[])?,
         "https://leader",
         1,
         10,
     )?;
-    let leader_node = chio_core::crypto::Keypair::generate();
-    let signature = leader_node.sign_wrapped(
+    let chain = approval.chain()?;
+    let signature = approval.leader().sign_wrapped(
         "chio.cluster-budget-anchor-signature.v1",
         &chio_core::canonical::CanonicalBytes::from_serializable(&serde_json::json!({
             "chain": chain
@@ -203,15 +198,9 @@ fn anchor_provenance_accepts_a_wrapper_signature_under_its_pinned_id() -> TestRe
     )?;
     let provenance = BudgetSnapshotAnchorProvenance {
         schema: "chio.budget-snapshot-anchor-provenance.v1".into(),
-        cluster_authenticator: signature.to_hex(),
+        cluster_authenticator: signature.to_text(),
         chain,
     };
-    store.import_budget_snapshot_with_anchor_provenance(
-        &snapshot,
-        &provenance,
-        "https://leader",
-        1,
-        &leader_node.public_key(),
-    )?;
+    store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval)?;
     Ok(())
 }

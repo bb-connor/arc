@@ -5,9 +5,9 @@
 `PostgresFindingMarketStore` owns durable tenant-scoped jobs, authentication
 records, aggregate journals, domain projections, and spend reservations.
 It implements `HostedAuthPort`, `HostedApiKeyLifecyclePort`, and
-`HostedMarketBackend`. Separate `PostgresFindingMarketMigrator`,
-`PostgresFindingMarketReplicator`, and `PostgresFindingMarketRetention` types
-expose schema, replication, and retention operations with their own roles.
+`HostedMarketBackend`. A separate `PostgresFindingMarketMigrator` applies the
+schema with its own role. PostgreSQL is the only market authority: the tenant
+insert trigger records each tenant as `postgres`, `authoritative`, epoch 1.
 
 The adapter records signed artifacts and mutable control-loop state. Calling
 `reserve_monthly_spend` reserves accounting units; storing a settlement packet
@@ -20,7 +20,10 @@ execute payment rails outside this crate.
 creation/readback, and transaction setup. `job_leases.rs` invokes fenced SQL job
 transitions. `tenant.rs` manages enabled state and configured limits.
 
-`auth.rs` persists principals, API keys, DPoP admissions, and lifecycle evidence.
+`auth.rs` reads principals and persists API keys and DPoP admissions. It has no
+principal provisioning API: principals and capability `KeyId` overlaps are
+read-only, and provisioning needs a card. A lookup with no principal row
+returns `None`, so DPoP admission refuses (fail closed).
 `ports.rs` maps these operations into the neutral authentication traits.
 `http.rs` implements the domain backend and translates projections/errors.
 
@@ -29,10 +32,7 @@ artifacts and appends projections. `catalog.rs` supplies catalog operations and
 `HostedDomainWrite`. `transactions.rs` groups related market writes.
 `spend.rs` reserves, commits, and releases monthly units.
 
-`checkpoints.rs` records signed aggregate checkpoints. `replication.rs` owns
-authority state, replicated events, checks, and transitions. `import.rs` handles
-signed SQLite import batches. `retention.rs` records checkpoint, archive, hold,
-restore, quota, and garbage-collection evidence. `runtime_boundary.rs` verifies
+`runtime_boundary.rs` verifies
 roles, table privileges, RLS, and guarded functions; `validation.rs` handles
 bounded canonical JSON, identifiers, digests, and numeric conversion.
 
@@ -70,17 +70,16 @@ and penalty variants that require extra pins; callers must establish authority
 before using that convenience path. Delivery verifies a pinned kernel receipt;
 penalty validation also binds the externally supplied authority identity.
 
-SQL domain append requires enabled PostgreSQL mutation authority and a fresh,
-matching replication check. For atomic multi-event writes, outbox rows created
-inside the current transaction extend that same admission. Projection foreign
-keys bind each current row to its retained event and allowed schema tuple.
+SQL domain append requires the tenant's PostgreSQL authority row and an allowed
+event/schema tuple. Projection foreign keys bind each current row to its
+retained event and allowed schema tuple.
 
 `recover_purchase_result` appends reveal and terminal and finishes spend in one
 transaction. Captured results commit spend; released results release it. Spend
 accounting counts reserved and committed units within UTC calendar months;
 shared triggers maintain the total and reject underflow or excess units.
 
-## Job execution and retention boundaries
+## Job execution boundaries
 
 Claims are bounded to 100 and enforce the tenant's active-lease ceiling across
 replicas. SQL uses the database clock and increments the lease fence on claim.
@@ -91,11 +90,6 @@ different results conflict.
 Relinquishment checks the retained leased owner and fence and refunds its attempt.
 Completion accepts canonical result bytes; worker protocol/signature validation
 is performed by the worker before calling it.
-
-Retention has separately validated privileges and signed evidence types. Job
-insertion shares the garbage collector's identity lock and checks tombstones,
-preventing reuse of collected job identities. Archives carry object digests and
-restore evidence; actual archive object transport belongs to its caller.
 
 ## Dependencies and verification
 
@@ -108,7 +102,6 @@ The neutral port crate keeps the HTTP edge independent of this SQL adapter.
 TLS mode, limits, canonical input, and artifact validation without a database.
 The `postgres-integration` feature enables the sequenced `postgres_store` test,
 which resets a dedicated database's public schema and exercises tenant isolation,
-role drift, duplicate writes, authority transitions, leases, accounting,
-retention, and atomic recovery. It needs six `CHIO_TEST_POSTGRES_*URL` credentials.
+role drift, duplicate writes, leases, accounting, and atomic recovery. It needs six `CHIO_TEST_POSTGRES_*URL` credentials.
 The ignored `worker_lease_api` test uses separately migrated TLS runtime/worker
 fixtures and explicitly exercises public role and fence checks.

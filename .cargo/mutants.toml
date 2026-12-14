@@ -59,7 +59,7 @@ minimum_test_timeout = 60
 #   2. chio-policy      (HushSpec parse/compile, evaluator)
 #   3. chio-guards      (native guard set including ShellCommandGuard)
 #   4. chio-credentials (JWT VC verify, OID4VP, SD-JWT)
-#   5. chio-attest-verify (Sigstore bundle and identity verification)
+#   5. chio-attest-verify (TEE quote report-data binding)
 #   6. chio-anchor (anchor publication, discovery, and verification)
 #
 # chio-kernel-core: real `mod` declarations exist for every entry below,
@@ -143,9 +143,13 @@ examine_globs = [
     "crates/trust/chio-credentials/src/lib.rs",
     "crates/trust/chio-credentials/src/trust_tier.rs",
 
-    # chio-attest-verify - Sigstore verification boundary.
+    # chio-attest-verify - TEE quote verification boundary.
     "crates/trust/chio-attest-verify/src/lib.rs",
-    "crates/trust/chio-attest-verify/src/sigstore/*.rs",
+    "crates/trust/chio-attest-verify/src/quote.rs",
+    "crates/trust/chio-attest-verify/src/tdx.rs",
+    "crates/trust/chio-attest-verify/src/sev_snp.rs",
+    "crates/trust/chio-attest-verify/src/nitro.rs",
+    "crates/trust/chio-attest-verify/src/tee_signature.rs",
 
     # chio-anchor - anchoring publication and discovery boundary.
     "crates/economy/chio-anchor/src/lib.rs",

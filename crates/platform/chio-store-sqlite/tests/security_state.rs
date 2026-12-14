@@ -8,5 +8,8 @@ mod clock;
 mod open_path;
 use clock::FixedSecurityStateClock;
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
+
 #[path = "security_state_parts/database_path_inputs.rs"]
 mod database_path_inputs;

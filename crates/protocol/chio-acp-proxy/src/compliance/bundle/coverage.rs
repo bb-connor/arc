@@ -41,7 +41,7 @@ impl ComplianceCoverage {
             checkpoint,
             std::slice::from_ref(kernel_key),
         )
-            .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
+        .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
         if covered_session != session_id
             || *snapshot_end_entry_seq == 0
             || archived_through_entry_seq > snapshot_end_entry_seq

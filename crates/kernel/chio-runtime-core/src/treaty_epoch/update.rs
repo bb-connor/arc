@@ -1,11 +1,12 @@
 use super::*;
 use chio_core_types::canonical::UntrustedJsonText;
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, SigningBackend};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, RoleSigner};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub struct VerifiedTreatyEpochUpdate {
     envelope: SignedTreatyEpochV1,
+    authority: PublicKey,
     body_digest: AdmissionDigest,
 }
 
@@ -23,7 +24,7 @@ impl VerifiedTreatyEpochUpdate {
     }
 
     pub fn authority(&self) -> &PublicKey {
-        &self.envelope.signer_key
+        &self.authority
     }
 
     pub fn validate_active_at(&self, now_unix_ms: u64) -> Result<(), TreatyEpochError> {
@@ -46,7 +47,7 @@ pub fn verify_treaty_epoch_update(
     pinned_authority: &PublicKey,
 ) -> Result<VerifiedTreatyEpochUpdate, TreatyEpochError> {
     validate_record(&envelope.body)?;
-    if &envelope.signer_key != pinned_authority {
+    if envelope.signer != pinned_authority.id() {
         return Err(TreatyEpochError::AuthorityMismatch);
     }
     let canonical =
@@ -54,30 +55,27 @@ pub fn verify_treaty_epoch_update(
     if canonical.len() > MAX_TREATY_EPOCH_BYTES {
         return Err(TreatyEpochError::TooLarge);
     }
-    if !envelope
-        .verify_signature(pinned_authority)
-        .map_err(|_| TreatyEpochError::InvalidSignature)?
-    {
-        return Err(TreatyEpochError::InvalidSignature);
-    }
+    crate::verify_operator_config_export(&envelope, pinned_authority)
+        .map_err(|_| TreatyEpochError::InvalidSignature)?;
     let body =
         canonical_json_bytes(&envelope.body).map_err(|_| TreatyEpochError::InvalidEncoding)?;
     let body_digest = AdmissionDigest::try_new("treaty_epoch_body", sha256_hex(&body))
         .map_err(|_| TreatyEpochError::InvalidEncoding)?;
     Ok(VerifiedTreatyEpochUpdate {
         envelope,
+        authority: pinned_authority.clone(),
         body_digest,
     })
 }
 
 pub fn sign_treaty_epoch_record(
     body: TreatyEpochRecordV1,
-    backend: &dyn SigningBackend,
+    signer: &RoleSigner,
     pinned_authority: &PublicKey,
 ) -> Result<VerifiedTreatyEpochUpdate, TreatyEpochError> {
     validate_record(&body)?;
-    let envelope = SignedTreatyEpochV1::sign_with_backend(body, backend)
-        .map_err(|_| TreatyEpochError::SigningFailed)?;
+    let envelope =
+        SignedTreatyEpochV1::sign(body, signer).map_err(|_| TreatyEpochError::SigningFailed)?;
     verify_treaty_epoch_update(envelope, pinned_authority)
 }
 
@@ -117,7 +115,7 @@ fn validate_record(body: &TreatyEpochRecordV1) -> Result<(), TreatyEpochError> {
     let mut manifests = BTreeSet::new();
     for participant in &body.participants {
         if !ids.insert(participant.kernel_id.as_str())
-            || !keys.insert(participant.public_key.to_hex())
+            || !keys.insert(participant.public_key.id())
             || !manifests.insert(participant.ladder_manifest_sha256.as_str())
         {
             return Err(TreatyEpochError::InvalidParticipants);
@@ -129,9 +127,14 @@ fn validate_record(body: &TreatyEpochRecordV1) -> Result<(), TreatyEpochError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core_types::crypto::{Ed25519Backend, Keypair};
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn operator(key: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(key.clone()))
+    }
 
     fn record() -> Result<TreatyEpochRecordV1, Box<dyn std::error::Error>> {
         Ok(TreatyEpochRecordV1 {
@@ -161,10 +164,10 @@ mod tests {
 
     #[test]
     fn configured_signer_round_trips_and_body_digest_excludes_envelope() -> TestResult {
-        let backend = Ed25519Backend::generate();
-        let pin = backend.public_key()?;
+        let key = Keypair::generate();
+        let pin = key.public_key();
         let body = record()?;
-        let update = sign_treaty_epoch_record(body.clone(), &backend, &pin)?;
+        let update = sign_treaty_epoch_record(body.clone(), &operator(&key), &pin)?;
         let canonical = chio_core_types::crypto::canonical_json_bytes(&body)?;
         assert_eq!(
             update.body_digest().as_str(),
@@ -183,10 +186,10 @@ mod tests {
         let authority = Keypair::generate();
         let attacker = Keypair::generate();
         let body = record()?;
-        let valid = SignedTreatyEpochV1::sign(body.clone(), &authority)?;
+        let valid = SignedTreatyEpochV1::sign(body.clone(), &operator(&authority))?;
         verify_treaty_epoch_update(valid.clone(), &authority.public_key())?;
-        let forged = SignedTreatyEpochV1::sign(body, &attacker)?;
-        assert!(forged.verify_signature(&attacker.public_key())?);
+        let forged = SignedTreatyEpochV1::sign(body, &operator(&attacker))?;
+        crate::verify_operator_config_export(&forged, &attacker.public_key())?;
         assert!(matches!(
             verify_treaty_epoch_update(forged, &authority.public_key()),
             Err(TreatyEpochError::AuthorityMismatch)
@@ -204,7 +207,7 @@ mod tests {
     fn signature_over_the_bare_canonical_body_is_refused() -> TestResult {
         let authority = Keypair::generate();
         let body = record()?;
-        let mut bare = SignedTreatyEpochV1::sign(body.clone(), &authority)?;
+        let mut bare = SignedTreatyEpochV1::sign(body.clone(), &operator(&authority))?;
         bare.signature = authority.sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
             &chio_core_types::crypto::canonical_json_bytes(&body)?,
@@ -219,7 +222,7 @@ mod tests {
     #[test]
     fn historical_authenticity_does_not_grant_current_admission() -> TestResult {
         let key = Keypair::generate();
-        let active = SignedTreatyEpochV1::sign(record()?, &key)?;
+        let active = SignedTreatyEpochV1::sign(record()?, &operator(&key))?;
         let verified = verify_treaty_epoch_update(active, &key.public_key())?;
         for now in [99, 200, 201] {
             assert!(matches!(
@@ -230,7 +233,7 @@ mod tests {
         for status in [TreatyEpochStatusV1::Revoked, TreatyEpochStatusV1::Withdrawn] {
             let mut body = record()?;
             body.status = status;
-            let signed = SignedTreatyEpochV1::sign(body, &key)?;
+            let signed = SignedTreatyEpochV1::sign(body, &operator(&key))?;
             let verified = verify_treaty_epoch_update(signed, &key.public_key())?;
             let expected = match status {
                 TreatyEpochStatusV1::Revoked => TreatyEpochError::Revoked,
@@ -244,9 +247,13 @@ mod tests {
 
     #[test]
     fn producer_refuses_backend_with_unconfigured_identity() -> TestResult {
-        let backend = Ed25519Backend::generate();
+        let key = Keypair::generate();
         assert!(matches!(
-            sign_treaty_epoch_record(record()?, &backend, &Keypair::generate().public_key()),
+            sign_treaty_epoch_record(
+                record()?,
+                &operator(&key),
+                &Keypair::generate().public_key()
+            ),
             Err(TreatyEpochError::AuthorityMismatch)
         ));
         Ok(())
@@ -309,13 +316,13 @@ mod tests {
             .participants
             .truncate(MAX_TREATY_EPOCH_PARTICIPANTS);
         verify_treaty_epoch_update(
-            SignedTreatyEpochV1::sign(at_limit, &key)?,
+            SignedTreatyEpochV1::sign(at_limit, &operator(&key))?,
             &key.public_key(),
         )?;
         cases.push((body, TreatyEpochError::InvalidParticipants));
         for (body, expected) in cases {
-            let signed = SignedTreatyEpochV1::sign(body, &key)?;
-            assert!(signed.verify_signature(&key.public_key())?);
+            let signed = SignedTreatyEpochV1::sign(body, &operator(&key))?;
+            crate::verify_operator_config_export(&signed, &key.public_key())?;
             assert!(matches!(
                 verify_treaty_epoch_update(signed, &key.public_key()),
                 Err(error) if error == expected
@@ -325,19 +332,22 @@ mod tests {
         next.sequence = 2;
         next.previous_record_sha256 = Some(AdmissionDigest::try_new("previous", "d".repeat(64))?);
         verify_treaty_epoch_update(
-            SignedTreatyEpochV1::sign(next.clone(), &key)?,
+            SignedTreatyEpochV1::sign(next.clone(), &operator(&key))?,
             &key.public_key(),
         )?;
         next.sequence = MAX_TREATY_EPOCH_INTEGER;
         next.expires_at_unix_ms = MAX_TREATY_EPOCH_INTEGER;
-        verify_treaty_epoch_update(SignedTreatyEpochV1::sign(next, &key)?, &key.public_key())?;
+        verify_treaty_epoch_update(
+            SignedTreatyEpochV1::sign(next, &operator(&key))?,
+            &key.public_key(),
+        )?;
         Ok(())
     }
 
     #[test]
     fn original_wire_rejects_duplicate_fields_and_oversized_input() -> TestResult {
         let key = Keypair::generate();
-        let signed = SignedTreatyEpochV1::sign(record()?, &key)?;
+        let signed = SignedTreatyEpochV1::sign(record()?, &operator(&key))?;
         let wire = serde_json::to_string(&signed)?;
         treaty_epoch_from_wire(wire.as_bytes(), &key.public_key())?;
         let mut at_limit = wire.as_bytes().to_vec();

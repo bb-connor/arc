@@ -31,7 +31,6 @@ ALLOWLIST = {
     ('crates/trust/chio-credentials/src/portable_jwt_vc.rs', 'verify_chio_passport_jwt_vc_json', 'JwsSigningInput'): 1,
     ('crates/trust/chio-credentials/src/portable_sd_jwt.rs', 'issue_chio_passport_sd_jwt_vc', 'JwsSigningInput'): 1,
     ('crates/trust/chio-credentials/src/portable_sd_jwt.rs', 'verify_chio_passport_sd_jwt_vc', 'JwsSigningInput'): 1,
-    ('crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs', 'cosign_inner', 'DssePae'): 2,
     ('crates/trust/chio-federation/src/bilateral.rs', 'request_dsse_cosignature', 'DssePae'): 2,
     ('crates/trust/chio-federation/src/bilateral_dsse/sign.rs', 'co_sign_signature_slice', 'DssePae'): 2,
     ('crates/trust/chio-federation/src/bilateral_dsse/sign.rs', 'sign_chio_bilateral_dsse_envelope', 'DssePae'): 2,

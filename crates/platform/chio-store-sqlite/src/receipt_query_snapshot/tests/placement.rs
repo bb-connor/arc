@@ -15,7 +15,7 @@ use super::super::pass::build_snapshot;
 use super::super::service::{ReceiptQuerySnapshotState, ReceiptQuerySnapshots};
 use super::super::walk::{WalkError, WalkLimits};
 use super::service::{config, ready, wait_for};
-use super::support::{context, limits, target, Fixture};
+use super::support::{context, limits, open_store, receipt_trust, target, with_keys, Fixture};
 use crate::receipt_query_snapshot_backing::snapshot_parent_of;
 use crate::receipt_store::test_hooks::FAIL_SEED_PATH_MARKER;
 use crate::receipt_store::SqliteReceiptStore;
@@ -161,7 +161,7 @@ fn snapshots_of_killed_owners_are_reclaimed_while_the_writer_seed_is_unavailable
     let leftovers = snapshot_databases(directory.path());
     assert_eq!(leftovers.len(), 2, "{leftovers:?}");
 
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("live.db")).unwrap());
+    let store = Arc::new(open_store(directory.path().join("live.db")));
     let service = ReceiptQuerySnapshots::start(store, config()).unwrap();
     // The walker reports the failed seed only from inside its seed wait, so
     // this state is observed after any cleanup that runs before that wait.
@@ -243,8 +243,10 @@ fn stepped_store() -> (tempfile::TempDir, Arc<SteppedClock>, SqliteReceiptStore)
         .unwrap();
     let clock = Arc::new(SteppedClock(AtomicU64::new(1_760_000_000_000)));
     let store =
-        SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone())
-            .unwrap();
+        with_keys(
+            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
+            .unwrap(),
+            );
     private_directory(&snapshot_parent_of(&directory.path().join("live.db")));
     (directory, clock, store)
 }
@@ -322,8 +324,10 @@ fn build_released_by_the_clock(script: [(u64, u64); 3]) -> Result<usize, WalkErr
         holder: std::sync::Mutex::new(None),
     });
     let store =
-        SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone())
-            .unwrap();
+        with_keys(
+            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
+            .unwrap(),
+            );
     let parent = snapshot_parent_of(&directory.path().join("live.db"));
     private_directory(&parent);
     *clock.holder.lock().unwrap() = Some(hold_lock(&parent));
@@ -442,7 +446,7 @@ fn the_data_directory_is_where_sqlite_resolved_the_store() {
     private_directory(&real);
     let link = root.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(link.join("live.db")).unwrap());
+    let store = Arc::new(open_store(link.join("live.db")));
     let service = ReceiptQuerySnapshots::start(store, config()).unwrap();
     wait_for(&service, "ready", |state| {
         *state == ReceiptQuerySnapshotState::Ready
@@ -493,8 +497,10 @@ fn reclamation_continues_on_the_store_clock_while_the_writer_never_seeds() {
 
     let clock = Arc::new(SteppedClock(AtomicU64::new(1_760_000_000_000)));
     let store = Arc::new(
-        SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone())
+        with_keys(
+            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
             .unwrap(),
+            ),
     );
     let service = ReceiptQuerySnapshots::start(store, config()).unwrap();
     wait_for(

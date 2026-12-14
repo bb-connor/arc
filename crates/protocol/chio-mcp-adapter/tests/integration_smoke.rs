@@ -86,7 +86,7 @@ fn make_edge() -> ChioMcpEdge {
     ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),

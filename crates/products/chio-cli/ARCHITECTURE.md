@@ -22,7 +22,7 @@ command and its flags determine those effects.
 |---|---|
 | `src/main.rs` | Binary root: shared imports/re-exports, explicit module mounts, and `main`. |
 | `src/cli/types.rs`, `src/cli/types/*.rs` | Clap arguments, global state paths, command enum, and nested command families. |
-| `src/cli/chio/types.rs`, `src/cli/chio/types/` | Federation, runtime, authority, treaty, and pheromone argument trees. |
+| `src/cli/chio/types.rs`, `src/cli/chio/types/` | Federation, runtime, authority, and treaty argument trees. |
 | `src/cli/dispatch/mod.rs`, `src/cli/dispatch/*.rs` | Central dispatch, tracing initialization, family routing, error rendering. |
 | `src/cli/runtime.rs`, `src/cli/runtime/` | Agent sessions, fixture checks, MCP/HTTP edge setup, stores, and authority wiring. |
 | `src/cli/session/` | Agent-message normalization, capability selection, response mapping, and statistics. |
@@ -30,7 +30,7 @@ command and its flags determine those effects.
 | `src/cli/trust/`, `src/admin.rs`, `src/passport.rs` | Trust issuance/query adapters and local or remote administrative operations. |
 | `src/cli/trust/receipt/`, `src/cli/receipt_verify.rs` | Store queries/maintenance and separate offline receipt verification. |
 | `src/cli/dispatch/proof/`, `src/cli/dispatch/finding/` | Proof collection/verification/serving and finding ingress, challenge, and status handling. |
-| `src/cli/chio/dispatch/` | Runtime, federation, buyer, and pheromone implementation trees. |
+| `src/cli/chio/dispatch/` | Runtime, federation, buyer, and treaty implementation trees. |
 | `src/cli/process_host/` | Private host state, process admission, native brokerage, worker journals, and diagnostics. |
 | `src/cli/input.rs`, `src/archive.rs` | Bounded original-document decoding and constrained archive codecs. |
 | `src/guard/`, `src/commands/`, `src/guards/` | Guard lifecycle, model-card binding, blocklists, and signing helpers. |
@@ -156,9 +156,7 @@ describe operator requirements for those execution profiles.
 No CLI features are enabled by default. `real-linux-enforcement` forwards to
 `chio-cage` and enables feature-required native integration tests.
 `tee-quotes` enables the runtime-quote verification backend; its disabled
-implementation returns an explicit feature error. `iroh` links the optional
-transport and enables the pheromone relay lane; requesting that lane without
-the feature is rejected. Dependency-level Wasmtime, marketplace, worker,
+implementation returns an explicit feature error. Dependency-level Wasmtime, marketplace, worker,
 BBS, and native MCP support are enabled independently in the manifest.
 
 ## Dependencies
@@ -174,7 +172,7 @@ process admission and worker services.
 `chio-proof-room`, `chio-commerce-order`, `chio-finding-verifier`, and
 `chio-acp-proxy` provide proof, commerce, finding, and compliance verification.
 `chio-guard-registry` and `chio-wasm-guards` back registry and WASM operations.
-Federation/runtime/pheromone crates supply their respective state machines.
+Federation and runtime crates supply their respective state machines.
 Clap parses arguments; Tokio/Axum drive asynchronous services;
 Reqwest/Ureq provide HTTP clients; `chio-log-redact` handles tracing redaction.
 The economy dependencies support specific artifacts and configured adapters;

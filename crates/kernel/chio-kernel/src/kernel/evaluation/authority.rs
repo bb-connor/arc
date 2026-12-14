@@ -1,4 +1,5 @@
-//! A session or reservation can corroborate the selected tenant, never select it.
+//! The entry point takes one authority snapshot. Only an authenticated session
+//! supplies a tenant; a session or reservation can corroborate it, never select it.
 
 use std::sync::Arc;
 
@@ -16,7 +17,37 @@ pub(in crate::kernel) struct EvaluationAuthority<'a> {
     pub(in crate::kernel) tenant: ReceiptTenant<'a>,
 }
 
-impl EvaluationAuthority<'_> {
+impl<'a> EvaluationAuthority<'a> {
+    /// A call without an authenticated session is a local system call.
+    pub(in crate::kernel) fn local(snapshot: &'a Arc<KernelAuthoritySnapshot>) -> Self {
+        Self {
+            snapshot,
+            tenant: ReceiptTenant::LocalSystem,
+        }
+    }
+
+    /// Only an authenticated session supplies this tenant. Refuse the reserved
+    /// local-system sentinel and any malformed ID.
+    pub(in crate::kernel) fn authenticated(
+        snapshot: &'a Arc<KernelAuthoritySnapshot>,
+        tenant: &'a str,
+    ) -> Result<Self, KernelError> {
+        if tenant == LOCAL_SYSTEM_TENANT_ID {
+            return Err(
+                crate::admission_operation::AdmissionOperationError::ReservedLocalSystemTenant
+                    .into(),
+            );
+        }
+        BoundedAdmissionText::<MAX_ADMISSION_TENANT_BYTES>::try_new(
+            "authenticated_tenant_id",
+            tenant,
+        )?;
+        Ok(Self {
+            snapshot,
+            tenant: ReceiptTenant::Authenticated(tenant),
+        })
+    }
+
     pub(in crate::kernel) fn check_tenant(
         self,
         observed: Option<String>,

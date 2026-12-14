@@ -2,7 +2,9 @@
 
 use chio_core::capability::attenuation::{compute_attenuation_witness, scope_hash};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::{canonical_json_bytes, sha256_hex, Keypair, PublicKey};
+use chio_core::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner,
+};
 use chio_swarm_authority::{
     sign_swarm_continuation_token, sign_swarm_delegation_witness_hop, sign_swarm_join_receipt,
     sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt, sign_swarm_task_graph,
@@ -18,6 +20,7 @@ use chio_swarm_authority::{
 };
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::sync::Arc;
 
 pub const NOW_UNIX_MS: u64 = 1_800_000_001_000;
 
@@ -372,34 +375,34 @@ pub fn continuation_token(
 }
 
 pub fn sign_continuation_token(token: &mut SwarmContinuationToken) -> Result<(), Box<dyn Error>> {
-    token.signature = sign_swarm_continuation_token(token, &witness_keypair())?;
+    token.signature = sign_swarm_continuation_token(token, &witness_signer())?;
     Ok(())
 }
 
 pub fn sign_task_graph(graph: &mut SwarmTaskGraph) -> Result<(), Box<dyn Error>> {
-    graph.signature = sign_swarm_task_graph(graph, &witness_keypair())?;
+    graph.signature = sign_swarm_task_graph(graph, &witness_signer())?;
     Ok(())
 }
 
 pub fn sign_join_receipt(receipt: &mut SwarmJoinReceipt) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_join_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_join_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 pub fn sign_route_plan_receipt(receipt: &mut SwarmRoutePlanReceipt) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_route_plan_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_route_plan_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 pub fn sign_terminal_graph_receipt(
     receipt: &mut SwarmTerminalGraphReceipt,
 ) -> Result<(), Box<dyn Error>> {
-    receipt.signature = sign_swarm_terminal_graph_receipt(receipt, &witness_keypair())?;
+    receipt.signature = sign_swarm_terminal_graph_receipt(receipt, &witness_signer())?;
     Ok(())
 }
 
 pub fn sign_revocation_epoch(epoch: &mut SwarmRevocationEpoch) -> Result<(), Box<dyn Error>> {
-    epoch.signature = sign_swarm_revocation_epoch(epoch, &witness_keypair())?;
+    epoch.signature = sign_swarm_revocation_epoch(epoch, &witness_signer())?;
     Ok(())
 }
 
@@ -508,9 +511,9 @@ pub fn set_child_a_multi_hop_witness(
 }
 
 pub fn sign_witness_chain(chain: &mut SwarmDelegationWitnessChain) -> Result<(), Box<dyn Error>> {
-    let keypair = witness_keypair();
+    let signer = witness_signer();
     for index in 0..chain.hops.len() {
-        let signature = sign_swarm_delegation_witness_hop(chain, &chain.hops[index], &keypair)?;
+        let signature = sign_swarm_delegation_witness_hop(chain, &chain.hops[index], &signer)?;
         chain.hops[index].witness_signature = signature;
     }
     Ok(())
@@ -520,12 +523,19 @@ pub fn witness_keypair() -> Keypair {
     Keypair::from_seed(&[31u8; 32])
 }
 
-pub fn trusted_witness_keys() -> Vec<PublicKey> {
-    vec![witness_keypair().public_key()]
+pub fn witness_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Swarm, Arc::new(witness_keypair()))
+}
+
+pub fn trusted_witness_keys() -> Result<DisjointRoleKeys, Box<dyn Error>> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Swarm,
+        witness_keypair().public_key(),
+    )])?)
 }
 
 pub fn witness_issuer() -> String {
-    format!("did:chio:{}", witness_keypair().public_key().to_hex())
+    format!("did:chio:{}", witness_keypair().public_key().id())
 }
 
 pub fn route_plan_receipt(

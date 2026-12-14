@@ -2,10 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chio_adversarial_suite::{bundled_cases, AttackClass, CaseError, ExpectedVerdict};
 
-const ATTEST_CLASSES: &[AttackClass] = &[
-    AttackClass::AnchorGrafted,
-    AttackClass::SigstoreBundlePayloadMismatch,
-];
+const ATTEST_CLASSES: &[AttackClass] = &[AttackClass::AnchorGrafted];
 
 #[test]
 fn attest_verify_adversarial_suite_answer_key_denies_attestation_classes() -> Result<(), CaseError>

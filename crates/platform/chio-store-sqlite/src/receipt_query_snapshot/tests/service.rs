@@ -701,10 +701,10 @@ fn large_tail(tail: u64, config: ReceiptQuerySnapshotConfig) -> (Fixture, Receip
     let service = ready(&fixture, config);
     fixture
         .store
-        .enable_background_checkpoints(crate::receipt_store::BackgroundCheckpointSigner {
-            keypair: std::sync::Arc::new(keypair()),
-            max_batch: tail,
-        })
+        .enable_background_checkpoints(super::support::checkpoint_signer(
+            super::support::checkpoint_keypair(),
+            tail,
+        ))
         .unwrap();
     fixture.flush();
     (fixture, service)
