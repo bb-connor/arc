@@ -69,7 +69,7 @@ fn restart_pricing(
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(keypair.clone()),
+            kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(
@@ -130,7 +130,7 @@ fn restart_pricing(
     let fence = authority.mutation_fence();
     let operations = Arc::new(authority.admission_operation_store());
     let mut kernel =
-        ChioKernel::new_with_clock(kernel_config(keypair), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
     kernel.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),

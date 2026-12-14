@@ -28,11 +28,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+chio-federation = { workspace = true, features = ["test-support"] }
 chio-spec-validate = { workspace = true }
 hex = { workspace = true }
 proptest = { workspace = true }
-rand_chacha = { workspace = true }
-rand_core = { workspace = true }
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"

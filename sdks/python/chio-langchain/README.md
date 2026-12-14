@@ -34,6 +34,8 @@ async def build_tools() -> list:
     return await toolkit.get_tools(server_id="search-srv")
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 Or construct a single tool when you already know its definition:
 
 ```python

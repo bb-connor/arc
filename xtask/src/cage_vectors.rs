@@ -1,14 +1,15 @@
 //! Deterministic signers for the cage binding vectors.
 //!
 //! The signed tool manifest is built from a fixed sample and signed with a
-//! fixed server key. The cage launch policy embeds that signed manifest and is
-//! then re-signed with the fixed policy signer. Every other part of the policy
-//! body is authored input.
+//! fixed Manifest-role server key. The cage launch policy embeds that signed
+//! manifest and is then re-signed with the fixed OperatorConfig-role policy
+//! signer. Every other part of the policy body is authored input.
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{sign_wrapped_bytes, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_manifest::{
     sign_manifest, EnvironmentVariableName, LatencyHint, NativeSyscallProfile, NetworkDestination,
     RequiredPermissions, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
@@ -48,14 +49,16 @@ pub fn run(check_only: bool) -> Result<(), XtaskError> {
         ))
     })?;
     body_object.insert("signed_manifest".to_owned(), signed_manifest);
-    let signer = Keypair::from_seed(&POLICY_SIGNER_SEED);
-    let signature = chio_core_types::CanonicalBytes::from_value(&body)
-        .and_then(|canonical| signer.sign_wrapped("chio.mcp.cage-launch-policy.v1", &canonical))
+    let signer = fixture_signer(AuthorityRole::OperatorConfig, &POLICY_SIGNER_SEED);
+    let outcome = chio_core_types::CanonicalBytes::from_value(&body)
+        .and_then(|canonical| {
+            sign_wrapped_bytes(&signer, "chio.mcp.cage-launch-policy.v1", &canonical)
+        })
         .map_err(|err| XtaskError::Drift(format!("cage policy signing failed: {err}")))?;
     let signed_policy = serde_json::json!({
         "body": body,
-        "signature": signature,
-        "signer_public_key": signer.public_key(),
+        "signature": outcome.signature,
+        "signer_public_key": outcome.public_key,
     });
     let mut policy_bytes = canonical_text(&signed_policy, "cage policy")?;
     policy_bytes.push('\n');
@@ -86,11 +89,19 @@ pub fn run(check_only: bool) -> Result<(), XtaskError> {
     Ok(())
 }
 
+fn fixture_signer(role: AuthorityRole, seed: &[u8; 32]) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::from_seed(seed)))
+}
+
 fn signed_manifest_vector() -> Result<serde_json::Value, XtaskError> {
-    let server = Keypair::from_seed(&MANIFEST_SERVER_SEED);
+    let server = fixture_signer(AuthorityRole::Manifest, &MANIFEST_SERVER_SEED);
     let invalid = |label: &str, err: &dyn std::fmt::Display| {
         XtaskError::Drift(format!("sample manifest {label}: {err}"))
     };
+    let signer = server
+        .public_key()
+        .map_err(|err| invalid("server key", &err))?
+        .id();
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_owned(),
         server_id: "srv-bindings-demo".to_owned(),
@@ -129,7 +140,7 @@ fn signed_manifest_vector() -> Result<serde_json::Value, XtaskError> {
                 .map_err(|err| invalid("environment variable", &err))?]),
             native_syscall_profile: NativeSyscallProfile::NativeStandardV1,
         }),
-        public_key: server.public_key().to_hex(),
+        signer,
     };
     let signed = sign_manifest(&manifest, &server).map_err(|err| invalid("signing", &err))?;
     serde_json::to_value(&signed).map_err(|err| invalid("encoding", &err))

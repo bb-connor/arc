@@ -280,6 +280,8 @@ jobs:
           run_gate python3 ./scripts/tests/check-log-redaction.test.py
           run_gate bash ./scripts/check-http-egress-contract.sh
           run_gate bash ./scripts/tests/check-http-egress-contract.test.sh
+          run_gate python3 ./scripts/check-tls-constructors.py
+          run_gate python3 ./scripts/tests/check-tls-constructors.test.py
           run_gate bash ./scripts/check-chio-proof-room-release-truth.sh
           run_gate python3 ./scripts/tests/check-proof-room-copy-scope.test.py
           run_gate bash ./scripts/tests/check-chio-proof-room-release-truth.test.sh

@@ -68,16 +68,24 @@ with economic state views. Projection helpers describe reservation, dispatch,
 cancellation, and terminal batch transitions. Replay descriptors retain the
 inputs and pinned authority needed to verify those transitions again.
 Close and release verification bind the effective close, lifecycle fences,
-amount allocation, and verified FROST authorization before EVM preparation.
+amount allocation, and a verified quorum certificate authorization before EVM
+preparation.
 
 ## Trust and invariants
 
 `SettlementChainConfig::validate` requires nonempty fields, amount policy,
-evidence flags, a nonempty and duplicate-free `kernel_authority.trusted_keys`
-set, and a dispatchable pinned-DNS `HttpEgressContract` matching the RPC URL.
-`prepare_dual_sign_release` and `prepare_merkle_release` refuse a receipt
-whose `kernel_key` is not in `kernel_authority.trusted_keys` before they
-verify the receipt or its anchor proof. RPC helpers use the contract-aware
+evidence flags, nonempty and duplicate-free receipt, capital and bond issuer
+`KeyId` sets, a nonzero `operator_key_id` distinct from every issuer, a
+release key store location, and a dispatchable pinned-DNS `HttpEgressContract`
+matching the RPC URL. `operator_key_id` is the only source of the on-chain
+`operatorKeyId`; an identity binding for any other `KeyId` is refused.
+Escrow and bond terms come from an operator release-key offer that
+`chio-web3-release` verified under that `KeyId`. `prepare_escrow_release` and
+`prepare_bond_settlement` take no signer: they check a one-time LM-OTS
+authorization from `chio-web3-release`, read the live escrow or bond, and
+compare its complete terms and funding with the offer before they return
+calldata. Chio holds no chain account key; the RPC node or wallet for
+`operator_address` signs transactions. RPC helpers use the contract-aware
 HTTP client. Evidence flags express required integration posture; setting them
 does not create or inspect durable receipts, checkpoints, or signer equality.
 
@@ -118,11 +126,13 @@ Circle and paymaster helpers validate supplied policy without contacting rails.
 `chio-core`, `chio-credit`, `chio-web3`, and `chio-finding` provide signed
 artifacts, canonical serialization, economic continuity, and validation.
 `chio-open-market` supplies penalty evidence; `chio-federation` supplies verified
-FROST authority. `chio-web3-bindings` and Alloy encode official Solidity ABIs.
+quorum authority. `chio-web3-release` verifies operator offers and one-time
+release authorizations. `chio-web3-bindings` and Alloy encode official Solidity
+ABIs.
 `chio-egress-contract`, `reqwest`, and `tokio` support bounded RPC transport;
 the finding adapters post through `chio-egress-contract`'s blocking agent.
-`secp256k1`, hashes, base58, `secrecy`, and `zeroize` support signing/key handling
-and chain encodings. Serde provides strict artifact shapes.
+Hashes, base58 and `zeroize` support chain encodings and bearer-token
+handling. Serde provides strict artifact shapes.
 
 ## Verification
 

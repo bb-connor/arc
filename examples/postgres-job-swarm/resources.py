@@ -46,7 +46,8 @@ def wait_line(process, expected, *, timeout=180):
 
 
 class ResourceGateway:
-    def __init__(self, gateway, tenant, directory, environment, *, fault=None):
+    def __init__(self, chio, gateway, tenant, directory, environment, *, fault=None):
+        self.chio = chio
         self.gateway = gateway
         self.tenant, self.directory = tenant, directory
         self.environment, self.fault = environment, fault
@@ -96,30 +97,24 @@ class ResourceGateway:
         self.root.mkdir(mode=0o700)
         # Operator-generated private credentials never enter a native target.
         host.command(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-             "-keyout", self.root / "key.pem", "-out", self.root / "cert.pem",
-             "-days", "1", "-subj", "/CN=" + SERVER_NAME,
-             "-addext", "subjectAltName=DNS:" + SERVER_NAME,
-             "-addext", "basicConstraints=critical,CA:FALSE",
-             "-addext", "extendedKeyUsage=serverAuth"], self.directory,
-        )
-        host.command(
-            ["openssl", "x509", "-in", self.root / "cert.pem", "-outform", "DER",
-             "-out", self.root / "cert.der"], self.directory,
-        )
-        host.command(
-            ["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", self.root / "key.pem",
-             "-outform", "DER", "-out", self.root / "key.der"], self.directory,
+            [self.chio, "pki", "pinned-leaf", "--dns", SERVER_NAME, "--validity-days", "1",
+             "--out-cert", self.root / "cert.der", "--out-key", self.root / "key.der"],
+            self.directory,
         )
         certificate = list((self.root / "cert.der").read_bytes())
         endpoints, routes = [], []
+        credentials = set()
         for operation in OPERATIONS:
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
             credential = self.root / (operation + ".credential")
             with credential.open("x") as stream:
-                stream.write(secrets.token_hex(32))
+                token = secrets.token_hex(32)
+                if token in credentials:
+                    raise RuntimeError("shared route credential refused")
+                credentials.add(token)
+                stream.write(token)
             endpoints.append({
                 "operation": operation, "bind": f"127.0.0.1:{port}",
                 "certificate_der": certificate,
@@ -138,24 +133,27 @@ class ResourceGateway:
                     "resource": "postgres-jobs", "tenant": self.tenant,
                     "operation": operation}},
             })
-        config = {"schema": "chio.postgres-job-resource.v1", "tenant": self.tenant,
-                  "timeout_ms": 20000, "endpoints": endpoints}
-        if self.fault is not None:
-            config["claim_response_loss_directory"] = str(self.fault)
-        host.write(self.root / "adapter.json", config)
-        self.adapter = self._spawn(
-            [self.gateway, "serve", self.root / "adapter.json"], "postgres-adapter",
-            environment=self.environment,
-        )
-        wait_line(self.adapter, b'"ready":true', timeout=30)
+        # Six ML-DSA-87 leaves encoded as JSON byte arrays exceed the
+        # gateway's 128 KiB input limit. Keep each operation on one listener.
+        for index in range(0, len(endpoints), 3):
+            group = endpoints[index:index + 3]
+            config = {"schema": "chio.postgres-job-resource.v1", "tenant": self.tenant,
+                      "timeout_ms": 20000, "endpoints": group}
+            if self.fault is not None and any(item["operation"] == "assign" for item in group):
+                config["claim_response_loss_directory"] = str(self.fault)
+            path = self.root / f"adapter-{index}.json"
+            host.write(path, config)
+            if path.stat().st_size > 131072:
+                raise ValueError("oversized adapter configuration")
+            adapter = self._spawn(
+                [self.gateway, "serve", path], f"postgres-adapter-{index}",
+                environment=self.environment,
+            )
+            wait_line(adapter, b'"ready":true', timeout=30)
         self.routes = routes
 
 
 class QualificationResources(ResourceGateway):
-    def __init__(self, chio, gateway, tenant, directory, environment, *, fault=None):
-        super().__init__(gateway, tenant, directory, environment, fault=fault)
-        self.chio = chio
-
     def _prepare(self):
         super()._prepare()
         provision = self.root / "provision"

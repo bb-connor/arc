@@ -26,7 +26,7 @@ pub(crate) fn dispatch_api(
             allow_ephemeral_receipts,
             upstream_timeout_secs,
         } => cmd_api_protect(
-            transport.into(),
+            transport.into_config(ProfileWhenAbsent::Refuse)?,
             &upstream,
             spec_sha256.as_deref(),
             allow_anonymous_reads,
@@ -157,7 +157,7 @@ pub(crate) fn dispatch_mcp(
             resume_hmac_keyring,
             command,
         } => cmd_mcp_serve_http(
-            transport.into(),
+            transport.into_config(ProfileWhenAbsent::Refuse)?,
             &policy,
             approval_config.as_deref(),
             &server_id,

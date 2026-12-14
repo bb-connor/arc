@@ -24,11 +24,12 @@ The log orders roster links, epoch checkpoints and completed slots by leaf
 position. A completed slot must use the latest roster for its scope strictly
 before that slot's position.
 
-**Production hold.** The SQLite key-log reader currently returns
-`QuorumLogError::Unsealed`. Member authorization signing, live verification
-and historical verification require a sealed snapshot, typed leaf inclusions
-and authenticated intervening history. A witnessed root alone cannot establish
-that history. The test reader exercises the rules with synthetic evidence.
+**Sealed log.** Member authorization signing, live verification and
+historical verification read inclusions from `SealedQuorumLog`, built from a
+key log whose head `chio_keyring::SealedKeyLog::verify` accepted under a
+cold-root seal delegation. A witnessed root alone cannot establish that
+history. `QuorumHistory` owns the resolver, sealed log and trust store for
+hosts that keep them.
 
 `verify_for_execution` requires an independently expected action, a current
 anchored epoch and a completed authorization slot. The bilateral verifier

@@ -80,7 +80,7 @@ fn paid_kernel(
     invocations: &Arc<AtomicU64>,
 ) -> Result<ChioKernel, Box<dyn Error>> {
     let mut kernel =
-        ChioKernel::new_with_clock(kernel_config(keypair), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),

@@ -9,7 +9,7 @@ impl ChioKernel {
     pub fn verify_retained_capability_liveness(
         &self,
         capability_id: &str,
-        expected_subject: &chio_core::PublicKey,
+        expected_subject: &chio_core::crypto::KeyId,
     ) -> Result<CapabilityToken, KernelError> {
         let authorities = self.authority_snapshot();
         let snapshot = self
@@ -31,10 +31,12 @@ impl ChioKernel {
                 "original capability identity does not match".into(),
             ));
         }
-        let subject = expected_subject.id();
-        let verified =
-            self.validate_non_tool_capability(&authorities, &capability, &subject.to_hex())?;
-        if verified.id() != capability_id || verified.subject() != subject {
+        let verified = self.validate_non_tool_capability(
+            &authorities,
+            &capability,
+            &expected_subject.to_hex(),
+        )?;
+        if verified.id() != capability_id || verified.subject() != *expected_subject {
             return Err(KernelError::GuardDenied(
                 "verified capability does not match the requested identity".into(),
             ));

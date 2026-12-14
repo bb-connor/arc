@@ -13,7 +13,10 @@ fn trust_file(dir: &Path, kernel_key: String, required: &[&str]) -> std::path::P
     let path = dir.join("verifier-trust.json");
     let trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
-        "kernel_keys": [kernel_key],
+        "kernels": [{
+            "receipt": kernel_key,
+            "checkpoint": checkpoint_keypair().public_key().to_text(),
+        }],
         "exchange_keys": [],
         "root_policy_keys": [],
         "required_columns": required,
@@ -35,7 +38,7 @@ fn package() -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().test_unwrap();
     let bundle = directory.path().join("bundle");
     std::fs::create_dir(&bundle).test_unwrap();
-    write(&bundle, &sample_bundle(), &package_keypair());
+    write(&bundle, &sample_bundle(), &package_signer());
     (directory, bundle)
 }
 
@@ -44,7 +47,7 @@ fn verified_bundle_exits_zero_with_the_report() {
     let (directory, bundle) = package();
     let trust = trust_file(
         directory.path(),
-        package_keypair().public_key().to_hex(),
+        package_keypair().public_key().to_text(),
         &["decision"],
     );
     let output = chio_verify(&bundle, &trust, true);
@@ -67,7 +70,7 @@ fn unverified_required_column_exits_ten() {
     let (directory, bundle) = package();
     let trust = trust_file(
         directory.path(),
-        package_keypair().public_key().to_hex(),
+        package_keypair().public_key().to_text(),
         &["decision", "content"],
     );
     assert_eq!(chio_verify(&bundle, &trust, false).status.code(), Some(10));
@@ -79,7 +82,7 @@ fn tampered_file_exits_twenty() {
     std::fs::write(bundle.join("query.json"), b"{\"tampered\":true}\n").test_unwrap();
     let trust = trust_file(
         directory.path(),
-        package_keypair().public_key().to_hex(),
+        package_keypair().public_key().to_text(),
         &[],
     );
     let output = chio_verify(&bundle, &trust, true);
@@ -96,7 +99,7 @@ fn unpinned_signer_exits_fifty() {
     let (directory, bundle) = package();
     let trust = trust_file(
         directory.path(),
-        Keypair::generate().public_key().to_hex(),
+        Keypair::generate().public_key().to_text(),
         &[],
     );
     assert_eq!(chio_verify(&bundle, &trust, false).status.code(), Some(50));
@@ -108,7 +111,7 @@ fn invalid_trust_file_exits_fifty_and_missing_trust_flag_exits_two() {
     let trust = directory.path().join("empty-trust.json");
     std::fs::write(
         &trust,
-        br#"{"schema":"chio.verifier-trust.v1","kernel_keys":[],"exchange_keys":[],"root_policy_keys":[]}"#,
+        br#"{"schema":"chio.verifier-trust.v1","kernels":[],"exchange_keys":[],"root_policy_keys":[]}"#,
     )
     .test_unwrap();
     assert_eq!(chio_verify(&bundle, &trust, false).status.code(), Some(50));

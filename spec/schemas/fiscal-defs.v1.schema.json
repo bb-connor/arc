@@ -38,13 +38,13 @@
     },
     "publicKey": {
       "type": "string",
-      "pattern": "^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194})$",
-      "maxLength": 199
+      "pattern": "^[0-9a-f]{64}$"
     },
     "signature": {
       "type": "string",
-      "pattern": "^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+)$",
-      "maxLength": 2048
+      "minLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
+      "maxLength": 6175
     },
     "fiscalDomain": {
       "type": "string",

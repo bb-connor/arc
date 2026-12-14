@@ -2,11 +2,10 @@
 
 ## Responsibility and boundary
 
-Defines provider-neutral tool invocations, provenance signatures, adapter traits,
+Defines provider-neutral tool invocations, provenance stamps, adapter traits,
 and buffered stream transitions used by Chio provider integrations.
 
-Implemented shared contracts and stream state machine. Standalone provenance
-verification returns the signing key; callers decide whether that key is trusted.
+Implemented shared contracts and stream state machine.
 The schema-subsumption property currently checks structural fields.
 
 ## Structure
@@ -14,8 +13,6 @@ The schema-subsumption property currently checks structural fields.
 `types` defines providers, principals, invocations, verdicts, and validation.
 
 `adapter` defines `ProviderAdapter` and provider request/response contracts.
-
-`provenance` signs and verifies standalone provenance envelopes.
 
 `stream` defines buffered blocks, events, phases, and transition errors.
 
@@ -32,8 +29,7 @@ The host obtains a kernel verdict and the adapter lowers that verdict
 into provider-native responses through the shared trait contract.
 
 Streaming phases buffer tool-call data and process verdict events.
-Transition callers control forwarding and execution. Standalone provenance
-can be signed for later audits without embedding a full receipt.
+Transition callers control forwarding and execution.
 
 ## Trust and invariants
 
@@ -46,22 +42,19 @@ Optional bridge metadata must have registry coordinates and match the
 invoked tool name. Live registry admission and capability enforcement remain
 responsibilities of the consuming kernel integration.
 
-Provenance signing canonicalizes the stamp. Verification matches the
-algorithm, canonical bytes, and signature, then returns the signing key.
-It does not establish provider-account ownership or trust in that key.
 Direct `BufferedBlock::append` is unbounded; use bounded phase transitions.
 
 ## Dependencies
 
-Core types supply canonical JSON and cryptographic signing backends.
+Core types supply canonical JSON.
 `chio-manifest` supplies bridge security metadata and server-tool names.
 Security types support shared adapter authority contracts. Serde and
 async-trait define wire data and asynchronous adapter interfaces.
 
 ## Verification
 
-Unit tests cover provider serialization, invocation validation, provenance
-tampering, and stream limits. Integration tests cover lift/lower fixtures,
+Unit tests cover provider serialization, invocation validation and stream
+limits. Integration tests cover lift/lower fixtures,
 stream transitions, and property invariants. Schema subsumption remains
 a structural self-check even when its feature is enabled.
 

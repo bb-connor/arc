@@ -1,3 +1,5 @@
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
 #[path = "delegation_freeze_public/support.rs"]
 mod support;
 

@@ -269,7 +269,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "credit_provider_risk_package",
     ),
     signing_wrapper("chio.credit.scorecard.v1", "credit_scorecard"),
-    signing_wrapper("chio.cross-issuer-migration.v1", "cross_issuer_migration"),
     signing_wrapper(
         "chio.enterprise-migration-transition.v1",
         "enterprise_migration_transition",
@@ -301,38 +300,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     signing_wrapper(
         "chio.federation.transport.iroh.peer-directory-bundle.v1",
         "federation_transport_iroh_peer_directory_bundle",
-    ),
-    signing_wrapper(
-        "chio.financial-agent-passport-presentation-response.v1",
-        "financial_agent_passport_presentation_response",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-entry-activation-decision.v1",
-        "financial_cross_issuer_entry_activation_decision",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-migration.v1",
-        "financial_cross_issuer_migration",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer-trust-pack.v1",
-        "financial_cross_issuer_trust_pack",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
-        "financial_cross_issuer_lifecycle_checkpoint_pin",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
-        "financial_cross_issuer_lifecycle_checkpoint",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
-        "financial_cross_issuer_lifecycle_generation_pin",
-    ),
-    signing_wrapper(
-        "chio.financial.cross-issuer.lifecycle-result.v1",
-        "financial_cross_issuer_lifecycle_result",
     ),
     signing_wrapper(
         "chio.finding-pool.store-identity-proof.v1",

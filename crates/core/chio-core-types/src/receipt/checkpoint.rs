@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::crypto::{PublicKey, Signature};
+use crate::crypto::{KeyId, Signature};
 use crate::error::{Error, Result};
 use crate::hashing::Hash;
 use crate::merkle::MerkleProof;
@@ -170,8 +170,8 @@ pub struct KernelCheckpointBody {
     pub merkle_root: Hash,
     /// Unix timestamp (seconds) when the checkpoint was issued.
     pub issued_at: u64,
-    /// The kernel's signing key (public).
-    pub kernel_key: PublicKey,
+    /// Id of the signing key. Resolve independently under the Checkpoint role.
+    pub signer: KeyId,
     /// Hash of the immediately preceding checkpoint body when this checkpoint extends a prior batch.
     #[serde(
         default,
@@ -245,8 +245,8 @@ pub struct CheckpointPublication {
     pub merkle_root: Hash,
     /// Timestamp when the checkpoint was issued/published.
     pub published_at: u64,
-    /// The kernel key that signed the checkpoint.
-    pub kernel_key: PublicKey,
+    /// Id of the Checkpoint key that signed the checkpoint.
+    pub signer: KeyId,
     /// Cumulative log size derived from the covered entry sequence range.
     pub log_tree_size: u64,
     /// First entry sequence covered by this checkpoint batch.

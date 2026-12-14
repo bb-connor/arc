@@ -29,6 +29,8 @@ mod original_authority;
 mod projection;
 pub mod recovery;
 mod remote_projection;
+#[cfg(test)]
+pub(crate) use remote_projection::test_signing;
 mod retained_request;
 pub mod runtime_participant;
 pub mod runtime_resource;

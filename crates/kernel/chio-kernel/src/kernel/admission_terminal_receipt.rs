@@ -498,18 +498,36 @@ impl ChioKernel {
     }
 }
 
-fn security_admission_operation_metadata(operation: &AdmissionOperation) -> serde_json::Value {
-    serde_json::json!({
-        "protocol_admission": {
-            "admission_operation": {
-                "operation_id": operation.operation_id(),
-                "state": operation.state().as_str(),
-                "dispatch_state": operation.dispatch_state().as_str(),
-                "version": operation.version(),
-                "last_error": operation.last_error(),
-            }
-        }
-    })
+/// Terminal projection metadata: the admission operation and its request id.
+/// A governed approval names its action in the operation object.
+fn security_admission_operation_metadata(
+    operation: &AdmissionOperation,
+    approval_action_id: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut admission_operation = serde_json::json!({
+        "operation_id": operation.operation_id(),
+        "state": operation.state().as_str(),
+        "dispatch_state": operation.dispatch_state().as_str(),
+        "version": operation.version(),
+        "last_error": operation.last_error(),
+    });
+    if let (Some(action), Some(fields)) = (approval_action_id, admission_operation.as_object_mut())
+    {
+        fields.insert(
+            "approval_action_id".to_owned(),
+            serde_json::Value::String(action.to_owned()),
+        );
+    }
+    let mut metadata = serde_json::Map::new();
+    metadata.insert(
+        "protocol_admission".to_owned(),
+        serde_json::json!({ "admission_operation": admission_operation }),
+    );
+    metadata.insert(
+        "receipt_context".to_owned(),
+        serde_json::json!({ "request_id": operation.request_id() }),
+    );
+    metadata
 }
 
 fn validate_terminal_receipt_payload(

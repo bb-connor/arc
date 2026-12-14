@@ -379,7 +379,11 @@ impl ChioKernel {
                 return Err(KernelError::OutputWithheld);
             }
             authority.require_current()?;
-            store.create_next_receipt_checkpoint(u64::MAX, &self.config.keypair)?;
+            let checkpoint = snapshot
+                .authorities()
+                .require_checkpoint()
+                .map_err(|error| KernelError::Internal(error.to_string()))?;
+            store.create_next_receipt_checkpoint(u64::MAX, checkpoint)?;
             authority.require_current()?;
             let coverage = store
                 .load_retained_chio_receipt_commitment(&child.id)?

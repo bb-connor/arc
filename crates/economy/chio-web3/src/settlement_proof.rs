@@ -59,8 +59,7 @@ pub use settlement_proof_types::*;
 #[path = "settlement_proof_event_validation.rs"]
 mod settlement_proof_event_validation;
 use settlement_proof_event_validation::{
-    validate_dispute_event_block, validate_dispute_event_blocks,
-    validate_identity_registry_operator_snapshot, validate_release_event,
+    validate_dispute_event_block, validate_dispute_event_blocks, validate_release_event,
 };
 
 /// Verify the nested evidence in an unsigned settlement bundle against the
@@ -83,7 +82,6 @@ pub fn verify_public_settlement_proof(
     validate_public_settlement_verifier_policy(bundle, trust)?;
     validate_chain_binding(bundle)?;
     validate_deployment_provenance(bundle, trust)?;
-    validate_identity_registry_evidence_binding(bundle)?;
     validate_order_binding(bundle)?;
     validate_chain_snapshot(bundle, trust)?;
     let beneficiary_binding = required_beneficiary_identity_binding(bundle)?;
@@ -444,145 +442,6 @@ fn hashes_match(left: &str, right: &str) -> Result<bool, Web3ContractError> {
     Ok(left == right)
 }
 
-fn validate_identity_registry_evidence_binding(
-    bundle: &PublicSettlementProofBundle,
-) -> Result<(), Web3ContractError> {
-    let Some(evidence) = bundle
-        .settlement_receipt
-        .identity_registry_evidence
-        .as_ref()
-    else {
-        return Ok(());
-    };
-    let provenance = bundle.deployment_provenance.as_ref().ok_or_else(|| {
-        Web3ContractError::InvalidProof(
-            "public settlement deployment provenance missing".to_string(),
-        )
-    })?;
-    let chain_anchor = required_chain_anchor(bundle)?;
-    if !evm_addresses_match(
-        &evidence.identity_registry_contract,
-        &provenance.identity_registry_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence contract mismatch".to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &evidence.identity_registry_contract,
-        &bundle.chain_snapshot.identity_registry_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence snapshot mismatch".to_string(),
-        ));
-    }
-    if !evm_addresses_match(&evidence.operator_address, &chain_anchor.operator_address)? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator mismatch".to_string(),
-        ));
-    }
-    let operator_snapshot = bundle
-        .chain_snapshot
-        .identity_registry_operator
-        .as_ref()
-        .ok_or_else(|| {
-            Web3ContractError::InvalidProof(
-                "public settlement identity registry operator snapshot missing".to_string(),
-            )
-        })?;
-    let witness_operator = bundle
-        .public_witness
-        .as_ref()
-        .and_then(|witness| witness.identity_registry_operator.as_ref())
-        .ok_or_else(|| {
-            Web3ContractError::InvalidProof(
-                "public settlement witness identity registry operator snapshot missing".to_string(),
-            )
-        })?;
-    validate_identity_registry_operator_snapshot(bundle, operator_snapshot)?;
-    validate_identity_registry_operator_snapshot(bundle, witness_operator)?;
-    if witness_operator != operator_snapshot {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry witness operator snapshot mismatch".to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &evidence.identity_registry_contract,
-        &operator_snapshot.identity_registry_contract,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator snapshot contract mismatch"
-                .to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &evidence.operator_address,
-        &operator_snapshot.operator_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator snapshot address mismatch"
-                .to_string(),
-        ));
-    }
-    if evidence.operator_key_hash != operator_snapshot.operator_key_hash {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator snapshot key mismatch"
-                .to_string(),
-        ));
-    }
-    if !evm_addresses_match(&evidence.settlement_key, &operator_snapshot.settlement_key)? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence settlement key mismatch".to_string(),
-        ));
-    }
-    if !evm_addresses_match(&evidence.settlement_key, &witness_operator.settlement_key)? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence witness settlement key mismatch"
-                .to_string(),
-        ));
-    }
-    if evidence.active != operator_snapshot.active {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence active flag mismatch".to_string(),
-        ));
-    }
-    if evidence.operator_epoch != chain_anchor.operator_epoch {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator epoch mismatch".to_string(),
-        ));
-    }
-    if evidence.operator_epoch != operator_snapshot.operator_epoch {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator snapshot epoch mismatch"
-                .to_string(),
-        ));
-    }
-    if evidence.block_number != operator_snapshot.block_number
-        || evidence.block_hash != operator_snapshot.block_hash
-    {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator snapshot block mismatch"
-                .to_string(),
-        ));
-    }
-    if evidence.block_number > chain_anchor.block_number
-        || evidence.block_number > bundle.chain_snapshot.observed_block_number
-    {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence block exceeds observed chain state"
-                .to_string(),
-        ));
-    }
-    if evidence.block_number == chain_anchor.block_number
-        && evidence.block_hash != chain_anchor.block_hash
-    {
-        return Err(Web3ContractError::SettlementDigestMismatch(
-            "public settlement identity registry evidence block hash mismatch".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn validate_public_witness(
     bundle: &PublicSettlementProofBundle,
     chain_anchor: &crate::anchors::Web3ChainAnchorRecord,
@@ -722,25 +581,6 @@ fn validate_public_witness(
             "public settlement witness runtime surface mismatch".to_string(),
         ));
     }
-    if let Some(operator_snapshot) = bundle.chain_snapshot.identity_registry_operator.as_ref() {
-        let witness_operator = witness.identity_registry_operator.as_ref().ok_or_else(|| {
-            Web3ContractError::InvalidProof(
-                "public settlement witness identity registry operator snapshot missing".to_string(),
-            )
-        })?;
-        validate_identity_registry_operator_snapshot(bundle, witness_operator)?;
-        if witness_operator != operator_snapshot {
-            return Err(Web3ContractError::InvalidSettlement(
-                "public settlement witness identity registry operator snapshot mismatch"
-                    .to_string(),
-            ));
-        }
-    } else if witness.identity_registry_operator.is_some() {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement witness identity registry operator snapshot without chain snapshot"
-                .to_string(),
-        ));
-    }
     if witness.mode == PublicSettlementWitnessMode::VerifiedCache {
         let verifier_now = verifier_now_unix_seconds.ok_or_else(|| {
             Web3ContractError::InvalidProof(
@@ -827,7 +667,6 @@ struct PublicSettlementWitnessBody<'a> {
     root_registry_runtime_codehash: &'a str,
     identity_registry_address: &'a str,
     identity_registry_runtime_codehash: &'a str,
-    identity_registry_operator: Option<&'a PublicSettlementIdentityRegistryOperatorSnapshot>,
     escrow_contract: &'a str,
     escrow_runtime_codehash: &'a str,
     settlement_token_address: &'a str,
@@ -851,7 +690,6 @@ pub(crate) fn public_settlement_witness_body_hash(
         root_registry_runtime_codehash: &witness.root_registry_runtime_codehash,
         identity_registry_address: &witness.identity_registry_address,
         identity_registry_runtime_codehash: &witness.identity_registry_runtime_codehash,
-        identity_registry_operator: witness.identity_registry_operator.as_ref(),
         escrow_contract: &witness.escrow_contract,
         escrow_runtime_codehash: &witness.escrow_runtime_codehash,
         settlement_token_address: &witness.settlement_token_address,
@@ -946,33 +784,6 @@ fn validate_public_settlement_trust<'a>(
         return Err(Web3ContractError::InvalidSettlement(
             "dispatch operator_key_hash must match the trusted operator".to_string(),
         ));
-    }
-    if receipt
-        .identity_registry_evidence
-        .as_ref()
-        .is_some_and(|evidence| {
-            !operator_key_matches(&evidence.operator_key_hash, &operator.subject)
-        })
-    {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry evidence operator key mismatch".to_string(),
-        ));
-    }
-    for snapshot in [
-        bundle.chain_snapshot.identity_registry_operator.as_ref(),
-        bundle
-            .public_witness
-            .as_ref()
-            .and_then(|witness| witness.identity_registry_operator.as_ref()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !operator_key_matches(&snapshot.operator_key_hash, &operator.subject) {
-            return Err(Web3ContractError::InvalidSettlement(
-                "public settlement identity registry operator snapshot key mismatch".to_string(),
-            ));
-        }
     }
 
     let binding = required_beneficiary_identity_binding(bundle)?;
@@ -1212,9 +1023,6 @@ fn validate_chain_snapshot(
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement registry root mismatch".to_string(),
         ));
-    }
-    if let Some(operator_snapshot) = snapshot.identity_registry_operator.as_ref() {
-        validate_identity_registry_operator_snapshot(bundle, operator_snapshot)?;
     }
 
     validate_escrow_snapshot(bundle, &snapshot.escrow, trust)?;

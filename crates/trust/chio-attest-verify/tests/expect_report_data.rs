@@ -12,13 +12,14 @@ use sha2::{Digest, Sha256};
 
 #[test]
 fn report_data_uses_digest_then_zero_padding() {
-    let kernel = Keypair::from_seed(&[7u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[7u8; 32]).public_key().id();
     let receipt_root = [3u8; 32];
 
     let report_data = expect_report_data(&kernel, &receipt_root);
 
     let mut hasher = Sha256::new();
-    hasher.update(kernel.to_hex().as_bytes());
+    hasher.update(b"chio.tee.report-data.v1\0");
+    hasher.update(kernel.as_bytes());
     hasher.update(receipt_root);
     let digest = hasher.finalize();
 
@@ -28,8 +29,8 @@ fn report_data_uses_digest_then_zero_padding() {
 
 #[test]
 fn report_data_changes_when_kernel_key_changes() {
-    let first = Keypair::from_seed(&[1u8; 32]).public_key();
-    let second = Keypair::from_seed(&[2u8; 32]).public_key();
+    let first = Keypair::from_seed(&[1u8; 32]).public_key().id();
+    let second = Keypair::from_seed(&[2u8; 32]).public_key().id();
     let receipt_root = [4u8; 32];
 
     assert_ne!(
@@ -40,7 +41,7 @@ fn report_data_changes_when_kernel_key_changes() {
 
 #[test]
 fn report_data_changes_when_receipt_root_changes() {
-    let kernel = Keypair::from_seed(&[5u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[5u8; 32]).public_key().id();
 
     assert_ne!(
         expect_report_data(&kernel, &[6u8; 32]),
@@ -55,7 +56,7 @@ fn report_data_is_never_all_zero_for_valid_inputs() {
     // therefore MUST NOT match an "uninitialized" 64-byte zero buffer
     // for any kernel signing key plus receipt root pair the kernel can
     // produce. A backend that accepts an all-zero report_data is buggy.
-    let kernel = Keypair::from_seed(&[0u8; 32]).public_key();
+    let kernel = Keypair::from_seed(&[0u8; 32]).public_key().id();
     let report_data = expect_report_data(&kernel, &[0u8; 32]);
     assert_ne!(report_data, [0u8; 64]);
     // The all-zero kernel key plus all-zero receipt root MUST still
@@ -70,7 +71,7 @@ fn report_data_upper_half_is_always_zero_padding() {
     // the upper half is part of the binding and MUST be zero for every
     // input pair the helper sees.
     for seed in 0u8..8 {
-        let kernel = Keypair::from_seed(&[seed; 32]).public_key();
+        let kernel = Keypair::from_seed(&[seed; 32]).public_key().id();
         for root_byte in 0u8..8 {
             let report_data = expect_report_data(&kernel, &[root_byte; 32]);
             assert_eq!(
@@ -84,12 +85,12 @@ fn report_data_upper_half_is_always_zero_padding() {
 
 #[test]
 fn report_data_inputs_are_order_sensitive() {
-    // Concatenation order in the digest input MUST be (kernel_pk ||
-    // receipt_root). Swapping the inputs produces a different output:
+    // Concatenation order in the digest input MUST be (domain ||
+    // kernel KeyId || receipt_root). Swapping the inputs produces a different output:
     // an attacker who controls one of the two cannot replay the other
     // by reinterpreting bytes.
-    let kernel_a = Keypair::from_seed(&[0xAA; 32]).public_key();
-    let kernel_b = Keypair::from_seed(&[0xBB; 32]).public_key();
+    let kernel_a = Keypair::from_seed(&[0xAA; 32]).public_key().id();
+    let kernel_b = Keypair::from_seed(&[0xBB; 32]).public_key().id();
     let root_a = [0xCC; 32];
     let root_b = [0xDD; 32];
     assert_ne!(
@@ -127,7 +128,7 @@ fn tdx_verifier_rejects_when_only_upper_half_of_report_data_is_tampered() -> Res
     const P256_ATTESTATION_KEY_SEED: [u8; 32] = [0x25; 32];
 
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let kernel = Keypair::from_seed(&[0x42; 32]).public_key();
+    let kernel = Keypair::from_seed(&[0x42; 32]).public_key().id();
     let receipt_root = [0x99; 32];
 
     let mut report_data = expect_report_data(&kernel, &receipt_root);

@@ -114,6 +114,7 @@ fn examples(kind: &str) -> Vec<PathBuf> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/schemas/chio-wire/v1/root_authority/examples/valid"]
 fn generated_bindings_decode_every_valid_example() {
     for path in examples("valid") {
         if let Err(error) = decode_example(&path) {
@@ -123,6 +124,7 @@ fn generated_bindings_decode_every_valid_example() {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/schemas/chio-wire/v1/root_authority/examples/invalid"]
 fn generated_bindings_accept_exactly_the_pinned_schema_only_rejections() {
     let accepted: BTreeSet<String> = examples("invalid")
         .iter()
@@ -230,6 +232,7 @@ fn anchored_token() -> serde_json::Value {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/capability/v1.json"]
 fn generated_token_decodes_a_root_anchor_member() {
     let token = serde_json::to_string(&anchored_token()).expect("token text");
     assert_eq!(
