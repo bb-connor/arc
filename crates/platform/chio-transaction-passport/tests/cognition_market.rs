@@ -44,6 +44,7 @@ fn deployment_role_keys() -> TestResult<DisjointRoleKeys> {
     let mut pins: Vec<(AuthorityRole, chio_core_types::PublicKey)> = Vec::new();
     for (schema, keypair) in [
         (FINDING_VERIFIER_REPORT_SCHEMA_V1, verifier_keypair()),
+        (chio_finding::FINDING_SCHEMA_V1, verifier_keypair()),
         (FINDING_AUTHORITY_STATUS_SCHEMA_V1, Keypair::from_seed(&[10_u8; 32])),
         (FINDING_STATUS_EPOCH_SCHEMA_V1, status_keypair()),
         (FINDING_PURCHASE_RECORD_SCHEMA_V1, purchase_authority_keypair()),
