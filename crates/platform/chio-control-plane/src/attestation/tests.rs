@@ -442,7 +442,7 @@ fn attestation_policy_validation_and_adapter_identity_helpers_cover_branch_guard
     let trusted_signer = chio_core::crypto::Keypair::generate();
     let enterprise_policy = EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![trusted_signer.public_key().to_hex()],
+        trusted_signer_keys: vec![trusted_signer.public_key().to_text()],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     };
@@ -924,7 +924,7 @@ fn enterprise_and_appraisal_negative_paths_cover_remaining_branch_states() {
     let signer = chio_core::crypto::Keypair::generate();
     let policy = EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![signer.public_key().to_hex()],
+        trusted_signer_keys: vec![signer.public_key().to_text()],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     };
@@ -1535,7 +1535,7 @@ fn enterprise_verifier_adapter_verifies_signed_envelope_and_derives_portable_app
     let signed = SignedExportEnvelope::sign(evidence.clone(), &signer).test_unwrap();
     let adapter = EnterpriseVerifierAdapter::new(EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![signer.public_key().to_hex()],
+        trusted_signer_keys: vec![signer.public_key().to_text()],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     })
@@ -1585,7 +1585,7 @@ fn enterprise_verifier_adapter_rejects_untrusted_signer() {
     .test_unwrap();
     let adapter = EnterpriseVerifierAdapter::new(EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![trusted_signer.public_key().to_hex()],
+        trusted_signer_keys: vec![trusted_signer.public_key().to_text()],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     })

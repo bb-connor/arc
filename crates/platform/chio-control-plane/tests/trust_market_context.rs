@@ -57,7 +57,7 @@ fn transaction_passport_keypair() -> chio_core::Keypair {
 
 fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = String::new();
     passport.signature =
         chio_control_plane::transaction_passport::sign_transaction_passport(passport, &keypair)
@@ -65,7 +65,7 @@ fn sign_transaction_passport(passport: &mut TransactionPassport) {
 }
 
 fn market_authority_key_hex() -> String {
-    market_authority_keypair().public_key().to_hex()
+    market_authority_keypair().public_key().to_text()
 }
 
 fn signed_market_artifact_bytes(mut value: Value) -> Vec<u8> {
@@ -86,7 +86,7 @@ fn signed_market_artifact_bytes(mut value: Value) -> Vec<u8> {
         .to_hex();
     value["signature"] = Value::String(format!(
         "sig-ed25519:{}:{signature}",
-        keypair.public_key().to_hex()
+        keypair.public_key().id().to_hex()
     ));
     json_bytes(value)
 }

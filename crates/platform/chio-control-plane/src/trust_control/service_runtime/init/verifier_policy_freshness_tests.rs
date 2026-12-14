@@ -162,7 +162,7 @@ impl Holder {
         let now = unix_timestamp_now()?;
         let keypair = Keypair::from_seed(&[71; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &keypair.public_key().to_hex(),
+            &keypair.public_key().id().to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
@@ -218,6 +218,7 @@ fn service_config(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: Some(verifier_policies_file),
         verifier_challenge_db_path: Some(verifier_challenge_db_path),

@@ -101,7 +101,7 @@ pub(super) fn boundary_registration(request: &BrokerExecuteRequest) -> Result<At
         request_digest,
         request_canonical_digest: broker_execute_request_registration_digest(request)?,
         proof_digest: proof_digest(&request.proof)?,
-        proof_key_id: request.proof.body.authority_key.to_hex(),
+        proof_key_id: request.proof.body.signer,
         proof_nonce: request.proof.body.nonce.clone(),
         nonce_expires_at_unix_seconds,
         quotas: boundary_quotas(request)?,
@@ -405,8 +405,8 @@ pub(super) fn provision_credential(
     let approval = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-process-boundary".to_string(),
-            approver: approver.public_key(),
-            subject: admin_subject.clone(),
+            approver: approver.public_key().id(),
+            subject: admin_subject.id(),
             governed_intent_hash: intent,
             threshold_proposal_hash: Some("dd".repeat(32)),
             request_id: "admin-request-process-boundary".to_string(),
@@ -414,7 +414,10 @@ pub(super) fn provision_credential(
             expires_at: now + 60,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            std::sync::Arc::new(approver.clone()),
+        ),
     )
     .test_expect("credential provisioning approval");
     let authorization = GovernedAdminAuthorizationEnvelope::new(vec![approval])
@@ -471,7 +474,7 @@ pub(super) fn execution_request(
             issuer: issuer.public_key(),
             capability_id: "broker-capability-process-boundary".to_string(),
             parent_capability_id: "parent-capability-process-boundary".to_string(),
-            subject: caller.public_key(),
+            subject: caller.public_key().id(),
             audience: BROKER_AUDIENCE.to_string(),
             issued_at_unix_seconds: now.saturating_sub(1),
             not_before_unix_seconds: now.saturating_sub(1),
@@ -497,11 +500,10 @@ pub(super) fn execution_request(
             revocation_id: "broker-revocation-process-boundary".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: caller.public_key(),
                 nonce_ttl_seconds: 60,
             },
         },
-        &Ed25519Backend::new(issuer.clone()),
+        &issuer.clone(),
         true,
     )
     .test_expect("process-boundary capability");
@@ -519,6 +521,8 @@ pub(super) fn execution_request(
         capability,
         proof,
         request,
+        keys: crate::protocol::SubjectKey::new(caller.public_key().id(), caller.public_key())
+            .test_expect("subject key"),
     }
 }
 

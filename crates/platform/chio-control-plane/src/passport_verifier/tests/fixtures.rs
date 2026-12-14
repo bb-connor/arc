@@ -28,7 +28,7 @@ pub(crate) fn passport_from_issuers(
     let mut credentials = Vec::with_capacity(issuer_seeds.len());
     for issuer_seed in issuer_seeds {
         let scorecard = chio_reputation::compute_local_scorecard(
-            &subject.public_key().to_hex(),
+            &subject.public_key().id().to_hex(),
             issued_at,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),

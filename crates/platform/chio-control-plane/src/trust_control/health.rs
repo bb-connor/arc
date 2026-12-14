@@ -236,7 +236,11 @@ fn trust_federation_health_snapshot(state: &TrustServiceState) -> Result<Value, 
 
     let federation_policy_summary =
         if let Some(path) = state.config.federation_policies_file.as_deref() {
-            match FederationAdmissionPolicyRegistry::load(path) {
+            match state
+                .config
+                .federation_identity_keys()
+                .and_then(|keys| FederationAdmissionPolicyRegistry::load(path, keys))
+            {
                 Ok(registry) => {
                     let reputation_gated_count = registry
                         .policies

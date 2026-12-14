@@ -35,7 +35,7 @@ pub(super) use chio_core::capability::governance::GOVERNED_RESPONSE_PLAN_SCHEMA;
 pub(super) use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 pub(super) use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 pub(super) use chio_core::capability::token::CapabilityTokenBody;
-pub(super) use chio_core::{canonical_json_bytes, Ed25519Backend, Keypair};
+pub(super) use chio_core::{canonical_json_bytes, Keypair};
 pub(super) use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 pub(super) use chio_core_types::receipt::decision::ToolCallAction;
 pub(super) use chio_core_types::receipt::kinds::{
@@ -52,7 +52,6 @@ pub(super) use chio_kernel::security_admission_operation::{
 };
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalProposalBody;
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalRequirement;
-pub(super) use chio_kernel::ActiveResponseArtifactAuthorityAttestationBody;
 pub(super) use chio_kernel::ActiveResponseCommittedDispatch;
 pub(super) use chio_kernel::ActiveResponseExecutionApproval;
 pub(super) use chio_kernel::ActiveResponseExecutionRequest;
@@ -230,9 +229,8 @@ pub(super) fn signed_event_kind_at(
     .unwrap_or_else(|error| panic!("event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(keypair.clone()))
-            .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &keypair.clone())
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {
@@ -311,7 +309,7 @@ pub(super) fn receipt_event(
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .unwrap_or_else(|error| panic!("receipt action: {error}"));
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: ingest_time_unix_ms / 1_000,
@@ -332,10 +330,10 @@ pub(super) fn receipt_event(
             metadata: Some(json!({"security_event_projection": projection})),
             trust_level: TrustLevel::Verified,
             tenant_id: Some(body.tenant_id.as_str().to_string()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &Ed25519Backend::new(keypair.clone()),
+        &keypair.clone(),
     )
     .unwrap_or_else(|error| panic!("receipt sign: {error}"));
     let source_evidence =
@@ -615,10 +613,6 @@ impl AttestedFindingResponsePolicyPlanner for RecordingResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -830,10 +824,6 @@ impl AttestedFindingResponsePolicyPlanner for MissingArtifactResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -850,10 +840,6 @@ pub(super) struct SelectiveArtifactResponsePolicy {
 impl AttestedFindingResponsePolicyPlanner for SelectiveArtifactResponsePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(
@@ -1251,10 +1237,6 @@ impl AttestedFindingResponsePolicyPlanner for RecoveryPolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -1288,10 +1270,6 @@ pub(super) struct GovernedRecoveryPolicy {
 impl AttestedFindingResponsePolicyPlanner for GovernedRecoveryPolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(

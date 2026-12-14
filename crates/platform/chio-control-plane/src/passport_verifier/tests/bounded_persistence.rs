@@ -13,7 +13,7 @@ const OFFER_TTL: u64 = 3_600;
 fn passport() -> Result<AgentPassport, Box<dyn std::error::Error>> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         ISSUED_AT,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),

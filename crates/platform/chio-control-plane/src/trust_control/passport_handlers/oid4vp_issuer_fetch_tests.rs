@@ -184,6 +184,7 @@ pub(super) fn config_with(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: Some(db_path.to_path_buf()),
