@@ -675,11 +675,11 @@ pub(crate) fn build_internal_router(state: TrustServiceState) -> Router {
         )
         .route(
             INTERNAL_CLUSTER_STATUS_PATH,
-            get(handle_internal_cluster_status),
+            post(handle_internal_cluster_status),
         )
         .route(
             INTERNAL_CLUSTER_SNAPSHOT_PATH,
-            get(handle_internal_cluster_snapshot),
+            post(handle_internal_cluster_snapshot),
         )
         .route(
             INTERNAL_CLUSTER_PARTITION_PATH,
@@ -687,31 +687,31 @@ pub(crate) fn build_internal_router(state: TrustServiceState) -> Router {
         )
         .route(
             INTERNAL_AUTHORITY_SNAPSHOT_PATH,
-            get(handle_internal_authority_snapshot),
+            post(handle_internal_authority_snapshot),
         )
         .route(
             INTERNAL_AUTHORITY_STATUS_PATH,
-            get(handle_internal_authority_status),
+            post(handle_internal_authority_status),
         )
         .route(
             INTERNAL_REVOCATIONS_DELTA_PATH,
-            get(handle_internal_revocations_delta),
+            post(handle_internal_revocations_delta),
         )
         .route(
             INTERNAL_TOOL_RECEIPTS_DELTA_PATH,
-            get(handle_internal_tool_receipts_delta),
+            post(handle_internal_tool_receipts_delta),
         )
         .route(
             INTERNAL_CHILD_RECEIPTS_DELTA_PATH,
-            get(handle_internal_child_receipts_delta),
+            post(handle_internal_child_receipts_delta),
         )
         .route(
             INTERNAL_BUDGETS_DELTA_PATH,
-            get(handle_internal_budgets_delta),
+            post(handle_internal_budgets_delta),
         )
         .route(
             INTERNAL_LINEAGE_DELTA_PATH,
-            get(handle_internal_lineage_delta),
+            post(handle_internal_lineage_delta),
         )
         .layer(axum::middleware::from_fn(refuse_unrouted_api_path))
         .route_layer(axum::middleware::from_fn(

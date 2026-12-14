@@ -42,7 +42,7 @@ pub(crate) fn cmd_trust_config_check(
             json!({
                 "nodeId": peer.node_id,
                 "internalUrl": peer.internal_url,
-                "publicKey": peer.public_key.to_hex(),
+                "publicKey": peer.public_key.to_text(),
                 "scopes": peer.scopes.iter().map(|scope| scope.as_str()).collect::<Vec<_>>(),
             })
         })
@@ -50,7 +50,7 @@ pub(crate) fn cmd_trust_config_check(
     let identity = access.peers().identity().map(|identity| {
         json!({
             "nodeId": identity.node_id,
-            "nodePublicKey": access.node_keypair().map(|key| key.public_key().to_hex()),
+            "nodePublicKey": access.node_public_key().map(|key| key.to_text()),
         })
     });
     let report = json!({

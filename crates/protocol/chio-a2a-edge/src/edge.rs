@@ -107,30 +107,73 @@ fn reject_request_bound_artifacts_without_stable_request_id(
 }
 
 #[cfg(test)]
-fn test_registry_from_unverified_manifests(
-    manifests: &[ToolManifest],
-) -> Result<VerifiedManifestRegistry, A2aEdgeError> {
-    let mut registry = VerifiedManifestRegistry::default();
-    for manifest in manifests {
-        let signer = (0..=u8::MAX)
-            .map(|seed| chio_core::crypto::Keypair::from_seed(&[seed; 32]))
-            .find(|candidate| candidate.public_key().to_hex() == manifest.public_key)
-            .ok_or_else(|| {
-                A2aEdgeError::InvalidRequest(format!(
-                    "unit-test manifest signer is unavailable for {}",
-                    manifest.server_id
-                ))
-            })?;
-        let signed = chio_manifest::sign_manifest(manifest, &signer)?;
-        registry
-            .register_public_only(
-                signed,
-                &signer.public_key(),
-                chio_manifest::RuntimeToolTopology::local(),
-            )
-            .map_err(|error| A2aEdgeError::InvalidRequest(error.to_string()))?;
+#[derive(Clone, Copy)]
+enum FixtureAuthority {
+    Test,
+    Stream,
+    Approval,
+    Cancel,
+    Mcp,
+    OpenAi,
+    Invalid,
+    Hidden,
+    Failing,
+    KernelFailure,
+}
+
+#[cfg(test)]
+impl FixtureAuthority {
+    // Selected by the test, independently of the submitted server and signer.
+    // Several fixtures share a server name but have different registrations.
+    fn registration(self) -> (&'static str, u8) {
+        match self {
+            Self::Test => ("test-srv", 1),
+            Self::Stream => ("stream-srv", 2),
+            Self::Approval => ("approve-srv", 3),
+            Self::Cancel => ("cancel-srv", 4),
+            Self::Mcp => ("test-srv", 5),
+            Self::OpenAi => ("test-srv", 6),
+            Self::Invalid => ("test-srv", 7),
+            Self::Hidden => ("hidden-srv", 8),
+            Self::Failing => ("fail-srv", 9),
+            Self::KernelFailure => ("fail-srv", 10),
+        }
     }
-    Ok(registry)
+
+    fn server_id(self) -> &'static str {
+        self.registration().0
+    }
+
+    fn pin(self) -> chio_core::crypto::PublicKey {
+        chio_core::crypto::Keypair::from_seed(&[self.registration().1; 32]).public_key()
+    }
+
+    fn signer(self) -> chio_core::crypto::RoleSigner {
+        use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+        let key = Keypair::from_seed(&[self.registration().1; 32]);
+        RoleSigner::new(AuthorityRole::Manifest, std::sync::Arc::new(key))
+    }
+
+    fn registry(
+        self,
+        manifests: &[ToolManifest],
+    ) -> Result<VerifiedManifestRegistry, A2aEdgeError> {
+        let mut registry = VerifiedManifestRegistry::default();
+        let pin = self.pin();
+        let signer = self.signer();
+        for manifest in manifests {
+            let signed = chio_manifest::sign_manifest(manifest, &signer)?;
+            registry
+                .register_public_only(
+                    signed,
+                    self.server_id(),
+                    &pin,
+                    chio_manifest::RuntimeToolTopology::local(),
+                )
+                .map_err(|error| A2aEdgeError::InvalidRequest(error.to_string()))?;
+        }
+        Ok(registry)
+    }
 }
 
 /// 32 bytes from the operating-system CSPRNG as 64 lowercase hex characters.
@@ -179,8 +222,18 @@ impl ChioA2aEdge {
         config: A2aEdgeConfig,
         manifests: Vec<ToolManifest>,
     ) -> Result<Self, A2aEdgeError> {
-        let test_registry = test_registry_from_unverified_manifests(&manifests).ok();
-        Self::new_internal(config, manifests, test_registry)
+        let registry = FixtureAuthority::Test.registry(&manifests)?;
+        Self::new_with_registry(config, &registry)
+    }
+
+    #[cfg(test)]
+    fn new_for_fixture(
+        config: A2aEdgeConfig,
+        manifest: ToolManifest,
+        authority: FixtureAuthority,
+    ) -> Result<Self, A2aEdgeError> {
+        let registry = authority.registry(&[manifest])?;
+        Self::new_with_registry(config, &registry)
     }
 
     fn new_internal(

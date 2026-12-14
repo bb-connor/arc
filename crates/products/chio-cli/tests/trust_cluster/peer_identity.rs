@@ -1,8 +1,10 @@
 use super::*;
 use chio_control_plane::trust_control::caller_credentials::{
-    sign_cluster_peer_request, PeerAddressing, PeerRequestTarget, CLUSTER_AUTH_BODY_SHA256_HEADER,
-    CLUSTER_AUTH_NONCE_HEADER,
+    seal_cluster_peer_request, ClusterPeerSigner, PeerAddressing, PeerRequestTarget,
 };
+use chio_control_plane::{load_role_seed, SeedBinding};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
+use zeroize::Zeroizing;
 
 fn internal_peer_registry() -> &'static Mutex<HashMap<String, String>> {
     static REGISTRY: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
@@ -54,61 +56,100 @@ pub(super) fn internal_url(node_url: &str) -> String {
     format!("http://{}", internal_listen(node_url))
 }
 
-/// Deterministic test node key for `node_url`.
-pub(super) fn node_keypair(node_url: &str) -> Keypair {
-    let digest = sha256_hex(format!("chio-cli-test-node:{node_url}").as_bytes());
-    Keypair::from_seed_hex(&digest[..64]).expect("test node seed")
+#[derive(Clone)]
+struct TestNode {
+    key_file: PathBuf,
+    public_key: PublicKey,
 }
 
-/// Write the node key seed for `node_url` to a fresh private file.
-pub(super) fn write_node_key_file(node_url: &str) -> PathBuf {
-    let digest = sha256_hex(format!("chio-cli-test-node:{node_url}").as_bytes());
-    trust_access::write_private(&digest[..64], "seed")
+fn test_nodes() -> &'static Mutex<HashMap<String, TestNode>> {
+    static NODES: OnceLock<Mutex<HashMap<String, TestNode>>> = OnceLock::new();
+    NODES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Headers for a request from `sender` to the node advertised at `base_url`,
-/// signed with the sender's node key over the exact path, query and body.
-pub(super) fn signed_internal_headers(
+/// Provision the synthetic identity once per reserved URL. Keep the pin
+/// independent of subsequent file reads, including after a node restarts.
+pub(super) fn provision_test_node(node_url: &str) {
+    let seed = chio_core::sha256(format!("chio-cli-test-node:{node_url}").as_bytes());
+    let public_key = Keypair::from_seed(seed.as_bytes()).public_key();
+    let line = Zeroizing::new(format!(
+        "chio-seed.v1 {} {}\n",
+        AuthorityRole::ClusterPeer.as_str(),
+        seed.to_hex(),
+    ));
+    let key_file = trust_access::write_private(&line, "seed");
+    test_nodes()
+        .lock()
+        .expect("lock test node identities")
+        .insert(
+            node_url.to_owned(),
+            TestNode {
+                key_file,
+                public_key,
+            },
+        );
+}
+
+fn test_node(node_url: &str) -> TestNode {
+    test_nodes()
+        .lock()
+        .expect("lock test node identities")
+        .get(node_url)
+        .cloned()
+        .expect("cluster node provisioned at reservation")
+}
+
+fn peer_signer(sender: &str) -> ClusterPeerSigner {
+    let node = test_node(sender);
+    let role = AuthorityRole::ClusterPeer;
+    let enrolled = DisjointRoleKeys::from_pins([(role, node.public_key.clone())])
+        .expect("enroll test peer identity");
+    let signer = load_role_seed(&node.key_file, SeedBinding::Role(role))
+        .expect("load existing test peer seed")
+        .role_signer(role)
+        .expect("require cluster peer role");
+    ClusterPeerSigner::new(signer, node.public_key, &enrolled)
+        .expect("bind test peer signer to its enrolled node")
+}
+
+/// A `POST` from `sender` to the node advertised at `base_url`: the node id
+/// and content-type headers, and the peer envelope to send as the body,
+/// sealed with the sender's node key over the exact path, query and inner
+/// body.
+pub(super) fn signed_internal_request(
     base_url: &str,
     sender: &str,
-    method: &str,
     path: &str,
     query: &str,
-    body: &[u8],
+    inner_body: &[u8],
     term: Option<u64>,
-) -> Vec<(&'static str, String)> {
+) -> (Vec<(&'static str, String)>, Vec<u8>) {
     let issued_at = i64::try_from(chio_test_support::clock::unix_seconds()).expect("issued_at");
     let mut nonce = [0_u8; 32];
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
-    let signed = sign_cluster_peer_request(
-        &node_keypair(sender),
+    let envelope = seal_cluster_peer_request(
+        &peer_signer(sender),
         &PeerAddressing {
             deployment: trust_access::TEST_DEPLOYMENT,
             sender,
             recipient: base_url,
         },
         &PeerRequestTarget {
-            method,
+            method: "POST",
             path,
             query,
-            body,
+            body: inner_body,
         },
         &nonce,
         issued_at,
         term,
     )
-    .expect("sign test peer request");
-    let mut headers = vec![
+    .expect("seal test peer request");
+    let headers = vec![
         (CLUSTER_NODE_ID_HEADER, sender.to_string()),
-        (CLUSTER_AUTH_ISSUED_AT_HEADER, issued_at.to_string()),
-        (CLUSTER_AUTH_SIGNATURE_HEADER, signed.signature),
-        (CLUSTER_AUTH_NONCE_HEADER, signed.nonce),
-        (CLUSTER_AUTH_BODY_SHA256_HEADER, signed.body_sha256),
+        ("content-type", "application/json".to_string()),
     ];
-    if let Some(term) = term {
-        headers.push((CLUSTER_AUTH_TERM_HEADER, term.to_string()));
-    }
-    headers
+    (headers, envelope)
 }
 
 /// The access configuration for one test node: the full client credential
@@ -120,37 +161,38 @@ pub(super) fn write_node_access_config(
     peer_urls: &[String],
 ) -> PathBuf {
     let internal_listen = internal_listen(advertise_url).to_string();
-    let key_file = write_node_key_file(advertise_url);
-    let peer_entries: Vec<(String, String, String)> = peer_urls
+    if peer_urls.is_empty() {
+        let text = trust_access::access_config_text(service_token, &[], &internal_listen, None);
+        return trust_access::write_private(&text, "toml");
+    }
+    let node = test_node(advertise_url);
+    let peer_entries: Vec<(String, String, PublicKey)> = peer_urls
         .iter()
         .map(|peer_url| {
             (
                 peer_url.clone(),
                 internal_url(peer_url),
-                node_keypair(peer_url).public_key().to_hex(),
+                test_node(peer_url).public_key,
             )
         })
         .collect();
     let peers: Vec<trust_access::TestPeer<'_>> = peer_entries
         .iter()
         .map(
-            |(node_id, internal_url, public_key_hex)| trust_access::TestPeer {
+            |(node_id, internal_url, public_key)| trust_access::TestPeer {
                 node_id,
                 internal_url,
-                public_key_hex,
+                public_key,
             },
         )
         .collect();
     let cluster = trust_access::TestCluster {
         node_id: advertise_url,
-        node_key_file: &key_file,
+        node_key_file: &node.key_file,
+        node_public_key: &node.public_key,
         peers: &peers,
     };
-    let text = trust_access::access_config_text(
-        service_token,
-        &[],
-        &internal_listen,
-        (!peer_urls.is_empty()).then_some(&cluster),
-    );
+    let text =
+        trust_access::access_config_text(service_token, &[], &internal_listen, Some(&cluster));
     trust_access::write_private(&text, "toml")
 }

@@ -83,7 +83,7 @@ fn test_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[1; 32]).public_key().to_hex(),
+        signer: FixtureAuthority::Test.pin().id(),
     }
 }
 

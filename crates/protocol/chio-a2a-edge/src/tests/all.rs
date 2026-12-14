@@ -154,10 +154,6 @@ mod tests {
         }
     }
 
-    fn manifest_public_key(seed: u8) -> String {
-        Keypair::from_seed(&[seed; 32]).public_key().to_hex()
-    }
-
     pub(super) struct MockToolServer {
         server_id: String,
         tools: Vec<String>,
@@ -349,7 +345,7 @@ mod tests {
             ],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(1),
+            signer: FixtureAuthority::Test.pin().id(),
         }
     }
 
@@ -381,7 +377,7 @@ mod tests {
 
     fn registry_with_nontrivial_flow(
     ) -> (VerifiedManifestRegistry, chio_manifest::ToolFlowDeclaration) {
-        let signer = Keypair::from_seed(&[1; 32]);
+        let signer = FixtureAuthority::Test.signer();
         let flow = nontrivial_registry_flow();
         let mut manifest = test_manifest();
         manifest.tools[0].flow = Some(flow.clone());
@@ -416,7 +412,13 @@ mod tests {
         ]);
         let mut registry = VerifiedManifestRegistry::default();
         registry
-            .register(signed, &signer.public_key(), &policies, &topologies)
+            .register(
+                signed,
+                FixtureAuthority::Test.server_id(),
+                &FixtureAuthority::Test.pin(),
+                &policies,
+                &topologies,
+            )
             .test_unwrap();
         (registry, flow)
     }
@@ -449,7 +451,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(2),
+            signer: FixtureAuthority::Stream.pin().id(),
         }
     }
 
@@ -480,7 +482,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(3),
+            signer: FixtureAuthority::Approval.pin().id(),
         }
     }
 
@@ -511,7 +513,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(4),
+            signer: FixtureAuthority::Cancel.pin().id(),
         }
     }
 
@@ -542,7 +544,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(5),
+            signer: FixtureAuthority::Mcp.pin().id(),
         }
     }
 
@@ -573,7 +575,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(6),
+            signer: FixtureAuthority::OpenAi.pin().id(),
         }
     }
 
@@ -604,7 +606,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(7),
+            signer: FixtureAuthority::Invalid.pin().id(),
         }
     }
 
@@ -635,7 +637,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(8),
+            signer: FixtureAuthority::Hidden.pin().id(),
         }
     }
 
@@ -1056,9 +1058,14 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(9),
+            signer: FixtureAuthority::Failing.pin().id(),
         };
-        let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![manifest]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            manifest,
+            FixtureAuthority::Failing,
+        )
+        .test_unwrap();
         let request = text_message("test");
         let response = edge
             .handle_send_message("fail_tool", &request, &kernel, &execution)
@@ -1580,9 +1587,14 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(10),
+            signer: FixtureAuthority::KernelFailure.pin().id(),
         };
-        let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![manifest]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            manifest,
+            FixtureAuthority::KernelFailure,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2030,8 +2042,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_get_task_rejects_non_object_params_before_lookup() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2228,8 +2244,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_send_with_streaming_tool_collates_output_into_final_message() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2327,8 +2347,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_send_runtime_admission_denies_before_dispatch() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2365,8 +2389,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_task_methods_never_find_blank_or_unknown_task_ids() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2393,8 +2421,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_task_methods_require_the_id_param() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2418,8 +2450,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_removed_slash_methods_are_not_found() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2463,8 +2499,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_send_rejects_deferred_task_map_over_cap() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2486,8 +2526,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_send_rejects_padded_execution_agent_id_before_task_retention() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2509,8 +2553,12 @@ mod tests {
     #[test]
     fn jsonrpc_send_capacity_counts_retained_terminal_deferred_tasks() {
         for terminal_status in [TaskStatus::Cancelled, TaskStatus::Completed] {
-            let mut edge =
-                ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+            let mut edge = ChioA2aEdge::new_for_fixture(
+                A2aEdgeConfig::default(),
+                stream_manifest(),
+                FixtureAuthority::Stream,
+            )
+            .test_unwrap();
             let config = test_kernel_config();
             let kernel_issuer = config.keypair.clone();
             let kernel = ChioKernel::new(config);
@@ -2545,8 +2593,12 @@ mod tests {
 
     #[test]
     fn jsonrpc_cancel_task_marks_retained_task_cancelled() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let kernel = ChioKernel::new(config);
@@ -2583,8 +2635,12 @@ mod tests {
 
     #[test]
     fn complete_task_preserves_cancelled_deferred_task() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![stream_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            stream_manifest(),
+            FixtureAuthority::Stream,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2636,8 +2692,12 @@ mod tests {
 
     #[test]
     fn authoritative_send_uses_protocol_aware_target_binding() {
-        let mut edge =
-            ChioA2aEdge::new(A2aEdgeConfig::default(), vec![mcp_target_manifest()]).test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            mcp_target_manifest(),
+            FixtureAuthority::Mcp,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2695,8 +2755,12 @@ mod tests {
 
     #[test]
     fn authoritative_send_supports_openai_target_binding() {
-        let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![openai_target_manifest()])
-            .test_unwrap();
+        let mut edge = ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            openai_target_manifest(),
+            FixtureAuthority::OpenAi,
+        )
+        .test_unwrap();
         let config = test_kernel_config();
         let kernel_issuer = config.keypair.clone();
         let mut kernel = ChioKernel::new(config);
@@ -2746,11 +2810,14 @@ mod tests {
 
     #[test]
     fn invalid_target_protocol_metadata_fails_closed() {
-        let error =
-            match ChioA2aEdge::new(A2aEdgeConfig::default(), vec![invalid_target_manifest()]) {
-                Ok(_) => panic!("expected invalid target protocol metadata to fail"),
-                Err(error) => error,
-            };
+        let error = match ChioA2aEdge::new_for_fixture(
+            A2aEdgeConfig::default(),
+            invalid_target_manifest(),
+            FixtureAuthority::Invalid,
+        ) {
+            Ok(_) => panic!("expected invalid target protocol metadata to fail"),
+            Err(error) => error,
+        };
         assert!(error
             .to_string()
             .contains("unsupported x-chio-target-protocol value"));
@@ -2878,7 +2945,9 @@ mod tests {
     fn duplicate_skills_across_manifests_receive_qualified_ids() {
         let m1 = test_manifest();
         let m2 = test_manifest(); // Same tool names
-        let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![m1, m2]).test_unwrap();
+        let edge =
+            ChioA2aEdge::new_internal(A2aEdgeConfig::default(), vec![m1, m2], None).test_unwrap();
+        assert!(edge.manifest_registry().is_err());
         assert_eq!(edge.skill_ids().len(), 4);
         assert!(edge.skill("test-srv::echo").is_some());
         assert!(edge.skill("test-srv::echo#2").is_some());
@@ -2896,7 +2965,9 @@ mod tests {
     fn ambiguous_unqualified_skill_id_returns_guidance() {
         let m1 = test_manifest();
         let m2 = test_manifest(); // Same tool names
-        let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![m1, m2]).test_unwrap();
+        let mut edge =
+            ChioA2aEdge::new_internal(A2aEdgeConfig::default(), vec![m1, m2], None).test_unwrap();
+        assert!(edge.manifest_registry().is_err());
         let (kernel, execution) = kernel_for_server(test_server());
         let error = edge
             .handle_send_message("echo", &text_message("hello"), &kernel, &execution)

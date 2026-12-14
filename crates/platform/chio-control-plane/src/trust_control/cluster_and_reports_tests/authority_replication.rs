@@ -21,28 +21,28 @@ impl LoopbackPeer {
         url: String,
         state: TrustServiceState,
     ) -> Self {
-        use axum::routing::get;
+        use axum::routing::{get, post};
         let public = axum::Router::new().route(AUTHORITY_PATH, get(handle_authority_status));
         let internal = axum::Router::new()
             .route(
                 INTERNAL_CLUSTER_STATUS_PATH,
-                get(handle_internal_cluster_status),
+                post(handle_internal_cluster_status),
             )
             .route(
                 INTERNAL_AUTHORITY_STATUS_PATH,
-                get(handle_internal_authority_status),
+                post(handle_internal_authority_status),
             )
             .route(
                 INTERNAL_CLUSTER_SNAPSHOT_PATH,
-                get(handle_internal_cluster_snapshot),
+                post(handle_internal_cluster_snapshot),
             )
             .route(
                 INTERNAL_AUTHORITY_SNAPSHOT_PATH,
-                get(handle_internal_authority_snapshot),
+                post(handle_internal_authority_snapshot),
             )
             .route(
                 INTERNAL_REVOCATIONS_DELTA_PATH,
-                get(handle_internal_revocations_delta),
+                post(handle_internal_revocations_delta),
             );
         let router = with_route_table(&state, public, internal);
         listener.set_nonblocking(true).test_unwrap();
@@ -250,36 +250,104 @@ pub(super) fn pull_snapshot(
     state: &TrustServiceState,
     wire: &AuthoritySnapshotView,
 ) -> Result<(), CliError> {
-    use std::io::{Read, Write};
+    with_snapshot_peer(serde_json::to_vec(wire).test_unwrap(), |endpoint| {
+        let access = crate::trust_control::caller_credentials::tests::test_access_with_cluster(
+            "token",
+            &[],
+            Some("http://127.0.0.1:3300"),
+            &[endpoint],
+        );
+        let client = crate::trust_control::service_runtime::client::build_cluster_peer_client(
+            &access, endpoint,
+        )?;
+        sync_peer_authority(state, &client)
+    })
+}
+
+fn with_snapshot_peer(
+    response: Vec<u8>,
+    pull: impl FnOnce(&str) -> Result<Option<String>, CliError>,
+) -> Result<(), CliError> {
+    use crate::trust_control::caller_credentials::PeerEnvelope;
+    use crate::trust_control::route_authorization::PEER_ENVELOPE_MAX_BYTES;
+    use axum::body::Bytes;
+    use axum::extract::DefaultBodyLimit;
+    use axum::http::{StatusCode, Uri};
+    use std::future::IntoFuture;
+
     let listener = std::net::TcpListener::bind("127.0.0.1:0").test_unwrap();
+    listener.set_nonblocking(true).test_unwrap();
     let endpoint = format!("http://{}", listener.local_addr().test_unwrap());
-    let body = serde_json::to_vec(wire).test_unwrap();
-    let peer = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().test_unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .test_unwrap();
-        let mut request = [0; 4096];
-        let length = stream.read(&mut request).test_unwrap();
-        let headers = String::from_utf8_lossy(&request[..length]);
-        assert!(headers.starts_with(&format!("GET {INTERNAL_AUTHORITY_SNAPSHOT_PATH} ")));
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).test_unwrap();
-        stream.write_all(&body).test_unwrap();
+    let (seen, request) = std::sync::mpsc::sync_channel(1);
+    let response = Bytes::from(response);
+    let router = axum::Router::new()
+        .route(
+            INTERNAL_AUTHORITY_SNAPSHOT_PATH,
+            axum::routing::post(move |uri: Uri, bytes: Bytes| async move {
+                if uri.query().is_some()
+                    || !matches!(PeerEnvelope::decode(&bytes), Ok((_, body)) if body.is_empty())
+                    || seen.try_send(()).is_err()
+                {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                Ok(([("content-type", "application/json")], response))
+            }),
+        )
+        .layer(DefaultBodyLimit::max(PEER_ENVELOPE_MAX_BYTES));
+
+    std::thread::scope(|scope| {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let peer = scope.spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .test_unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).test_unwrap();
+                let serving = axum::serve(listener, router).into_future();
+                tokio::select! {
+                    _ = stopped => (),
+                    _ = tokio::time::timeout(CONTROL_HTTP_TIMEOUT, serving) => (),
+                }
+            });
+            // Cancel any connection still reading the envelope or writing the response.
+            runtime.shutdown_timeout(Duration::from_secs(1));
+        });
+        let result = pull(&endpoint);
+        let _ = stop.send(());
+        let joined = peer.join();
+        // A refused host, role or clock can fail before a socket is opened.
+        let digest = result?;
+        joined.test_unwrap();
+        if digest.is_none() || request.try_recv().is_err() {
+            return Err(CliError::cli_other_error(
+                "authority pull completed without a snapshot request",
+            ));
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn snapshot_peer_cancels_before_connect_and_preserves_the_pull_error() {
+    let start = Instant::now();
+    let result = with_snapshot_peer(Vec::new(), |_| {
+        Err(CliError::AuthorityStore(
+            chio_kernel::AuthorityStoreError::Fence("synthetic pre-fetch rejection".into()),
+        ))
     });
-    let client_access = crate::trust_control::caller_credentials::tests::test_access_with_cluster(
-        "token",
-        &[],
-        Some("http://127.0.0.1:3300"),
-        &[&endpoint],
+    assert!(matches!(
+        result,
+        Err(CliError::AuthorityStore(chio_kernel::AuthorityStoreError::Fence(message)))
+            if message == "synthetic pre-fetch rejection"
+    ));
+    for digest in [None, Some("00".repeat(32))] {
+        assert!(with_snapshot_peer(Vec::new(), |_| Ok(digest)).is_err());
+    }
+    assert!(
+        start.elapsed() < CONTROL_HTTP_TIMEOUT,
+        "peer waited for its HTTP deadline"
     );
-    let client = crate::trust_control::service_runtime::client::build_cluster_peer_client(
-        &client_access,
-        &endpoint,
-    )
-    .test_unwrap();
-    let result = sync_peer_authority(state, &client);
-    peer.join().test_unwrap();
-    result.map(|_| ())
 }
 
 #[test]

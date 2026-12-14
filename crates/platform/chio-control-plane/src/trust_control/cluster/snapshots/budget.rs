@@ -2,7 +2,7 @@
 //! selects one approved chain and a separate elected Capability key.
 use super::authority::{self, Election};
 use super::*;
-use chio_core::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver, Signer};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver, Signer};
 use chio_kernel::{AuthoritySnapshot, BudgetStoreError};
 use chio_store_sqlite::budget_store::{BudgetAnchorAuthorization, BudgetSnapshotAnchorCommitment};
 use std::cell::Cell;
@@ -118,7 +118,7 @@ impl<'a> Held<'a> {
         }
         // Transport credentials never authorize either Capability operation.
         let access = &state.config.access;
-        let local = access.node_keypair().map(|pair| pair.public_key().id());
+        let local = access.node_public_key().map(PublicKey::id);
         let is_transport = |key: &PublicKey| {
             local == Some(key.id())
                 || access
