@@ -35,14 +35,20 @@
 
 use std::sync::OnceLock;
 
-use chio_core::{crypto::KeySet, Keypair};
+use std::sync::Arc;
+
+use chio_core::{
+    crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner},
+    Keypair,
+};
 
 use crate::{
-    verify_chio_passport_jwt_vc_json, verify_oid4vp_direct_post_response,
+    sign_holder_key_binding, verify_chio_passport_jwt_vc_json, verify_oid4vp_direct_post_response,
     ChioPassportJwtVcJsonEnvelope, ChioPassportJwtVcJsonVerification, Oid4vpDcqlQuery,
-    Oid4vpRequestObject, Oid4vpRequestedCredential, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
-    CHIO_PASSPORT_SD_JWT_VC_TYPE, OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI,
-    OID4VP_RESPONSE_MODE_DIRECT_POST_JWT, OID4VP_RESPONSE_TYPE_VP_TOKEN,
+    Oid4vpRequestObject, Oid4vpRequestedCredential, SignedHolderKeyBinding,
+    CHIO_PASSPORT_SD_JWT_VC_FORMAT, CHIO_PASSPORT_SD_JWT_VC_TYPE,
+    OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI, OID4VP_RESPONSE_MODE_DIRECT_POST_JWT,
+    OID4VP_RESPONSE_TYPE_VP_TOKEN,
 };
 
 /// Deterministic 32-byte seed used to materialise the test issuer keypair.
@@ -68,6 +74,35 @@ fn issuer_keys() -> &'static KeySet {
     })
 }
 
+/// The holder key binding sidecar and the pins that resolve it: a native
+/// holder under Subject and its separate JWS key under ExemptJws. Built once
+/// per process; `None` only if fixture signing fails, which skips the
+/// verify call.
+fn holder_fixture() -> Option<&'static (SignedHolderKeyBinding, DisjointRoleKeys)> {
+    static HOLDER: OnceLock<Option<(SignedHolderKeyBinding, DisjointRoleKeys)>> = OnceLock::new();
+    HOLDER
+        .get_or_init(|| {
+            let native = Keypair::from_seed(&[0x21; 32]);
+            let jws = Keypair::from_seed(&[0x22; 32]);
+            let binding = sign_holder_key_binding(
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(native.clone())),
+                &jws.public_key(),
+                "fuzz-passport",
+                "https://issuer.example",
+                0,
+                u64::MAX,
+            )
+            .ok()?;
+            let keys = DisjointRoleKeys::from_pins([
+                (AuthorityRole::Subject, native.public_key()),
+                (AuthorityRole::ExemptJws, jws.public_key()),
+            ])
+            .ok()?;
+            Some((binding, keys))
+        })
+        .as_ref()
+}
+
 /// Drive arbitrary bytes through the Chio JWT-VC verify trust boundary.
 ///
 /// Bytes are interpreted as a UTF-8 compact-JWT string. Non-UTF-8 inputs are
@@ -90,8 +125,8 @@ fn issuer_keys() -> &'static KeySet {
 /// The `Result`s are discarded; panics are the only fuzz finding.
 pub fn fuzz_jwt_vc_verify(data: &[u8]) {
     // Trust-boundary path: compact-JWT string -> verify pipeline.
-    if let Ok(compact) = std::str::from_utf8(data) {
-        let _ = verify_chio_passport_jwt_vc_json(compact, issuer_keys(), FUZZ_NOW);
+    if let (Ok(compact), Some((binding, keys))) = (std::str::from_utf8(data), holder_fixture()) {
+        let _ = verify_chio_passport_jwt_vc_json(compact, issuer_keys(), binding, keys, FUZZ_NOW);
     }
 
     // Schema-shape paths: typed deserialization for envelope and
@@ -163,7 +198,7 @@ fn oid4vp_request_fixture() -> &'static Oid4vpRequestObject {
 /// `Ok(_)` is unreachable. The issuer key set is the same fixture-pinned
 /// set as [`fuzz_jwt_vc_verify`] for symmetry across the two targets.
 pub fn fuzz_oid4vp_presentation(data: &[u8]) {
-    let Ok(compact) = std::str::from_utf8(data) else {
+    let (Ok(compact), Some((binding, keys))) = (std::str::from_utf8(data), holder_fixture()) else {
         return;
     };
     // Errors are discarded by design; we are exercising the parse path.
@@ -171,6 +206,8 @@ pub fn fuzz_oid4vp_presentation(data: &[u8]) {
         compact,
         oid4vp_request_fixture(),
         issuer_keys(),
+        binding,
+        keys,
         FUZZ_NOW,
     );
 }

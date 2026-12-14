@@ -884,12 +884,16 @@ pub fn inspect_oid4vp_direct_post_response(
 }
 
 /// Verify a direct-post response. The presented credential verifies under
-/// the issuer JWS key `issuer_keys` pins for its header `kid`; the response
-/// itself under the holder key that credential binds as `cnf.jwk`.
+/// the issuer JWS key `issuer_keys` pins for its header `kid` and with the
+/// holder's `holder_binding` sidecar; the response itself under the holder
+/// key that credential binds as `cnf.jwk`, which the binding ties to the
+/// key `keys` pins for ExemptJws.
 pub fn verify_oid4vp_direct_post_response(
     compact: &str,
     expected_request: &Oid4vpRequestObject,
     issuer_keys: &KeySet,
+    holder_binding: &SignedHolderKeyBinding,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<Oid4vpPresentationVerification, CredentialError> {
     expected_request.validate(now)?;
@@ -957,7 +961,7 @@ pub fn verify_oid4vp_direct_post_response(
     }
 
     let credential_verification =
-        verify_chio_passport_sd_jwt_vc(&response.vp_token, issuer_keys, now)?;
+        verify_chio_passport_sd_jwt_vc(&response.vp_token, issuer_keys, holder_binding, keys, now)?;
     if !expected_credential.issuer_allowlist.is_empty()
         && !expected_credential
             .issuer_allowlist

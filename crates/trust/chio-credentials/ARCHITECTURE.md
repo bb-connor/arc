@@ -22,6 +22,7 @@ to consuming crates.
 | `policy.rs`, `registry.rs` | Threshold checks and signed verifier policy helpers. |
 | `portable_sd_jwt.rs`, `portable_jwt_vc.rs` | Native-derived portable credential projections. |
 | `oid4vci.rs`, `oid4vp.rs` | Bounded issuance metadata, offers, and presentation transport profiles. |
+| `holder_binding.rs` | CR-1 holder key binding: signing and verification of the portable holder sidecar. |
 | `discovery.rs`, `portable_reputation.rs` | Signed discovery and locally weighted reputation evaluation. |
 | `financial.rs`, `financial/validation.rs` | Financial envelopes, decoding, evidence and completeness contracts. |
 
@@ -55,8 +56,13 @@ JWS use `alg: ML-DSA-87` under `ExemptJws` keys disjoint from native keys, and
 key it holds for the header `kid`; JWKs are `AKP`. OID4VP additionally binds
 signed request and holder response material; wallet exchange replay anchors
 use a body-only `request_object_ref`. Service-side request consumption remains
-a separate concern. The holder JWS key is passed explicitly at issuance; its
-signed binding to the native subject key is pending (plan CR-1).
+a separate concern. The holder's JWS key is its own `ExemptJws` key, never
+its native key. A `chio.holder-key-binding.v1` signed by the native subject
+under `Subject` binds it to one passport, issuer and window. The binding is a
+mandatory sidecar at portable issuance and at every portable verification:
+the subject must match the verified passport or the issuer-authenticated
+credential, and the bound key must be the key the verifier pins for
+`ExemptJws` and the credential's `cnf.jwk`.
 
 ## Trust and invariants
 

@@ -693,8 +693,8 @@ impl Oid4vciCredentialResponse {
 
     /// Validate a delivered credential. A native passport verifies under the
     /// credential issuers `keys` enrolls; a compact credential under the JWS
-    /// key `jws_keys` pins for its header `kid`. No key the response carries
-    /// is used.
+    /// key `jws_keys` pins for its header `kid`, and only with the holder's
+    /// `holder_binding`. No key the response carries is used.
     pub fn validate(
         &self,
         now: u64,
@@ -702,6 +702,7 @@ impl Oid4vciCredentialResponse {
         expected_subject: Option<&str>,
         keys: &dyn RoleKeyResolver,
         jws_keys: &KeySet,
+        holder_binding: Option<&SignedHolderKeyBinding>,
     ) -> Result<(), CredentialError> {
         if self.format.trim().is_empty() {
             return Err(CredentialError::InvalidOid4vciCredentialResponse(
@@ -728,11 +729,28 @@ impl Oid4vciCredentialResponse {
                             .to_string(),
                     ));
                 }
+                let holder_binding = holder_binding.ok_or_else(|| {
+                    CredentialError::InvalidHolderKeyBinding(
+                        "a portable credential requires the holder key binding".to_string(),
+                    )
+                })?;
                 let verification = if self.format == CHIO_PASSPORT_SD_JWT_VC_FORMAT {
-                    let verification = verify_chio_passport_sd_jwt_vc(compact, jws_keys, now)?;
+                    let verification = verify_chio_passport_sd_jwt_vc(
+                        compact,
+                        jws_keys,
+                        holder_binding,
+                        keys,
+                        now,
+                    )?;
                     (verification.passport_id, verification.subject_did)
                 } else if self.format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
-                    let verification = verify_chio_passport_jwt_vc_json(compact, jws_keys, now)?;
+                    let verification = verify_chio_passport_jwt_vc_json(
+                        compact,
+                        jws_keys,
+                        holder_binding,
+                        keys,
+                        now,
+                    )?;
                     (verification.passport_id, verification.subject_did)
                 } else {
                     return Err(CredentialError::InvalidOid4vciCredentialResponse(format!(

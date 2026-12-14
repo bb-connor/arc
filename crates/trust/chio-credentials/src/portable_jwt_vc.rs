@@ -75,20 +75,31 @@ pub fn build_chio_passport_jwt_vc_json_type_metadata(
 }
 
 /// Issue the JWT VC JSON projection of `passport`. `issuer` signs under the
-/// `ExemptJws` role. `holder_key` is the holder's own JWS key, bound as
-/// `cnf.jwk`; it is never the holder's native Chio key.
+/// `ExemptJws` role. `holder.key` is the holder's own JWS key, bound as
+/// `cnf.jwk`; `keys` pins it for ExemptJws and the passport subject for
+/// Subject, and `holder.binding` must bind exactly that key.
 pub fn issue_chio_passport_jwt_vc_json(
     passport: &AgentPassport,
     credential_issuer: &str,
     issuer: &RoleSigner,
-    holder_key: &PublicKey,
+    holder: PortableHolder<'_>,
     keys: &dyn RoleKeyResolver,
     now: u64,
     passport_status: Option<Oid4vciChioPassportStatusReference>,
 ) -> Result<ChioPassportJwtVcJsonEnvelope, CredentialError> {
     let credential_issuer = normalize_credential_issuer(credential_issuer)?;
     let projection = build_chio_passport_portable_projection(passport, keys, now)?;
-    let holder_jwk = PortableAkpJwk::for_public_key(holder_key);
+    let valid_until = unix_from_rfc3339(&passport.valid_until)?;
+    verify_issuance_holder(
+        holder,
+        issuer,
+        &projection,
+        &credential_issuer,
+        valid_until,
+        keys,
+        now,
+    )?;
+    let holder_jwk = PortableAkpJwk::for_public_key(holder.key);
     let holder_thumbprint = holder_jwk.thumbprint()?;
     let vc = jwt_vc_json_value(&projection, passport_status.clone())?;
     let payload = json!({
@@ -96,7 +107,7 @@ pub fn issue_chio_passport_jwt_vc_json(
         "sub": holder_thumbprint,
         "iat": now,
         "nbf": now,
-        "exp": unix_from_rfc3339(&passport.valid_until)?,
+        "exp": valid_until,
         "jti": projection.passport_id,
         "cnf": { "jwk": holder_jwk },
         "vc": vc,
@@ -112,10 +123,14 @@ pub fn issue_chio_passport_jwt_vc_json(
 }
 
 /// Verify a JWT VC JSON credential under the issuer key `issuer_keys` pins
-/// for the JWS header `kid`.
+/// for the JWS header `kid`. `holder_binding` must bind the `cnf.jwk` key to
+/// the issuer-authenticated subject and passport; `keys` pins the subject
+/// for Subject and the holder key for ExemptJws.
 pub fn verify_chio_passport_jwt_vc_json(
     compact: &str,
     issuer_keys: &KeySet,
+    holder_binding: &SignedHolderKeyBinding,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<ChioPassportJwtVcJsonVerification, CredentialError> {
     let (header, payload, signing_input, signature) = decode_compact_jwt_without_signature(
@@ -282,11 +297,7 @@ pub fn verify_chio_passport_jwt_vc_json(
                 "portable jwt vc must include vc.credentialSubject.chioPassportId".to_string(),
             )
         })?;
-    if payload_object
-        .get("jti")
-        .and_then(Value::as_str)
-        .is_some_and(|value| value != passport_id)
-    {
+    if payload_object.get("jti").and_then(Value::as_str) != Some(passport_id) {
         return Err(CredentialError::InvalidOid4vciCredentialResponse(
             "portable jwt vc jti must match vc.credentialSubject.chioPassportId".to_string(),
         ));
@@ -305,6 +316,19 @@ pub fn verify_chio_passport_jwt_vc_json(
         subject,
         "chioEnterpriseIdentityProvenance",
         "portable jwt vc",
+    )?;
+    verify_credential_holder(
+        holder_binding,
+        &HolderBindingExpectation {
+            subject: subject_did,
+            passport_id,
+            issuer,
+            valid_until: expires_at,
+            holder_key: &holder_jwk.to_public_key()?,
+        },
+        issuer_keys,
+        keys,
+        now,
     )?;
     let passport_status = subject
         .get("chioPassportStatus")
