@@ -1616,8 +1616,14 @@ fn remove_sqlite_files(path: &Path) {
 }
 
 fn kernel_config() -> Result<KernelConfig, String> {
+    kernel_config_with_receipt(Keypair::generate())
+}
+
+/// A kernel config whose Receipt slot is `receipt`, for a scenario that pins
+/// the same key in a durable receipt store.
+fn kernel_config_with_receipt(receipt: Keypair) -> Result<KernelConfig, String> {
     Ok(KernelConfig {
-        authorities: crate::role_authorities::role_authorities(Keypair::generate())
+        authorities: crate::role_authorities::role_authorities(receipt)
             .map_err(|error| error.to_string())?,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
@@ -1637,6 +1643,20 @@ fn kernel_config() -> Result<KernelConfig, String> {
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
     })
+}
+
+/// Receipt trust pinned to exactly `key` as the kernel's Receipt key.
+fn receipt_trust(
+    key: chio_core::crypto::PublicKey,
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, String> {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])
+        .map_err(|error| format!("pin receipt key: {error}"))?;
+    let keys = TrustedKernelKeys::new([key], &pins)
+        .map_err(|error| format!("trust receipt key: {error}"))?;
+    Ok(ReceiptTrustSource::fixed(keys))
 }
 
 fn configure_ephemeral_dst_kernel(kernel: &mut ChioKernel) -> Result<(), String> {
@@ -1675,7 +1695,7 @@ fn request(seed: u64, capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: TOOL_NAME.to_string(),
         server_id: SERVER_ID.to_string(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({"seed": seed}),
         dpop_proof: None,
         execution_nonce: None,

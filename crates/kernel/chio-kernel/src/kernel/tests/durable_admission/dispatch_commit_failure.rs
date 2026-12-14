@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use std::sync::{Arc, Mutex};
 
 #[path = "dispatch_commit_failure/mustprepay.rs"]
@@ -196,6 +197,7 @@ fn payment_dispatch_failure(
             .then(|| security_context(&request, session.as_str()))
             .transpose()?;
         kernel.evaluate_tool_call_with_nested_flow_client_and_security_context(
+            EvaluationAuthority::local(&kernel.authority_snapshot()),
             &parent,
             &request,
             &mut NoopNestedFlowClient,
@@ -223,7 +225,7 @@ fn payment_dispatch_failure(
     } else {
         let response = outcome?;
         assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
         Some(response)
     };
     assert_eq!(

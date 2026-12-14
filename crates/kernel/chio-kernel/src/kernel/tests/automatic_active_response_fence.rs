@@ -351,7 +351,7 @@ fn two_kernels_fence_wins_against_an_inflight_automatic_commit() {
     before_commit.entered.wait();
     let termination = fixture
         .termination_kernel
-        .terminate_never_committed_active_response(&fixture.response_plan, &fixture.binding, None);
+        .fence_never_committed_automatic_active_response(&fixture.response_plan, &fixture.binding);
     before_commit.release.wait();
     let execution = execution_thread.join().expect("execution thread");
 
@@ -368,7 +368,7 @@ fn two_kernels_commit_wins_before_the_automatic_fence() {
     let response_plan = fixture.response_plan.clone();
     let binding = fixture.binding.clone();
     let termination_thread = thread::spawn(move || {
-        termination_kernel.terminate_never_committed_active_response(&response_plan, &binding, None)
+        termination_kernel.fence_never_committed_automatic_active_response(&response_plan, &binding)
     });
 
     before_fence.entered.wait();
@@ -380,6 +380,23 @@ fn two_kernels_commit_wins_before_the_automatic_fence() {
 
     assert!(execution.is_err());
     assert!(termination.is_err());
+    assert_eq!(fixture.authority.state(), DurableDispatchState::Committed);
+}
+
+#[test]
+fn second_kernel_fence_cannot_close_an_already_committed_automatic_dispatch() {
+    let fixture = two_kernel_fixture(None, None);
+    let execution = fixture
+        .execution_kernel
+        .execute_active_response_with_authority(&fixture.execution);
+    assert!(execution.is_err());
+    assert_eq!(fixture.authority.state(), DurableDispatchState::Committed);
+
+    let fence = fixture
+        .termination_kernel
+        .fence_never_committed_automatic_active_response(&fixture.response_plan, &fixture.binding);
+
+    assert!(fence.is_err());
     assert_eq!(fixture.authority.state(), DurableDispatchState::Committed);
 }
 
@@ -573,7 +590,7 @@ fn response_dispatch_refusals_preserve_registered_codes_without_durable_commit()
             Some(&expected),
         );
         let fence_error = kernel
-            .terminate_never_committed_active_response(&plan, &fixture.binding, None)
+            .fence_never_committed_automatic_active_response(&plan, &fixture.binding)
             .expect_err("invalid automatic fence must fail");
         assert_eq!(fence_error.report().code, code);
         assert_eq!(

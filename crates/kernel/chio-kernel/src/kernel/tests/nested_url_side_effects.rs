@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 struct NestedChildThenUrlElicitationServer {
     id: String,
     tool: String,
@@ -542,7 +543,13 @@ fn cancellation_poll_before_url_elicitation_records_ambiguous_dispatch(
     let result = runtime.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
 

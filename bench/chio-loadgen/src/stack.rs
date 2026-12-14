@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     AuthorityProfile, ChioKernel, Guard, HotPathDeadlineConfig, KernelAuthorities,
     KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest,
@@ -124,7 +125,7 @@ impl StackHarness {
                 if !allow_memory && transient {
                     return Err(LoadgenError::MemoryStoreRejectedInGate);
                 }
-                let opened = SqliteReceiptStore::open(path)
+                let opened = SqliteReceiptStore::open(path, receipt_trust(&receipt_key)?)
                     .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
                 let handle = Arc::new(opened);
                 let kernel_handle: Arc<dyn chio_kernel::ReceiptStore> = handle.clone();
@@ -342,6 +343,15 @@ fn boot_kernel(
         ));
     }
     Ok((kernel, receipt_key))
+}
+
+/// The durable store verifies appended and read receipts under the boot pin.
+fn receipt_trust(receipt_key: &PublicKey) -> Result<ReceiptTrustSource, LoadgenError> {
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_key.clone())])
+        .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
+    let trusted = TrustedKernelKeys::new([receipt_key.clone()], &enrolled)
+        .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
+    Ok(ReceiptTrustSource::fixed(trusted))
 }
 
 fn loadgen_scope() -> ChioScope {

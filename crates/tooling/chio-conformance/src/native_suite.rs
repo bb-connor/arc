@@ -15,7 +15,9 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner};
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleKeyResolver, RoleSigner,
+};
 use chio_core::message::{AgentMessage, KernelMessage, ToolCallError, ToolCallResult};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -26,20 +28,18 @@ use chio_kernel::dpop::authority::DpopReplayAuthority;
 use chio_kernel::dpop::{
     sign_dpop_proof, verify_dpop_proof_stateless, DpopInvocation, DpopProof, DpopProofBody,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::transport::{read_frame, write_frame, TransportError};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, RevocationStore, RevocationStoreError,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelBuildError,
+    KernelConfig, KernelError, NestedFlowBridge, RevocationStore, RevocationStoreError,
     RuntimeTraceEvent, RuntimeTraceObserver, ToolCallRequest, ToolServerConnection, Verdict,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_store_sqlite::SqliteReceiptStore;
 use chio_trace_validate::{RuntimeTraceMutation, RuntimeTraceRecorder};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
-
-const NATIVE_TRACE_OBSERVER_KEY: &str =
-    include_str!("../../../../formal/tla/trace/fixtures/native-conformance-observer-key.txt");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -181,7 +181,6 @@ pub struct NativeConformanceRunOptions {
     pub trace_monotone_negative_output: Option<PathBuf>,
     pub trace_attenuation_negative_output: Option<PathBuf>,
     pub trace_freshness_negative_output: Option<PathBuf>,
-    pub trace_observer_key_output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -194,7 +193,6 @@ pub struct NativeConformanceRunSummary {
     pub trace_monotone_negative_output: Option<PathBuf>,
     pub trace_attenuation_negative_output: Option<PathBuf>,
     pub trace_freshness_negative_output: Option<PathBuf>,
-    pub trace_observer_key_output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,20 +245,20 @@ pub enum NativeSuiteError {
     #[error("scenario `{scenario}` produced no terminal response")]
     MissingTerminalResponse { scenario: String },
 
-    #[error("trace output requires both a log path and an observer-key artifact path")]
+    #[error("trace output requires the log path and every negative trace path")]
     IncompleteTraceOutput,
 
     #[error("the passing revocation scenario did not produce a receipt")]
     MissingRevocationTraceReceipt,
-
-    #[error("native trace observer key does not match its checked pin")]
-    TraceObserverKeyPinMismatch,
 
     #[error("trace construction error: {0}")]
     Trace(#[from] chio_trace_validate::TraceError),
 
     #[error("kernel trace execution error: {0}")]
     Kernel(#[from] chio_kernel::KernelError),
+
+    #[error("trace kernel construction error: {0}")]
+    KernelBuild(#[from] KernelBuildError),
 
     #[error("trace receipt store error: {0}")]
     ReceiptStore(#[from] chio_kernel::ReceiptStoreError),
@@ -283,7 +281,6 @@ pub fn default_native_run_options() -> NativeConformanceRunOptions {
         trace_monotone_negative_output: None,
         trace_attenuation_negative_output: None,
         trace_freshness_negative_output: None,
-        trace_observer_key_output: None,
         repo_root,
     }
 }
@@ -300,7 +297,6 @@ pub fn run_native_conformance_suite(
     }
 
     let trace_outputs = [
-        options.trace_observer_key_output.is_some(),
         options.trace_negative_output.is_some(),
         options.trace_monotone_negative_output.is_some(),
         options.trace_attenuation_negative_output.is_some(),
@@ -332,27 +328,20 @@ pub fn run_native_conformance_suite(
         generate_native_markdown_report(&results),
     )?;
 
-    if let (Some(trace_output), Some(observer_key_output)) =
-        (&options.trace_output, &options.trace_observer_key_output)
-    {
-        let (trace, trusted_key) = capture_native_revocation_trace()?;
-        chio_trace_validate::write_trace_artifact(trace_output, &trace)?;
-        chio_trace_validate::write_trace_artifact(
-            observer_key_output,
-            format!("{}\n", trusted_key.to_hex()).as_bytes(),
-        )?;
+    // Traces are unsigned tool output for diagnostics. No observer key is
+    // written, and no trace artifact is a receipt-authenticity claim.
+    if let Some(trace_output) = &options.trace_output {
+        let trace = capture_native_revocation_trace()?;
+        chio_trace_validate::write_trace_artifact(trace_output, &trace.bytes)?;
         if let Some(negative_output) = &options.trace_negative_output {
-            let (negative_trace, negative_key) = capture_runtime_revocation_trace_with_store(
+            let negative_trace = capture_runtime_revocation_trace_with_store(
                 "native-revocation-visibility-bypass",
                 true,
                 false,
                 TraceRevocationTarget::PresentedCapability,
                 RuntimeTraceMutation::None,
             )?;
-            if negative_key != trusted_key {
-                return Err(NativeSuiteError::TraceObserverKeyPinMismatch);
-            }
-            chio_trace_validate::write_trace_artifact(negative_output, &negative_trace)?;
+            chio_trace_validate::write_trace_artifact(negative_output, &negative_trace.bytes)?;
         }
         for (output, context, mutation) in [
             (
@@ -372,17 +361,14 @@ pub fn run_native_conformance_suite(
             ),
         ] {
             let output = output.ok_or(NativeSuiteError::IncompleteTraceOutput)?;
-            let (negative_trace, negative_key) = capture_runtime_revocation_trace_with_store(
+            let negative_trace = capture_runtime_revocation_trace_with_store(
                 context,
                 false,
                 false,
                 TraceRevocationTarget::DelegationAncestor,
                 mutation,
             )?;
-            if negative_key != trusted_key {
-                return Err(NativeSuiteError::TraceObserverKeyPinMismatch);
-            }
-            chio_trace_validate::write_trace_artifact(output, &negative_trace)?;
+            chio_trace_validate::write_trace_artifact(output, &negative_trace.bytes)?;
         }
     }
 
@@ -395,7 +381,6 @@ pub fn run_native_conformance_suite(
         trace_monotone_negative_output: options.trace_monotone_negative_output.clone(),
         trace_attenuation_negative_output: options.trace_attenuation_negative_output.clone(),
         trace_freshness_negative_output: options.trace_freshness_negative_output.clone(),
-        trace_observer_key_output: options.trace_observer_key_output.clone(),
     })
 }
 
@@ -785,9 +770,14 @@ fn execute_http_scenario(
     })
 }
 
-fn capture_native_revocation_trace(
-) -> Result<(Vec<u8>, chio_core::crypto::PublicKey), NativeSuiteError> {
-    capture_runtime_revocation_trace("native-revocation-conformance")
+fn capture_native_revocation_trace() -> Result<CapturedTrace, NativeSuiteError> {
+    capture_runtime_revocation_trace_with_store(
+        "native-revocation-conformance",
+        false,
+        false,
+        TraceRevocationTarget::DelegationAncestor,
+        RuntimeTraceMutation::None,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -796,9 +786,7 @@ enum TraceRevocationTarget {
     DelegationAncestor,
 }
 
-pub fn capture_runtime_revocation_trace(
-    context: &str,
-) -> Result<(Vec<u8>, chio_core::crypto::PublicKey), NativeSuiteError> {
+pub fn capture_runtime_revocation_trace(context: &str) -> Result<Vec<u8>, NativeSuiteError> {
     capture_runtime_revocation_trace_with_store(
         context,
         false,
@@ -806,6 +794,15 @@ pub fn capture_runtime_revocation_trace(
         TraceRevocationTarget::DelegationAncestor,
         RuntimeTraceMutation::None,
     )
+    .map(|captured| captured.bytes)
+}
+
+/// An unsigned runtime trace plus the Receipt pin the harness configured for
+/// the traced kernel. The pin comes from the harness, never from the trace.
+struct CapturedTrace {
+    bytes: Vec<u8>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    receipt_pin: chio_core::crypto::PublicKey,
 }
 
 fn capture_runtime_revocation_trace_with_store(
@@ -814,24 +811,42 @@ fn capture_runtime_revocation_trace_with_store(
     drop_admission_callbacks: bool,
     revocation_target: TraceRevocationTarget,
     mutation: RuntimeTraceMutation,
-) -> Result<(Vec<u8>, chio_core::crypto::PublicKey), NativeSuiteError> {
-    let observer = Keypair::from_seed(&[167; 32]);
-    let observer_key = observer.public_key();
-    if observer_key.to_hex() != NATIVE_TRACE_OBSERVER_KEY.trim() {
-        return Err(NativeSuiteError::TraceObserverKeyPinMismatch);
-    }
-    let kernel_key = kernel_keypair();
+) -> Result<CapturedTrace, NativeSuiteError> {
+    // Harness-only role keys, generated per capture with disjoint ids. No
+    // trace authority is checked in or derived from a fixed seed.
+    let receipt_key = Arc::new(Keypair::generate());
+    let capability_key = Arc::new(Keypair::generate());
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, receipt_key.clone()),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, capability_key.clone()),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )
+    .map_err(KernelBuildError::from)?;
+    let capability_signer = RoleSigner::new(AuthorityRole::Capability, capability_key.clone());
+    let receipt_pin = receipt_key.public_key();
+    let parent_subject = Keypair::generate();
+    let parent_subject_signer =
+        RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_subject.clone()));
+    let subject = Keypair::generate();
     let parent_scope = trace_scope(true, 5);
     let child_scope = trace_scope(false, 4);
     let child_id = "cap-runtime-trace-child";
-    let subject = delegated_subject_keypair();
     let parent_scope_hash = scope_hash(&parent_scope)?;
     let child_scope_hash = scope_hash(&child_scope)?;
     let receipt_store_dir = tempfile::tempdir()?;
     let receipt_store_path = receipt_store_dir.path().join("receipt-trace.sqlite");
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: kernel_key.clone(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: [(capability_key.public_key().id(), parent_scope_hash.clone())]
+            .into(),
         max_delegation_depth: 4,
         policy_hash: chio_core::sha256_hex(b"trace-policy"),
         allow_sampling: false,
@@ -842,43 +857,63 @@ fn capture_runtime_revocation_trace_with_store(
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        // The revocation trace does not exercise checkpoints, so no
+        // Checkpoint slot is installed.
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    })
-    .with_capability_trust_roots(vec![(kernel_key.public_key(), parent_scope_hash.clone())]);
-    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(receipt_store_path)?))?;
-    let parent = kernel.issue_capability(&kernel_key.public_key(), parent_scope.clone(), 300)?;
+    })?;
+    if kernel.key_id(AuthorityRole::Receipt) != Some(receipt_pin.id()) {
+        return Err(NativeSuiteError::Http(
+            "trace kernel Receipt identity differs from its pin".to_string(),
+        ));
+    }
+    let receipt_trust = ReceiptTrustSource::fixed(
+        TrustedKernelKeys::new(
+            [receipt_pin.clone()],
+            &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_pin.clone())])?,
+        )
+        .map_err(|error| NativeSuiteError::Http(error.to_string()))?,
+    );
+    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
+        receipt_store_path,
+        receipt_trust,
+    )?))?;
+    // The Capability issuer issues the parent to its own Subject.
+    let parent =
+        kernel.issue_capability(&parent_subject.public_key(), parent_scope.clone(), 300)?;
     let now = current_unix_timestamp().max(parent.issued_at);
+    // The parent Subject delegates to the child Subject.
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent.id.clone(),
-            delegator: kernel_key.public_key(),
-            delegatee: subject.public_key(),
+            delegator: parent_subject.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: vec![Attenuation::ReduceBudget {
                 server_id: "conformance".to_string(),
                 tool_name: "echo".to_string(),
                 max_invocations: 4,
             }],
             timestamp: now,
-            scope_hash: Some(parent_scope_hash.clone()),
+            scope_hash: parent_scope_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &kernel_key,
+        &parent_subject_signer,
     )?;
     let proof = AttenuationProof {
         parent_scope_hash: parent_scope_hash.clone(),
         child_scope_hash,
         normalized_subset_proof: compute_attenuation_witness(&parent_scope, &child_scope)?,
     };
+    // The Capability issuer signs the attenuated token.
     let capability = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: child_id.to_string(),
-                issuer: kernel_key.public_key(),
-                subject: subject.public_key(),
+                issuer: capability_key.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: child_scope,
                 issued_at: now,
                 expires_at: now.saturating_add(120).min(parent.expires_at),
@@ -890,11 +925,10 @@ fn capture_runtime_revocation_trace_with_store(
             attenuation_proof: proof,
             budget_share_bps: Some(10_000),
         },
-        &kernel_key,
+        &capability_signer,
     )?;
     let recorder = Arc::new(RuntimeTraceRecorder::new_with_mutation(
-        kernel_key.public_key(),
-        observer,
+        receipt_pin.id(),
         context,
         mutation,
     )?);
@@ -950,7 +984,10 @@ fn capture_runtime_revocation_trace_with_store(
             "runtime trace post-revocation verdict did not match its calibrated store".to_string(),
         ));
     }
-    Ok((recorder.finish()?, observer_key))
+    Ok(CapturedTrace {
+        bytes: recorder.finish()?,
+        receipt_pin,
+    })
 }
 
 struct AdmissionDroppingObserver {
@@ -1008,7 +1045,7 @@ fn trace_request(
         capability: capability.clone(),
         tool_name: "echo".to_string(),
         server_id: "conformance".to_string(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         arguments: serde_json::json!({"nonce": nonce}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1081,15 +1118,31 @@ fn evaluate_artifact_assertion(
 ) -> Result<NativeAssertionResult, NativeSuiteError> {
     match assertion.kind {
         NativeAssertionKind::CapabilitySignatureValid => {
-            let actual = fixture
-                .valid_capability()?
-                .verify_integrity_embedded_key()
-                .unwrap_or(false);
+            let actual = matches!(
+                fixture
+                    .valid_capability()?
+                    .verify_signature(&fixture_capability_pin()),
+                Ok(true)
+            );
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::DelegationChainValid => {
-            let (_, child) = fixture.delegation_pair()?;
-            let actual = validate_delegation_chain(&child.delegation_chain, Some(4)).is_ok();
+            let (parent, child) = fixture.delegation_pair()?;
+            let delegators = KeySet::from_untrusted_keys([fixture_delegator_pin()])?;
+            let pin = fixture_capability_pin();
+            let actual = matches!(parent.verify_signature(&pin), Ok(true))
+                && matches!(child.verify_signature(&pin), Ok(true))
+                && child
+                    .delegation_chain
+                    .first()
+                    .is_some_and(|link| link.capability_id == parent.id)
+                && validate_delegation_chain(
+                    &child.delegation_chain,
+                    Some(4),
+                    &child.issuer,
+                    Some(&delegators),
+                )
+                .is_ok();
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::DelegationAttenuatesParent => {
@@ -1098,17 +1151,11 @@ fn evaluate_artifact_assertion(
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::ReceiptSignatureValid => {
-            let actual = fixture
-                .valid_receipt()?
-                .verify_integrity_embedded_key()
-                .unwrap_or(false);
+            let actual = receipt_verifies_under_pin(fixture.valid_receipt()?);
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::ReceiptTamperRejected => {
-            let actual = !fixture
-                .tampered_receipt()?
-                .verify_integrity_embedded_key()
-                .unwrap_or(false);
+            let actual = !receipt_verifies_under_pin(fixture.tampered_receipt()?);
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::DpopProofValid => {
@@ -1155,7 +1202,7 @@ fn evaluate_message_assertion(
                     scenario: assertion.name.clone(),
                 }
             })?;
-            let actual = receipt.verify_integrity_embedded_key().unwrap_or(false);
+            let actual = receipt_verifies_under_pin(receipt);
             compare_bool_assertion(assertion, actual)
         }
         NativeAssertionKind::GovernedReceiptPresent => {
@@ -1593,6 +1640,26 @@ fn kernel_keypair() -> Keypair {
     Keypair::from_seed(&[23u8; 32])
 }
 
+/// The harness Receipt pin for fixture kernels. Verification never takes a
+/// key from the receipt it checks.
+fn fixture_receipt_pin() -> chio_core::crypto::PublicKey {
+    kernel_keypair().public_key()
+}
+
+/// The harness Capability issuer pin for fixture capabilities.
+fn fixture_capability_pin() -> chio_core::crypto::PublicKey {
+    authority_keypair().public_key()
+}
+
+/// The harness Subject pin for the fixture delegator.
+fn fixture_delegator_pin() -> chio_core::crypto::PublicKey {
+    capability_subject_keypair().public_key()
+}
+
+fn receipt_verifies_under_pin(receipt: &ChioReceipt) -> bool {
+    matches!(receipt.verify_signature(&fixture_receipt_pin()), Ok(true))
+}
+
 fn build_scope(
     tool_name: &str,
     dpop_required: Option<bool>,
@@ -1623,15 +1690,15 @@ fn build_capability(
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: authority_keypair().public_key(),
-            subject: subject.public_key(),
+            issuer: authority_keypair().public_key().id(),
+            subject: subject.public_key().id(),
             scope,
             issued_at: 1_700_000_000,
             expires_at: 1_800_000_000,
             delegation_chain,
             aggregate_invocation_budget: None,
         },
-        &authority_keypair(),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(authority_keypair())),
     )
     .expect("sign deterministic capability")
 }
@@ -1696,8 +1763,8 @@ fn build_delegation_pair() -> (CapabilityToken, CapabilityToken) {
     let delegation = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent.id.clone(),
-            delegator: parent_subject.public_key(),
-            delegatee: child_subject.public_key(),
+            delegator: parent_subject.public_key().id(),
+            delegatee: child_subject.public_key().id(),
             attenuations: vec![
                 Attenuation::ReduceBudget {
                     server_id: "conformance".to_string(),
@@ -1711,11 +1778,11 @@ fn build_delegation_pair() -> (CapabilityToken, CapabilityToken) {
                 },
             ],
             timestamp: 1_700_000_100,
-            scope_hash: Some(child_scope_hash),
+            scope_hash: child_scope_hash,
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &parent_subject,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_subject.clone())),
     )
     .expect("sign deterministic delegation");
 
@@ -1835,10 +1902,10 @@ fn build_receipt(
             metadata,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_keypair().public_key(),
-            bbs_projection_version: None,
+            signer: kernel_keypair().public_key().id(),
+            subject: None,
         },
-        &kernel_keypair(),
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_keypair())),
     )
     .expect("sign deterministic receipt")
 }

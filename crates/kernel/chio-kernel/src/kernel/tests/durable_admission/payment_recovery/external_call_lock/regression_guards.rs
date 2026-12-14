@@ -23,13 +23,11 @@ fn gate_captures(kernel: &mut ChioKernel, calls: &Arc<RailCalls>) -> Arc<Gate> {
 fn start_operation_a(
     kernel: Arc<ChioKernel>,
     request: &ToolCallRequest,
-    origin: Arc<PaymentOrigin>,
 ) -> mpsc::Receiver<Outcome> {
     let request = request.clone();
     run_operation_a(move || {
-        let original = origin.paid_evaluation(&kernel, &request)?;
         kernel
-            .evaluate_tool_call_blocking(original, &request)
+            .evaluate_tool_call_blocking(&request)
             .map(|response| (response.verdict, response.receipt.id))
     })
 }
@@ -79,29 +77,23 @@ fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult 
     let gate = gate_captures(&mut kernel, &calls);
     let _open = OpenOnDrop(gate.clone());
     let kernel = Arc::new(kernel);
-    let origin = Arc::new(origin);
     let _verified = origin.enroll_paid(&kernel, &request)?;
-    let replay_original = origin.paid_evaluation(&kernel, &request)?;
 
-    // The duplicate must already hold its own borrowed selection when A starts.
-    // An early return drops the trigger sender, cancelling the parked worker.
+    // The duplicate is parked and ready before A starts. An early return
+    // drops the trigger sender, cancelling the parked worker.
     let duplicate = kernel.clone();
     let duplicate_request = request.clone();
-    let duplicate_origin = origin.clone();
     let (ready, prepared) = mpsc::channel();
     let (trigger, start) = mpsc::channel();
     let duplicate_result = run_operation_a(move || -> Result<_, String> {
-        let original = duplicate_origin
-            .paid_evaluation(&duplicate, &duplicate_request)
-            .map_err(|error| error.to_string())?;
         ready.send(()).map_err(|error| error.to_string())?;
         start
             .recv_timeout(PARK_BOUND)
             .map_err(|error| error.to_string())?;
-        Ok(duplicate.evaluate_tool_call_blocking(original, &duplicate_request))
+        Ok(duplicate.evaluate_tool_call_blocking(&duplicate_request))
     });
     prepared.recv_timeout(SETTLE_BOUND)?;
-    let finished = start_operation_a(kernel.clone(), &request, origin.clone());
+    let finished = start_operation_a(kernel.clone(), &request);
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();
@@ -137,7 +129,7 @@ fn parked_capture_defers_a_live_duplicate_and_a_concurrent_tick() -> TestResult 
     );
     assert_eq!(captures(&calls)?, [(operation_id.clone(), 10)]);
     assert_eq!(kernel.reconcile_recoverable_admissions_batch(256)?, 0);
-    let replay = kernel.evaluate_tool_call_blocking(replay_original, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(replay.receipt.id, receipt_id);
     assert_eq!(captures(&calls)?, [(operation_id, 10)]);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
@@ -159,7 +151,7 @@ fn capture_outliving_its_claim_fails_closed_and_the_next_tick_completes() -> Tes
     let _open = OpenOnDrop(gate.clone());
     let kernel = Arc::new(kernel);
     let _verified = origin.enroll_paid(&kernel, &request)?;
-    let finished = start_operation_a(kernel.clone(), &request, Arc::new(origin));
+    let finished = start_operation_a(kernel.clone(), &request);
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();
@@ -231,7 +223,7 @@ fn capture_across_owner_rotation_is_fenced_without_recording() -> TestResult {
     let gate = gate_captures(&mut kernel, &calls);
     let _open = OpenOnDrop(gate.clone());
     let _verified = origin.enroll_paid(&kernel, &request)?;
-    let finished = start_operation_a(Arc::new(kernel), &request, Arc::new(origin));
+    let finished = start_operation_a(Arc::new(kernel), &request);
     wait_for_entry(&gate, &finished)?;
     let parked = store.operation();
     let operation_id = parked.binding().operation_id().as_str().to_owned();

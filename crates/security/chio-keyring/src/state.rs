@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core_types::crypto::SignedOperatorEnrolment;
 use chio_core_types::{AuthorityRole, Hash, KeyId, PublicKey, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,6 @@ use crate::{
 mod mixed;
 mod prepare;
 
-pub use prepare::genesis_derived_log_id;
 
 pub use mixed::KeyLogHistoryLeaf;
 use mixed::{HistoryEntry, KeyEventTip};
@@ -35,6 +35,11 @@ pub struct KeyLogPolicy {
     pub(crate) auditor_keys: BTreeMap<String, PublicKey>,
     pub(crate) independent_role_key_ids: BTreeSet<KeyId>,
     pub(crate) max_checkpoint_future_skew: u64,
+    /// The cold root's out-of-log enrolment of `bootstrap_key` for
+    /// `log_id`, and every known revocation of it (w2a B2). Detached
+    /// evidence: outside the configuration binding.
+    pub(crate) bootstrap_enrolment: Option<SignedOperatorEnrolment>,
+    pub(crate) bootstrap_enrolment_revocations: Vec<SignedOperatorEnrolment>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +115,8 @@ impl KeyLogPolicy {
             auditor_keys: BTreeMap::new(),
             independent_role_key_ids: role_key_ids,
             max_checkpoint_future_skew,
+            bootstrap_enrolment: None,
+            bootstrap_enrolment_revocations: Vec::new(),
         })
     }
 
@@ -236,6 +243,22 @@ impl KeyLogPolicy {
             max_checkpoint_future_skew: self.max_checkpoint_future_skew,
         })?;
         Ok(chio_core_types::sha256(&canonical))
+    }
+
+    /// Install the cold root's enrolment of the bootstrap key and every
+    /// known revocation of it, once. They are checked whenever a Genesis is
+    /// authorized or replayed, not here.
+    pub fn with_bootstrap_enrolment(
+        mut self,
+        enrolment: SignedOperatorEnrolment,
+        revocations: Vec<SignedOperatorEnrolment>,
+    ) -> Result<Self> {
+        if self.bootstrap_enrolment.is_some() {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        self.bootstrap_enrolment = Some(enrolment);
+        self.bootstrap_enrolment_revocations = revocations;
+        Ok(self)
     }
 
     /// Install the time roots once. Replacing them would leave obsolete
@@ -720,10 +743,23 @@ pub struct KeyLogState {
 impl KeyLogState {
     /// Reconstruct state from the same events and policy used for checkpoint
     /// verification. A policy change requires fresh history verification.
+    /// With no verified seal a `Recover` stays without effect.
     pub fn replay<'a>(
         events: impl IntoIterator<Item = &'a SignedKeyLogEvent>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
+    ) -> Result<Self> {
+        Self::replay_sealed(events, witnessed_activations, policy, None)
+    }
+
+    /// [`Self::replay`] with `sealed_through`, the highest position the
+    /// caller's verified seals over this same history cover. A `Recover` at
+    /// or before it takes effect.
+    pub(crate) fn replay_sealed<'a>(
+        events: impl IntoIterator<Item = &'a SignedKeyLogEvent>,
+        witnessed_activations: &WitnessedActivationSet,
+        policy: &KeyLogPolicy,
+        sealed_through: Option<LogPosition>,
     ) -> Result<Self> {
         if witnessed_activations.configuration_binding != policy.configuration_binding()? {
             return Err(KeyringError::InvalidWitnessActivation);
@@ -734,6 +770,7 @@ impl KeyLogState {
             events.into_iter().map(KeyLogHistoryLeaf::KeyEvent),
             witnessed_activations,
             policy,
+            sealed_through,
         )
     }
 
@@ -743,6 +780,7 @@ impl KeyLogState {
         leaves: impl IntoIterator<Item = KeyLogHistoryLeaf<'a>>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
+        sealed_through: Option<LogPosition>,
     ) -> Result<Self> {
         let mut state = Self {
             keys: BTreeMap::new(),
@@ -798,10 +836,14 @@ impl KeyLogState {
                 ));
             }
             match &event.body.operation {
-                KeyLogOperation::Genesis => {
+                KeyLogOperation::Genesis { role } => {
+                    if *role != policy.role {
+                        return Err(KeyringError::RoleRefused);
+                    }
                     if expected_sequence != 0 || state.current_key_id.is_some() {
                         return Err(KeyringError::StateInvariant("genesis must be first"));
                     }
+                    policy.verify_genesis_enrolment(&event.body)?;
                     event.verify_genesis(&policy.bootstrap_key)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
                     state.keys.insert(
@@ -892,14 +934,18 @@ impl KeyLogState {
                     }
                     event.verify_recovery(&policy.recovery_keys, policy.recovery_threshold)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
-                    // A `Recover` takes effect only under a sealed head that
-                    // covers it. Event replay runs before seals are applied,
-                    // so it is retained without effect: the current key
-                    // stays as it is, and no activation may name the event.
+                    // A `Recover` takes effect only under a verified seal
+                    // that covers it. Without one it is retained without
+                    // effect: the current key stays as it is, and the log
+                    // takes no further event. No activation may name it.
                     if witnessed_activations.get(&event.body.event_id).is_some() {
                         return Err(KeyringError::InvalidWitnessActivation);
                     }
-                    state.unsealed_recover = Some(position);
+                    if sealed_through.is_some_and(|sealed| position <= sealed) {
+                        state.apply_sealed_recover(event, position)?;
+                    } else {
+                        state.unsealed_recover = Some(position);
+                    }
                 }
                 KeyLogOperation::AbortRotation {
                     previous_key_id,
@@ -991,6 +1037,12 @@ impl KeyLogState {
             return Err(KeyringError::InvalidWitnessActivation);
         }
         state.key_event_tip = authenticated.body_hash;
+        if sealed_through.is_some_and(|sealed| sealed > state.tree_size) {
+            return Err(KeyringError::SealRejected(
+                "sealed position is beyond the replayed log",
+            ));
+        }
+        state.sealed_through = sealed_through;
 
         let active_count = state
             .keys
@@ -1075,19 +1127,6 @@ impl KeyLogState {
     #[must_use]
     pub fn sealed_through(&self) -> Option<LogPosition> {
         self.sealed_through
-    }
-
-    /// Record the highest position covered by seals the caller verified
-    /// over this same retained history. A position beyond the replayed log
-    /// is refused.
-    pub(crate) fn set_sealed_through(&mut self, sealed: Option<LogPosition>) -> Result<()> {
-        if sealed.is_some_and(|position| position > self.tree_size) {
-            return Err(KeyringError::SealRejected(
-                "sealed position is beyond the replayed log",
-            ));
-        }
-        self.sealed_through = sealed;
-        Ok(())
     }
 
     /// Position of a `Recover` that waits for a seal, if any.
@@ -1226,6 +1265,35 @@ impl KeyLogState {
                 .deactivated_position
                 .map_or(position, |earlier| earlier.min(position)),
         );
+        Ok(())
+    }
+
+    /// A sealed `Recover`: the key in doubt is revoked at the earlier of its
+    /// suspension and this position, and the recovered key becomes active.
+    /// The signing epoch counts witnessed activation commits, which a
+    /// `Recover` never has, so it stays.
+    fn apply_sealed_recover(
+        &mut self,
+        event: &SignedKeyLogEvent,
+        position: LogPosition,
+    ) -> Result<()> {
+        ensure_no_pending(self)?;
+        let previous_key_id = self.current_key()?.key_id;
+        self.deactivate(&previous_key_id, KeyStatus::Revoked, position)?;
+        self.keys.insert(
+            event.body.key_id,
+            KeyRecord {
+                key_id: event.body.key_id,
+                public_key: event.body.public_key.clone(),
+                status: KeyStatus::Active,
+                activated_at: event.body.effective_at,
+                activated_position: Some(position),
+                deactivated_at: None,
+                deactivated_position: None,
+                verify_until: None,
+            },
+        );
+        self.current_key_id = Some(event.body.key_id);
         Ok(())
     }
 

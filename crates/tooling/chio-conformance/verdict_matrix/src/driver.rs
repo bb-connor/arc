@@ -2,11 +2,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use chio_core::capability::{
+    attenuation::scope_hash,
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::metadata::GuardEvidence;
 use chio_kernel::execution_nonce::{
     ExecutionNonceConfig, ExecutionNonceError, InMemoryExecutionNonceStore, NonceBinding,
@@ -15,10 +18,10 @@ use chio_kernel::post_invocation::{
     PostInvocationContext, PostInvocationHook, PostInvocationInspection, PostInvocationVerdict,
 };
 use chio_kernel::{
-    ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration, KernelConfig,
-    KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict as KernelVerdict,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge,
+    ToolCallRequest, ToolServerConnection, Verdict as KernelVerdict,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -459,13 +462,17 @@ fn evaluate_scenario(scenario: &VerdictScenario) -> Result<VerdictTuple, String>
     }
 
     let _clock = chio_test_support::clock::scope_unix_secs(1_700_000_000);
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(), chio_test_support::clock::clock());
+    let scope = scope_from_labels(&scenario.script.capability_scopes)?;
+    // Each scenario gets an isolated kernel with its own generated authorities
+    // and Subject.
+    let mut kernel =
+        ChioKernel::new_with_clock(kernel_config(&scope)?, chio_test_support::clock::clock())
+            .map_err(|error| format!("kernel construction failed: {error}"))?;
     configure_replay_store(&mut kernel, scenario);
     configure_redaction_hooks(&mut kernel, scenario);
     kernel.register_tool_server(Box::new(MatrixToolServer::new()));
 
     let subject = Keypair::generate();
-    let scope = scope_from_labels(&scenario.script.capability_scopes)?;
     let capability = kernel
         .issue_capability(&subject.public_key(), scope, 300)
         .map_err(|error| format!("capability issuance failed: {error}"))?;
@@ -615,10 +622,31 @@ fn tuple(verdict: Verdict, reason_code: &str, scope_set: Vec<String>) -> Verdict
     }
 }
 
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
+/// Harness-only kernel authorities: generated, disjoint role keys with the
+/// Capability issuer rooted at the scenario scope. No checked-in authority.
+fn kernel_config(scope: &ChioScope) -> Result<KernelConfig, String> {
+    let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt),
+            dispatch: signer(AuthorityRole::Dispatch),
+            capability: signer(AuthorityRole::Capability),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )
+    .map_err(|error| format!("kernel authorities refused: {error}"))?;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or_else(|| "kernel authorities lack a Capability slot".to_string())?;
+    let root = scope_hash(scope).map_err(|error| format!("scope hash failed: {error}"))?;
+    Ok(KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: "verdict-matrix-policy".to_string(),
         allow_sampling: false,
@@ -629,11 +657,12 @@ fn kernel_config() -> KernelConfig {
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        // Receipts stay in the ephemeral log; no Checkpoint slot is installed.
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 fn configure_replay_store(kernel: &mut ChioKernel, scenario: &VerdictScenario) {

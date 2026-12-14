@@ -27,9 +27,10 @@ use chio_security_types::ports::{IsolationEpochId, LineageId, SessionId, TenantI
 use chio_security_types::PrincipalId;
 use serde_json::{json, Map};
 
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 use crate::admission_operation::{
-    qualify_recovery_claim_for_test, AdmissionAttachment, AdmissionCommandResult,
-    AdmissionCompensationStatus, AdmissionDigest, AdmissionIdentifier,
+    qualify_recovery_claim_for_test, AdmissionAttachment, AdmissionAuthorityUse,
+    AdmissionCommandResult, AdmissionCompensationStatus, AdmissionDigest, AdmissionIdentifier,
     AdmissionOperationBindingInputV1, AdmissionOperationBindingV1, AdmissionOperationCommand,
     AdmissionOperationId, AdmissionOperationKind, AdmissionOperationState,
     AdmissionParticipantRequirements, AdmissionProjectionContext, AdmissionReceiptMetadataV1,
@@ -1105,7 +1106,10 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
         tool_outcome_id: Some(evidence.outcome_id().clone()),
         tool_outcome_version: Some(evidence.outcome_version()),
     };
-    let keypair = Keypair::generate();
+    let kernel = TestOriginalReceipt::from_seed(0x7a).unwrap();
+    let authority = kernel
+        .authority(operation.binding(), AdmissionAuthorityUse::Fresh)
+        .unwrap();
     let sign = |parameters: Value, content_hash: String| {
         ChioReceipt::sign(
             ChioReceiptBody {
@@ -1128,10 +1132,10 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
                 metadata: Some(json!({ ADMISSION_RECEIPT_METADATA_KEY: metadata.clone() })),
                 trust_level: Default::default(),
                 tenant_id: None,
-                signer: keypair.public_key().id(),
+                signer: kernel.receipt_key().public_key().id(),
                 subject: None,
             },
-            &keypair,
+            kernel.receipt_key(),
         )
         .unwrap()
     };
@@ -1141,7 +1145,7 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
             json!({}),
             evidence.resolved_output_digest().as_str().to_owned(),
         ),
-        &keypair.public_key(),
+        &authority,
         &operation,
         &context,
         &evidence,
@@ -1152,7 +1156,7 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
             json!({}),
             admission_digest("substituted-content").as_str().to_owned(),
         ),
-        &keypair.public_key(),
+        &authority,
         &operation,
         &context,
         &evidence,
@@ -1163,7 +1167,7 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
             json!({"substituted": true}),
             evidence.resolved_output_digest().as_str().to_owned(),
         ),
-        &keypair.public_key(),
+        &authority,
         &operation,
         &context,
         &evidence,

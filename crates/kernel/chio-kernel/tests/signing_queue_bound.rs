@@ -28,6 +28,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
 use chio_core::crypto::{sha256_hex, Keypair};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -42,6 +44,20 @@ use serde_json::json;
 #[allow(dead_code)]
 #[path = "../src/kernel/signing_task.rs"]
 mod signing_task;
+
+// `signing_task.rs` imports the snapshot through `super::authorities`, which
+// resolves against this test binary's crate root.
+mod authorities {
+    pub(crate) use chio_kernel::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+    };
+}
+
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
+#[path = "support/receipt_snapshot.rs"]
+mod receipt_snapshot;
+use receipt_snapshot::receipt_snapshot;
 
 use signing_task::{SigningTaskHandle, DEFAULT_MAX_SIGNING_CONTENT_BYTES};
 
@@ -86,9 +102,8 @@ fn body_for_content(kernel_key: &Keypair, canonical_content: &[u8]) -> ChioRecei
 
 /// Build a handle whose per-request byte budget is the small [`TEST_BUDGET`] so
 /// the cap-enforcement tests stay cheap.
-fn small_budget_handle(keypair: &Keypair) -> SigningTaskHandle {
+fn small_budget_handle() -> SigningTaskHandle {
     SigningTaskHandle::with_capacity_and_max_content_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         TEST_BUDGET,
     )
@@ -97,18 +112,19 @@ fn small_budget_handle(keypair: &Keypair) -> SigningTaskHandle {
 #[tokio::test(flavor = "current_thread")]
 async fn sign_accepts_content_at_the_byte_budget() {
     let keypair = Keypair::from_seed(&KERNEL_SEED);
-    let handle = small_budget_handle(&keypair);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
+    let handle = small_budget_handle();
 
     // Exactly at the budget must be accepted.
     let content = vec![0xABu8; TEST_BUDGET];
     let body = body_for_content(&keypair, &content);
 
     let receipt = handle
-        .sign(body, content)
+        .sign(Arc::clone(&snapshot), body, content)
         .await
         .expect("content at the budget should sign");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("signature verifies"));
 
     handle.shutdown().await;
@@ -117,14 +133,15 @@ async fn sign_accepts_content_at_the_byte_budget() {
 #[tokio::test(flavor = "current_thread")]
 async fn sign_refuses_oversized_content_fail_closed() {
     let keypair = Keypair::from_seed(&KERNEL_SEED);
-    let handle = small_budget_handle(&keypair);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
+    let handle = small_budget_handle();
 
     // One byte over the budget must be refused before it is ever enqueued.
     let content = vec![0xABu8; TEST_BUDGET + 1];
     let body = body_for_content(&keypair, &content);
 
     let err = handle
-        .sign(body, content)
+        .sign(Arc::clone(&snapshot), body, content)
         .await
         .expect_err("oversized content must be refused");
     match err {
@@ -141,11 +158,11 @@ async fn sign_refuses_oversized_content_fail_closed() {
     let small = b"small-content".to_vec();
     let body = body_for_content(&keypair, &small);
     let receipt = handle
-        .sign(body, small)
+        .sign(Arc::clone(&snapshot), body, small)
         .await
         .expect("normal request still signs after an oversized rejection");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("signature verifies"));
 
     handle.shutdown().await;
@@ -154,12 +171,13 @@ async fn sign_refuses_oversized_content_fail_closed() {
 #[tokio::test(flavor = "current_thread")]
 async fn try_sign_returns_oversized_content_unsent() {
     let keypair = Keypair::from_seed(&KERNEL_SEED);
-    let handle = small_budget_handle(&keypair);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
+    let handle = small_budget_handle();
 
     let content = vec![0xABu8; TEST_BUDGET + 1];
     let body = body_for_content(&keypair, &content);
 
-    let outcome = handle.try_sign(body, content.clone());
+    let outcome = handle.try_sign(Arc::clone(&snapshot), body, content.clone());
     match outcome {
         Err((_body, returned_content)) => {
             assert_eq!(
@@ -194,18 +212,20 @@ async fn default_budget_admits_large_async_receipts_above_one_mib() {
     }
 
     let keypair = Keypair::from_seed(&KERNEL_SEED);
-    let handle = SigningTaskHandle::spawn(keypair.clone());
+
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
+    let handle = SigningTaskHandle::spawn();
 
     // 2 MiB: comfortably over the retired 1 MiB cap, well under the default budget.
     let content = vec![0xCDu8; 2 * 1024 * 1024];
     let body = body_for_content(&keypair, &content);
 
     let receipt = handle
-        .sign(body, content)
+        .sign(Arc::clone(&snapshot), body, content)
         .await
         .expect("a 2 MiB async receipt must sign under the configured-stream-max budget");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("signature verifies"));
 
     handle.shutdown().await;
@@ -220,10 +240,10 @@ async fn zero_per_request_cap_admits_large_receipts_unlimited() {
     // over". Without the fix, `max_content_bytes.max(1)` turned 0 into 1 and this
     // 64 KiB preimage would be refused fail-closed.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     // Per-request cap = 0 (unlimited); aggregate budget large enough to admit the
     // single request so we isolate the per-request-cap behaviour.
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 1024 * 1024,
@@ -233,11 +253,11 @@ async fn zero_per_request_cap_admits_large_receipts_unlimited() {
     let content = vec![0x5Au8; 64 * 1024];
     let body = body_for_content(&keypair, &content);
 
-    let receipt = handle.sign(body, content).await.expect(
+    let receipt = handle.sign(Arc::clone(&snapshot), body, content).await.expect(
         "a 0 (unlimited) per-request cap must admit a 64 KiB receipt, not reject as 1-over",
     );
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("signature verifies"));
 
     handle.shutdown().await;
@@ -252,11 +272,11 @@ async fn aggregate_byte_budget_backpressures_even_with_channel_room() {
     // assert deterministically that a second request is refused purely by the
     // aggregate byte budget while the channel still has count capacity.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     // Generous channel capacity (count) but a tiny 4-byte aggregate budget. Per
     // request cap is unlimited so the ONLY thing that can block the second send
     // is the aggregate byte budget.
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 4,
@@ -267,7 +287,7 @@ async fn aggregate_byte_budget_backpressures_even_with_channel_room() {
     // permit is still held.
     let first_content = vec![0x11u8; 4];
     let first_body = body_for_content(&keypair, &first_content);
-    let first = handle.try_sign(first_body, first_content);
+    let first = handle.try_sign(Arc::clone(&snapshot), first_body, first_content);
     let first_rx = match first {
         Ok(rx) => rx,
         Err(_) => panic!("first request must enqueue: budget and channel both have room"),
@@ -279,7 +299,7 @@ async fn aggregate_byte_budget_backpressures_even_with_channel_room() {
     // aggregate budget, not just by channel count.
     let second_content = vec![0x22u8; 1];
     let second_body = body_for_content(&keypair, &second_content);
-    match handle.try_sign(second_body, second_content) {
+    match handle.try_sign(Arc::clone(&snapshot), second_body, second_content) {
         Err((_body, returned)) => {
             assert_eq!(
                 returned.len(),
@@ -299,15 +319,15 @@ async fn aggregate_byte_budget_backpressures_even_with_channel_room() {
     // After the budget frees, a fresh request fits again, confirming the budget
     // is a recoverable bound, not a one-shot exhaustion.
     let handle =
-        SigningTaskHandle::with_capacity_max_content_and_queued_bytes(keypair.clone(), 256, 0, 4);
+        SigningTaskHandle::with_capacity_max_content_and_queued_bytes(256, 0, 4);
     let content = vec![0x33u8; 4];
     let body = body_for_content(&keypair, &content);
     let receipt = handle
-        .sign(body, content)
+        .sign(Arc::clone(&snapshot), body, content)
         .await
         .expect("a request within the aggregate budget signs");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("signature verifies"));
     handle.shutdown().await;
 }
@@ -326,8 +346,9 @@ async fn backpressure_under_exhausted_budget_signs_inline_without_parking() {
     use std::task::Poll;
 
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 4,
@@ -338,14 +359,14 @@ async fn backpressure_under_exhausted_budget_signs_inline_without_parking() {
     let first_content = vec![0x11u8; 4];
     let first_body = body_for_content(&keypair, &first_content);
     let _first_rx = handle
-        .try_sign(first_body, first_content)
+        .try_sign(Arc::clone(&snapshot), first_body, first_content)
         .expect("first request enqueues and holds the whole aggregate budget");
 
     // Second request: with the budget exhausted, `sign` must resolve to a signed
     // receipt via the inline fallback on the FIRST poll (no park).
     let second_content = vec![0x22u8; 1];
     let second_body = body_for_content(&keypair, &second_content);
-    let mut sign_future = pin!(handle.sign(second_body, second_content));
+    let mut sign_future = pin!(handle.sign(Arc::clone(&snapshot), second_body, second_content));
     let receipt = poll_fn(|cx| match sign_future.as_mut().poll(cx) {
         Poll::Ready(result) => Poll::Ready(result),
         Poll::Pending => {
@@ -355,7 +376,7 @@ async fn backpressure_under_exhausted_budget_signs_inline_without_parking() {
     .await
     .expect("backpressure must inline-sign, not error");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("inline-signed receipt verifies"));
 
     handle.shutdown().await;
@@ -369,10 +390,10 @@ async fn oversized_preimage_signs_inline_without_exceeding_queue_bound() {
     // still free afterwards, so a budget-filling request still enqueues via the
     // non-blocking `try_sign`.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     // Tiny 4-byte aggregate budget, unlimited per-request cap so ONLY the
     // aggregate bound governs admission.
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 4,
@@ -382,11 +403,11 @@ async fn oversized_preimage_signs_inline_without_exceeding_queue_bound() {
     let oversized = vec![0xABu8; 64];
     let body = body_for_content(&keypair, &oversized);
     let receipt = handle
-        .sign(body, oversized)
+        .sign(Arc::clone(&snapshot), body, oversized)
         .await
         .expect("an oversized preimage must inline-sign, never clamp-and-enqueue");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .expect("oversized inline-signed receipt verifies"));
 
     // The oversized request was never queued, so the full 4-byte budget is still
@@ -394,7 +415,7 @@ async fn oversized_preimage_signs_inline_without_exceeding_queue_bound() {
     let fits = vec![0x33u8; 4];
     let fits_body = body_for_content(&keypair, &fits);
     handle
-        .try_sign(fits_body, fits)
+        .try_sign(Arc::clone(&snapshot), fits_body, fits)
         .expect("aggregate budget was never consumed by the oversized request");
 
     handle.shutdown().await;
@@ -408,8 +429,8 @@ async fn oversized_inline_fallback_still_refuses_render_a_sign_b() {
     // render-A / sign-B attempt) is refused on the inline path too. Memory stays
     // bounded AND the fail-closed contract is preserved.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 4,
@@ -422,7 +443,7 @@ async fn oversized_inline_fallback_still_refuses_render_a_sign_b() {
     let body = body_for_content(&keypair, &content_a);
 
     let err = handle
-        .sign(body, content_b)
+        .sign(Arc::clone(&snapshot), body, content_b)
         .await
         .expect_err("render-A/sign-B through the inline fallback must be refused (WYSIWYS)");
     match err {
@@ -449,12 +470,12 @@ async fn many_blocked_producers_do_not_retain_more_than_budget() {
     // in-flight producers. All 64 requests must complete (no hang, no unbounded
     // park) and every receipt must verify.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     // 4 KiB aggregate budget; 64 producers each submitting a 1 KiB preimage. The
     // sum (64 KiB) is 16x the budget, so most producers hit backpressure and take
     // the inline fallback rather than parking.
     let handle = std::sync::Arc::new(
         SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-            keypair.clone(),
             /* capacity */ 8,
             /* per-request cap */ 0,
             /* aggregate budget */ 4 * 1024,
@@ -465,10 +486,11 @@ async fn many_blocked_producers_do_not_retain_more_than_budget() {
     for i in 0..64u8 {
         let handle = std::sync::Arc::clone(&handle);
         let keypair = keypair.clone();
+        let snapshot = Arc::clone(&snapshot);
         tasks.push(tokio::spawn(async move {
             let content = vec![i; 1024];
             let body = body_for_content(&keypair, &content);
-            handle.sign(body, content).await
+            handle.sign(snapshot, body, content).await
         }));
     }
 
@@ -485,7 +507,7 @@ async fn many_blocked_producers_do_not_retain_more_than_budget() {
     for result in results {
         let receipt = result.expect("every producer signs (inline fallback or queued)");
         assert!(receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&keypair.public_key())
             .expect("each signed receipt verifies"));
     }
 
@@ -508,8 +530,8 @@ async fn shutdown_before_send_rejects_request_no_post_shutdown_enqueue() {
     // covers BOTH the would-enqueue and the would-inline-fallback paths: no work
     // is admitted after shutdown began.
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
     let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-        keypair.clone(),
         /* capacity */ 256,
         /* per-request cap */ 0,
         /* aggregate budget */ 4 * 1024,
@@ -520,7 +542,7 @@ async fn shutdown_before_send_rejects_request_no_post_shutdown_enqueue() {
     let warmup = vec![0x01u8; 8];
     let warmup_body = body_for_content(&keypair, &warmup);
     handle
-        .sign(warmup_body, warmup)
+        .sign(Arc::clone(&snapshot), warmup_body, warmup)
         .await
         .expect("warmup request signs and spawns the task");
 
@@ -533,7 +555,7 @@ async fn shutdown_before_send_rejects_request_no_post_shutdown_enqueue() {
     // be enqueued and must not fall through to an inline signature.
     let late = vec![0x02u8; 8];
     let late_body = body_for_content(&keypair, &late);
-    match handle.sign(late_body, late).await {
+    match handle.sign(Arc::clone(&snapshot), late_body, late).await {
         Err(KernelError::Internal(message)) => {
             assert!(
                 message.contains("already shut down"),
@@ -552,7 +574,7 @@ async fn shutdown_before_send_rejects_request_no_post_shutdown_enqueue() {
     // fallback does not become a post-shutdown bypass.
     let late_oversized = vec![0x03u8; 8 * 1024];
     let late_oversized_body = body_for_content(&keypair, &late_oversized);
-    match handle.sign(late_oversized_body, late_oversized).await {
+    match handle.sign(Arc::clone(&snapshot), late_oversized_body, late_oversized).await {
         Err(KernelError::Internal(message)) => {
             assert!(
                 message.contains("already shut down"),
@@ -577,13 +599,13 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
     // hits backpressure and inline-signs.
     use chio_metrics_spec::runtime::families;
     let keypair = Keypair::from_seed(&KERNEL_SEED);
+    let snapshot = receipt_snapshot(&keypair).expect("receipt slot installs");
 
     // byte_budget: tiny 4-byte aggregate budget, generous channel. The first
     // request holds the whole budget; the second (1 byte) fits the budget size
     // but finds zero permits available, hitting the byte_budget branch.
     {
         let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-            keypair.clone(),
             /* capacity */ 256,
             /* per-request cap */ 0,
             /* aggregate budget */ 4,
@@ -591,12 +613,12 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
         let first_content = vec![0x11u8; 4];
         let first_body = body_for_content(&keypair, &first_content);
         let first_rx = handle
-            .try_sign(first_body, first_content)
+            .try_sign(Arc::clone(&snapshot), first_body, first_content)
             .expect("first request holds the whole aggregate budget");
         let second_content = vec![0x22u8; 1];
         let second_body = body_for_content(&keypair, &second_content);
         handle
-            .sign(second_body, second_content)
+            .sign(Arc::clone(&snapshot), second_body, second_content)
             .await
             .expect("byte-budget backpressure inline-signs");
         drop(first_rx);
@@ -607,7 +629,6 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
     // channel; the second acquires a permit but finds the channel full.
     {
         let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-            keypair.clone(),
             /* capacity */ 1,
             /* per-request cap */ 0,
             /* aggregate budget */ 1024 * 1024,
@@ -615,12 +636,12 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
         let first_content = vec![0x33u8; 8];
         let first_body = body_for_content(&keypair, &first_content);
         let first_rx = handle
-            .try_sign(first_body, first_content)
+            .try_sign(Arc::clone(&snapshot), first_body, first_content)
             .expect("first request fills the single channel slot");
         let second_content = vec![0x44u8; 8];
         let second_body = body_for_content(&keypair, &second_content);
         handle
-            .sign(second_body, second_content)
+            .sign(Arc::clone(&snapshot), second_body, second_content)
             .await
             .expect("channel-full backpressure inline-signs");
         drop(first_rx);
@@ -631,7 +652,6 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
     // without ever being enqueued.
     {
         let handle = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(
-            keypair.clone(),
             /* capacity */ 256,
             /* per-request cap */ 0,
             /* aggregate budget */ 4,
@@ -639,7 +659,7 @@ async fn signing_block_counter_covers_all_inline_fallbacks() {
         let oversized = vec![0x55u8; 64];
         let oversized_body = body_for_content(&keypair, &oversized);
         handle
-            .sign(oversized_body, oversized)
+            .sign(Arc::clone(&snapshot), oversized_body, oversized)
             .await
             .expect("oversized preimage inline-signs");
         handle.shutdown().await;

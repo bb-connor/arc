@@ -48,7 +48,7 @@ fn lineage_registration_without_trusted_time_registers_nothing() {
         reads: AtomicUsize::new(0),
         fail_after: AtomicUsize::new(usize::MAX),
     });
-    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone());
+    let kernel = ChioKernel::new_with_clock(make_config(), clock.clone()).unwrap();
     let measured = delegation_parent(&kernel);
     let refused = delegation_parent(&kernel);
 
@@ -113,7 +113,7 @@ fn lineage_registration_reads_trusted_time_after_acquiring_the_registry() {
         kernel: std::sync::OnceLock::new(),
         monotonic_nanos: AtomicU64::new(1),
     });
-    let kernel = Arc::new(ChioKernel::new_with_clock(make_config(), clock.clone()));
+    let kernel = Arc::new(ChioKernel::new_with_clock(make_config(), clock.clone()).unwrap());
     let parent = make_capability(
         &kernel,
         &make_keypair(),

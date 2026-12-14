@@ -140,9 +140,8 @@ pub const COMPLIANCE_SCORE_PATH: &str = "/compliance/score";
 // Regulatory receipt export endpoint.
 // ---------------------------------------------------------------------------
 
-/// `GET /regulatory/receipts` -- read-only signed export of receipts
-/// for regulators. Every response is a
-/// [`crate::regulatory_api::SignedRegulatoryReceiptExport`].
+/// `GET /regulatory/receipts` -- read-only receipt query for regulators.
+/// Adapters delegate to [`crate::regulatory_api::handle_regulatory_receipts`].
 pub const REGULATORY_RECEIPTS_PATH: &str = "/regulatory/receipts";
 
 /// Header that carries the regulator token. Adapters must not expose
