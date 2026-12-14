@@ -19,81 +19,23 @@ fn validate_http_url(value: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn round_portable_score(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        (value * 1_000_000_000.0).round() / 1_000_000_000.0
+/// `numerator / denominator` as parts per million, rounded half up and
+/// capped at one. `numerator` is already scaled by [`Ppm::MAX`].
+fn ppm_quotient(numerator: u128, denominator: u128) -> Result<Ppm, CredentialError> {
+    let overflow = || {
+        CredentialError::InvalidPortableReputation(
+            "portable reputation weighting overflowed".to_string(),
+        )
+    };
+    if denominator == 0 {
+        return Err(overflow());
     }
-}
-
-fn normalize_metric_value(value: &MetricValue) -> MetricValue {
-    match value {
-        MetricValue::Known(score) => MetricValue::Known(round_portable_score(*score)),
-        MetricValue::Unknown => MetricValue::Unknown,
-    }
-}
-
-fn normalize_scorecard(scorecard: &LocalReputationScorecard) -> LocalReputationScorecard {
-    LocalReputationScorecard {
-        subject_key: scorecard.subject_key.clone(),
-        computed_at: scorecard.computed_at,
-        boundary_pressure: BoundaryPressureMetrics {
-            deny_ratio: normalize_metric_value(&scorecard.boundary_pressure.deny_ratio),
-            policies_observed: scorecard.boundary_pressure.policies_observed,
-            receipts_observed: scorecard.boundary_pressure.receipts_observed,
-        },
-        resource_stewardship: ResourceStewardshipMetrics {
-            average_utilization: normalize_metric_value(
-                &scorecard.resource_stewardship.average_utilization,
-            ),
-            fit_score: normalize_metric_value(&scorecard.resource_stewardship.fit_score),
-            capped_grants_observed: scorecard.resource_stewardship.capped_grants_observed,
-        },
-        least_privilege: LeastPrivilegeMetrics {
-            score: normalize_metric_value(&scorecard.least_privilege.score),
-            capabilities_observed: scorecard.least_privilege.capabilities_observed,
-        },
-        history_depth: HistoryDepthMetrics {
-            score: normalize_metric_value(&scorecard.history_depth.score),
-            receipt_count: scorecard.history_depth.receipt_count,
-            active_days: scorecard.history_depth.active_days,
-            first_seen: scorecard.history_depth.first_seen,
-            last_seen: scorecard.history_depth.last_seen,
-            span_days: scorecard.history_depth.span_days,
-            activity_ratio: normalize_metric_value(&scorecard.history_depth.activity_ratio),
-        },
-        specialization: SpecializationMetrics {
-            score: normalize_metric_value(&scorecard.specialization.score),
-            distinct_tools: scorecard.specialization.distinct_tools,
-        },
-        delegation_hygiene: DelegationHygieneMetrics {
-            score: normalize_metric_value(&scorecard.delegation_hygiene.score),
-            delegations_observed: scorecard.delegation_hygiene.delegations_observed,
-            scope_reduction_rate: normalize_metric_value(
-                &scorecard.delegation_hygiene.scope_reduction_rate,
-            ),
-            ttl_reduction_rate: normalize_metric_value(
-                &scorecard.delegation_hygiene.ttl_reduction_rate,
-            ),
-            budget_reduction_rate: normalize_metric_value(
-                &scorecard.delegation_hygiene.budget_reduction_rate,
-            ),
-        },
-        reliability: ReliabilityMetrics {
-            score: normalize_metric_value(&scorecard.reliability.score),
-            completion_rate: normalize_metric_value(&scorecard.reliability.completion_rate),
-            cancellation_rate: normalize_metric_value(&scorecard.reliability.cancellation_rate),
-            incompletion_rate: normalize_metric_value(&scorecard.reliability.incompletion_rate),
-            receipts_observed: scorecard.reliability.receipts_observed,
-        },
-        incident_correlation: IncidentCorrelationMetrics {
-            score: normalize_metric_value(&scorecard.incident_correlation.score),
-            incidents_observed: scorecard.incident_correlation.incidents_observed,
-        },
-        composite_score: normalize_metric_value(&scorecard.composite_score),
-        effective_weight_sum: round_portable_score(scorecard.effective_weight_sum),
-    }
+    let rounded = numerator
+        .checked_add(denominator / 2)
+        .ok_or_else(overflow)?
+        / denominator;
+    let capped = u32::try_from(rounded.min(u128::from(Ppm::MAX))).map_err(|_| overflow())?;
+    Ppm::new(capped).map_err(|_| overflow())
 }
 
 pub const PORTABLE_REPUTATION_SUMMARY_SCHEMA: &str = "chio.portable-reputation-summary.v1";
@@ -172,7 +114,7 @@ pub struct PortableReputationSummaryArtifact {
     pub expires_at: Option<u64>,
     pub window: AttestationWindow,
     pub probationary: bool,
-    pub effective_score: f64,
+    pub effective_score_ppm: Ppm,
     pub scorecard: LocalReputationScorecard,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_signal_count: Option<usize>,
@@ -196,11 +138,6 @@ impl PortableReputationSummaryArtifact {
             .map_err(CredentialError::InvalidPortableReputation)?;
         validate_non_empty(&self.issuer_operator_id, "issuerOperatorId")
             .map_err(CredentialError::InvalidPortableReputation)?;
-        if !(0.0..=1.0).contains(&self.effective_score) {
-            return Err(CredentialError::InvalidPortableReputation(
-                "effectiveScore must be within [0.0, 1.0]".to_string(),
-            ));
-        }
         if self.scorecard.subject_key != self.subject_key {
             return Err(CredentialError::InvalidPortableReputation(
                 "scorecard.subjectKey must match subjectKey".to_string(),
@@ -238,7 +175,7 @@ pub struct PortableNegativeEventArtifact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer_operator_name: Option<String>,
     pub kind: PortableNegativeEventKind,
-    pub severity: f64,
+    pub severity_ppm: Ppm,
     pub observed_at: u64,
     pub published_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -263,11 +200,6 @@ impl PortableNegativeEventArtifact {
             .map_err(CredentialError::InvalidPortableReputation)?;
         validate_non_empty(&self.issuer_operator_id, "issuerOperatorId")
             .map_err(CredentialError::InvalidPortableReputation)?;
-        if !(0.0..=1.0).contains(&self.severity) {
-            return Err(CredentialError::InvalidPortableReputation(
-                "severity must be within [0.0, 1.0]".to_string(),
-            ));
-        }
         if self.published_at < self.observed_at {
             return Err(CredentialError::InvalidPortableReputation(
                 "publishedAt must be greater than or equal to observedAt".to_string(),
@@ -314,7 +246,7 @@ pub struct PortableReputationSummaryIssueRequest {
 pub struct PortableNegativeEventIssueRequest {
     pub subject_key: String,
     pub kind: PortableNegativeEventKind,
-    pub severity: f64,
+    pub severity_ppm: Ppm,
     pub observed_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_at: Option<u64>,
@@ -334,13 +266,14 @@ pub struct PortableReputationWeightingProfile {
     /// signer the resolver enrolls.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub allowed_issuers: BTreeSet<KeyId>,
-    /// Weight per signer key id; a signer without an entry weighs 1.
+    /// Relative integer weight per signer key id; a signer without an entry
+    /// weighs 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub issuer_weights: BTreeMap<KeyId, f64>,
+    pub issuer_weights: BTreeMap<KeyId, u32>,
     pub max_summary_age_secs: u64,
     pub max_event_age_secs: u64,
     pub reject_probationary: bool,
-    pub negative_event_weight: f64,
+    pub negative_event_weight_ppm: Ppm,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocking_event_kinds: Vec<PortableNegativeEventKind>,
 }
@@ -358,18 +291,6 @@ impl PortableReputationWeightingProfile {
             return Err(CredentialError::InvalidPortableReputation(
                 "maxEventAgeSecs must be greater than zero".to_string(),
             ));
-        }
-        if !(0.0..=1.0).contains(&self.negative_event_weight) {
-            return Err(CredentialError::InvalidPortableReputation(
-                "negativeEventWeight must be within [0.0, 1.0]".to_string(),
-            ));
-        }
-        for weight in self.issuer_weights.values() {
-            if !weight.is_finite() || *weight < 0.0 {
-                return Err(CredentialError::InvalidPortableReputation(
-                    "issuerWeights values must be finite and non-negative".to_string(),
-                ));
-            }
         }
         Ok(())
     }
@@ -412,10 +333,10 @@ pub struct PortableReputationEvaluation {
     pub accepted_negative_event_count: usize,
     pub rejected_negative_event_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub imported_positive_score: Option<f64>,
-    pub negative_event_penalty: f64,
+    pub imported_positive_score_ppm: Option<Ppm>,
+    pub negative_event_penalty_ppm: Ppm,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effective_score: Option<f64>,
+    pub effective_score_ppm: Option<Ppm>,
     pub blocked: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<PortableReputationFinding>,
@@ -424,7 +345,7 @@ pub struct PortableReputationEvaluation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortableReputationSummaryArtifactContext {
     pub issuer_operator_name: Option<String>,
-    pub effective_score: f64,
+    pub effective_score_ppm: Ppm,
     pub probationary: bool,
     pub imported_signal_count: Option<usize>,
     pub accepted_imported_signal_count: Option<usize>,
@@ -439,7 +360,7 @@ pub fn build_portable_reputation_summary_artifact(
 ) -> Result<PortableReputationSummaryArtifact, CredentialError> {
     let PortableReputationSummaryArtifactContext {
         issuer_operator_name,
-        effective_score,
+        effective_score_ppm,
         probationary,
         imported_signal_count,
         accepted_imported_signal_count,
@@ -449,7 +370,6 @@ pub fn build_portable_reputation_summary_artifact(
         .map_err(CredentialError::InvalidPortableReputation)?;
     validate_non_empty(&request.subject_key, "subjectKey")
         .map_err(CredentialError::InvalidPortableReputation)?;
-    let normalized_scorecard = normalize_scorecard(scorecard);
     let identity = serde_json::json!({
         "issuerOperatorId": issuer_operator_id,
         "subjectKey": request.subject_key,
@@ -476,8 +396,8 @@ pub fn build_portable_reputation_summary_artifact(
             until: request.until.unwrap_or(issued_at),
         },
         probationary,
-        effective_score: round_portable_score(effective_score),
-        scorecard: normalized_scorecard,
+        effective_score_ppm,
+        scorecard: scorecard.clone(),
         imported_signal_count,
         accepted_imported_signal_count,
         note: request.note.clone(),
@@ -503,7 +423,7 @@ pub fn build_portable_negative_event_artifact(
         "kind": request.kind,
         "observedAt": request.observed_at,
         "publishedAt": published_at,
-        "severity": request.severity,
+        "severityPpm": request.severity_ppm,
     });
     let event_id = format!(
         "portable-negative-event-{}",
@@ -516,7 +436,7 @@ pub fn build_portable_negative_event_artifact(
         issuer_operator_id: issuer_operator_id.to_string(),
         issuer_operator_name,
         kind: request.kind,
-        severity: request.severity,
+        severity_ppm: request.severity_ppm,
         observed_at: request.observed_at,
         published_at,
         expires_at: request.expires_at,
@@ -547,9 +467,16 @@ pub fn evaluate_portable_reputation(
     let mut rejected_summary_count = 0usize;
     let mut accepted_negative_event_count = 0usize;
     let mut rejected_negative_event_count = 0usize;
-    let mut weighted_score_total = 0.0f64;
-    let mut weight_total = 0.0f64;
-    let mut negative_event_penalty = 0.0f64;
+    // Integer accumulators: score ppm times weight, the weight total, and
+    // severity ppm times event weight ppm times issuer weight (ppm squared).
+    let overflow = || {
+        CredentialError::InvalidPortableReputation(
+            "portable reputation weighting overflowed".to_string(),
+        )
+    };
+    let mut weighted_score_total: u128 = 0;
+    let mut weight_total: u128 = 0;
+    let mut negative_event_penalty_total: u128 = 0;
     let mut blocked = false;
     let mut accepted_issuers: BTreeSet<KeyId> = BTreeSet::new();
     let mut seen_artifacts: BTreeSet<SignedBodyRef> = BTreeSet::new();
@@ -689,9 +616,15 @@ pub fn evaluate_portable_reputation(
             .issuer_weights
             .get(&signer)
             .copied()
-            .unwrap_or(1.0);
-        weighted_score_total += summary.body.effective_score * issuer_weight;
-        weight_total += issuer_weight;
+            .unwrap_or(1);
+        weighted_score_total = weighted_score_total
+            .checked_add(
+                u128::from(summary.body.effective_score_ppm.get()) * u128::from(issuer_weight),
+            )
+            .ok_or_else(overflow)?;
+        weight_total = weight_total
+            .checked_add(u128::from(issuer_weight))
+            .ok_or_else(overflow)?;
         accepted_summary_count += 1;
     }
 
@@ -807,9 +740,14 @@ pub fn evaluate_portable_reputation(
             .issuer_weights
             .get(&signer)
             .copied()
-            .unwrap_or(1.0);
-        negative_event_penalty +=
-            event.body.severity * request.weighting_profile.negative_event_weight * issuer_weight;
+            .unwrap_or(1);
+        negative_event_penalty_total = negative_event_penalty_total
+            .checked_add(
+                u128::from(event.body.severity_ppm.get())
+                    * u128::from(request.weighting_profile.negative_event_weight_ppm.get())
+                    * u128::from(issuer_weight),
+            )
+            .ok_or_else(overflow)?;
         accepted_negative_event_count += 1;
         if request
             .weighting_profile
@@ -828,17 +766,18 @@ pub fn evaluate_portable_reputation(
         }
     }
 
-    negative_event_penalty = negative_event_penalty.clamp(0.0, 1.0);
-    let imported_positive_score = if weight_total > 0.0 {
-        Some((weighted_score_total / weight_total).clamp(0.0, 1.0))
+    let negative_event_penalty_ppm =
+        ppm_quotient(negative_event_penalty_total, u128::from(Ppm::MAX))?;
+    let imported_positive_score_ppm = if weight_total > 0 {
+        Some(ppm_quotient(weighted_score_total, weight_total)?)
     } else {
         None
     };
-    let effective_score = imported_positive_score.map(|score| {
+    let effective_score_ppm = imported_positive_score_ppm.map(|score| {
         if blocked {
-            0.0
+            Ppm::ZERO
         } else {
-            (score - negative_event_penalty).clamp(0.0, 1.0)
+            score.saturating_sub(negative_event_penalty_ppm)
         }
     });
 
@@ -849,9 +788,9 @@ pub fn evaluate_portable_reputation(
         rejected_summary_count,
         accepted_negative_event_count,
         rejected_negative_event_count,
-        imported_positive_score,
-        negative_event_penalty,
-        effective_score,
+        imported_positive_score_ppm,
+        negative_event_penalty_ppm,
+        effective_score_ppm,
         blocked,
         findings,
     })
@@ -882,64 +821,92 @@ mod portable_reputation_tests {
         ResourceStewardshipMetrics, SpecializationMetrics,
     };
 
-    fn assert_close(actual: f64, expected: f64) {
-        assert!(
-            (actual - expected).abs() < 1e-9,
-            "expected {expected}, got {actual}"
-        );
+    fn ppm(value: u32) -> Ppm {
+        Ppm::new(value).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    fn scorecard(subject_key: &str, composite: f64) -> LocalReputationScorecard {
+    #[test]
+    fn portable_severity_is_integer_ppm() {
+        let event = build_portable_negative_event_artifact(
+            "https://issuer.example",
+            None,
+            &PortableNegativeEventIssueRequest {
+                subject_key: "subject".to_string(),
+                kind: PortableNegativeEventKind::PolicyViolation,
+                severity_ppm: ppm(400_000),
+                observed_at: 1_700_000_000,
+                published_at: None,
+                expires_at: None,
+                evidence_refs: Vec::new(),
+                note: None,
+            },
+            1_700_000_010,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let encoded = serde_json::to_value(&event).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(encoded["severityPpm"], serde_json::json!(400_000));
+        assert!(encoded.get("severity").is_none());
+        for severity in [serde_json::json!(0.4), serde_json::json!(1_000_001)] {
+            let mut tampered = encoded.clone();
+            tampered["severityPpm"] = severity.clone();
+            assert!(
+                serde_json::from_value::<PortableNegativeEventArtifact>(tampered).is_err(),
+                "severityPpm {severity} must be refused"
+            );
+        }
+    }
+
+    fn scorecard(subject_key: &str, composite: Ppm) -> LocalReputationScorecard {
         LocalReputationScorecard {
             subject_key: subject_key.to_string(),
             computed_at: 1_700_000_100,
             boundary_pressure: BoundaryPressureMetrics {
-                deny_ratio: MetricValue::Known(0.1),
+                deny_ratio: MetricValue::Known(ppm(100_000)),
                 policies_observed: 4,
                 receipts_observed: 8,
             },
             resource_stewardship: ResourceStewardshipMetrics {
-                average_utilization: MetricValue::Known(0.8),
-                fit_score: MetricValue::Known(0.9),
+                average_utilization: MetricValue::Known(ppm(800_000)),
+                fit_score: MetricValue::Known(ppm(900_000)),
                 capped_grants_observed: 3,
             },
             least_privilege: LeastPrivilegeMetrics {
-                score: MetricValue::Known(0.9),
+                score: MetricValue::Known(ppm(900_000)),
                 capabilities_observed: 6,
             },
             history_depth: HistoryDepthMetrics {
-                score: MetricValue::Known(0.8),
+                score: MetricValue::Known(ppm(800_000)),
                 receipt_count: 8,
                 active_days: 4,
                 first_seen: Some(1_700_000_000),
                 last_seen: Some(1_700_000_100),
                 span_days: 4,
-                activity_ratio: MetricValue::Known(0.75),
+                activity_ratio: MetricValue::Known(ppm(750_000)),
             },
             specialization: SpecializationMetrics {
-                score: MetricValue::Known(0.7),
+                score: MetricValue::Known(ppm(700_000)),
                 distinct_tools: 2,
             },
             delegation_hygiene: DelegationHygieneMetrics {
-                score: MetricValue::Known(0.8),
+                score: MetricValue::Known(ppm(800_000)),
                 delegations_observed: 2,
-                scope_reduction_rate: MetricValue::Known(0.8),
-                ttl_reduction_rate: MetricValue::Known(0.8),
-                budget_reduction_rate: MetricValue::Known(0.8),
+                scope_reduction_rate: MetricValue::Known(ppm(800_000)),
+                ttl_reduction_rate: MetricValue::Known(ppm(800_000)),
+                budget_reduction_rate: MetricValue::Known(ppm(800_000)),
             },
             reliability: ReliabilityMetrics {
-                score: MetricValue::Known(0.9),
-                completion_rate: MetricValue::Known(0.95),
-                cancellation_rate: MetricValue::Known(0.02),
-                incompletion_rate: MetricValue::Known(0.03),
+                score: MetricValue::Known(ppm(900_000)),
+                completion_rate: MetricValue::Known(ppm(950_000)),
+                cancellation_rate: MetricValue::Known(ppm(20_000)),
+                incompletion_rate: MetricValue::Known(ppm(30_000)),
                 receipts_observed: 8,
             },
             incident_correlation: IncidentCorrelationMetrics {
-                score: MetricValue::Known(0.9),
+                score: MetricValue::Known(ppm(900_000)),
                 incidents_observed: Some(0),
             },
             composite_score: MetricValue::Known(composite),
-            effective_weight_sum: 1.0,
+            effective_weight_sum_ppm: ppm(1_000_000),
         }
     }
 
@@ -960,10 +927,10 @@ mod portable_reputation_tests {
                     expires_at: Some(1_700_000_500),
                     note: None,
                 },
-                &scorecard(&subject_key, 0.8),
+                &scorecard(&subject_key, ppm(800_000)),
                 PortableReputationSummaryArtifactContext {
                     issuer_operator_name: None,
-                    effective_score: 0.8,
+                    effective_score_ppm: ppm(800_000),
                     probationary: false,
                     imported_signal_count: Some(0),
                     accepted_imported_signal_count: Some(0),
@@ -981,7 +948,7 @@ mod portable_reputation_tests {
                 &PortableNegativeEventIssueRequest {
                     subject_key: subject_key.clone(),
                     kind: PortableNegativeEventKind::PolicyViolation,
-                    severity: 0.4,
+                    severity_ppm: ppm(400_000),
                     observed_at: 1_700_000_090,
                     published_at: Some(1_700_000_100),
                     expires_at: Some(1_700_000_600),
@@ -1008,11 +975,11 @@ mod portable_reputation_tests {
                 weighting_profile: PortableReputationWeightingProfile {
                     profile_id: "profile-1".to_string(),
                     allowed_issuers: BTreeSet::from([issuer_key.public_key().id()]),
-                    issuer_weights: BTreeMap::from([(issuer_key.public_key().id(), 0.75)]),
+                    issuer_weights: BTreeMap::from([(issuer_key.public_key().id(), 3)]),
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
                     reject_probationary: false,
-                    negative_event_weight: 0.5,
+                    negative_event_weight_ppm: ppm(500_000),
                     blocking_event_kinds: Vec::new(),
                 },
                 evaluated_at: Some(1_700_000_120),
@@ -1026,19 +993,11 @@ mod portable_reputation_tests {
         assert_eq!(evaluation.accepted_negative_event_count, 1);
         assert_eq!(evaluation.rejected_summary_count, 0);
         assert_eq!(evaluation.rejected_negative_event_count, 0);
-        assert_close(
-            evaluation
-                .imported_positive_score
-                .expect("expected imported positive score"),
-            0.8,
-        );
-        assert_close(evaluation.negative_event_penalty, 0.15);
-        assert_close(
-            evaluation
-                .effective_score
-                .expect("expected effective score"),
-            0.65,
-        );
+        // One issuer of weight 3: the positive score is its own; the penalty
+        // is severity 0.4 times event weight 0.5 times issuer weight 3.
+        assert_eq!(evaluation.imported_positive_score_ppm, Some(ppm(800_000)));
+        assert_eq!(evaluation.negative_event_penalty_ppm, ppm(600_000));
+        assert_eq!(evaluation.effective_score_ppm, Some(ppm(200_000)));
         assert!(!evaluation.blocked);
     }
 
@@ -1059,10 +1018,10 @@ mod portable_reputation_tests {
                     expires_at: Some(1_700_000_500),
                     note: None,
                 },
-                &scorecard(&subject_key, 0.7),
+                &scorecard(&subject_key, ppm(700_000)),
                 PortableReputationSummaryArtifactContext {
                     issuer_operator_name: None,
-                    effective_score: 0.7,
+                    effective_score_ppm: ppm(700_000),
                     probationary: true,
                     imported_signal_count: Some(0),
                     accepted_imported_signal_count: Some(0),
@@ -1088,7 +1047,7 @@ mod portable_reputation_tests {
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
                     reject_probationary: true,
-                    negative_event_weight: 0.5,
+                    negative_event_weight_ppm: ppm(500_000),
                     blocking_event_kinds: Vec::new(),
                 },
                 evaluated_at: Some(1_700_000_120),
@@ -1100,7 +1059,7 @@ mod portable_reputation_tests {
 
         assert_eq!(evaluation.accepted_summary_count, 0);
         assert_eq!(evaluation.rejected_summary_count, 2);
-        assert_eq!(evaluation.effective_score, None);
+        assert_eq!(evaluation.effective_score_ppm, None);
         let codes = evaluation
             .findings
             .iter()
@@ -1132,10 +1091,10 @@ mod portable_reputation_tests {
                     expires_at: Some(1_700_000_500),
                     note: None,
                 },
-                &scorecard(&subject_key, 0.8),
+                &scorecard(&subject_key, ppm(800_000)),
                 PortableReputationSummaryArtifactContext {
                     issuer_operator_name: None,
-                    effective_score: 0.8,
+                    effective_score_ppm: ppm(800_000),
                     probationary: false,
                     imported_signal_count: Some(1),
                     accepted_imported_signal_count: Some(1),
@@ -1158,7 +1117,7 @@ mod portable_reputation_tests {
         let issuer_key = Keypair::from_seed(&[71; 32]);
         let other_key = Keypair::from_seed(&[74; 32]);
         let subject_key = Keypair::from_seed(&[72; 32]).public_key().id().to_string();
-        let summary_from = |key: &Keypair, claimed_issuer: &str, score: f64| {
+        let summary_from = |key: &Keypair, claimed_issuer: &str, score: Ppm| {
             SignedPortableReputationSummary::sign(
                 build_portable_reputation_summary_artifact(
                     claimed_issuer,
@@ -1173,7 +1132,7 @@ mod portable_reputation_tests {
                     &scorecard(&subject_key, score),
                     PortableReputationSummaryArtifactContext {
                         issuer_operator_name: None,
-                        effective_score: score,
+                        effective_score_ppm: score,
                         probationary: false,
                         imported_signal_count: None,
                         accepted_imported_signal_count: None,
@@ -1186,8 +1145,8 @@ mod portable_reputation_tests {
             .expect("sign summary")
         };
         // The other signer writes the trusted issuer's operator id.
-        let genuine = summary_from(&issuer_key, "https://issuer.example", 0.9);
-        let impostor = summary_from(&other_key, "https://issuer.example", 0.1);
+        let genuine = summary_from(&issuer_key, "https://issuer.example", ppm(900_000));
+        let impostor = summary_from(&other_key, "https://issuer.example", ppm(100_000));
         let keys = chio_core::crypto::DisjointRoleKeys::from_pins([
             (
                 AuthorityRole::TrustServiceAttestation,
@@ -1212,7 +1171,7 @@ mod portable_reputation_tests {
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
                     reject_probationary: false,
-                    negative_event_weight: 0.5,
+                    negative_event_weight_ppm: ppm(500_000),
                     blocking_event_kinds: Vec::new(),
                 },
                 evaluated_at: Some(1_700_000_120),
@@ -1232,16 +1191,13 @@ mod portable_reputation_tests {
             evaluation.findings[0].signer,
             Some(other_key.public_key().id())
         );
-        assert_close(
-            evaluation.imported_positive_score.expect("imported score"),
-            0.9,
-        );
+        assert_eq!(evaluation.imported_positive_score_ppm, Some(ppm(900_000)));
 
         // An unpinned signer is unverifiable, whatever issuer id it claims.
         let unpinned = evaluate_portable_reputation(
             &PortableReputationEvaluationRequest {
                 subject_key: subject_key.clone(),
-                summaries: vec![summary_from(&issuer_key, "https://issuer.example", 0.9)],
+                summaries: vec![summary_from(&issuer_key, "https://issuer.example", ppm(900_000))],
                 negative_events: Vec::new(),
                 weighting_profile: PortableReputationWeightingProfile {
                     profile_id: "profile-4".to_string(),
@@ -1250,7 +1206,7 @@ mod portable_reputation_tests {
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
                     reject_probationary: false,
-                    negative_event_weight: 0.5,
+                    negative_event_weight_ppm: ppm(500_000),
                     blocking_event_kinds: Vec::new(),
                 },
                 evaluated_at: Some(1_700_000_120),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{enrolled_genesis_policy, UNDERIVED_LOG_ID};
 use crate::{
     AuthorityId, BootstrapAuthorization, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation,
     KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
@@ -69,10 +70,27 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
     let next = keypair(4);
     let witnesses =
         [10, 11, 12].map(|seed| support::role_signer(AuthorityRole::KeyLogWitness, seed));
-    let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+    let mut genesis_body = KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.to_owned(),
+        log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
+        sequence: 0,
+        event_id: EventId::new("event.genesis").test_unwrap(),
+        previous_event_hash: None,
+        authority_id: AuthorityId::new("authority.snapshot").test_unwrap(),
+        key_id: active.public_key().id(),
+        public_key: active.public_key(),
+        operation: KeyLogOperation::Genesis {
+            role: support::LOG_ROLE,
+        },
+        effective_at: 1_000,
+        verify_until: None,
+        reason: None,
+        issued_at: 1_000,
+    };
+    let policy = enrolled_genesis_policy(KeyLogPolicyConfig {
         role: support::LOG_ROLE,
         cold_root: support::cold_root(),
-        log_id: LogId::new("log.snapshot").test_unwrap(),
+        log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
         authority_id: AuthorityId::new("authority.snapshot").test_unwrap(),
         bootstrap_key: bootstrap.public_key(),
         operator_key: operator.public_key().test_unwrap(),
@@ -91,7 +109,7 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
         recovery_keys: BTreeMap::new(),
         recovery_threshold: 0,
         max_checkpoint_future_skew: 100,
-    })
+    }, &mut genesis_body)
     .test_unwrap();
     let writer = Arc::new(
         SqliteKeyLogStore::open_with_clock(
@@ -102,21 +120,6 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
         )
         .test_unwrap(),
     );
-    let genesis_body = KeyLogEventBody {
-        schema: KEY_LOG_EVENT_SCHEMA.to_owned(),
-        log_id: policy.log_id().clone(),
-        sequence: 0,
-        event_id: EventId::new("event.genesis").test_unwrap(),
-        previous_event_hash: None,
-        authority_id: policy.authority_id().clone(),
-        key_id: active.public_key().id(),
-        public_key: active.public_key(),
-        operation: KeyLogOperation::Genesis,
-        effective_at: 1_000,
-        verify_until: None,
-        reason: None,
-        issued_at: 1_000,
-    };
     let genesis = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
             BootstrapAuthorization::sign(&genesis_body, &*bootstrap).test_unwrap(),

@@ -3,20 +3,19 @@
 //! This module exposes a substrate-agnostic handler that accepts a
 //! filter description, pulls receipts from a pluggable store, and
 //! wraps the result in a signed envelope. Every response is a
-//! [`SignedExportEnvelope`] signed with the kernel's receipt-signing
-//! keypair, so regulators can verify every export against the
-//! kernel's public key.
+//! [`SignedExportEnvelope`] signed by a [`RoleSigner`] of the role the
+//! schema table gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`]. Regulators
+//! verify every export under a key they pin for that role.
 //!
 //! `chio-http-core` does not embed an HTTP server; substrate adapters
 //! wire [`handle_regulatory_receipts`] into their framework-native
 //! routing layer and forward query-string fields through
 //! [`RegulatoryReceiptsQuery`].
 
-use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{RoleKeyResolver, RoleSigner};
 use chio_core_types::receipt::{
     body::ChioReceipt,
-    lineage::{SignedExportEnvelope, SignedExportPayload},
+    lineage::{SignedExportEnvelope, SignedExportPayload, VerifiedExport},
 };
 use chio_kernel::ReceiptReadContext;
 use serde::{Deserialize, Serialize};
@@ -98,6 +97,8 @@ pub enum RegulatoryApiError {
     StoreUnavailable(String),
     /// Canonical-JSON signing failed (unexpected).
     Signing(String),
+    /// The export did not verify under the pinned key for its schema role.
+    Unverified(String),
 }
 
 impl RegulatoryApiError {
@@ -109,6 +110,7 @@ impl RegulatoryApiError {
             Self::Unauthorized => 401,
             Self::StoreUnavailable(_) => 503,
             Self::Signing(_) => 500,
+            Self::Unverified(_) => 422,
         }
     }
 
@@ -120,6 +122,7 @@ impl RegulatoryApiError {
             Self::Unauthorized => "unauthorized",
             Self::StoreUnavailable(_) => "store_unavailable",
             Self::Signing(_) => "signing_error",
+            Self::Unverified(_) => "export_unverified",
         }
     }
 
@@ -131,6 +134,7 @@ impl RegulatoryApiError {
             Self::Unauthorized => "regulatory API access denied".to_string(),
             Self::StoreUnavailable(reason) => reason.clone(),
             Self::Signing(reason) => reason.clone(),
+            Self::Unverified(reason) => reason.clone(),
         }
     }
 
@@ -186,25 +190,23 @@ pub struct RegulatorIdentity {
 
 /// Build, sign, and return a regulatory receipt export envelope.
 ///
-/// `ChioKernel` intentionally only exposes its public key, not its
-/// private keypair. To keep the regulatory endpoint fail-closed
-/// without broadening the kernel's public API, the operator plumbs
-/// the kernel's signing keypair in alongside the kernel handle. This
-/// matches the existing evidence-export pattern. Regulators later
-/// verify the envelope against `ChioKernel::public_key()`.
+/// The operator plumbs in a [`RoleSigner`] of the role the schema table
+/// gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`]; signing refuses a signer of
+/// any other role. Regulators verify the envelope with
+/// [`verify_regulatory_export`] under a key they pin for that role.
 ///
 /// # Parameters
 ///
 /// * `source` -- pluggable receipt feed implementation.
 /// * `identity` -- caller identity (None = unauthenticated = 401).
 /// * `query` -- filter the caller sent on the URL.
-/// * `keypair` -- the kernel's receipt-signing keypair.
+/// * `signer` -- role signer for the export schema.
 /// * `now` -- unix timestamp for the `generated_at` field.
 pub fn handle_regulatory_receipts_signed(
     source: &dyn RegulatoryReceiptSource,
     identity: Option<&RegulatorIdentity>,
     query: &RegulatoryReceiptsQuery,
-    keypair: &Keypair,
+    signer: &RoleSigner,
     now: u64,
 ) -> Result<SignedRegulatoryReceiptExport, RegulatoryApiError> {
     let _identity = identity.ok_or(RegulatoryApiError::Unauthorized)?;
@@ -230,51 +232,59 @@ pub fn handle_regulatory_receipts_signed(
         receipts: raw.receipts,
     };
 
-    sign_regulatory_export(body, keypair)
+    sign_regulatory_export(body, signer)
 }
 
-/// Sign a prebuilt export body with the kernel's keypair. Exposed so
+/// Sign a prebuilt export body with a role signer. Exposed so
 /// callers that have already materialized the body elsewhere (e.g. a
 /// batch job) can produce a verifiable envelope without re-running
 /// the query pipeline.
 pub fn sign_regulatory_export(
     body: RegulatoryReceiptExport,
-    keypair: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedRegulatoryReceiptExport, RegulatoryApiError> {
-    SignedExportEnvelope::sign(body, keypair)
+    SignedExportEnvelope::sign(body, signer)
         .map_err(|e| RegulatoryApiError::Signing(e.to_string()))
 }
 
-/// Verify a regulatory export envelope against the kernel's public key.
+/// Verify a regulatory export envelope under the key `keys` pins for the
+/// role the schema table gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`].
 ///
-/// Thin wrapper that additionally checks the schema identifier and
-/// canonical-JSON integrity of the body.
+/// The verifying key comes from the caller's pins, never from the
+/// envelope. Refuses a body schema other than the export schema, a signer
+/// the caller does not pin for that role, and a signature that does not
+/// verify.
 pub fn verify_regulatory_export(
-    envelope: &SignedRegulatoryReceiptExport,
-    expected_signer: &PublicKey,
-) -> Result<bool, RegulatoryApiError> {
+    envelope: SignedRegulatoryReceiptExport,
+    keys: &dyn RoleKeyResolver,
+) -> Result<VerifiedExport<RegulatoryReceiptExport>, RegulatoryApiError> {
     if envelope.body.schema != REGULATORY_RECEIPT_EXPORT_SCHEMA {
         return Err(RegulatoryApiError::BadRequest(format!(
             "unexpected schema {:?}",
             envelope.body.schema
         )));
     }
-    if &envelope.signer_key != expected_signer {
-        return Ok(false);
-    }
-    // Ensure canonical-JSON is computable before asking the library to
-    // verify. Any failure here is reported as a signing error so the
-    // caller can distinguish malformed bodies from bad signatures.
-    canonical_json_bytes(&envelope.body).map_err(|e| RegulatoryApiError::Signing(e.to_string()))?;
     envelope
-        .verify_signature(expected_signer)
-        .map_err(|e| RegulatoryApiError::Signing(e.to_string()))
+        .verify(keys)
+        .map_err(|e| RegulatoryApiError::Unverified(e.to_string()))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+    use chio_core_types::registered_wrapper_schema_role;
+    use std::sync::Arc;
+
+    fn export_role() -> AuthorityRole {
+        registered_wrapper_schema_role(REGULATORY_RECEIPT_EXPORT_SCHEMA)
+            .expect("regulatory export schema has a role row")
+    }
+
+    fn export_signer(keypair: &Keypair) -> RoleSigner {
+        RoleSigner::new(export_role(), Arc::new(keypair.clone()))
+    }
 
     struct FixedSource {
         result: RegulatoryReceiptQueryResult,
@@ -291,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_export_verifies_with_matching_keypair() {
+    fn signed_export_verifies_under_pinned_key() {
         let keypair = Keypair::generate();
         let source = FixedSource {
             result: RegulatoryReceiptQueryResult::default(),
@@ -303,12 +313,14 @@ mod tests {
             &source,
             Some(&identity),
             &RegulatoryReceiptsQuery::default(),
-            &keypair,
+            &export_signer(&keypair),
             42,
         )
         .unwrap();
 
-        assert!(verify_regulatory_export(&envelope, &keypair.public_key()).unwrap());
+        let pins = DisjointRoleKeys::from_pins([(export_role(), keypair.public_key())]).unwrap();
+        let verified = verify_regulatory_export(envelope, &pins).unwrap();
+        assert_eq!(verified.signer(), &keypair.public_key().id());
     }
 
     #[test]
@@ -321,7 +333,7 @@ mod tests {
             &source,
             None,
             &RegulatoryReceiptsQuery::default(),
-            &keypair,
+            &export_signer(&keypair),
             0,
         )
         .expect_err("unauthorized must reject");
@@ -345,7 +357,7 @@ mod tests {
                 before: Some(50),
                 ..Default::default()
             },
-            &keypair,
+            &export_signer(&keypair),
             0,
         )
         .expect_err("after>before must reject");

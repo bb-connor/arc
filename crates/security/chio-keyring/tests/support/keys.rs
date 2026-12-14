@@ -1,9 +1,9 @@
 //! Deterministic key material shared with the in-memory key-log tests.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use chio_core_types::{AuthorityRole, Keypair, RoleSigner, SealPublicKey};
-use chio_keyring::test_support::TestSealKey;
+use chio_keyring::test_support::{test_cold_root, TestSealKey};
 use chio_test_support::prelude::*;
 
 /// The authority role every test key log serves.
@@ -29,8 +29,7 @@ pub fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
 /// The pinned cold root: a real SLH-DSA-SHA2-256s test key, made once.
 #[allow(dead_code)]
 pub fn cold_root_key() -> &'static TestSealKey {
-    static KEY: OnceLock<TestSealKey> = OnceLock::new();
-    KEY.get_or_init(|| TestSealKey::from_seed(0xc0).test_unwrap())
+    test_cold_root().test_unwrap()
 }
 
 /// The pinned cold root's public key.

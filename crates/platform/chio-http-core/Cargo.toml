@@ -38,6 +38,7 @@ reqwest-egress = ["chio-egress-contract/reqwest-egress"]
 
 [dev-dependencies]
 chio-core = { workspace = true }
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-store-sqlite = { workspace = true }
 chio-test-support = { workspace = true }
 tempfile = { workspace = true }
