@@ -548,9 +548,20 @@ fn validate_discovery_sorted_unique_strings(
 mod discovery_tests {
     use super::*;
 
+    fn trust_service_signer(key: &chio_core::Keypair) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::TrustServiceAttestation,
+            std::sync::Arc::new(key.clone()),
+        )
+    }
+
+    const DIGEST_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const DIGEST_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
     #[test]
     fn signed_public_issuer_discovery_roundtrip_is_active() {
-        let signer = Keypair::generate();
+        let key = chio_core::Keypair::from_seed(&[61; 32]);
+        let signer = trust_service_signer(&key);
         let document = create_signed_public_issuer_discovery(
             &signer,
             SignedPublicIssuerDiscoveryInput {
@@ -561,7 +572,7 @@ mod discovery_tests {
                 expires_at: 300,
                 metadata_url: "https://issuer.example.com/.well-known/openid-credential-issuer"
                     .to_string(),
-                metadata_sha256: "abc123".to_string(),
+                metadata_sha256: DIGEST_A.to_string(),
                 jwks_uri: Some("https://issuer.example.com/.well-known/jwks.json".to_string()),
                 credential_configuration_ids: vec![
                     "chio_agent_passport".to_string(),
@@ -579,13 +590,42 @@ mod discovery_tests {
         )
         .expect("issuer discovery");
 
-        verify_signed_public_issuer_discovery(&document).expect("verify");
+        let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::TrustServiceAttestation,
+            key.public_key(),
+        )])
+        .expect("pins");
+        verify_signed_public_issuer_discovery(&document, &keys).expect("verify");
         ensure_signed_public_issuer_discovery_active(&document, 150).expect("active");
+
+        // The same key pinned for another role does not verify it.
+        let wrong_role = chio_core::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::Capability,
+            key.public_key(),
+        )])
+        .expect("pins");
+        assert!(matches!(
+            verify_signed_public_issuer_discovery(&document, &wrong_role),
+            Err(CredentialError::Core(chio_core::Error::UnresolvedSigner {
+                role: AuthorityRole::TrustServiceAttestation
+            }))
+        ));
+    }
+
+    #[test]
+    fn discovery_digests_must_be_lowercase_sha256_hex() {
+        for digest in ["abc123", &"A".repeat(64), &"a".repeat(63)] {
+            let error =
+                validate_sha256_hex(digest, "metadata_sha256").expect_err("malformed digest");
+            assert!(error.to_string().contains("64 lowercase hex"));
+        }
+        validate_sha256_hex(DIGEST_A, "metadata_sha256").expect("well-formed digest");
     }
 
     #[test]
     fn signed_public_verifier_discovery_rejects_missing_guardrails() {
-        let signer = Keypair::generate();
+        let key = chio_core::Keypair::from_seed(&[61; 32]);
+        let signer = trust_service_signer(&key);
         let error = create_signed_public_verifier_discovery(
             &signer,
             SignedPublicVerifierDiscoveryInput {
@@ -596,7 +636,7 @@ mod discovery_tests {
                 expires_at: 300,
                 metadata_url: "https://verifier.example.com/.well-known/chio-oid4vp-verifier"
                     .to_string(),
-                metadata_sha256: "def456".to_string(),
+                metadata_sha256: DIGEST_B.to_string(),
                 jwks_uri: "https://verifier.example.com/.well-known/jwks.json".to_string(),
                 request_uri_prefix:
                     "https://verifier.example.com/v1/public/passport/oid4vp/requests/".to_string(),
@@ -613,7 +653,8 @@ mod discovery_tests {
 
     #[test]
     fn signed_public_discovery_transparency_rejects_duplicate_entries() {
-        let signer = Keypair::generate();
+        let key = chio_core::Keypair::from_seed(&[61; 32]);
+        let signer = trust_service_signer(&key);
         let error = create_signed_public_discovery_transparency(
             &signer,
             SignedPublicDiscoveryTransparencyInput {
@@ -629,7 +670,7 @@ mod discovery_tests {
                         metadata_url:
                             "https://trust.example.com/.well-known/openid-credential-issuer"
                                 .to_string(),
-                        document_sha256: "aaa".to_string(),
+                        document_body_digest: DIGEST_A.to_string(),
                         published_at: 100,
                         expires_at: 300,
                     },
@@ -639,7 +680,7 @@ mod discovery_tests {
                         metadata_url:
                             "https://trust.example.com/.well-known/openid-credential-issuer"
                                 .to_string(),
-                        document_sha256: "bbb".to_string(),
+                        document_body_digest: DIGEST_B.to_string(),
                         published_at: 100,
                         expires_at: 300,
                     },

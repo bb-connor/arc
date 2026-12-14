@@ -1,7 +1,9 @@
 #![forbid(clippy::unwrap_used)]
 #![forbid(clippy::expect_used)]
 
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge,
     create_signed_passport_verifier_policy, issue_reputation_credential,
@@ -49,9 +51,7 @@ where
 }
 
 fn did_from_key(keypair: &Keypair) -> String {
-    DidChio::from_public_key(keypair.public_key())
-        .test_ok("derive did")
-        .to_string()
+    DidChio::for_public_key(&keypair.public_key()).to_string()
 }
 
 fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
@@ -128,12 +128,35 @@ fn sample_evidence() -> ChioCredentialEvidence {
     }
 }
 
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// The verifier pins for [`sample_passport`] and the policy signer.
+fn sample_keys() -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([
+        (
+            AuthorityRole::Capability,
+            Keypair::from_seed(&[11_u8; 32]).public_key(),
+        ),
+        (
+            AuthorityRole::Subject,
+            Keypair::from_seed(&[17_u8; 32]).public_key(),
+        ),
+        (
+            AuthorityRole::Subject,
+            Keypair::from_seed(&[23_u8; 32]).public_key(),
+        ),
+    ])
+    .test_ok("disjoint pins")
+}
+
 fn sample_passport() -> (Keypair, AgentPassport) {
     let issuer = Keypair::from_seed(&[11_u8; 32]);
     let holder = Keypair::from_seed(&[17_u8; 32]);
     let credential = issue_reputation_credential(
-        &issuer,
-        sample_scorecard(&holder.public_key().to_hex()),
+        &signer(AuthorityRole::Capability, &issuer),
+        sample_scorecard(&holder.public_key().id().to_string()),
         sample_evidence(),
         ISSUED_AT,
         VALID_UNTIL,
@@ -178,7 +201,7 @@ fn unsupported_passport_schema_variants_fail_closed_before_signature_checks() {
     for schema in bad_schemas {
         let mut tampered = passport.clone();
         tampered.schema = schema.to_string();
-        let error = verify_agent_passport(&tampered, VERIFY_NOW)
+        let error = verify_agent_passport(&tampered, &sample_keys(), VERIFY_NOW)
             .test_err("unsupported passport schema must reject");
         assert!(
             matches!(error, CredentialError::InvalidPassportSchema),
@@ -189,9 +212,9 @@ fn unsupported_passport_schema_variants_fail_closed_before_signature_checks() {
 
 #[test]
 fn unsupported_signed_verifier_policy_schema_variants_fail_closed() {
-    let signer = Keypair::from_seed(&[23_u8; 32]);
+    let policy_signer = Keypair::from_seed(&[23_u8; 32]);
     let document = create_signed_passport_verifier_policy(
-        &signer,
+        &signer(AuthorityRole::Subject, &policy_signer),
         "rp-default",
         "https://verifier.example.com",
         ISSUED_AT,
@@ -207,7 +230,7 @@ fn unsupported_signed_verifier_policy_schema_variants_fail_closed() {
     ] {
         let mut tampered = document.clone();
         tampered.body.schema = schema.to_string();
-        let error = verify_signed_passport_verifier_policy(&tampered)
+        let error = verify_signed_passport_verifier_policy(&tampered, &sample_keys())
             .test_err("unsupported signed policy schema must reject");
         assert!(
             matches!(error, CredentialError::InvalidSignedVerifierPolicySchema),
@@ -244,9 +267,14 @@ fn unsupported_challenge_and_response_schema_variants_fail_closed() {
         );
     }
 
-    let response =
-        respond_to_passport_presentation_challenge(&holder, &passport, &challenge, VERIFY_NOW)
-            .test_ok("respond to challenge");
+    let response = respond_to_passport_presentation_challenge(
+        &signer(AuthorityRole::Subject, &holder),
+        &passport,
+        &challenge,
+        &sample_keys(),
+        VERIFY_NOW,
+    )
+    .test_ok("respond to challenge");
     for schema in [
         "",
         "chio.agent-passport-presentation-response",
@@ -254,8 +282,14 @@ fn unsupported_challenge_and_response_schema_variants_fail_closed() {
     ] {
         let mut tampered = response.clone();
         tampered.schema = schema.to_string();
-        let error = verify_passport_presentation_response(&tampered, Some(&challenge), VERIFY_NOW)
-            .test_err("unsupported presentation schema must reject");
+        let error = verify_passport_presentation_response(
+            &tampered,
+            &challenge,
+            &PassportVerifierPolicy::default(),
+            &sample_keys(),
+            VERIFY_NOW,
+        )
+        .test_err("unsupported presentation schema must reject");
         assert!(
             matches!(error, CredentialError::InvalidPresentationSchema),
             "schema {schema:?} returned {error:?}"
@@ -274,7 +308,7 @@ fn native_wire_documents_reject_unknown_fields_before_verification() {
 
     let policy_signer = Keypair::from_seed(&[23_u8; 32]);
     let signed_policy = create_signed_passport_verifier_policy(
-        &policy_signer,
+        &signer(AuthorityRole::Subject, &policy_signer),
         "rp-default",
         "https://verifier.example.com",
         ISSUED_AT,
@@ -304,9 +338,14 @@ fn native_wire_documents_reject_unknown_fields_before_verification() {
         .test_err("challenge unknown field must reject");
     assert_unknown_field_error(error, "challenge");
 
-    let response =
-        respond_to_passport_presentation_challenge(&holder, &passport, &challenge, VERIFY_NOW)
-            .test_ok("respond to challenge");
+    let response = respond_to_passport_presentation_challenge(
+        &signer(AuthorityRole::Subject, &holder),
+        &passport,
+        &challenge,
+        &sample_keys(),
+        VERIFY_NOW,
+    )
+    .test_ok("respond to challenge");
     let mut response_json = serde_json::to_value(&response).test_ok("serialize response");
     insert_unknown_field(&mut response_json, "holderOverride");
     let error = serde_json::from_value::<PassportPresentationResponse>(response_json)

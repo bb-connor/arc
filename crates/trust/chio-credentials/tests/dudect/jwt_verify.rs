@@ -35,7 +35,7 @@
 
 use std::sync::OnceLock;
 
-use chio_core::{Keypair, PublicKey};
+use chio_core::{crypto::KeySet, Keypair};
 use chio_credentials::verify_chio_passport_jwt_vc_json;
 use dudect_bencher::rand::{Rng, RngExt};
 use dudect_bencher::{ctbench_main, BenchRng, Class, CtRunner};
@@ -52,11 +52,14 @@ const DUDECT_ISSUER_SEED: [u8; 32] = [
 /// Fixed `now` clock value, identical to the libFuzzer harness for symmetry.
 const DUDECT_NOW: u64 = 1_710_000_200;
 
-/// Build the issuer public key once per process. `Keypair::from_seed` is
-/// infallible for a fixed 32-byte seed.
-fn issuer_public_key() -> &'static PublicKey {
-    static ISSUER: OnceLock<PublicKey> = OnceLock::new();
-    ISSUER.get_or_init(|| Keypair::from_seed(&DUDECT_ISSUER_SEED).public_key())
+/// The pinned issuer JWS key set, built once per process. A one-key set
+/// cannot repeat an entry; an empty set would still refuse every input.
+fn issuer_keys() -> &'static KeySet {
+    static ISSUER: OnceLock<KeySet> = OnceLock::new();
+    ISSUER.get_or_init(|| {
+        KeySet::from_untrusted_keys([Keypair::from_seed(&DUDECT_ISSUER_SEED).public_key()])
+            .unwrap_or_default()
+    })
 }
 
 /// Compact-JWT-shaped string length used for both classes. Long enough to
@@ -108,7 +111,7 @@ fn zero_compact_ascii() -> String {
 /// fail* is data-dependent. A failing harness (max_t > 4.5 in two
 /// consecutive CI runs) flags a regression in the verifier's parse path.
 fn jwt_verify_bench(runner: &mut CtRunner, rng: &mut BenchRng) {
-    let issuer = issuer_public_key();
+    let issuer = issuer_keys();
 
     // Pre-generate inputs so the per-iteration work measured by `run_one`
     // contains only the verify call, not the input synthesis.

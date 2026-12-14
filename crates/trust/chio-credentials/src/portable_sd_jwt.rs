@@ -639,11 +639,11 @@ mod key_algorithm_tests {
         let jwk = PortableAkpJwk::for_public_key(&key);
         assert_eq!(jwk.public.len(), 3456);
         assert_eq!(jwk.to_public_key()?, key);
-        let okp = PortableAkpJwk {
-            kty: "OKP".to_string(),
+        let other_kty = PortableAkpJwk {
+            kty: "EC".to_string(),
             ..jwk.clone()
         };
-        assert!(okp.to_public_key().is_err());
+        assert!(other_kty.to_public_key().is_err());
         let short = PortableAkpJwk {
             public: jwk.public[..43].to_string(),
             ..jwk

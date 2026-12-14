@@ -861,6 +861,21 @@ pub fn evaluate_portable_reputation(
 mod portable_reputation_tests {
     use super::*;
     use chio_core::Keypair;
+
+    fn trust_service_signer(key: &Keypair) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::TrustServiceAttestation,
+            std::sync::Arc::new(key.clone()),
+        )
+    }
+
+    fn trust_service_keys(key: &Keypair) -> chio_core::crypto::DisjointRoleKeys {
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::TrustServiceAttestation,
+            key.public_key(),
+        )])
+        .expect("pins")
+    }
     use chio_reputation::{
         BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
         IncidentCorrelationMetrics, LeastPrivilegeMetrics, ReliabilityMetrics,
@@ -930,8 +945,10 @@ mod portable_reputation_tests {
 
     #[test]
     fn portable_reputation_evaluation_applies_weighting_and_negative_events() {
-        let issuer = Keypair::generate();
-        let subject_key = issuer.public_key().to_hex();
+        let issuer_key = Keypair::from_seed(&[71; 32]);
+        let issuer = trust_service_signer(&issuer_key);
+        let keys = trust_service_keys(&issuer_key);
+        let subject_key = Keypair::from_seed(&[72; 32]).public_key().id().to_string();
         let summary = SignedPortableReputationSummary::sign(
             build_portable_reputation_summary_artifact(
                 "https://issuer.example",
@@ -990,8 +1007,8 @@ mod portable_reputation_tests {
                 negative_events: vec![event],
                 weighting_profile: PortableReputationWeightingProfile {
                     profile_id: "profile-1".to_string(),
-                    allowed_issuer_operator_ids: vec!["https://issuer.example".to_string()],
-                    issuer_weights: BTreeMap::from([("https://issuer.example".to_string(), 0.75)]),
+                    allowed_issuers: BTreeSet::from([issuer_key.public_key().id()]),
+                    issuer_weights: BTreeMap::from([(issuer_key.public_key().id(), 0.75)]),
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
                     reject_probationary: false,
@@ -1000,6 +1017,7 @@ mod portable_reputation_tests {
                 },
                 evaluated_at: Some(1_700_000_120),
             },
+            &keys,
             1_700_000_120,
         )
         .expect("evaluate");
@@ -1026,8 +1044,10 @@ mod portable_reputation_tests {
 
     #[test]
     fn portable_reputation_evaluation_rejects_duplicate_or_disallowed_issuers() {
-        let issuer = Keypair::generate();
-        let subject_key = issuer.public_key().to_hex();
+        let issuer_key = Keypair::from_seed(&[71; 32]);
+        let issuer = trust_service_signer(&issuer_key);
+        let keys = trust_service_keys(&issuer_key);
+        let subject_key = Keypair::from_seed(&[72; 32]).public_key().id().to_string();
         let summary = SignedPortableReputationSummary::sign(
             build_portable_reputation_summary_artifact(
                 "https://issuer.example",
@@ -1061,7 +1081,9 @@ mod portable_reputation_tests {
                 negative_events: Vec::new(),
                 weighting_profile: PortableReputationWeightingProfile {
                     profile_id: "profile-2".to_string(),
-                    allowed_issuer_operator_ids: vec!["https://other.example".to_string()],
+                    allowed_issuers: BTreeSet::from([Keypair::from_seed(&[73; 32])
+                        .public_key()
+                        .id()]),
                     issuer_weights: BTreeMap::new(),
                     max_summary_age_secs: 3600,
                     max_event_age_secs: 3600,
@@ -1071,6 +1093,7 @@ mod portable_reputation_tests {
                 },
                 evaluated_at: Some(1_700_000_120),
             },
+            &keys,
             1_700_000_120,
         )
         .expect("evaluate");
@@ -1078,16 +1101,26 @@ mod portable_reputation_tests {
         assert_eq!(evaluation.accepted_summary_count, 0);
         assert_eq!(evaluation.rejected_summary_count, 2);
         assert_eq!(evaluation.effective_score, None);
-        assert!(evaluation
+        let codes = evaluation
             .findings
             .iter()
-            .all(|finding| { finding.code == PortableReputationFindingCode::IssuerNotAllowed }));
+            .map(|finding| finding.code)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            codes,
+            vec![
+                PortableReputationFindingCode::IssuerNotAllowed,
+                PortableReputationFindingCode::DuplicateArtifact,
+            ]
+        );
     }
 
     #[test]
     fn signed_portable_reputation_summary_survives_json_roundtrip() {
-        let issuer = Keypair::generate();
-        let subject_key = issuer.public_key().to_hex();
+        let issuer_key = Keypair::from_seed(&[71; 32]);
+        let issuer = trust_service_signer(&issuer_key);
+        let keys = trust_service_keys(&issuer_key);
+        let subject_key = Keypair::from_seed(&[72; 32]).public_key().id().to_string();
         let summary = SignedPortableReputationSummary::sign(
             build_portable_reputation_summary_artifact(
                 "https://issuer.example",
@@ -1117,11 +1150,119 @@ mod portable_reputation_tests {
         let encoded = serde_json::to_string(&summary).expect("serialize summary");
         let decoded: SignedPortableReputationSummary =
             serde_json::from_str(&encoded).expect("deserialize summary");
-        assert!(
-            decoded
-                .verify_signature(&decoded.signer_key)
-                .expect("verify summary"),
-            "summary roundtrip invalidated signature: {encoded}"
+        decoded.verify(&keys).expect("verify decoded summary");
+    }
+
+    #[test]
+    fn portable_summary_claiming_another_issuer_id_is_keyed_by_its_signer() {
+        let issuer_key = Keypair::from_seed(&[71; 32]);
+        let other_key = Keypair::from_seed(&[74; 32]);
+        let subject_key = Keypair::from_seed(&[72; 32]).public_key().id().to_string();
+        let summary_from = |key: &Keypair, claimed_issuer: &str, score: f64| {
+            SignedPortableReputationSummary::sign(
+                build_portable_reputation_summary_artifact(
+                    claimed_issuer,
+                    &PortableReputationSummaryIssueRequest {
+                        subject_key: subject_key.clone(),
+                        since: None,
+                        until: Some(1_700_000_100),
+                        issued_at: Some(1_700_000_100),
+                        expires_at: Some(1_700_000_500),
+                        note: None,
+                    },
+                    &scorecard(&subject_key, score),
+                    PortableReputationSummaryArtifactContext {
+                        issuer_operator_name: None,
+                        effective_score: score,
+                        probationary: false,
+                        imported_signal_count: None,
+                        accepted_imported_signal_count: None,
+                        issued_at: 1_700_000_100,
+                    },
+                )
+                .expect("build summary"),
+                &trust_service_signer(key),
+            )
+            .expect("sign summary")
+        };
+        // The other signer writes the trusted issuer's operator id.
+        let genuine = summary_from(&issuer_key, "https://issuer.example", 0.9);
+        let impostor = summary_from(&other_key, "https://issuer.example", 0.1);
+        let keys = chio_core::crypto::DisjointRoleKeys::from_pins([
+            (
+                AuthorityRole::TrustServiceAttestation,
+                issuer_key.public_key(),
+            ),
+            (
+                AuthorityRole::TrustServiceAttestation,
+                other_key.public_key(),
+            ),
+        ])
+        .expect("pins");
+
+        let evaluation = evaluate_portable_reputation(
+            &PortableReputationEvaluationRequest {
+                subject_key: subject_key.clone(),
+                summaries: vec![impostor, genuine],
+                negative_events: Vec::new(),
+                weighting_profile: PortableReputationWeightingProfile {
+                    profile_id: "profile-3".to_string(),
+                    allowed_issuers: BTreeSet::from([issuer_key.public_key().id()]),
+                    issuer_weights: BTreeMap::new(),
+                    max_summary_age_secs: 3600,
+                    max_event_age_secs: 3600,
+                    reject_probationary: false,
+                    negative_event_weight: 0.5,
+                    blocking_event_kinds: Vec::new(),
+                },
+                evaluated_at: Some(1_700_000_120),
+            },
+            &keys,
+            1_700_000_120,
+        )
+        .expect("evaluate");
+
+        assert_eq!(evaluation.accepted_summary_count, 1);
+        assert_eq!(evaluation.rejected_summary_count, 1);
+        assert_eq!(
+            evaluation.findings[0].code,
+            PortableReputationFindingCode::IssuerNotAllowed
+        );
+        assert_eq!(
+            evaluation.findings[0].signer,
+            Some(other_key.public_key().id())
+        );
+        assert_close(
+            evaluation.imported_positive_score.expect("imported score"),
+            0.9,
+        );
+
+        // An unpinned signer is unverifiable, whatever issuer id it claims.
+        let unpinned = evaluate_portable_reputation(
+            &PortableReputationEvaluationRequest {
+                subject_key: subject_key.clone(),
+                summaries: vec![summary_from(&issuer_key, "https://issuer.example", 0.9)],
+                negative_events: Vec::new(),
+                weighting_profile: PortableReputationWeightingProfile {
+                    profile_id: "profile-4".to_string(),
+                    allowed_issuers: BTreeSet::new(),
+                    issuer_weights: BTreeMap::new(),
+                    max_summary_age_secs: 3600,
+                    max_event_age_secs: 3600,
+                    reject_probationary: false,
+                    negative_event_weight: 0.5,
+                    blocking_event_kinds: Vec::new(),
+                },
+                evaluated_at: Some(1_700_000_120),
+            },
+            &trust_service_keys(&other_key),
+            1_700_000_120,
+        )
+        .expect("evaluate");
+        assert_eq!(unpinned.accepted_summary_count, 0);
+        assert_eq!(
+            unpinned.findings[0].code,
+            PortableReputationFindingCode::SummaryUnverifiable
         );
     }
 }
