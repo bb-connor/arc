@@ -10,10 +10,7 @@ mod public_authority_read;
 mod public_authority_tests;
 
 use chio_security_types::clock::Clock;
-pub(crate) use generic_listing::{
-    build_public_generic_listing_report, build_signed_generic_namespace,
-    public_generic_registry_publisher,
-};
+pub(crate) use generic_listing::public_generic_registry_publisher;
 #[cfg(test)]
 pub(crate) use public_authority_read::public_passport_credential_issuer;
 pub(crate) use public_authority_read::resolve_public_authority_signing_key_for_status;
