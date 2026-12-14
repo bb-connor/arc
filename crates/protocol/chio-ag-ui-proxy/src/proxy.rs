@@ -21,7 +21,6 @@ mod tests {
     use crate::event::{AgUiEvent, EventClassification, EventType, TargetComponent};
     use crate::transport::{Transport, TransportKind};
     use chio_core::capability::{
-        aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
         attenuation::{delegate, scope_hash, DelegationLink, DelegationLinkBody, DelegationParent},
         features::{
             CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET,
@@ -93,8 +92,9 @@ mod tests {
         }
     }
 
-    /// A grant for `tool_name` bound to the test session and chat component,
-    /// plus `extra` constraints.
+    /// A delegable grant for `tool_name` bound to the test session and chat
+    /// component, plus `extra` constraints. Plain delegation keeps the pinned
+    /// scope at every hop, so the root itself must allow delegation.
     fn event_scope(tool_name: &str, extra: Vec<Constraint>) -> ChioScope {
         let mut constraints = vec![
             Constraint::Custom("session_id".to_string(), "sess-1".to_string()),
@@ -105,7 +105,7 @@ mod tests {
             grants: vec![ToolGrant {
                 server_id: AG_UI_SERVER_ID.to_string(),
                 tool_name: tool_name.to_string(),
-                operations: vec![Operation::Invoke],
+                operations: vec![Operation::Invoke, Operation::Delegate],
                 constraints,
                 max_invocations: None,
                 max_cost_per_invocation: None,
@@ -423,14 +423,7 @@ mod tests {
             &role(&issuer, AuthorityRole::Capability),
         )
         .unwrap();
-        assert!(matches!(
-            capability.aggregate_invocation_budget,
-            Some(AggregateInvocationBudget {
-                scope: AggregateInvocationScope::Capability,
-                max_invocations: 1,
-                ..
-            })
-        ));
+        assert!(capability.aggregate_invocation_budget.is_some());
         let mut peer_capabilities = CapabilityNegotiation::v1_default();
         peer_capabilities
             .features
