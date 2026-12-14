@@ -1,9 +1,12 @@
-//! Canonical invocation-hash dedupe for redacted capture frames.
+//! Canonical invocation-hash dedupe for verified, redacted capture frames.
+//!
+//! Only [`VerifiedFrame`] values enter dedupe, so a malformed or unverified
+//! duplicate is refused by its caller before a later record could shadow it.
 
 use std::collections::HashMap;
 
 use chio_core::{canonical_json_bytes, sha256_hex};
-use chio_tee_frame::Frame;
+use chio_tee_frame::VerifiedFrame;
 
 use crate::Result;
 
@@ -12,8 +15,8 @@ use crate::Result;
 pub struct DedupedFrame {
     /// Lowercase SHA-256 hex of the RFC 8785 canonical JSON `invocation`.
     pub invocation_hash: String,
-    /// The final frame observed for this invocation hash.
-    pub frame: Frame,
+    /// The final verified frame observed for this invocation hash.
+    pub frame: VerifiedFrame,
 }
 
 /// Compute the stable dedupe key for a frame invocation.
@@ -22,19 +25,19 @@ pub fn invocation_hash(invocation: &serde_json::Value) -> Result<String> {
     Ok(sha256_hex(&canonical))
 }
 
-/// Deduplicate already-redacted frames by canonical invocation hash.
+/// Deduplicate verified, already-redacted frames by canonical invocation hash.
 ///
 /// Later frames replace earlier frames with the same canonical invocation
 /// hash. Returned survivors are ordered by the index of their final
 /// occurrence in the input stream.
 pub fn dedupe_last_wins<I>(frames: I) -> Result<Vec<DedupedFrame>>
 where
-    I: IntoIterator<Item = Frame>,
+    I: IntoIterator<Item = VerifiedFrame>,
 {
-    let mut by_hash: HashMap<String, (usize, Frame)> = HashMap::new();
+    let mut by_hash: HashMap<String, (usize, VerifiedFrame)> = HashMap::new();
 
     for (index, frame) in frames.into_iter().enumerate() {
-        let hash = invocation_hash(&frame.invocation)?;
+        let hash = invocation_hash(&frame.frame().invocation)?;
         by_hash.insert(hash, (index, frame));
     }
 
