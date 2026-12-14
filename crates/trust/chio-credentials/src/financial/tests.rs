@@ -2,8 +2,9 @@ use super::*;
 
 use chio_core::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
-    MerkleTree,
+    Keypair, MerkleTree,
 };
+use chio_credit::financial_credentials::FinancialSourceTrustV1;
 use chio_credit::underwriting::{
     SignedUnderwritingDecision, UnderwritingBudgetAction, UnderwritingBudgetRecommendation,
     UnderwritingDecisionArtifact, UnderwritingDecisionLifecycleState, UnderwritingDecisionOutcome,
@@ -208,6 +209,7 @@ fn credential_decode_and_inspection_reject_member_at_exact_window_end() -> TestR
             starts_at: 100,
             ends_at: 201,
         },
+        &FinancialSourceTrustV1::new(source.public_key(), None),
     )?;
     let expected = request
         .expected_members

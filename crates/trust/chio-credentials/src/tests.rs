@@ -3,6 +3,7 @@ mod portable_sd_jwt;
 
 use super::*;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chio_core::Keypair;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use serde_json::{json, Value};
 
