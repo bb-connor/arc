@@ -27,7 +27,7 @@ struct Wallet {
 fn passport(now: u64) -> TestResult<AgentPassport> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         now,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),

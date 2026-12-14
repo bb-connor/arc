@@ -68,7 +68,6 @@ fn request_with(
     request: &ActiveResponseAdmissionRequest,
     capability: CapabilityToken,
     tokens: Vec<GovernedApprovalToken>,
-    attestation: ActiveResponseArtifactAuthorityAttestation,
 ) -> ActiveResponseAdmissionRequest {
     let authorization = ActiveResponseAuthorizationRequest::new(
         capability,
@@ -81,7 +80,6 @@ fn request_with(
         chio_security_types::FreshLiveAdmission::new(request.response_plan().clone()).test_unwrap(),
         authorization,
         request.admission_artifact_ref().clone(),
-        attestation,
         request.threshold_proposal().cloned(),
         tokens,
     )
@@ -102,12 +100,7 @@ fn foreign_revoked_request(fixture: &RealAdapterFixture) -> ActiveResponseAdmiss
         .kernel
         .revoke_capability(&foreign.id)
         .test_unwrap();
-    request_with(
-        request,
-        foreign,
-        request.approval_tokens().to_vec(),
-        request.artifact_authority_attestation().clone(),
-    )
+    request_with(request, foreign, request.approval_tokens().to_vec())
 }
 
 fn exercise_foreign_revoked_termination(governed: bool) {
@@ -263,7 +256,6 @@ fn terminate_extra_unsigned_expired_vote_cannot_cancel_the_verified_approval_set
         request,
         request.authorization().operator_capability().clone(),
         tokens,
-        request.artifact_authority_attestation().clone(),
     );
     let before = snapshot(&fixture, &prepared);
 
@@ -305,27 +297,10 @@ fn request_with_a_different_signed_approval_set(
         original.artifact_digest().test_unwrap()
     );
     let tokens = vec![different];
-    let mut attestation_body = request.artifact_authority_attestation().body.clone();
-    attestation_body.artifact_payload_digest =
-        chio_kernel::active_response_admission_artifact_payload_digest(
-            request.authorization().plan_body(),
-            request.authorization().operator_capability(),
-            request.authorization().governed_intent(),
-            request.authorization().submission_proof(),
-            &request.threshold_proposal().cloned(),
-            &tokens,
-        )
-        .test_unwrap();
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
-        attestation_body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
-    )
-    .test_unwrap();
     request_with(
         request,
         request.authorization().operator_capability().clone(),
         tokens,
-        attestation,
     )
 }
 

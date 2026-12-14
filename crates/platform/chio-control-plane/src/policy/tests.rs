@@ -1198,7 +1198,7 @@ guards:
 
     let kp = chio_core::crypto::Keypair::generate();
     let scope = ChioScope::default();
-    let agent_id = kp.public_key().to_hex();
+    let agent_id = kp.public_key().id().to_hex();
     let server_id = "filesystem".to_string();
     let cap_body = chio_core::capability::token::CapabilityTokenBody {
         id: "cap-test".to_string(),
@@ -1413,7 +1413,7 @@ fn policy_identity_request() -> chio_kernel::ToolCallRequest {
     .test_unwrap();
     chio_kernel::ToolCallRequest {
         request_id: "policy-identity-request".to_string(),
-        agent_id: issuer.public_key().to_hex(),
+        agent_id: issuer.public_key().id().to_hex(),
         capability,
         tool_name: "read_file".to_string(),
         server_id: "filesystem".to_string(),
@@ -1488,7 +1488,7 @@ capabilities:
     request.capability = kernel
         .issue_capability(&issuer.public_key(), scope, 300)
         .test_unwrap();
-    request.agent_id = issuer.public_key().to_hex();
+    request.agent_id = issuer.public_key().id().to_hex();
     request.server_id = "db".to_string();
     request.tool_name = "sql".to_string();
     request.arguments = serde_json::json!({"query": "SELECT * FROM users", "database": "prod"});
@@ -1604,7 +1604,7 @@ rules:
 fn kg6_runtime_hash_binds_approval_roster_threshold_and_timeout() {
     let directory = tempfile::tempdir().test_unwrap();
     let keys: Vec<_> = (0..3)
-        .map(|_| chio_core::Keypair::generate().public_key().to_hex())
+        .map(|_| chio_core::Keypair::generate().public_key().id().to_hex())
         .collect();
     let mut hashes = std::collections::BTreeSet::new();
     for (index, threshold, second, timeout) in [
@@ -1699,8 +1699,8 @@ fn kg6_hushspec_hash_ignores_mapping_order_and_formatting() {
 
 #[test]
 fn load_hushspec_materializes_threshold_approval_against_runtime_policy_hash() {
-    let approver_a = chio_core::Keypair::generate().public_key().to_hex();
-    let approver_b = chio_core::Keypair::generate().public_key().to_hex();
+    let approver_a = chio_core::Keypair::generate().public_key().to_text();
+    let approver_b = chio_core::Keypair::generate().public_key().to_text();
     let policy_dir = std::env::temp_dir().join(format!(
         "chio-threshold-policy-{}-{}",
         std::process::id(),

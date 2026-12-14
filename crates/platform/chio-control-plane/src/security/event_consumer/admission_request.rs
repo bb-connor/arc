@@ -14,7 +14,6 @@ impl AttestedFindingAdmissionArtifacts {
                     operator_capability,
                     governed_intent,
                     submission_proof,
-                    authority_attestation,
                     threshold_proposal,
                     approval_tokens,
                 } = *payload;
@@ -30,7 +29,6 @@ impl AttestedFindingAdmissionArtifacts {
                     fresh,
                     authorization,
                     artifact_ref,
-                    authority_attestation,
                     threshold_proposal,
                     approval_tokens,
                 )
@@ -54,7 +52,6 @@ impl AttestedFindingAdmissionArtifacts {
                     operator_capability,
                     governed_intent,
                     submission_proof,
-                    authority_attestation,
                     threshold_proposal,
                     approval_tokens,
                 } = *payload;
@@ -68,7 +65,6 @@ impl AttestedFindingAdmissionArtifacts {
                     response_plan,
                     authorization,
                     artifact_ref,
-                    authority_attestation,
                     threshold_proposal,
                     approval_tokens,
                 )

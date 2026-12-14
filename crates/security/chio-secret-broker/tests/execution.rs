@@ -1,4 +1,4 @@
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
 use chio_secret_broker::capability::{issue_capability, verify_capability};
 use chio_secret_broker::proof::{body_digest, issue_request_proof, verify_request_proof};
 use chio_secret_broker::protocol::{
@@ -28,14 +28,14 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
             response_limit_bytes: 1024,
         },
     };
-    let issuer_backend = Ed25519Backend::new(issuer.clone());
+    let issuer_backend = issuer.clone();
     let capability = issue_capability(
         BrokerCapabilityBody {
             schema: BROKER_CAPABILITY_SCHEMA.to_string(),
             issuer: issuer.public_key(),
             capability_id: "broker-capability".to_string(),
             parent_capability_id: "parent-capability".to_string(),
-            subject: caller.public_key(),
+            subject: caller.public_key().id(),
             audience: "broker-service".to_string(),
             issued_at_unix_seconds: 10,
             not_before_unix_seconds: 10,
@@ -65,7 +65,6 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
             revocation_id: "broker-revocation".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: caller.public_key(),
                 nonce_ttl_seconds: 30,
             },
         },
@@ -90,6 +89,11 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
             capability,
             proof,
             request,
+            keys: chio_secret_broker::protocol::SubjectKey::new(
+                caller.public_key().id(),
+                caller.public_key(),
+            )
+            .test_expect("subject key"),
         },
     )
 }
@@ -120,13 +124,27 @@ fn capability_and_proof_reject_single_field_tampering() {
         true,
     )
     .test_expect("capability");
-    verify_request_proof(&request.proof, &request.capability, &request.request, 20, 1)
-        .test_expect("proof");
+    verify_request_proof(
+        &request.proof,
+        &request.capability,
+        subject_key(&request),
+        &request.request,
+        20,
+        1,
+    )
+    .test_expect("proof");
 
     let mut changed = request.clone();
     changed.request.options.timeout_ms = 499;
     denied(
-        verify_request_proof(&changed.proof, &changed.capability, &changed.request, 20, 1),
+        verify_request_proof(
+            &changed.proof,
+            &changed.capability,
+            subject_key(&changed),
+            &changed.request,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
@@ -187,7 +205,7 @@ fn capability_signature_rejects_each_bound_field_tamper() {
         ),
         (
             "/body/subject",
-            serde_json::json!(Keypair::from_seed(&[8; 32]).public_key()),
+            serde_json::json!(Keypair::from_seed(&[8; 32]).public_key().id()),
         ),
         ("/body/audience", serde_json::json!("other-audience")),
         ("/body/issuedAtUnixSeconds", serde_json::json!(9)),
@@ -241,10 +259,6 @@ fn capability_signature_rejects_each_bound_field_tamper() {
         ("/body/brokerQuotaKeyId", serde_json::json!("other-quota")),
         ("/body/maximumExecutions", serde_json::json!(3)),
         ("/body/revocationId", serde_json::json!("other-revocation")),
-        (
-            "/body/proof/callerPublicKey",
-            serde_json::json!(Keypair::from_seed(&[7; 32]).public_key()),
-        ),
         ("/body/proof/nonceTtlSeconds", serde_json::json!(29)),
     ];
     for (pointer, replacement) in mutations {
@@ -255,7 +269,6 @@ fn capability_signature_rejects_each_bound_field_tamper() {
         match pointer {
             "/body/schema" => invalid(result, "unsupported broker capability schema"),
             "/body/issuer" | "/body/audience" => denied(result, CAPABILITY_TRUST),
-            "/body/subject" | "/body/proof/callerPublicKey" => invalid(result, CAPABILITY_BOUNDS),
             _ => denied(result, CAPABILITY_SIGNATURE),
         }
     }
@@ -269,28 +282,56 @@ fn proof_rejects_body_path_header_option_key_stale_and_future_changes() {
     let mut changed = request.request.clone();
     changed.body.push(0);
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut changed = request.request.clone();
     changed.destination.exact_path_and_query = "/v1?x=2".to_string();
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut changed = request.request.clone();
     changed.headers[0].value = b"text/plain".to_vec();
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut changed = request.request.clone();
     changed.headers.clear();
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
@@ -302,37 +343,79 @@ fn proof_rejects_body_path_header_option_key_stale_and_future_changes() {
         .headers
         .sort_by(|left, right| left.name.cmp(&right.name));
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut changed = request.request.clone();
     changed.options.streaming = true;
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut changed = request.request.clone();
     changed.options.timeout_ms = 499;
     denied(
-        verify_request_proof(proof, &request.capability, &changed, 20, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &changed,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     let mut wrong_key = request.proof.clone();
-    wrong_key.body.authority_key = Keypair::from_seed(&[9; 32]).public_key();
+    wrong_key.body.signer = Keypair::from_seed(&[9; 32]).public_key().id();
     denied(
-        verify_request_proof(&wrong_key, &request.capability, &request.request, 20, 1),
+        verify_request_proof(
+            &wrong_key,
+            &request.capability,
+            subject_key(&request),
+            &request.request,
+            20,
+            1,
+        ),
         PROOF_UNBOUND,
     );
 
     denied(
-        verify_request_proof(proof, &request.capability, &request.request, 51, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &request.request,
+            51,
+            1,
+        ),
         PROOF_WINDOW,
     );
     denied(
-        verify_request_proof(proof, &request.capability, &request.request, 10, 1),
+        verify_request_proof(
+            proof,
+            &request.capability,
+            subject_key(&request),
+            &request.request,
+            10,
+            1,
+        ),
         PROOF_WINDOW,
     );
 }
@@ -373,6 +456,10 @@ fn refusal<T>(result: Result<T, BrokerError>, code: &str) -> BrokerError {
 }
 
 #[track_caller]
+fn subject_key(request: &BrokerExecuteRequest) -> &chio_core_types::PublicKey {
+    request.subject_key().test_expect("subject key")
+}
+
 fn denied<T>(result: Result<T, BrokerError>, message: &str) {
     let error = refusal(result, "authorization_denied");
     assert!(
@@ -406,7 +493,49 @@ const PROOF_UNBOUND: &str = "request proof does not bind the complete request";
 const PROOF_WINDOW: &str =
     "request proof is outside the capability interval, stale, or from the future";
 const CAPABILITY_SIGNATURE: &str = "broker capability signature is invalid";
-const CAPABILITY_TRUST: &str = "broker capability issuer, algorithm, or audience is invalid";
+const CAPABILITY_TRUST: &str = "broker capability issuer or audience is invalid";
 const CAPABILITY_BOUNDS: &str =
     "broker capability identity, time, adapter, or execution bound is invalid";
 const HEADER_ORDER: &str = "caller headers must be strictly sorted without duplicates";
+
+fn key_entry(id: &str, key: &chio_core_types::PublicKey) -> serde_json::Value {
+    let mut entry = serde_json::Map::new();
+    entry.insert(id.to_string(), serde_json::json!(key));
+    serde_json::Value::Object(entry)
+}
+
+#[test]
+fn execute_keys_hold_exactly_the_capability_subject() {
+    let (_, caller, request) = fixture();
+    assert_eq!(
+        request.subject_key().test_expect("subject key"),
+        &caller.public_key()
+    );
+    let bytes = serde_json::to_vec(&request).test_expect("encode");
+    let original: serde_json::Value = serde_json::from_slice(&bytes).test_expect("value");
+    let other = Keypair::from_seed(&[11; 32]).public_key();
+
+    let mut foreign = original.clone();
+    foreign["keys"] = key_entry(&other.id().to_hex(), &other);
+    let decoded = decode_execute_request(&serde_json::to_vec(&foreign).test_expect("encode"))
+        .test_expect("decode");
+    assert!(decoded.subject_key().is_err());
+
+    let mut relabeled = original.clone();
+    relabeled["keys"] = key_entry(&caller.public_key().id().to_hex(), &other);
+    malformed_shape(decode_execute_request(
+        &serde_json::to_vec(&relabeled).test_expect("encode"),
+    ));
+
+    let mut doubled = original.clone();
+    doubled["keys"][other.id().to_hex()] = serde_json::json!(other);
+    malformed_shape(decode_execute_request(
+        &serde_json::to_vec(&doubled).test_expect("encode"),
+    ));
+
+    let mut empty = original;
+    empty["keys"] = serde_json::json!({});
+    malformed_shape(decode_execute_request(
+        &serde_json::to_vec(&empty).test_expect("encode"),
+    ));
+}

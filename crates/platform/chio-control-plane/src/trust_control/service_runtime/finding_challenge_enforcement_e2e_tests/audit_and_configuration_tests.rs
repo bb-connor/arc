@@ -1804,7 +1804,7 @@ fn finding_challenge_an_expired_reservation_neither_wedges_nor_inflates_the_clai
             reservation_id: "reservation-abandoned",
             purchase_intent_id: "intent-abandoned",
             authoritative_payment_operation_id: "payment-abandoned",
-            payer_hex: &keypair(41).public_key().to_hex(),
+            payer_hex: &keypair(41).public_key().id().to_hex(),
             agent_id: "agent-buyer-01",
             payout_destination: EVM_BUYER_DESTINATION,
             finding_id: &finding.finding_id,

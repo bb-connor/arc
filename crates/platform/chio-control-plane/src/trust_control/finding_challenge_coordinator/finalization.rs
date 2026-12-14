@@ -34,11 +34,12 @@ impl FindingChallengeCoordinator {
         if liability.state != FindingLiabilityState::Finalizing {
             return Err(ChallengeCoordinatorError::LiabilityState("finalizing"));
         }
-        let durable_seller = PublicKey::from_hex(&liability.seller_hex).map_err(|_| {
-            ChallengeCoordinatorError::ChallengeStore(
-                "liability carries an invalid durable seller key".to_owned(),
-            )
-        })?;
+        let durable_seller =
+            chio_core::crypto::KeyId::from_hex(&liability.seller_hex).map_err(|_| {
+                ChallengeCoordinatorError::ChallengeStore(
+                    "liability carries an invalid durable seller key".to_owned(),
+                )
+            })?;
         if seller != &durable_seller {
             return Err(ChallengeCoordinatorError::LiabilityIdentity("seller"));
         }
@@ -139,11 +140,9 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         let (_, finalization_status) =
             self.resolve_live_role(&self.finalization_pin, now, now, "finalization")?;
-        let refreshed = SignedFindingChallengeEnforcement::sign_with_backend(
-            body,
-            self.finalization_authority.as_ref(),
-        )
-        .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let refreshed =
+            SignedFindingChallengeEnforcement::sign(body, self.finalization_authority.as_ref())
+                .map_err(|_| ChallengeCoordinatorError::Signing)?;
 
         self.require_live_settlement_observer(bond_snapshot, now)?;
         let (settlement_observer, settlement_observer_status) = self.resolve_live_role(
@@ -260,7 +259,10 @@ impl FindingChallengeCoordinator {
     /// confirmed for this liability and this penalty, and the anchored
     /// evidence leaf is fenced under its own key so one proof can
     /// authorize one impairment and no more.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn finalize(
         &self,
         liability_key: &str,
@@ -286,11 +288,12 @@ impl FindingChallengeCoordinator {
         if liability.state != FindingLiabilityState::Finalizing {
             return Err(ChallengeCoordinatorError::LiabilityState("finalizing"));
         }
-        let durable_seller = PublicKey::from_hex(&liability.seller_hex).map_err(|_| {
-            ChallengeCoordinatorError::ChallengeStore(
-                "liability carries an invalid durable seller key".to_owned(),
-            )
-        })?;
+        let durable_seller =
+            chio_core::crypto::KeyId::from_hex(&liability.seller_hex).map_err(|_| {
+                ChallengeCoordinatorError::ChallengeStore(
+                    "liability carries an invalid durable seller key".to_owned(),
+                )
+            })?;
         if seller != &durable_seller {
             return Err(ChallengeCoordinatorError::LiabilityIdentity("seller"));
         }
