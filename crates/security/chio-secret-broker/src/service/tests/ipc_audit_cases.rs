@@ -1313,7 +1313,7 @@ fn audit_evidence_verifier_recomputes_every_external_trust_binding() {
                 wrong_policy_trust,
             ),
         ),
-        "governed admin approval subject, intent, decision, or approver is invalid",
+        "governed admin approval subject, intent, or decision is invalid",
     );
 
     let mut wrong_provider_trust = audit_trust(&fixture);
