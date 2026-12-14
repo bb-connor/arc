@@ -4,9 +4,7 @@
 
 pub mod claims;
 pub mod context;
-pub mod disclosure;
 pub mod error;
-pub mod issuer;
 pub mod oracle;
 pub mod proof_package;
 pub mod report;

@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS finding_status_epochs (
         AND length(signed_epoch_bytes) BETWEEN 1 AND 262144
     ),
     operator_key TEXT NOT NULL
-        CHECK (typeof(operator_key) = 'text' AND length(operator_key) BETWEEN 1 AND 4096 AND instr(operator_key, char(0)) = 0 AND octet_length(operator_key) <= 16384),
+        CHECK (typeof(operator_key) = 'text' AND length(operator_key) = 64 AND instr(operator_key, char(0)) = 0 AND octet_length(operator_key) = 64 AND operator_key NOT GLOB '*[^0-9a-f]*'),
     operator_key_epoch INTEGER NOT NULL CHECK (operator_key_epoch >= 0),
     operator_authorization_sha256 TEXT NOT NULL CHECK (
         typeof(operator_authorization_sha256) = 'text'
@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS finding_status_feed_floors (
         AND signed_epoch_sha256 NOT GLOB '*[^0-9a-f]*'
     ),
     operator_key TEXT NOT NULL
-        CHECK (typeof(operator_key) = 'text' AND length(operator_key) BETWEEN 1 AND 4096 AND instr(operator_key, char(0)) = 0 AND octet_length(operator_key) <= 16384),
+        CHECK (typeof(operator_key) = 'text' AND length(operator_key) = 64 AND instr(operator_key, char(0)) = 0 AND octet_length(operator_key) = 64 AND operator_key NOT GLOB '*[^0-9a-f]*'),
     operator_key_epoch INTEGER NOT NULL CHECK (operator_key_epoch >= 0),
     operator_authorization_sha256 TEXT NOT NULL CHECK (
         typeof(operator_authorization_sha256) = 'text'

@@ -3,12 +3,15 @@ use std::fs;
 
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use std::sync::Arc;
+
+use chio_core::crypto::{registered_wrapper_schema_role, Keypair, RoleSigner};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_finding::{
     compute_allocation_id, FindingBondBacking, FindingBondClass, FindingCollateralVault,
     FINDING_BOND_BACKING_SCHEMA_V1,
 };
+use chio_test_support::ctx::TestUnwrap;
 use tempfile::TempDir;
 
 use super::*;
@@ -66,6 +69,12 @@ fn hex64(character: char) -> String {
     character.to_string().repeat(64)
 }
 
+/// A body ref spelled by 64 hex characters, for statements the store binds
+/// without resolving.
+fn body_ref(hex: &str) -> SignedBodyRef {
+    SignedBodyRef::from_hex(hex).test_unwrap("body ref hex")
+}
+
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
 }
@@ -81,7 +90,9 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
     body: &T,
     signer: &Keypair,
 ) -> String {
-    let signed = SignedExportEnvelope::sign(body.clone(), signer).expect("sign envelope");
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
+    let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
+    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }
@@ -94,6 +105,7 @@ fn publish_finding(market: &SqliteFindingMarketStore) {
             &FindingRecordInput {
                 finding_id: &finding_id,
                 artifact_json: &artifact,
+                artifact_ref: body_ref(&chio_core::sha256_hex(artifact.as_bytes())),
                 topic: "purchase-store-test",
                 context_sha256: &hex64('0'),
                 issued_at: 1_700_000_000,
@@ -203,15 +215,15 @@ fn backing_body(ledger_account: &str, listing_id: &str) -> FindingBondBacking {
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: keypair(21).public_key(),
-        seller: keypair(22).public_key(),
-        authorization_envelope_sha256: hex64('1'),
+        collateral_authority: keypair(21).public_key().id(),
+        seller: keypair(22).public_key().id(),
+        authorization_ref: body_ref(&hex64('1')),
         finding_id: hex64('a'),
         listing_id: listing_id.to_string(),
-        terms_envelope_sha256: hex64('2'),
-        profile_envelope_sha256: hex64('3'),
+        terms_ref: body_ref(&hex64('2')),
+        profile_ref: body_ref(&hex64('3')),
         fee_requirement_sha256: hex64('4'),
-        fee_schedule_envelope_sha256: hex64('5'),
+        fee_schedule_ref: body_ref(&hex64('5')),
         bond_class: FindingBondClass::Listing,
         locked_amount: usd(500),
         maximum_sale_exposure: usd(REGISTERED_EXPOSURE_CAP),

@@ -907,7 +907,12 @@ fn admission_schema_other_than_current_is_refused() -> AnchoredTestResult {
         let error = crate::test_schema::apply(
             &mut connection,
             crate::serving_owner::SERVING_NAMESPACES,
-            initialize_admission_operation_schema,
+            |schema| {
+            initialize_admission_operation_schema(
+                schema,
+                &chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities,
+            )
+        },
             |error| invariant(error.to_string()),
         )
         .err()
@@ -933,7 +938,12 @@ fn unstamped_provisioned_admission_store_is_refused() -> AnchoredTestResult {
     let error = crate::test_schema::apply(
         &mut connection,
         crate::serving_owner::SERVING_NAMESPACES,
-        initialize_admission_operation_schema,
+        |schema| {
+            initialize_admission_operation_schema(
+                schema,
+                &chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities,
+            )
+        },
         |error| invariant(error.to_string()),
     )
     .err()

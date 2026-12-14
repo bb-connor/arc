@@ -54,6 +54,36 @@ impl SqliteFindingChallengeStore {
             )
             .transpose()
     }
+
+    /// Body ref of the exact signed filing retained for one challenge. A
+    /// signed outcome binds the challenge by this ref, never by envelope
+    /// bytes, so the ref is derived from the retained filing whose digest
+    /// matches the challenge row.
+    pub(super) fn retained_challenge_ref(
+        &self,
+        challenge_id: &str,
+        challenge: &FindingChallengeRecord,
+    ) -> Result<SignedBodyRef, FindingChallengeStoreError> {
+        let submission = self
+            .get_challenge_submission(challenge_id)?
+            .ok_or_else(|| {
+                invariant("challenge has no retained signed filing to bind its outcome")
+            })?;
+        if submission.challenge_envelope_sha256 != challenge.challenge_envelope_sha256 {
+            return Err(invariant(
+                "retained challenge filing does not match the challenge row digest",
+            ));
+        }
+        let signed: SignedFindingChallenge = chio_core::canonical::UntrustedJsonText::from_wire(
+            &submission.challenge_envelope_json,
+            MAX_CHALLENGE_ENVELOPE_BYTES,
+        )
+        .and_then(|input| input.decode_signed())
+        .map_err(|_| invariant("retained challenge filing is not a signed challenge"))?;
+        signed
+            .body_ref()
+            .map_err(|_| invariant("retained challenge filing has no computable body ref"))
+    }
 }
 
 pub(super) fn store_challenge_submission_tx(

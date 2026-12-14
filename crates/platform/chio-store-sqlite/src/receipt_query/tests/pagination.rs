@@ -2,13 +2,11 @@ use chio_core::receipt::decision::Decision;
 use chio_kernel::receipt_query::ReceiptQuery;
 use chio_kernel::{ReceiptStore, MAX_QUERY_LIMIT};
 
-use crate::receipt_store::SqliteReceiptStore;
-
-use super::support::{make_receipt, temp_sqlite_path};
+use super::support::{make_receipt, open_store, temp_sqlite_path};
 #[test]
 fn test_query_cursor_pagination() {
     let (_path_dir, path) = temp_sqlite_path("rq-cursor");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..5usize {
         let r = make_receipt(
@@ -62,7 +60,7 @@ fn test_query_cursor_pagination() {
 #[test]
 fn test_query_cursor_pagination_pages() {
     let (_path_dir, path) = temp_sqlite_path("rq-cursor-pages");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..7usize {
         let r = make_receipt(
@@ -118,7 +116,7 @@ fn test_query_cursor_pagination_pages() {
 #[test]
 fn test_query_next_cursor_some_when_more() {
     let (_path_dir, path) = temp_sqlite_path("rq-next-cursor-some");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..5usize {
         let r = make_receipt(
@@ -155,7 +153,7 @@ fn test_query_next_cursor_some_when_more() {
 #[test]
 fn test_query_next_cursor_none_when_last_page() {
     let (_path_dir, path) = temp_sqlite_path("rq-next-cursor-none");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..3usize {
         let r = make_receipt(
@@ -191,7 +189,7 @@ fn test_query_next_cursor_none_when_last_page() {
 #[test]
 fn test_query_total_count() {
     let (_path_dir, path) = temp_sqlite_path("rq-total-count");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     for i in 0..10usize {
         let r = make_receipt(
@@ -227,7 +225,7 @@ fn test_query_total_count() {
 #[test]
 fn test_query_limit_capped() {
     let (_path_dir, path) = temp_sqlite_path("rq-limit-capped");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // Insert MAX_QUERY_LIMIT + 10 receipts.
     for i in 0..(MAX_QUERY_LIMIT + 10) {
@@ -270,7 +268,7 @@ fn test_query_cursor_u64_max_returns_empty() {
     // Querying with cursor=u64::MAX means "return receipts with seq > u64::MAX",
     // which is impossible -- the result must always be empty.
     let (_path_dir, path) = temp_sqlite_path("rq-cursor-u64max");
-    let store = SqliteReceiptStore::open(&path).unwrap();
+    let store = open_store(&path).unwrap();
 
     // Insert a few receipts so the store is non-empty.
     for i in 0..5usize {

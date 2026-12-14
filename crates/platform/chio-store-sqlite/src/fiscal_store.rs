@@ -2,10 +2,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::{sha256_hex, Keypair, StoreMutationFence};
+use chio_core::crypto::{RoleKeyResolver, RoleSigner, Signer};
+use chio_core::receipt::lineage::SignedBodyRef;
+use chio_core::{sha256_hex, StoreMutationFence};
 use chio_fiscal::{
     fee_schedule::SignedOpenMarketFeeSchedule, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalAuthorityState, FiscalCharterRegistry, FiscalDomain,
+    FiscalEnrollment,
     FiscalGenesisPolicy, FiscalParams, FiscalProposalAdmissionBuilder,
     FiscalProposalAdmissionState, FiscalProposalAdmissionStatus, FiscalRuntimeAdapterRegistry,
     FiscalScheduleHead, FiscalStagedTransition, SignedFiscalActivation, SignedFiscalProposal,
@@ -76,8 +79,8 @@ impl FiscalStageStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiscalStagedTransitionRecord {
     pub transition_id: String,
-    pub current_checkpoint_digest: String,
-    pub next_checkpoint_digest: String,
+    pub current_checkpoint_ref: String,
+    pub next_checkpoint_ref: String,
     pub proof_json: Vec<u8>,
     pub status: FiscalStageStatus,
     pub stage_version: u64,
@@ -87,7 +90,7 @@ pub struct FiscalStagedTransitionRecord {
 pub struct FiscalFeeScheduleBindingRecord {
     pub fee_schedule_id: String,
     pub fiscal_schedule_id: String,
-    pub fiscal_schedule_digest: String,
+    pub fiscal_schedule_ref: String,
     pub envelope_digest: String,
 }
 
@@ -110,49 +113,49 @@ struct FiscalProjectionCommit<'a> {
 struct FiscalGenesisSnapshot<'a> {
     policy: &'a FiscalGenesisPolicy,
     authority: &'a FiscalAuthorityState,
-    charter_digest: &'a str,
-    readiness_digest: &'a str,
-    checkpoint_digest: &'a str,
+    charter_ref: SignedBodyRef,
+    readiness_ref: SignedBodyRef,
+    checkpoint_ref: SignedBodyRef,
 }
 
 struct PreparedFiscalActivationMutation {
     transition_id: String,
     activation_id: String,
-    activation_digest: String,
+    activation_ref: String,
     admission_id: String,
-    admission_digest: String,
+    admission_ref: String,
     expected_admission_version: u64,
     expected_admission_json: Vec<u8>,
     activated_admission_version: u64,
     activated_admission_json: Vec<u8>,
     candidate_schedule_id: String,
-    candidate_schedule_digest: String,
+    candidate_schedule_ref: String,
     predecessor_schedule_id: Option<String>,
-    predecessor_schedule_digest: Option<String>,
+    predecessor_schedule_ref: Option<String>,
 }
 
 struct PreparedFiscalRotationScheduleMutation {
     domain: FiscalDomain,
     candidate_schedule_id: String,
-    candidate_schedule_digest: String,
+    candidate_schedule_ref: String,
     predecessor_schedule_id: String,
-    predecessor_schedule_digest: String,
+    predecessor_schedule_ref: String,
 }
 
 struct PreparedFiscalRotationMutation {
     transition_id: String,
     activation_id: String,
-    activation_digest: String,
+    activation_ref: String,
     admission_id: String,
-    admission_digest: String,
+    admission_ref: String,
     expected_admission_version: u64,
     expected_admission_json: Vec<u8>,
     activated_admission_version: u64,
     activated_admission_json: Vec<u8>,
     successor_charter_id: String,
-    successor_charter_digest: String,
+    successor_charter_ref: String,
     predecessor_charter_id: String,
-    predecessor_charter_digest: String,
+    predecessor_charter_ref: String,
     schedules: Vec<PreparedFiscalRotationScheduleMutation>,
 }
 
@@ -236,12 +239,12 @@ impl SqliteFiscalStore {
         policy.validate(charter)?;
         authority.validate()?;
         if checkpoint.body().continuity_sequence != 0
-            || authority.finalized_checkpoint_digest != checkpoint.digest()
+            || authority.finalized_checkpoint_ref != checkpoint.body_ref()
             || authority.genesis_policy_id != policy.policy_id
             || authority.genesis_policy_digest != policy.digest()?
             || authority.current_charter_id != charter.body().charter_id
-            || authority.current_charter_digest != charter.digest()
-            || checkpoint.body().runtime_readiness_digest != readiness.digest()
+            || authority.current_charter_ref != charter.body_ref()
+            || checkpoint.body().runtime_readiness_ref != readiness.body_ref()
         {
             return Err(invariant("fiscal genesis bindings do not match"));
         }
@@ -254,9 +257,9 @@ impl SqliteFiscalStore {
         let snapshot_digest = canonical_digest(&FiscalGenesisSnapshot {
             policy,
             authority,
-            charter_digest: charter.digest(),
-            readiness_digest: readiness.digest(),
-            checkpoint_digest: checkpoint.digest(),
+            charter_ref: charter.body_ref(),
+            readiness_ref: readiness.body_ref(),
+            checkpoint_ref: checkpoint.body_ref(),
         })?;
 
         let mut connection = self.connection()?;
@@ -296,10 +299,10 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         transaction
             .execute(
-                "INSERT INTO fiscal_charters (charter_id, charter_digest, charter_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, 'pinned', ?4)",
+                "INSERT INTO fiscal_charters (charter_id, charter_ref, charter_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, 'pinned', ?4)",
                 params![
                     &charter.body().charter_id,
-                    charter.digest(),
+                    charter.body_ref().to_hex(),
                     sqlite_i64(charter.body().sequence, "charter sequence")?,
                     &charter_json,
                 ],
@@ -307,10 +310,10 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         transaction
             .execute(
-                "INSERT INTO fiscal_runtime_readiness (readiness_id, readiness_digest, readiness_sequence, registry_json, signed_json) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO fiscal_runtime_readiness (readiness_id, readiness_ref, readiness_sequence, registry_json, signed_json) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     &readiness.body().readiness_id,
-                    readiness.digest(),
+                    readiness.body_ref().to_hex(),
                     sqlite_i64(readiness.body().readiness_sequence, "readiness sequence")?,
                     &registry_json,
                     &readiness_json,
@@ -319,14 +322,14 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         transaction
             .execute(
-                "INSERT INTO fiscal_continuity_checkpoints (checkpoint_digest, continuity_sequence, status, signed_json) VALUES (?1, 0, 'finalized', ?2)",
-                params![checkpoint.digest(), &checkpoint_json],
+                "INSERT INTO fiscal_continuity_checkpoints (checkpoint_ref, continuity_sequence, status, signed_json) VALUES (?1, 0, 'finalized', ?2)",
+                params![checkpoint.body_ref().to_hex(), &checkpoint_json],
             )
             .map_err(sqlite_error)?;
         transaction
             .execute(
-                "INSERT INTO fiscal_authority_state (singleton, state_json, finalized_checkpoint_digest, state_version) VALUES (1, ?1, ?2, 1)",
-                params![&authority_json, checkpoint.digest()],
+                "INSERT INTO fiscal_authority_state (singleton, state_json, finalized_checkpoint_ref, state_version) VALUES (1, ?1, ?2, 1)",
+                params![&authority_json, checkpoint.body_ref().to_hex()],
             )
             .map_err(sqlite_error)?;
         append_projection_commit(
@@ -351,8 +354,8 @@ impl SqliteFiscalStore {
             "fiscal_proposals",
             "proposal_id",
             &proposal.body().proposal_id,
-            "proposal_digest",
-            proposal.digest(),
+            "proposal_ref",
+            &proposal.body_ref().to_hex(),
             &json,
             "persist_proposal",
             fence,
@@ -369,7 +372,7 @@ impl SqliteFiscalStore {
         current_charter: &VerifiedFiscalCharter,
         admission_authority_id: &str,
         signer_key_epoch: u64,
-        signer: &Keypair,
+        signer: &RoleSigner,
         admitted_at: u64,
         fence: &StoreMutationFence,
     ) -> Result<VerifiedFiscalProposalAdmission, FiscalStoreError> {
@@ -377,9 +380,9 @@ impl SqliteFiscalStore {
         let transaction = self.begin_write(&mut connection, fence)?;
         let proposal_present = transaction
             .query_row(
-                "SELECT proposal_digest = ?1 AND signed_json = ?2 FROM fiscal_proposals WHERE proposal_id = ?3",
+                "SELECT proposal_ref = ?1 AND signed_json = ?2 FROM fiscal_proposals WHERE proposal_id = ?3",
                 params![
-                    proposal.digest(),
+                    proposal.body_ref().to_hex(),
                     canonical_json_bytes(proposal.signed()).map_err(canonical_error)?,
                     &proposal.body().proposal_id,
                 ],
@@ -390,9 +393,9 @@ impl SqliteFiscalStore {
             .unwrap_or(false);
         let charter_present = transaction
             .query_row(
-                "SELECT charter_digest = ?1 AND signed_json = ?2 AND lifecycle_state IN ('pinned', 'active') FROM fiscal_charters WHERE charter_id = ?3",
+                "SELECT charter_ref = ?1 AND signed_json = ?2 AND lifecycle_state IN ('pinned', 'active') FROM fiscal_charters WHERE charter_id = ?3",
                 params![
-                    current_charter.digest(),
+                    current_charter.body_ref().to_hex(),
                     current_charter.canonical_bytes()?,
                     &current_charter.body().charter_id,
                 ],
@@ -433,7 +436,10 @@ impl SqliteFiscalStore {
             current_charter.body().governing_operator_id.clone(),
             admission_authority_id.to_owned(),
             signer_key_epoch,
-            signer.public_key(),
+            signer
+                .public_key()
+                .map_err(|_| invariant("fiscal admission signer is unavailable"))?
+                .id(),
         )?])?;
         let admission = VerifiedFiscalProposalAdmission::verify(
             signed,
@@ -455,10 +461,10 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         let admission_inserted = transaction
             .execute(
-                "INSERT INTO fiscal_proposal_admissions (admission_id, admission_digest, admitted_at, status, state_version, state_json) VALUES (?1, ?2, ?3, 'admitted', 1, ?4)",
+                "INSERT INTO fiscal_proposal_admissions (admission_id, admission_ref, admitted_at, status, state_version, state_json) VALUES (?1, ?2, ?3, 'admitted', 1, ?4)",
                 params![
                     &admission.body().admission_id,
-                    admission.digest(),
+                    admission.body_ref().to_hex(),
                     sqlite_i64(admitted_at, "admitted_at")?,
                     &state_json,
                 ],
@@ -490,14 +496,14 @@ impl SqliteFiscalStore {
         let transaction = self.begin_write(&mut connection, fence)?;
         if let Some((digest, stored)) = transaction
             .query_row(
-                "SELECT charter_digest, signed_json FROM fiscal_charters WHERE charter_id = ?1",
+                "SELECT charter_ref, signed_json FROM fiscal_charters WHERE charter_id = ?1",
                 [&charter.body().charter_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )
             .optional()
             .map_err(sqlite_error)?
         {
-            if digest != charter.digest() || stored != json {
+            if digest != charter.body_ref().to_hex() || stored != json {
                 return Err(FiscalStoreError::Conflict);
             }
             transaction.commit().map_err(sqlite_error)?;
@@ -505,10 +511,10 @@ impl SqliteFiscalStore {
         }
         transaction
             .execute(
-                "INSERT INTO fiscal_charters (charter_id, charter_digest, charter_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, 'proposed', ?4)",
+                "INSERT INTO fiscal_charters (charter_id, charter_ref, charter_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, 'proposed', ?4)",
                 params![
                     &charter.body().charter_id,
-                    charter.digest(),
+                    charter.body_ref().to_hex(),
                     sqlite_i64(charter.body().sequence, "charter sequence")?,
                     &json,
                 ],
@@ -521,7 +527,7 @@ impl SqliteFiscalStore {
             &projection_key,
             1,
             "persist_fiscal_charter",
-            charter.digest(),
+            &charter.body_ref().to_hex(),
         )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)
@@ -533,7 +539,7 @@ impl SqliteFiscalStore {
         fence: &StoreMutationFence,
     ) -> Result<(), FiscalStoreError> {
         let json = schedule.canonical_bytes()?;
-        let digest = sha256_hex(&json);
+        let digest = schedule.body_ref().to_hex();
         let domain_json = String::from_utf8(
             canonical_json_bytes(&schedule.body().domain).map_err(canonical_error)?,
         )
@@ -542,7 +548,7 @@ impl SqliteFiscalStore {
         let transaction = self.begin_write(&mut connection, fence)?;
         if let Some((stored_digest, stored)) = transaction
             .query_row(
-                "SELECT schedule_digest, signed_json FROM fiscal_schedules WHERE schedule_id = ?1",
+                "SELECT schedule_ref, signed_json FROM fiscal_schedules WHERE schedule_id = ?1",
                 [&schedule.body().schedule_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )
@@ -557,7 +563,7 @@ impl SqliteFiscalStore {
         }
         transaction
             .execute(
-                "INSERT INTO fiscal_schedules (schedule_id, schedule_digest, domain_json, schedule_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, ?4, 'staged', ?5)",
+                "INSERT INTO fiscal_schedules (schedule_id, schedule_ref, domain_json, schedule_sequence, lifecycle_state, signed_json) VALUES (?1, ?2, ?3, ?4, 'staged', ?5)",
                 params![
                     &schedule.body().schedule_id,
                     &digest,
@@ -591,7 +597,7 @@ impl SqliteFiscalStore {
         let transaction = self.begin_write(&mut connection, fence)?;
         if let Some((digest, stored_registry, stored_signed)) = transaction
             .query_row(
-                "SELECT readiness_digest, registry_json, signed_json FROM fiscal_runtime_readiness WHERE readiness_id = ?1",
+                "SELECT readiness_ref, registry_json, signed_json FROM fiscal_runtime_readiness WHERE readiness_id = ?1",
                 [&readiness.body().readiness_id],
                 |row| {
                     Ok((
@@ -604,7 +610,7 @@ impl SqliteFiscalStore {
             .optional()
             .map_err(sqlite_error)?
         {
-            if digest != readiness.digest()
+            if digest != readiness.body_ref().to_hex()
                 || stored_registry != registry_json
                 || stored_signed != signed_json
             {
@@ -615,10 +621,10 @@ impl SqliteFiscalStore {
         }
         transaction
             .execute(
-                "INSERT INTO fiscal_runtime_readiness (readiness_id, readiness_digest, readiness_sequence, registry_json, signed_json) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO fiscal_runtime_readiness (readiness_id, readiness_ref, readiness_sequence, registry_json, signed_json) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     &readiness.body().readiness_id,
-                    readiness.digest(),
+                    readiness.body_ref().to_hex(),
                     sqlite_i64(readiness.body().readiness_sequence, "readiness sequence")?,
                     &registry_json,
                     &signed_json,
@@ -632,7 +638,7 @@ impl SqliteFiscalStore {
             &projection_key,
             1,
             "persist_fiscal_readiness",
-            readiness.digest(),
+            &readiness.body_ref().to_hex(),
         )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)
@@ -670,7 +676,11 @@ impl SqliteFiscalStore {
         Ok(policy)
     }
 
-    pub fn load_charter_registry(&self) -> Result<FiscalCharterRegistry, FiscalStoreError> {
+    /// Reverify every stored charter under the independent `enrollment`.
+    pub fn load_charter_registry(
+        &self,
+        enrollment: &FiscalEnrollment,
+    ) -> Result<FiscalCharterRegistry, FiscalStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
         let mut statement = transaction
@@ -681,9 +691,9 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?
             .map(|row| {
                 let bytes = row.map_err(sqlite_error)?;
-                Ok(VerifiedFiscalCharter::from_canonical_bytes(&bytes)?
-                    .signed()
-                    .clone())
+                Ok(VerifiedFiscalCharter::from_canonical_bytes(
+                    &bytes, enrollment,
+                )?)
             })
             .collect::<Result<Vec<_>, FiscalStoreError>>()?;
         drop(statement);
@@ -693,15 +703,16 @@ impl SqliteFiscalStore {
 
     pub fn load_runtime_readiness(
         &self,
-        readiness_digest: &str,
+        readiness_ref: &str,
         policy: &FiscalGenesisPolicy,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<VerifiedFiscalRuntimeReadiness, FiscalStoreError> {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
         let (registry_json, signed_json) = transaction
             .query_row(
-                "SELECT registry_json, signed_json FROM fiscal_runtime_readiness WHERE readiness_digest = ?1",
-                [readiness_digest],
+                "SELECT registry_json, signed_json FROM fiscal_runtime_readiness WHERE readiness_ref = ?1",
+                [readiness_ref],
                 |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )
             .optional()
@@ -709,8 +720,13 @@ impl SqliteFiscalStore {
             .ok_or(FiscalStoreError::NotFound)?;
         let registry = FiscalRuntimeAdapterRegistry::from_canonical_bytes(&registry_json)?;
         let readiness =
-            VerifiedFiscalRuntimeReadiness::from_canonical_bytes(&signed_json, policy, registry)?;
-        if readiness.digest() != readiness_digest {
+            VerifiedFiscalRuntimeReadiness::from_canonical_bytes(
+                &signed_json,
+                policy,
+                registry,
+                keys,
+            )?;
+        if readiness.body_ref().to_hex() != readiness_ref {
             return Err(invariant(
                 "stored fiscal runtime readiness digest is invalid",
             ));
@@ -761,10 +777,10 @@ impl SqliteFiscalStore {
         lineage.reverse();
         let mut verified: Option<VerifiedFiscalSchedule> = None;
         for signed in lineage {
-            let charter = charters.resolve(&signed.body.charter_id, &signed.body.charter_digest)?;
+            let charter = charters.resolve(&signed.body.charter_id, &signed.body.charter_ref)?;
             let next = match verified.as_ref() {
                 Some(predecessor)
-                    if predecessor.body().charter_digest != signed.body.charter_digest =>
+                    if predecessor.body().charter_ref != signed.body.charter_ref =>
                 {
                     VerifiedFiscalSchedule::verify_rotation_replacement(
                         signed,
@@ -797,7 +813,7 @@ impl SqliteFiscalStore {
 
     pub fn load_signed_activations(&self) -> Result<Vec<SignedFiscalActivation>, FiscalStoreError> {
         self.load_signed_artifacts(
-            "SELECT activation.signed_json FROM fiscal_activations AS activation WHERE EXISTS(SELECT 1 FROM fiscal_staged_activation_mutations AS mutation JOIN fiscal_staged_transitions AS stage ON stage.transition_id = mutation.transition_id WHERE mutation.activation_id = activation.activation_id AND mutation.activation_digest = activation.activation_digest AND stage.status = 'db_finalized') OR EXISTS(SELECT 1 FROM fiscal_staged_rotation_mutations AS mutation JOIN fiscal_staged_transitions AS stage ON stage.transition_id = mutation.transition_id WHERE mutation.activation_id = activation.activation_id AND mutation.activation_digest = activation.activation_digest AND stage.status = 'db_finalized') ORDER BY activation.activation_id",
+            "SELECT activation.signed_json FROM fiscal_activations AS activation WHERE EXISTS(SELECT 1 FROM fiscal_staged_activation_mutations AS mutation JOIN fiscal_staged_transitions AS stage ON stage.transition_id = mutation.transition_id WHERE mutation.activation_id = activation.activation_id AND mutation.activation_ref = activation.activation_ref AND stage.status = 'db_finalized') OR EXISTS(SELECT 1 FROM fiscal_staged_rotation_mutations AS mutation JOIN fiscal_staged_transitions AS stage ON stage.transition_id = mutation.transition_id WHERE mutation.activation_id = activation.activation_id AND mutation.activation_ref = activation.activation_ref AND stage.status = 'db_finalized') ORDER BY activation.activation_id",
             "stored fiscal activation",
         )
     }
@@ -840,8 +856,8 @@ impl SqliteFiscalStore {
             "fiscal_approvals",
             "approval_id",
             &approval.body().approval_id,
-            "approval_digest",
-            approval.digest(),
+            "approval_ref",
+            &approval.body_ref().to_hex(),
             &json,
             "persist_approval",
             fence,
@@ -856,9 +872,9 @@ impl SqliteFiscalStore {
         let transaction = self.begin_read(&mut connection)?;
         let exact = transaction
             .query_row(
-                "SELECT approval_digest = ?1 AND signed_json = ?2 FROM fiscal_approvals WHERE approval_id = ?3",
+                "SELECT approval_ref = ?1 AND signed_json = ?2 FROM fiscal_approvals WHERE approval_id = ?3",
                 params![
-                    approval.digest(),
+                    approval.body_ref().to_hex(),
                     canonical_json_bytes(approval.signed()).map_err(canonical_error)?,
                     &approval.body().approval_id,
                 ],
@@ -881,7 +897,7 @@ impl SqliteFiscalStore {
         let transaction = self.begin_read(&mut connection)?;
         let (digest, status, version, json) = transaction
             .query_row(
-                "SELECT admission_digest, status, state_version, state_json FROM fiscal_proposal_admissions WHERE admission_id = ?1",
+                "SELECT admission_ref, status, state_version, state_json FROM fiscal_proposal_admissions WHERE admission_id = ?1",
                 [admission_id],
                 |row| {
                     Ok((
@@ -905,7 +921,7 @@ impl SqliteFiscalStore {
         };
         if canonical_json_bytes(&state).map_err(canonical_error)? != json
             || state.signed_admission.body.admission_id != admission_id
-            || state.admission_digest != digest
+            || state.admission_ref.to_hex() != digest
             || expected_status != status
             || sqlite_i64(state.version, "admission state version")? != version
         {
@@ -925,8 +941,8 @@ impl SqliteFiscalStore {
             "fiscal_activations",
             "activation_id",
             &activation.body().activation_id,
-            "activation_digest",
-            activation.digest(),
+            "activation_ref",
+            &activation.body_ref().to_hex(),
             &json,
             "persist_activation",
             fence,
@@ -1027,10 +1043,10 @@ impl SqliteFiscalStore {
         }
         let changed = match expected_version {
             None => transaction.execute(
-                "INSERT INTO fiscal_proposal_admissions (admission_id, admission_digest, admitted_at, status, state_version, state_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO fiscal_proposal_admissions (admission_id, admission_ref, admitted_at, status, state_version, state_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     id,
-                    &state.admission_digest,
+                    state.admission_ref.to_hex(),
                     sqlite_i64(state.signed_admission.body.admitted_at, "admitted_at")?,
                     status,
                     sqlite_i64(state.version, "admission state version")?,
@@ -1038,13 +1054,13 @@ impl SqliteFiscalStore {
                 ],
             ),
             Some(version) => transaction.execute(
-                "UPDATE fiscal_proposal_admissions SET status = ?1, state_version = ?2, state_json = ?3 WHERE admission_id = ?4 AND admission_digest = ?5 AND state_version = ?6",
+                "UPDATE fiscal_proposal_admissions SET status = ?1, state_version = ?2, state_json = ?3 WHERE admission_id = ?4 AND admission_ref = ?5 AND state_version = ?6",
                 params![
                     status,
                     sqlite_i64(state.version, "admission state version")?,
                     &state_json,
                     id,
-                    &state.admission_digest,
+                    state.admission_ref.to_hex(),
                     sqlite_i64(version, "expected admission state version")?,
                 ],
             ),
@@ -1139,7 +1155,7 @@ impl SqliteFiscalStore {
             return Err(FiscalStoreError::Conflict);
         }
         next_authority.validate()?;
-        if next_authority.finalized_checkpoint_digest != advance.next().digest() {
+        if next_authority.finalized_checkpoint_ref != advance.next().body_ref() {
             return Err(invariant("staged authority does not match next checkpoint"));
         }
         let transition_id = advance
@@ -1151,8 +1167,8 @@ impl SqliteFiscalStore {
             .unwrap_or_else(|| sha256_hex(advance.canonical_proof_bytes()));
         let record = FiscalStagedTransitionRecord {
             transition_id,
-            current_checkpoint_digest: advance.current().digest().to_owned(),
-            next_checkpoint_digest: advance.next().digest().to_owned(),
+            current_checkpoint_ref: advance.current().body_ref().to_hex(),
+            next_checkpoint_ref: advance.next().body_ref().to_hex(),
             proof_json: advance.canonical_proof_bytes().to_vec(),
             status: FiscalStageStatus::DbStaged,
             stage_version: 1,
@@ -1164,14 +1180,14 @@ impl SqliteFiscalStore {
             Ok(existing) => {
                 let stored_checkpoint = transaction
                     .query_row(
-                        "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_digest = ?1",
-                        [&record.next_checkpoint_digest],
+                        "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_ref = ?1",
+                        [&record.next_checkpoint_ref],
                         |row| row.get::<_, Vec<u8>>(0),
                     )
                     .optional()
                     .map_err(sqlite_error)?;
-                if existing.current_checkpoint_digest != record.current_checkpoint_digest
-                    || existing.next_checkpoint_digest != record.next_checkpoint_digest
+                if existing.current_checkpoint_ref != record.current_checkpoint_ref
+                    || existing.next_checkpoint_ref != record.next_checkpoint_ref
                     || existing.proof_json != record.proof_json
                     || stored_checkpoint.as_deref() != Some(checkpoint_json.as_slice())
                 {
@@ -1195,29 +1211,29 @@ impl SqliteFiscalStore {
         }
         let current: String = transaction
             .query_row(
-                "SELECT finalized_checkpoint_digest FROM fiscal_authority_state WHERE singleton = 1",
+                "SELECT finalized_checkpoint_ref FROM fiscal_authority_state WHERE singleton = 1",
                 [],
                 |row| row.get(0),
             )
             .optional()
             .map_err(sqlite_error)?
             .ok_or(FiscalStoreError::NotFound)?;
-        if current != record.current_checkpoint_digest {
+        if current != record.current_checkpoint_ref {
             return Err(FiscalStoreError::Conflict);
         }
         let readiness_present = transaction
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM fiscal_runtime_readiness WHERE readiness_digest = ?1)",
-                [&advance.next().body().runtime_readiness_digest],
+                "SELECT EXISTS(SELECT 1 FROM fiscal_runtime_readiness WHERE readiness_ref = ?1)",
+                [advance.next().body().runtime_readiness_ref.to_hex()],
                 |row| row.get::<_, bool>(0),
             )
             .map_err(sqlite_error)?;
         let charter_present = transaction
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_digest = ?2)",
+                "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_ref = ?2)",
                 params![
                     &advance.next().body().pinned_charter_id,
-                    &advance.next().body().pinned_charter_digest,
+                    advance.next().body().pinned_charter_ref.to_hex(),
                 ],
                 |row| row.get::<_, bool>(0),
             )
@@ -1237,10 +1253,10 @@ impl SqliteFiscalStore {
         {
             let present = transaction
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM fiscal_schedules WHERE schedule_id = ?1 AND schedule_digest = ?2 AND schedule_sequence = ?3)",
+                    "SELECT EXISTS(SELECT 1 FROM fiscal_schedules WHERE schedule_id = ?1 AND schedule_ref = ?2 AND schedule_sequence = ?3)",
                     params![
                         &head.schedule_id,
-                        &head.schedule_digest,
+                        head.schedule_ref.to_hex(),
                         sqlite_i64(head.sequence, "schedule head sequence")?,
                     ],
                     |row| row.get::<_, bool>(0),
@@ -1254,9 +1270,9 @@ impl SqliteFiscalStore {
         }
         transaction
             .execute(
-                "INSERT INTO fiscal_continuity_checkpoints (checkpoint_digest, continuity_sequence, status, signed_json) VALUES (?1, ?2, 'staged', ?3)",
+                "INSERT INTO fiscal_continuity_checkpoints (checkpoint_ref, continuity_sequence, status, signed_json) VALUES (?1, ?2, 'staged', ?3)",
                 params![
-                    &record.next_checkpoint_digest,
+                    &record.next_checkpoint_ref,
                     sqlite_i64(advance.next().body().continuity_sequence, "continuity sequence")?,
                     &checkpoint_json,
                 ],
@@ -1264,11 +1280,11 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         transaction
             .execute(
-                "INSERT INTO fiscal_staged_transitions (transition_id, current_checkpoint_digest, next_checkpoint_digest, proof_json, status, stage_version) VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                "INSERT INTO fiscal_staged_transitions (transition_id, current_checkpoint_ref, next_checkpoint_ref, proof_json, status, stage_version) VALUES (?1, ?2, ?3, ?4, ?5, 1)",
                 params![
                     &record.transition_id,
-                    &record.current_checkpoint_digest,
-                    &record.next_checkpoint_digest,
+                    &record.current_checkpoint_ref,
+                    &record.next_checkpoint_ref,
                     &record.proof_json,
                     record.status.as_str(),
                 ],
@@ -1331,7 +1347,7 @@ impl SqliteFiscalStore {
         fence: &StoreMutationFence,
     ) -> Result<FiscalStagedTransitionRecord, FiscalStoreError> {
         authority.validate()?;
-        if authority.finalized_checkpoint_digest != acknowledged.digest() {
+        if authority.finalized_checkpoint_ref != acknowledged.body_ref() {
             return Err(invariant(
                 "finalized authority does not match anchor acknowledgement",
             ));
@@ -1375,17 +1391,17 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?;
         let checkpoint_updated = transaction
             .execute(
-                "UPDATE fiscal_continuity_checkpoints SET status = 'finalized' WHERE checkpoint_digest = ?1 AND status = 'staged' AND signed_json = ?2",
-                params![acknowledged.digest(), &acknowledged_json],
+                "UPDATE fiscal_continuity_checkpoints SET status = 'finalized' WHERE checkpoint_ref = ?1 AND status = 'staged' AND signed_json = ?2",
+                params![acknowledged.body_ref().to_hex(), &acknowledged_json],
             )
             .map_err(sqlite_error)?;
         let authority_updated = transaction
             .execute(
-                "UPDATE fiscal_authority_state SET state_json = ?1, finalized_checkpoint_digest = ?2, state_version = state_version + 1 WHERE singleton = 1 AND finalized_checkpoint_digest = ?3 AND state_version < 9223372036854775807",
+                "UPDATE fiscal_authority_state SET state_json = ?1, finalized_checkpoint_ref = ?2, state_version = state_version + 1 WHERE singleton = 1 AND finalized_checkpoint_ref = ?3 AND state_version < 9223372036854775807",
                 params![
                     &authority_json,
-                    acknowledged.digest(),
-                    &record.current_checkpoint_digest,
+                    acknowledged.body_ref().to_hex(),
+                    &record.current_checkpoint_ref,
                 ],
             )
             .map_err(sqlite_error)?;
@@ -1403,7 +1419,7 @@ impl SqliteFiscalStore {
             &projection_key,
             next_version,
             "finalize_fiscal_advance",
-            acknowledged.digest(),
+            &acknowledged.body_ref().to_hex(),
         )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
@@ -1468,7 +1484,7 @@ impl SqliteFiscalStore {
 
     pub fn load_checkpoint(
         &self,
-        checkpoint_digest: &str,
+        checkpoint_ref: &str,
         policy: &FiscalGenesisPolicy,
         charters: &FiscalCharterRegistry,
     ) -> Result<VerifiedFiscalContinuityCheckpoint, FiscalStoreError> {
@@ -1476,8 +1492,8 @@ impl SqliteFiscalStore {
         let transaction = self.begin_read(&mut connection)?;
         let json = transaction
             .query_row(
-                "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_digest = ?1",
-                [checkpoint_digest],
+                "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_ref = ?1",
+                [checkpoint_ref],
                 |row| row.get::<_, Vec<u8>>(0),
             )
             .optional()
@@ -1485,7 +1501,7 @@ impl SqliteFiscalStore {
             .ok_or(FiscalStoreError::NotFound)?;
         let checkpoint =
             VerifiedFiscalContinuityCheckpoint::from_canonical_bytes(&json, policy, charters)?;
-        if checkpoint.digest() != checkpoint_digest {
+        if checkpoint.body_ref().to_hex() != checkpoint_ref {
             return Err(invariant("stored fiscal checkpoint digest is inconsistent"));
         }
         transaction.commit().map_err(sqlite_error)?;
@@ -1570,7 +1586,7 @@ impl SqliteFiscalStore {
             &projection_key,
             next_version,
             "advance_fiscal_stage",
-            &record.next_checkpoint_digest,
+            &record.next_checkpoint_ref,
         )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
@@ -1594,7 +1610,7 @@ fn prepare_activation_mutation(
     };
     let transition = FiscalStagedTransition::new(
         activation.body().activation_id.clone(),
-        activation.digest().to_owned(),
+        activation.body_ref(),
     )?;
     let candidate_head = FiscalScheduleHead::from_signed(candidate.signed())?;
     let predecessor_head = predecessor
@@ -1617,8 +1633,8 @@ fn prepare_activation_mutation(
         || next_domain.last_known_good.as_ref() != Some(&candidate_head)
         || activated_admission.status != FiscalProposalAdmissionStatus::Activated
         || activated_admission.signed_admission.body.admission_id != activation.body().admission_id
-        || activated_admission.admission_digest != activation.body().admission_digest
-        || activated_admission.activation_digest.as_deref() != Some(activation.digest())
+        || activated_admission.admission_ref != activation.body().admission_ref
+        || activated_admission.activation_ref != Some(activation.body_ref())
         || activated_admission.activated_sequence != Some(candidate.body().sequence)
         || expected_admission_version == 0
         || supersedes_schedule_id.as_deref()
@@ -1630,22 +1646,22 @@ fn prepare_activation_mutation(
     }
     let expected_admission = FiscalProposalAdmissionState {
         signed_admission: activated_admission.signed_admission.clone(),
-        admission_digest: activated_admission.admission_digest.clone(),
+        admission_ref: activated_admission.admission_ref,
         version: expected_admission_version,
         status: FiscalProposalAdmissionStatus::Admitted,
-        activation_digest: None,
+        activation_ref: None,
         activated_sequence: None,
     };
     Ok(PreparedFiscalActivationMutation {
         transition_id: transition.transition_id,
         activation_id: activation.body().activation_id.clone(),
-        activation_digest: activation.digest().to_owned(),
+        activation_ref: activation.body_ref().to_hex(),
         admission_id: activated_admission
             .signed_admission
             .body
             .admission_id
             .clone(),
-        admission_digest: activated_admission.admission_digest.clone(),
+        admission_ref: activated_admission.admission_ref.to_hex(),
         expected_admission_version,
         expected_admission_json: canonical_json_bytes(&expected_admission)
             .map_err(canonical_error)?,
@@ -1653,9 +1669,9 @@ fn prepare_activation_mutation(
         activated_admission_json: canonical_json_bytes(activated_admission)
             .map_err(canonical_error)?,
         candidate_schedule_id: candidate.body().schedule_id.clone(),
-        candidate_schedule_digest: candidate_head.schedule_digest,
+        candidate_schedule_ref: candidate_head.schedule_ref.to_hex(),
         predecessor_schedule_id: predecessor.map(|schedule| schedule.body().schedule_id.clone()),
-        predecessor_schedule_digest: predecessor_head.map(|head| head.schedule_digest),
+        predecessor_schedule_ref: predecessor_head.map(|head| head.schedule_ref.to_hex()),
     })
 }
 
@@ -1673,8 +1689,8 @@ fn prepare_rotation_mutation(
     predecessor_schedules: &[VerifiedFiscalSchedule],
 ) -> Result<PreparedFiscalRotationMutation, FiscalStoreError> {
     let FiscalActivationTarget::CharterRotation {
-        successor_charter_digest,
-        predecessor_charter_digest,
+        successor_charter_ref,
+        predecessor_charter_ref,
         successor_schedules: signed_successors,
     } = &activation.body().target
     else {
@@ -1682,7 +1698,7 @@ fn prepare_rotation_mutation(
     };
     let transition = FiscalStagedTransition::new(
         activation.body().activation_id.clone(),
-        activation.digest().to_owned(),
+        activation.body_ref(),
     )?;
     let expected_admission_version = activated_admission
         .version
@@ -1695,25 +1711,21 @@ fn prepare_rotation_mutation(
         .ok_or(FiscalStoreError::Conflict)?;
     if advance.next().body().staged_transition.as_ref() != Some(&transition)
         || advance.next().body().pinned_charter_id != successor_charter.body().charter_id
-        || advance.next().body().pinned_charter_digest != successor_charter.digest()
+        || advance.next().body().pinned_charter_ref != successor_charter.body_ref()
         || advance.next().body().pinned_charter_sequence != successor_charter.body().sequence
-        || successor_charter_digest != successor_charter.digest()
-        || predecessor_charter_digest != predecessor_charter.digest()
-        || successor_charter
-            .body()
-            .predecessor_charter_digest
-            .as_deref()
-            != Some(predecessor_charter.digest())
+        || *successor_charter_ref != successor_charter.body_ref()
+        || *predecessor_charter_ref != predecessor_charter.body_ref()
+        || successor_charter.body().predecessor_charter_ref != Some(predecessor_charter.body_ref())
         || successor_schedules.len() != predecessor_schedules.len()
         || signed_successors.len() != successor_schedules.len()
         || signed_successors
             .iter()
             .zip(successor_schedules)
-            .any(|(signed, verified)| signed != verified.signed())
+            .any(|(signed, verified)| *signed != verified.body_ref())
         || activated_admission.status != FiscalProposalAdmissionStatus::Activated
         || activated_admission.signed_admission.body.admission_id != activation.body().admission_id
-        || activated_admission.admission_digest != activation.body().admission_digest
-        || activated_admission.activation_digest.as_deref() != Some(activation.digest())
+        || activated_admission.admission_ref != activation.body().admission_ref
+        || activated_admission.activation_ref != Some(activation.body_ref())
         || activated_admission.activated_sequence != Some(activated_sequence)
         || expected_admission_version == 0
     {
@@ -1741,9 +1753,9 @@ fn prepare_rotation_mutation(
         schedules.push(PreparedFiscalRotationScheduleMutation {
             domain: candidate.body().domain,
             candidate_schedule_id: candidate.body().schedule_id.clone(),
-            candidate_schedule_digest: candidate_head.schedule_digest,
+            candidate_schedule_ref: candidate_head.schedule_ref.to_hex(),
             predecessor_schedule_id: predecessor.body().schedule_id.clone(),
-            predecessor_schedule_digest: predecessor_head.schedule_digest,
+            predecessor_schedule_ref: predecessor_head.schedule_ref.to_hex(),
         });
     }
     if schedules
@@ -1754,22 +1766,22 @@ fn prepare_rotation_mutation(
     }
     let expected_admission = FiscalProposalAdmissionState {
         signed_admission: activated_admission.signed_admission.clone(),
-        admission_digest: activated_admission.admission_digest.clone(),
+        admission_ref: activated_admission.admission_ref,
         version: expected_admission_version,
         status: FiscalProposalAdmissionStatus::Admitted,
-        activation_digest: None,
+        activation_ref: None,
         activated_sequence: None,
     };
     Ok(PreparedFiscalRotationMutation {
         transition_id: transition.transition_id,
         activation_id: activation.body().activation_id.clone(),
-        activation_digest: activation.digest().to_owned(),
+        activation_ref: activation.body_ref().to_hex(),
         admission_id: activated_admission
             .signed_admission
             .body
             .admission_id
             .clone(),
-        admission_digest: activated_admission.admission_digest.clone(),
+        admission_ref: activated_admission.admission_ref.to_hex(),
         expected_admission_version,
         expected_admission_json: canonical_json_bytes(&expected_admission)
             .map_err(canonical_error)?,
@@ -1777,9 +1789,9 @@ fn prepare_rotation_mutation(
         activated_admission_json: canonical_json_bytes(activated_admission)
             .map_err(canonical_error)?,
         successor_charter_id: successor_charter.body().charter_id.clone(),
-        successor_charter_digest: successor_charter.digest().to_owned(),
+        successor_charter_ref: successor_charter.body_ref().to_hex(),
         predecessor_charter_id: predecessor_charter.body().charter_id.clone(),
-        predecessor_charter_digest: predecessor_charter.digest().to_owned(),
+        predecessor_charter_ref: predecessor_charter.body_ref().to_hex(),
         schedules,
     })
 }
@@ -1790,8 +1802,8 @@ fn insert_activation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let activation_exact = transaction
         .query_row(
-            "SELECT activation_digest = ?1 FROM fiscal_activations WHERE activation_id = ?2",
-            params![&mutation.activation_digest, &mutation.activation_id],
+            "SELECT activation_ref = ?1 FROM fiscal_activations WHERE activation_id = ?2",
+            params![&mutation.activation_ref, &mutation.activation_id],
             |row| row.get::<_, bool>(0),
         )
         .optional()
@@ -1799,9 +1811,9 @@ fn insert_activation_mutation(
         .unwrap_or(false);
     let admission_exact = transaction
         .query_row(
-            "SELECT admission_digest = ?1 AND state_version = ?2 AND status = 'admitted' AND state_json = ?3 FROM fiscal_proposal_admissions WHERE admission_id = ?4",
+            "SELECT admission_ref = ?1 AND state_version = ?2 AND status = 'admitted' AND state_json = ?3 FROM fiscal_proposal_admissions WHERE admission_id = ?4",
             params![
-                &mutation.admission_digest,
+                &mutation.admission_ref,
                 sqlite_i64(mutation.expected_admission_version, "expected admission version")?,
                 &mutation.expected_admission_json,
                 &mutation.admission_id,
@@ -1814,12 +1826,12 @@ fn insert_activation_mutation(
     let candidate_exact = schedule_has_state(
         transaction,
         &mutation.candidate_schedule_id,
-        &mutation.candidate_schedule_digest,
+        &mutation.candidate_schedule_ref,
         "staged",
     )?;
     let predecessor_exact = match (
         &mutation.predecessor_schedule_id,
-        &mutation.predecessor_schedule_digest,
+        &mutation.predecessor_schedule_ref,
     ) {
         (Some(id), Some(digest)) => schedule_has_state(transaction, id, digest, "active")?,
         (None, None) => true,
@@ -1830,20 +1842,20 @@ fn insert_activation_mutation(
     }
     transaction
         .execute(
-            "INSERT INTO fiscal_staged_activation_mutations (transition_id, activation_id, activation_digest, admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_digest, predecessor_schedule_id, predecessor_schedule_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO fiscal_staged_activation_mutations (transition_id, activation_id, activation_ref, admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_ref, predecessor_schedule_id, predecessor_schedule_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 &mutation.transition_id,
                 &mutation.activation_id,
-                &mutation.activation_digest,
+                &mutation.activation_ref,
                 &mutation.admission_id,
-                &mutation.admission_digest,
+                &mutation.admission_ref,
                 sqlite_i64(mutation.expected_admission_version, "expected admission version")?,
                 sqlite_i64(mutation.activated_admission_version, "activated admission version")?,
                 &mutation.activated_admission_json,
                 &mutation.candidate_schedule_id,
-                &mutation.candidate_schedule_digest,
+                &mutation.candidate_schedule_ref,
                 &mutation.predecessor_schedule_id,
-                &mutation.predecessor_schedule_digest,
+                &mutation.predecessor_schedule_ref,
             ],
         )
         .map_err(|error| invariant(format!("staged activation mutation insert failed: {error}")))?;
@@ -1857,7 +1869,7 @@ fn verify_exact_activation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let retained = transaction
         .query_row(
-            "SELECT activation_id, activation_digest, admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_digest, predecessor_schedule_id, predecessor_schedule_digest FROM fiscal_staged_activation_mutations WHERE transition_id = ?1",
+            "SELECT activation_id, activation_ref, admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_ref, predecessor_schedule_id, predecessor_schedule_ref FROM fiscal_staged_activation_mutations WHERE transition_id = ?1",
             [transition_id],
             |row| {
                 Ok((
@@ -1881,18 +1893,18 @@ fn verify_exact_activation_mutation(
         (None, None) => Ok(()),
         (Some(row), Some(expected))
             if row.0 == expected.activation_id
-                && row.1 == expected.activation_digest
+                && row.1 == expected.activation_ref
                 && row.2 == expected.admission_id
-                && row.3 == expected.admission_digest
+                && row.3 == expected.admission_ref
                 && read_u64(row.4, "expected admission version")?
                     == expected.expected_admission_version
                 && read_u64(row.5, "activated admission version")?
                     == expected.activated_admission_version
                 && row.6 == expected.activated_admission_json
                 && row.7 == expected.candidate_schedule_id
-                && row.8 == expected.candidate_schedule_digest
+                && row.8 == expected.candidate_schedule_ref
                 && row.9 == expected.predecessor_schedule_id
-                && row.10 == expected.predecessor_schedule_digest =>
+                && row.10 == expected.predecessor_schedule_ref =>
         {
             Ok(())
         }
@@ -1906,8 +1918,8 @@ fn insert_rotation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let activation_exact = transaction
         .query_row(
-            "SELECT activation_digest = ?1 FROM fiscal_activations WHERE activation_id = ?2",
-            params![&mutation.activation_digest, &mutation.activation_id],
+            "SELECT activation_ref = ?1 FROM fiscal_activations WHERE activation_id = ?2",
+            params![&mutation.activation_ref, &mutation.activation_id],
             |row| row.get::<_, bool>(0),
         )
         .optional()
@@ -1915,9 +1927,9 @@ fn insert_rotation_mutation(
         .unwrap_or(false);
     let admission_exact = transaction
         .query_row(
-            "SELECT admission_digest = ?1 AND state_version = ?2 AND status = 'admitted' AND state_json = ?3 FROM fiscal_proposal_admissions WHERE admission_id = ?4",
+            "SELECT admission_ref = ?1 AND state_version = ?2 AND status = 'admitted' AND state_json = ?3 FROM fiscal_proposal_admissions WHERE admission_id = ?4",
             params![
-                &mutation.admission_digest,
+                &mutation.admission_ref,
                 sqlite_i64(mutation.expected_admission_version, "expected admission version")?,
                 &mutation.expected_admission_json,
                 &mutation.admission_id,
@@ -1930,13 +1942,13 @@ fn insert_rotation_mutation(
     let successor_exact = charter_has_state(
         transaction,
         &mutation.successor_charter_id,
-        &mutation.successor_charter_digest,
+        &mutation.successor_charter_ref,
         "proposed",
     )?;
     let predecessor_exact = charter_has_current_state(
         transaction,
         &mutation.predecessor_charter_id,
-        &mutation.predecessor_charter_digest,
+        &mutation.predecessor_charter_ref,
     )?;
     if !activation_exact || !admission_exact || !successor_exact || !predecessor_exact {
         return Err(FiscalStoreError::Conflict);
@@ -1945,12 +1957,12 @@ fn insert_rotation_mutation(
         if !schedule_has_state(
             transaction,
             &schedule.candidate_schedule_id,
-            &schedule.candidate_schedule_digest,
+            &schedule.candidate_schedule_ref,
             "staged",
         )? || !schedule_has_state(
             transaction,
             &schedule.predecessor_schedule_id,
-            &schedule.predecessor_schedule_digest,
+            &schedule.predecessor_schedule_ref,
             "active",
         )? {
             return Err(FiscalStoreError::Conflict);
@@ -1958,20 +1970,20 @@ fn insert_rotation_mutation(
     }
     transaction
         .execute(
-            "INSERT INTO fiscal_staged_rotation_mutations (transition_id, activation_id, activation_digest, admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_digest, predecessor_charter_id, predecessor_charter_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO fiscal_staged_rotation_mutations (transition_id, activation_id, activation_ref, admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_ref, predecessor_charter_id, predecessor_charter_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 &mutation.transition_id,
                 &mutation.activation_id,
-                &mutation.activation_digest,
+                &mutation.activation_ref,
                 &mutation.admission_id,
-                &mutation.admission_digest,
+                &mutation.admission_ref,
                 sqlite_i64(mutation.expected_admission_version, "expected admission version")?,
                 sqlite_i64(mutation.activated_admission_version, "activated admission version")?,
                 &mutation.activated_admission_json,
                 &mutation.successor_charter_id,
-                &mutation.successor_charter_digest,
+                &mutation.successor_charter_ref,
                 &mutation.predecessor_charter_id,
-                &mutation.predecessor_charter_digest,
+                &mutation.predecessor_charter_ref,
             ],
         )
         .map_err(sqlite_error)?;
@@ -1983,14 +1995,14 @@ fn insert_rotation_mutation(
                 })?;
         transaction
             .execute(
-                "INSERT INTO fiscal_staged_rotation_schedules (transition_id, domain_json, candidate_schedule_id, candidate_schedule_digest, predecessor_schedule_id, predecessor_schedule_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO fiscal_staged_rotation_schedules (transition_id, domain_json, candidate_schedule_id, candidate_schedule_ref, predecessor_schedule_id, predecessor_schedule_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     &mutation.transition_id,
                     domain_json,
                     &schedule.candidate_schedule_id,
-                    &schedule.candidate_schedule_digest,
+                    &schedule.candidate_schedule_ref,
                     &schedule.predecessor_schedule_id,
-                    &schedule.predecessor_schedule_digest,
+                    &schedule.predecessor_schedule_ref,
                 ],
             )
             .map_err(sqlite_error)?;
@@ -2005,7 +2017,7 @@ fn verify_exact_rotation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let retained = transaction
         .query_row(
-            "SELECT activation_id, activation_digest, admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_digest, predecessor_charter_id, predecessor_charter_digest FROM fiscal_staged_rotation_mutations WHERE transition_id = ?1",
+            "SELECT activation_id, activation_ref, admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_ref, predecessor_charter_id, predecessor_charter_ref FROM fiscal_staged_rotation_mutations WHERE transition_id = ?1",
             [transition_id],
             |row| {
                 Ok((
@@ -2029,22 +2041,22 @@ fn verify_exact_rotation_mutation(
         (None, None) => Ok(()),
         (Some(row), Some(expected))
             if row.0 == expected.activation_id
-                && row.1 == expected.activation_digest
+                && row.1 == expected.activation_ref
                 && row.2 == expected.admission_id
-                && row.3 == expected.admission_digest
+                && row.3 == expected.admission_ref
                 && read_u64(row.4, "expected admission version")?
                     == expected.expected_admission_version
                 && read_u64(row.5, "activated admission version")?
                     == expected.activated_admission_version
                 && row.6 == expected.activated_admission_json
                 && row.7 == expected.successor_charter_id
-                && row.8 == expected.successor_charter_digest
+                && row.8 == expected.successor_charter_ref
                 && row.9 == expected.predecessor_charter_id
-                && row.10 == expected.predecessor_charter_digest =>
+                && row.10 == expected.predecessor_charter_ref =>
         {
             let mut statement = transaction
                 .prepare(
-                    "SELECT domain_json, candidate_schedule_id, candidate_schedule_digest, predecessor_schedule_id, predecessor_schedule_digest FROM fiscal_staged_rotation_schedules WHERE transition_id = ?1 ORDER BY rowid",
+                    "SELECT domain_json, candidate_schedule_id, candidate_schedule_ref, predecessor_schedule_id, predecessor_schedule_ref FROM fiscal_staged_rotation_schedules WHERE transition_id = ?1 ORDER BY rowid",
                 )
                 .map_err(sqlite_error)?;
             let retained_schedules = statement
@@ -2071,9 +2083,9 @@ fn verify_exact_rotation_mutation(
                     Ok((
                         domain,
                         schedule.candidate_schedule_id.clone(),
-                        schedule.candidate_schedule_digest.clone(),
+                        schedule.candidate_schedule_ref.clone(),
                         schedule.predecessor_schedule_id.clone(),
-                        schedule.predecessor_schedule_digest.clone(),
+                        schedule.predecessor_schedule_ref.clone(),
                     ))
                 })
                 .collect::<Result<Vec<_>, FiscalStoreError>>()?;
@@ -2090,13 +2102,13 @@ fn verify_exact_rotation_mutation(
 fn charter_has_state(
     transaction: &Transaction<'_>,
     charter_id: &str,
-    charter_digest: &str,
+    charter_ref: &str,
     state: &str,
 ) -> Result<bool, FiscalStoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_digest = ?2 AND lifecycle_state = ?3)",
-            params![charter_id, charter_digest, state],
+            "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_ref = ?2 AND lifecycle_state = ?3)",
+            params![charter_id, charter_ref, state],
             |row| row.get(0),
         )
         .map_err(sqlite_error)
@@ -2105,12 +2117,12 @@ fn charter_has_state(
 fn charter_has_current_state(
     transaction: &Transaction<'_>,
     charter_id: &str,
-    charter_digest: &str,
+    charter_ref: &str,
 ) -> Result<bool, FiscalStoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_digest = ?2 AND lifecycle_state IN ('pinned', 'active'))",
-            params![charter_id, charter_digest],
+            "SELECT EXISTS(SELECT 1 FROM fiscal_charters WHERE charter_id = ?1 AND charter_ref = ?2 AND lifecycle_state IN ('pinned', 'active'))",
+            params![charter_id, charter_ref],
             |row| row.get(0),
         )
         .map_err(sqlite_error)
@@ -2119,13 +2131,13 @@ fn charter_has_current_state(
 fn schedule_has_state(
     transaction: &Transaction<'_>,
     schedule_id: &str,
-    schedule_digest: &str,
+    schedule_ref: &str,
     state: &str,
 ) -> Result<bool, FiscalStoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM fiscal_schedules WHERE schedule_id = ?1 AND schedule_digest = ?2 AND lifecycle_state = ?3)",
-            params![schedule_id, schedule_digest, state],
+            "SELECT EXISTS(SELECT 1 FROM fiscal_schedules WHERE schedule_id = ?1 AND schedule_ref = ?2 AND lifecycle_state = ?3)",
+            params![schedule_id, schedule_ref, state],
             |row| row.get(0),
         )
         .map_err(sqlite_error)
@@ -2138,7 +2150,7 @@ fn finalize_activation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let mutation = transaction
         .query_row(
-            "SELECT admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_digest, predecessor_schedule_id, predecessor_schedule_digest FROM fiscal_staged_activation_mutations WHERE transition_id = ?1",
+            "SELECT admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, candidate_schedule_id, candidate_schedule_ref, predecessor_schedule_id, predecessor_schedule_ref FROM fiscal_staged_activation_mutations WHERE transition_id = ?1",
             [transition_id],
             |row| {
                 Ok((
@@ -2163,7 +2175,7 @@ fn finalize_activation_mutation(
     let activated_version = read_u64(mutation.3, "activated admission version")?;
     let admission_updated = transaction
         .execute(
-            "UPDATE fiscal_proposal_admissions SET status = 'activated', state_version = ?1, state_json = ?2 WHERE admission_id = ?3 AND admission_digest = ?4 AND state_version = ?5 AND status = 'admitted'",
+            "UPDATE fiscal_proposal_admissions SET status = 'activated', state_version = ?1, state_json = ?2 WHERE admission_id = ?3 AND admission_ref = ?4 AND state_version = ?5 AND status = 'admitted'",
             params![
                 sqlite_i64(activated_version, "activated admission version")?,
                 &mutation.4,
@@ -2175,14 +2187,14 @@ fn finalize_activation_mutation(
         .map_err(sqlite_error)?;
     let candidate_updated = transaction
         .execute(
-            "UPDATE fiscal_schedules SET lifecycle_state = 'active' WHERE schedule_id = ?1 AND schedule_digest = ?2 AND lifecycle_state = 'staged'",
+            "UPDATE fiscal_schedules SET lifecycle_state = 'active' WHERE schedule_id = ?1 AND schedule_ref = ?2 AND lifecycle_state = 'staged'",
             params![&mutation.5, &mutation.6],
         )
         .map_err(sqlite_error)?;
     let predecessor_updated = match (&mutation.7, &mutation.8) {
         (Some(id), Some(digest)) => transaction
             .execute(
-                "UPDATE fiscal_schedules SET lifecycle_state = 'superseded' WHERE schedule_id = ?1 AND schedule_digest = ?2 AND lifecycle_state = 'active'",
+                "UPDATE fiscal_schedules SET lifecycle_state = 'superseded' WHERE schedule_id = ?1 AND schedule_ref = ?2 AND lifecycle_state = 'active'",
                 params![id, digest],
             )
             .map_err(sqlite_error)?,
@@ -2209,7 +2221,7 @@ fn finalize_rotation_mutation(
 ) -> Result<(), FiscalStoreError> {
     let mutation = transaction
         .query_row(
-            "SELECT admission_id, admission_digest, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_digest, predecessor_charter_id, predecessor_charter_digest FROM fiscal_staged_rotation_mutations WHERE transition_id = ?1",
+            "SELECT admission_id, admission_ref, expected_admission_version, activated_admission_version, activated_admission_json, successor_charter_id, successor_charter_ref, predecessor_charter_id, predecessor_charter_ref FROM fiscal_staged_rotation_mutations WHERE transition_id = ?1",
             [transition_id],
             |row| {
                 Ok((
@@ -2234,7 +2246,7 @@ fn finalize_rotation_mutation(
     let activated_version = read_u64(mutation.3, "activated admission version")?;
     let admission_updated = transaction
         .execute(
-            "UPDATE fiscal_proposal_admissions SET status = 'activated', state_version = ?1, state_json = ?2 WHERE admission_id = ?3 AND admission_digest = ?4 AND state_version = ?5 AND status = 'admitted'",
+            "UPDATE fiscal_proposal_admissions SET status = 'activated', state_version = ?1, state_json = ?2 WHERE admission_id = ?3 AND admission_ref = ?4 AND state_version = ?5 AND status = 'admitted'",
             params![
                 sqlite_i64(activated_version, "activated admission version")?,
                 &mutation.4,
@@ -2246,13 +2258,13 @@ fn finalize_rotation_mutation(
         .map_err(sqlite_error)?;
     let successor_updated = transaction
         .execute(
-            "UPDATE fiscal_charters SET lifecycle_state = 'active' WHERE charter_id = ?1 AND charter_digest = ?2 AND lifecycle_state = 'proposed'",
+            "UPDATE fiscal_charters SET lifecycle_state = 'active' WHERE charter_id = ?1 AND charter_ref = ?2 AND lifecycle_state = 'proposed'",
             params![&mutation.5, &mutation.6],
         )
         .map_err(sqlite_error)?;
     let predecessor_updated = transaction
         .execute(
-            "UPDATE fiscal_charters SET lifecycle_state = 'superseded' WHERE charter_id = ?1 AND charter_digest = ?2 AND lifecycle_state IN ('pinned', 'active')",
+            "UPDATE fiscal_charters SET lifecycle_state = 'superseded' WHERE charter_id = ?1 AND charter_ref = ?2 AND lifecycle_state IN ('pinned', 'active')",
             params![&mutation.7, &mutation.8],
         )
         .map_err(sqlite_error)?;
@@ -2324,7 +2336,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                     SELECT 1 FROM fiscal_authority_state AS authority
                     WHERE NOT EXISTS(
                         SELECT 1 FROM fiscal_continuity_checkpoints AS checkpoint
-                        WHERE checkpoint.checkpoint_digest = authority.finalized_checkpoint_digest
+                        WHERE checkpoint.checkpoint_ref = authority.finalized_checkpoint_ref
                           AND checkpoint.status = 'finalized'
                     )
                 )
@@ -2337,7 +2349,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                     )
                       OR NOT EXISTS(
                         SELECT 1 FROM fiscal_continuity_checkpoints AS checkpoint
-                        WHERE checkpoint.checkpoint_digest = stage.next_checkpoint_digest
+                        WHERE checkpoint.checkpoint_ref = stage.next_checkpoint_ref
                           AND (
                             (stage.status = 'db_finalized' AND checkpoint.status = 'finalized')
                             OR (stage.status <> 'db_finalized' AND checkpoint.status = 'staged')
@@ -2347,7 +2359,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                         stage.status <> 'db_finalized'
                         AND NOT EXISTS(
                             SELECT 1 FROM fiscal_authority_state AS authority
-                            WHERE authority.finalized_checkpoint_digest = stage.current_checkpoint_digest
+                            WHERE authority.finalized_checkpoint_ref = stage.current_checkpoint_ref
                         )
                     )
                 )
@@ -2369,7 +2381,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                        OR NOT EXISTS(
                            SELECT 1 FROM fiscal_schedules AS schedule
                            WHERE schedule.schedule_id = binding.fiscal_schedule_id
-                             AND schedule.schedule_digest = binding.fiscal_schedule_digest
+                             AND schedule.schedule_ref = binding.fiscal_schedule_ref
                        )
                 )
                 OR EXISTS(
@@ -2380,7 +2392,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                     WHERE NOT EXISTS(
                               SELECT 1 FROM fiscal_activations AS activation
                               WHERE activation.activation_id = mutation.activation_id
-                                AND activation.activation_digest = mutation.activation_digest
+                                AND activation.activation_ref = mutation.activation_ref
                           )
                        OR (
                            stage.status = 'db_finalized'
@@ -2388,7 +2400,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                NOT EXISTS(
                                    SELECT 1 FROM fiscal_proposal_admissions AS admission
                                    WHERE admission.admission_id = mutation.admission_id
-                                     AND admission.admission_digest = mutation.admission_digest
+                                     AND admission.admission_ref = mutation.admission_ref
                                      AND admission.status = 'activated'
                                      AND admission.state_version = mutation.activated_admission_version
                                      AND admission.state_json = mutation.activated_admission_json
@@ -2396,7 +2408,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_schedules AS candidate
                                    WHERE candidate.schedule_id = mutation.candidate_schedule_id
-                                     AND candidate.schedule_digest = mutation.candidate_schedule_digest
+                                     AND candidate.schedule_ref = mutation.candidate_schedule_ref
                                      AND candidate.lifecycle_state IN ('active', 'superseded')
                                )
                                OR (
@@ -2404,7 +2416,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                    AND NOT EXISTS(
                                        SELECT 1 FROM fiscal_schedules AS predecessor
                                        WHERE predecessor.schedule_id = mutation.predecessor_schedule_id
-                                         AND predecessor.schedule_digest = mutation.predecessor_schedule_digest
+                                         AND predecessor.schedule_ref = mutation.predecessor_schedule_ref
                                          AND predecessor.lifecycle_state = 'superseded'
                                    )
                                )
@@ -2421,14 +2433,14 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                NOT EXISTS(
                                    SELECT 1 FROM fiscal_proposal_admissions AS admission
                                    WHERE admission.admission_id = mutation.admission_id
-                                     AND admission.admission_digest = mutation.admission_digest
+                                     AND admission.admission_ref = mutation.admission_ref
                                      AND admission.status = 'admitted'
                                      AND admission.state_version = mutation.expected_admission_version
                                )
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_schedules AS candidate
                                    WHERE candidate.schedule_id = mutation.candidate_schedule_id
-                                     AND candidate.schedule_digest = mutation.candidate_schedule_digest
+                                     AND candidate.schedule_ref = mutation.candidate_schedule_ref
                                      AND candidate.lifecycle_state = 'staged'
                                )
                                OR (
@@ -2436,7 +2448,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                    AND NOT EXISTS(
                                        SELECT 1 FROM fiscal_schedules AS predecessor
                                        WHERE predecessor.schedule_id = mutation.predecessor_schedule_id
-                                         AND predecessor.schedule_digest = mutation.predecessor_schedule_digest
+                                         AND predecessor.schedule_ref = mutation.predecessor_schedule_ref
                                          AND predecessor.lifecycle_state = 'active'
                                    )
                                )
@@ -2451,7 +2463,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                     WHERE NOT EXISTS(
                               SELECT 1 FROM fiscal_activations AS activation
                               WHERE activation.activation_id = mutation.activation_id
-                                AND activation.activation_digest = mutation.activation_digest
+                                AND activation.activation_ref = mutation.activation_ref
                           )
                        OR NOT EXISTS(
                               SELECT 1 FROM fiscal_staged_rotation_schedules AS replacement
@@ -2463,7 +2475,7 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                NOT EXISTS(
                                    SELECT 1 FROM fiscal_proposal_admissions AS admission
                                    WHERE admission.admission_id = mutation.admission_id
-                                     AND admission.admission_digest = mutation.admission_digest
+                                     AND admission.admission_ref = mutation.admission_ref
                                      AND admission.status = 'activated'
                                      AND admission.state_version = mutation.activated_admission_version
                                      AND admission.state_json = mutation.activated_admission_json
@@ -2471,13 +2483,13 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_charters AS successor
                                    WHERE successor.charter_id = mutation.successor_charter_id
-                                     AND successor.charter_digest = mutation.successor_charter_digest
+                                     AND successor.charter_ref = mutation.successor_charter_ref
                                      AND successor.lifecycle_state IN ('active', 'superseded')
                                )
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_charters AS predecessor
                                    WHERE predecessor.charter_id = mutation.predecessor_charter_id
-                                     AND predecessor.charter_digest = mutation.predecessor_charter_digest
+                                     AND predecessor.charter_ref = mutation.predecessor_charter_ref
                                      AND predecessor.lifecycle_state = 'superseded'
                                )
                                OR EXISTS(
@@ -2487,13 +2499,13 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                          NOT EXISTS(
                                              SELECT 1 FROM fiscal_schedules AS candidate
                                              WHERE candidate.schedule_id = replacement.candidate_schedule_id
-                                               AND candidate.schedule_digest = replacement.candidate_schedule_digest
+                                               AND candidate.schedule_ref = replacement.candidate_schedule_ref
                                                AND candidate.lifecycle_state IN ('active', 'superseded')
                                          )
                                          OR NOT EXISTS(
                                              SELECT 1 FROM fiscal_schedules AS predecessor
                                              WHERE predecessor.schedule_id = replacement.predecessor_schedule_id
-                                               AND predecessor.schedule_digest = replacement.predecessor_schedule_digest
+                                               AND predecessor.schedule_ref = replacement.predecessor_schedule_ref
                                                AND predecessor.lifecycle_state = 'superseded'
                                          )
                                      )
@@ -2511,20 +2523,20 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                NOT EXISTS(
                                    SELECT 1 FROM fiscal_proposal_admissions AS admission
                                    WHERE admission.admission_id = mutation.admission_id
-                                     AND admission.admission_digest = mutation.admission_digest
+                                     AND admission.admission_ref = mutation.admission_ref
                                      AND admission.status = 'admitted'
                                      AND admission.state_version = mutation.expected_admission_version
                                )
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_charters AS successor
                                    WHERE successor.charter_id = mutation.successor_charter_id
-                                     AND successor.charter_digest = mutation.successor_charter_digest
+                                     AND successor.charter_ref = mutation.successor_charter_ref
                                      AND successor.lifecycle_state = 'proposed'
                                )
                                OR NOT EXISTS(
                                    SELECT 1 FROM fiscal_charters AS predecessor
                                    WHERE predecessor.charter_id = mutation.predecessor_charter_id
-                                     AND predecessor.charter_digest = mutation.predecessor_charter_digest
+                                     AND predecessor.charter_ref = mutation.predecessor_charter_ref
                                      AND predecessor.lifecycle_state IN ('pinned', 'active')
                                )
                                OR EXISTS(
@@ -2534,13 +2546,13 @@ pub(crate) fn verify_fiscal_sql_invariants(
                                          NOT EXISTS(
                                              SELECT 1 FROM fiscal_schedules AS candidate
                                              WHERE candidate.schedule_id = replacement.candidate_schedule_id
-                                               AND candidate.schedule_digest = replacement.candidate_schedule_digest
+                                               AND candidate.schedule_ref = replacement.candidate_schedule_ref
                                                AND candidate.lifecycle_state = 'staged'
                                          )
                                          OR NOT EXISTS(
                                              SELECT 1 FROM fiscal_schedules AS predecessor
                                              WHERE predecessor.schedule_id = replacement.predecessor_schedule_id
-                                               AND predecessor.schedule_digest = replacement.predecessor_schedule_digest
+                                               AND predecessor.schedule_ref = replacement.predecessor_schedule_ref
                                                AND predecessor.lifecycle_state = 'active'
                                          )
                                      )
@@ -2600,7 +2612,7 @@ fn verify_exact_genesis(
                 AND (SELECT signed_json FROM fiscal_charters WHERE charter_id = ?4) = ?5
                 AND (SELECT signed_json FROM fiscal_runtime_readiness WHERE readiness_id = ?6) = ?7
                 AND (SELECT registry_json FROM fiscal_runtime_readiness WHERE readiness_id = ?6) = ?8
-                AND (SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_digest = ?9) = ?10
+                AND (SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_ref = ?9) = ?10
             "#,
             params![
                 &policy.policy_id,
@@ -2611,7 +2623,7 @@ fn verify_exact_genesis(
                 &readiness.body().readiness_id,
                 readiness_json,
                 registry_json,
-                checkpoint.digest(),
+                checkpoint.body_ref().to_hex(),
                 checkpoint_json,
             ],
             |row| row.get::<_, bool>(0),
@@ -2630,13 +2642,13 @@ fn verify_acknowledgement(
     checkpoint: &VerifiedFiscalContinuityCheckpoint,
     canonical: &[u8],
 ) -> Result<(), FiscalStoreError> {
-    if checkpoint.digest() != record.next_checkpoint_digest {
+    if checkpoint.body_ref().to_hex() != record.next_checkpoint_ref {
         return Err(FiscalStoreError::Conflict);
     }
     let stored = transaction
         .query_row(
-            "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_digest = ?1",
-            [&record.next_checkpoint_digest],
+            "SELECT signed_json FROM fiscal_continuity_checkpoints WHERE checkpoint_ref = ?1",
+            [&record.next_checkpoint_ref],
             |row| row.get::<_, Vec<u8>>(0),
         )
         .optional()
@@ -2654,7 +2666,7 @@ fn load_transition(
 ) -> Result<FiscalStagedTransitionRecord, FiscalStoreError> {
     transaction
         .query_row(
-            "SELECT transition_id, current_checkpoint_digest, next_checkpoint_digest, proof_json, status, stage_version FROM fiscal_staged_transitions WHERE transition_id = ?1",
+            "SELECT transition_id, current_checkpoint_ref, next_checkpoint_ref, proof_json, status, stage_version FROM fiscal_staged_transitions WHERE transition_id = ?1",
             [transition_id],
             |row| {
                 let status = row.get::<_, String>(4)?;
@@ -2674,8 +2686,8 @@ fn load_transition(
         .and_then(|row| {
             Ok(FiscalStagedTransitionRecord {
                 transition_id: row.0,
-                current_checkpoint_digest: row.1,
-                next_checkpoint_digest: row.2,
+                current_checkpoint_ref: row.1,
+                next_checkpoint_ref: row.2,
                 proof_json: row.3,
                 status: FiscalStageStatus::parse(&row.4)?,
                 stage_version: read_u64(row.5, "fiscal stage version")?,

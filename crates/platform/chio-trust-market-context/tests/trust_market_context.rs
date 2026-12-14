@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chio_core_types::Keypair;
+use chio_core_types::crypto::{Keypair, Signature, SIGNATURE_LEN};
 use chio_test_support::prelude::*;
 use serde_json::{json, Value};
 
@@ -16,7 +16,7 @@ const CLAIM_COLLATERAL_GUARANTEE_BOUND: &str = "claim.trust_market.collateral_gu
 const CLAIM_JURISDICTION_BOUND: &str = "claim.trust_market.jurisdiction_bound";
 const CLAIM_UNSUPPORTED_MARKET_LIMITED: &str =
     "claim.trust_market.unsupported_market_claims_limited";
-const MARKET_AUTHORITY_SEED: [u8; 32] = [59; 32];
+const RETIRED_SIGNATURE_PLACEHOLDER: &str = "sig-retired-d2";
 const TRANSACTION_PASSPORT_SIGNATURE_SEED: [u8; 32] = [7; 32];
 
 #[derive(Debug, Clone, Copy)]
@@ -71,74 +71,37 @@ fn json_bytes(value: Value) -> Vec<u8> {
     serde_json::to_vec(&value).test_expect("test json serializes")
 }
 
-fn market_authority_keypair() -> Keypair {
-    Keypair::from_seed(&MARKET_AUTHORITY_SEED)
-}
-
-fn untrusted_market_authority_keypair() -> Keypair {
-    Keypair::from_seed(&[60; 32])
-}
-
 fn transaction_passport_keypair() -> Keypair {
     Keypair::from_seed(&TRANSACTION_PASSPORT_SIGNATURE_SEED)
 }
 
 fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
-    passport.signature = String::new();
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = chio_transaction_passport::sign_transaction_passport(passport, &keypair)
         .test_expect("transaction passport signs");
 }
 
-fn market_authority_key_hex() -> String {
-    market_authority_keypair().public_key().to_hex()
+fn placeholder_signature() -> Signature {
+    Signature::from_bytes(&[0; SIGNATURE_LEN])
+        .test_expect("placeholder signature has the suite length")
 }
 
-fn signed_artifact_bytes_with_key(mut value: Value, keypair: &Keypair) -> Vec<u8> {
-    let object = value
-        .as_object_mut()
-        .test_expect("signed market artifact is an object");
-    object.remove("signature");
-    let schema_id = value["schema"]
-        .as_str()
-        .test_expect("market artifact names its schema")
-        .to_string();
-    let signature = keypair
-        .sign_wrapped(
-            &schema_id,
-            &chio_core_types::CanonicalBytes::from_serializable(&value)
-                .test_expect("market artifact canonicalizes"),
-        )
-        .test_expect("market artifact signs")
-        .to_hex();
-    value["signature"] = Value::String(format!(
-        "sig-ed25519:{}:{signature}",
-        keypair.public_key().to_hex()
-    ));
+/// Market artifacts are D2. The artifact shape still names a `signature`
+/// member, so the in-memory body keeps a placeholder that no key signs.
+fn retired_market_artifact_bytes(mut value: Value) -> Vec<u8> {
+    value["signature"] = Value::String(RETIRED_SIGNATURE_PLACEHOLDER.to_string());
     json_bytes(value)
 }
 
-fn signed_market_artifact_bytes(value: Value) -> Vec<u8> {
-    signed_artifact_bytes_with_key(value, &market_authority_keypair())
-}
-
-fn signed_receipt_artifact_bytes(receipt_id: &str, trusted: bool) -> Vec<u8> {
-    let keypair = if trusted {
-        market_authority_keypair()
-    } else {
-        untrusted_market_authority_keypair()
-    };
-    signed_artifact_bytes_with_key(
-        json!({
-            "schema": "chio.receipt.v1",
-            "id": receipt_id,
-            "receipt_id": receipt_id,
-            "issued_at": "2026-06-10T00:00:00Z",
-            "terminal_status": "allowed_executed"
-        }),
-        &keypair,
-    )
+fn retired_receipt_artifact_bytes(receipt_id: &str) -> Vec<u8> {
+    retired_market_artifact_bytes(json!({
+        "schema": "chio.receipt.v1",
+        "id": receipt_id,
+        "receipt_id": receipt_id,
+        "issued_at": "2026-06-10T00:00:00Z",
+        "terminal_status": "allowed_executed"
+    }))
 }
 
 fn push_artifact(
@@ -165,7 +128,9 @@ fn push_receipt_artifact(
     artifacts: &mut BTreeMap<String, Vec<u8>>,
     graph_nodes: &mut Vec<Value>,
     receipt_id: &str,
-    trusted: bool,
+    // #2054: receipt signer trust is no longer modelled here; the flag only
+    // keeps the former case table readable.
+    _trusted: bool,
 ) {
     push_artifact(
         artifacts,
@@ -174,7 +139,7 @@ fn push_receipt_artifact(
         receipt_id,
         "chio.receipt.v1",
         &format!("{receipt_id}.json"),
-        signed_receipt_artifact_bytes(receipt_id, trusted),
+        retired_receipt_artifact_bytes(receipt_id),
     );
 }
 
@@ -269,7 +234,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         verifier_policy_sha256: String::new(),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: "0".repeat(128),
+        signature: placeholder_signature(),
     };
 
     let mut artifacts = BTreeMap::new();
@@ -284,7 +249,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         TrustMarketCase::StaleDiscovery => "2026-06-09T00:00:00Z",
         _ => "2026-06-11T00:00:00Z",
     };
-    let discovery = signed_market_artifact_bytes(json!({
+    let discovery = retired_market_artifact_bytes(json!({
         "schema": "chio.commerce.provider-discovery-snapshot.v1",
         "id": "discovery-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -350,7 +315,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         TrustMarketCase::ScorecardStaleAtSelection => "2026-06-10T01:00:00Z",
         _ => "2026-06-11T00:00:00Z",
     };
-    let scorecard = signed_market_artifact_bytes(json!({
+    let scorecard = retired_market_artifact_bytes(json!({
         "schema": "chio.trust.scorecard-snapshot.v1",
         "id": "scorecard-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -405,7 +370,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         scorecard,
     );
 
-    let reputation_import = signed_market_artifact_bytes(json!({
+    let reputation_import = retired_market_artifact_bytes(json!({
         "schema": "chio.trust.reputation-import-report.v1",
         "id": "reputation-import-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -462,7 +427,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
             }
         ]),
     };
-    let sla_commitment = signed_market_artifact_bytes(json!({
+    let sla_commitment = retired_market_artifact_bytes(json!({
         "schema": "chio.commerce.sla-commitment.v1",
         "id": "sla-commitment-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -500,7 +465,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         TrustMarketCase::SlaPerformanceTargetExceeded => 45,
         _ => 18,
     };
-    let sla_performance = signed_market_artifact_bytes(json!({
+    let sla_performance = retired_market_artifact_bytes(json!({
         "schema": "chio.commerce.sla-performance-report.v1",
         "id": "sla-performance-trust-market-valid",
         "issued_at": "2026-06-10T01:00:00Z",
@@ -795,7 +760,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
     let risk_report = if matches!(case, TrustMarketCase::RiskComptrollerReportUnsigned) {
         json_bytes(risk_report_value)
     } else {
-        signed_market_artifact_bytes(risk_report_value)
+        retired_market_artifact_bytes(risk_report_value)
     };
     push_artifact(
         &mut artifacts,
@@ -816,7 +781,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         TrustMarketCase::CollateralLockStartsAfterGuarantee => "2026-06-11T00:00:00Z",
         _ => "2026-06-10T00:00:00Z",
     };
-    let collateral = signed_market_artifact_bytes(json!({
+    let collateral = retired_market_artifact_bytes(json!({
         "schema": "chio.risk.collateral-position-report.v1",
         "id": "collateral-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -872,7 +837,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
             "end": "2026-06-11T00:00:00Z"
         }),
     };
-    let guarantee = signed_market_artifact_bytes(json!({
+    let guarantee = retired_market_artifact_bytes(json!({
         "schema": "chio.risk.guarantee-decision.v1",
         "id": "guarantee-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -922,7 +887,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         TrustMarketCase::SlashAuthorityOutsideJurisdiction => vec!["did:chio:other-authority"],
         _ => vec![collateral_slash_authority],
     };
-    let jurisdiction = signed_market_artifact_bytes(json!({
+    let jurisdiction = retired_market_artifact_bytes(json!({
         "schema": "chio.risk.adjudication-jurisdiction-receipt.v1",
         "id": "jurisdiction-trust-market-valid",
         "issued_at": "2026-06-10T00:00:00Z",
@@ -1033,7 +998,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
             }
         ]),
     };
-    let selection = signed_market_artifact_bytes(json!({
+    let selection = retired_market_artifact_bytes(json!({
         "schema": "chio.commerce.provider-selection-report.v1",
         "id": "selection-trust-market-valid",
         "issued_at": selection_issued_at,
@@ -1132,8 +1097,7 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
             "claim.market.underwriter_market_operated",
             "claim.market.slashing_court_operated"
         ],
-        "max_reputation_import_weight": 30,
-        "trusted_market_authority_keys": [market_authority_key_hex()]
+        "max_reputation_import_weight": 30
     }));
     push_artifact(
         &mut artifacts,
@@ -1298,90 +1262,13 @@ fn trust_market_bundle(case: TrustMarketCase) -> TrustMarketBundle {
         verifier_policy_bytes: verifier_policy,
         artifacts,
         trusted_passport_signer_keys: vec![transaction_passport_keypair().public_key()],
-        trusted_market_authority_keys: vec![market_authority_keypair().public_key()],
     }
-}
-
-fn trust_market_bundle_with_required_claim(claim: &str) -> TrustMarketBundle {
-    let mut bundle = trust_market_bundle(TrustMarketCase::Valid);
-    let mut policy: Value =
-        serde_json::from_slice(&bundle.verifier_policy_bytes).test_expect("verifier policy parses");
-    policy["required_claims"]
-        .as_array_mut()
-        .test_expect("required claims are an array")
-        .push(Value::String(claim.to_string()));
-    bundle.verifier_policy_bytes = json_bytes(policy);
-    bundle.passport.verifier_policy_sha256 =
-        chio_core_types::sha256_hex(&bundle.verifier_policy_bytes);
-    sign_transaction_passport(&mut bundle.passport);
-    bundle
-}
-
-fn update_trust_market_artifact(bundle: &mut TrustMarketBundle, path: &str, value: Value) {
-    update_trust_market_artifact_bytes(bundle, path, json_bytes(value));
-}
-
-fn update_trust_market_artifact_bytes(bundle: &mut TrustMarketBundle, path: &str, bytes: Vec<u8>) {
-    let digest = chio_core_types::sha256_hex(&bytes);
-    bundle.artifacts.insert(path.to_string(), bytes);
-
-    let mut graph: Value =
-        serde_json::from_slice(&bundle.evidence_graph_bytes).test_expect("evidence graph parses");
-    let mut old_node_id = None;
-    for node in graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes array")
-    {
-        if node["path"] == path {
-            old_node_id = node.get("id").and_then(Value::as_str).map(str::to_string);
-            node["id"] = Value::String(digest.clone());
-            node["sha256"] = Value::String(digest.clone());
-        }
-    }
-    if let Some(old_node_id) = old_node_id {
-        for edge in graph["edges"]
-            .as_array_mut()
-            .test_expect("evidence graph edges array")
-        {
-            for field in ["from", "to"] {
-                if edge[field].as_str() == Some(old_node_id.as_str()) {
-                    edge[field] = Value::String(digest.clone());
-                }
-            }
-        }
-    }
-    bundle.evidence_graph_bytes = json_bytes(graph);
-    bundle.passport.evidence_graph_sha256 =
-        chio_core_types::sha256_hex(&bundle.evidence_graph_bytes);
-    sign_transaction_passport(&mut bundle.passport);
-}
-
-#[test]
-fn trust_market_context_accepts_marketplace_fixture() {
-    let report = verify_trust_market_context(&trust_market_bundle(TrustMarketCase::Valid))
-        .test_expect("trust-market fixture verifies");
-
-    assert_eq!(report.schema, "chio.transaction.verifier-report.v1");
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(report.passport_id, "passport-trust-market-valid");
-    assert_eq!(
-        report.trust_market_sections.selected_provider_subject,
-        "did:chio:provider-alpha"
-    );
-    assert!(report
-        .verified_claims
-        .iter()
-        .any(|claim| claim == CLAIM_UNSUPPORTED_MARKET_LIMITED));
-    assert!(report
-        .unsupported_claims
-        .iter()
-        .any(|claim| claim == "claim.market.global_trust_score_published"));
 }
 
 #[test]
 fn trust_market_context_rejects_tampered_transaction_passport_signature() {
     let mut bundle = trust_market_bundle(TrustMarketCase::Valid);
-    bundle.passport.signature = "00".repeat(64);
+    bundle.passport.signature = placeholder_signature();
 
     let error = verify_trust_market_context(&bundle)
         .test_expect_err("trust-market verifier must reject a forged passport root");
@@ -1389,388 +1276,6 @@ fn trust_market_context_rejects_tampered_transaction_passport_signature() {
     assert!(error
         .to_string()
         .contains("transaction passport signature invalid"));
-}
-
-#[test]
-fn trust_market_rejects_policy_authority_without_external_root() {
-    let mut bundle = trust_market_bundle(TrustMarketCase::Valid);
-    bundle.trusted_market_authority_keys.clear();
-
-    let error = verify_trust_market_context(&bundle)
-        .test_expect_err("trust-market authority must be verifier-pinned");
-
-    assert!(error
-        .to_string()
-        .contains("trusted market authority keys missing"));
-}
-
-#[test]
-fn trust_market_rejects_policy_authority_not_pinned_by_verifier() {
-    let mut bundle = trust_market_bundle(TrustMarketCase::Valid);
-    bundle.trusted_market_authority_keys = vec![Keypair::from_seed(&[60; 32]).public_key()];
-
-    let error = verify_trust_market_context(&bundle)
-        .test_expect_err("bundle-local trust-market authority must not self-authorize");
-
-    assert!(error
-        .to_string()
-        .contains("trusted market authority keys do not match verifier policy"));
-}
-
-#[test]
-fn trust_market_rejects_tampered_provider_selection_signature() {
-    let mut bundle = trust_market_bundle(TrustMarketCase::Valid);
-    let mut selection: Value = serde_json::from_slice(
-        bundle
-            .artifacts
-            .get("provider-selection-report.json")
-            .test_expect("selection artifact exists"),
-    )
-    .test_expect("selection artifact parses");
-    selection["signature"] = Value::String("sig-selection-attacker".to_string());
-    update_trust_market_artifact(&mut bundle, "provider-selection-report.json", selection);
-
-    let error = verify_trust_market_context(&bundle)
-        .test_expect_err("tampered provider selection signature must fail");
-
-    let message = error.to_string();
-    assert!(
-        message.contains("trust-market artifact signature invalid"),
-        "{message}"
-    );
-}
-
-#[test]
-fn trust_market_context_ignores_non_trust_market_required_claims() {
-    let bundle =
-        trust_market_bundle_with_required_claim("claim.runtime.security_receipt_totality_bound");
-
-    let report = verify_trust_market_context(&bundle)
-        .test_expect("trust-market verifier should leave runtime claims to runtime verifier");
-
-    assert_eq!(report.verdict, "verified");
-    assert!(!report
-        .verified_claims
-        .contains(&"claim.runtime.security_receipt_totality_bound".to_string()));
-}
-
-#[test]
-fn trust_market_rejects_selected_provider_absent_from_discovery() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectedProviderAbsent,
-    ))
-    .test_expect_err("missing selected provider fails");
-
-    assert!(error
-        .to_string()
-        .contains("selected provider absent from discovery snapshot"));
-}
-
-#[test]
-fn trust_market_rejects_ambiguous_top_rank_without_override() {
-    let error =
-        verify_trust_market_context(&trust_market_bundle(TrustMarketCase::AmbiguousTopRank))
-            .test_expect_err("ambiguous top rank must fail without override");
-
-    assert!(error
-        .to_string()
-        .contains("ranking result rank is ambiguous"));
-}
-
-#[test]
-fn trust_market_rejects_lower_rank_selection_with_unbound_override_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::LowerRankOverrideReceiptUnbound,
-    ))
-    .test_expect_err("unbound selection override receipt must fail");
-
-    assert!(error
-        .to_string()
-        .contains("selection override receipt missing"));
-}
-
-#[test]
-fn trust_market_rejects_lower_rank_selection_with_unavailable_override_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::LowerRankOverrideReceiptUnavailable,
-    ))
-    .test_expect_err("selection override receipt artifact must be available");
-
-    assert!(error
-        .to_string()
-        .contains("selection override receipt missing"));
-}
-
-#[test]
-fn trust_market_rejects_lower_rank_selection_with_untrusted_override_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::LowerRankOverrideReceiptUntrustedSigner,
-    ))
-    .test_expect_err("selection override receipt must be signed by a trusted market key");
-
-    assert!(error
-        .to_string()
-        .contains("selection override receipt missing"));
-}
-
-#[test]
-fn trust_market_rejects_selection_scorecard_score_mismatch() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectionScorecardScoreMismatch,
-    ))
-    .test_expect_err("selection ranking score must match bound scorecard");
-
-    assert!(error
-        .to_string()
-        .contains("selection scorecard score mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_ranking_missing_available_candidate() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectionRankingMissingAvailableCandidate,
-    ))
-    .test_expect_err("ranking must cover every available provider candidate");
-
-    assert!(error
-        .to_string()
-        .contains("selection ranking missing available candidate"));
-}
-
-#[test]
-fn trust_market_rejects_ranking_duplicate_provider() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectionRankingDuplicateProvider,
-    ))
-    .test_expect_err("ranking must not duplicate provider candidates");
-
-    assert!(error
-        .to_string()
-        .contains("selection ranking duplicate provider"));
-}
-
-#[test]
-fn trust_market_rejects_scorecard_stale_at_selection_time() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::ScorecardStaleAtSelection,
-    ))
-    .test_expect_err("selection must use a fresh scorecard");
-
-    assert!(error
-        .to_string()
-        .contains("scorecard snapshot is stale at selection"));
-}
-
-#[test]
-fn trust_market_rejects_ranking_order_mismatch() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectionRankingOrderMismatch,
-    ))
-    .test_expect_err("ranking order must match candidate scores");
-
-    assert!(error
-        .to_string()
-        .contains("selection ranking order mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_stale_discovery_snapshot() {
-    let error = verify_trust_market_context(&trust_market_bundle(TrustMarketCase::StaleDiscovery))
-        .test_expect_err("stale discovery fails");
-
-    assert!(error.to_string().contains("discovery snapshot is stale"));
-}
-
-#[test]
-fn trust_market_rejects_selection_before_discovery_snapshot() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SelectionPredatesDiscovery,
-    ))
-    .test_expect_err("selection must not predate discovery");
-
-    assert!(error
-        .to_string()
-        .contains("selection predates discovery snapshot"));
-}
-
-#[test]
-fn trust_market_rejects_global_scorecard_scope() {
-    let error =
-        verify_trust_market_context(&trust_market_bundle(TrustMarketCase::GlobalScorecardScope))
-            .test_expect_err("global scorecard fails");
-
-    assert!(error
-        .to_string()
-        .contains("scorecard must be local-policy scoped"));
-}
-
-#[test]
-fn trust_market_rejects_score_recompute_mismatch() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::ScoreRecomputeMismatch,
-    ))
-    .test_expect_err("score recompute mismatch fails");
-
-    assert!(error.to_string().contains("scorecard recompute mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_reputation_import_overweight() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::ReputationImportOverweight,
-    ))
-    .test_expect_err("reputation import overweight fails");
-
-    assert!(error
-        .to_string()
-        .contains("reputation import local weight exceeds policy"));
-}
-
-#[test]
-fn trust_market_rejects_scorecard_portable_reputation_overweight() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::ScorecardPortableReputationOverweight,
-    ))
-    .test_expect_err("scorecard portable reputation weight must honor import limit");
-
-    assert!(error
-        .to_string()
-        .contains("scorecard portable reputation weight exceeds import limit"));
-}
-
-#[test]
-fn trust_market_rejects_sla_wrong_order() {
-    let error = verify_trust_market_context(&trust_market_bundle(TrustMarketCase::SlaWrongOrder))
-        .test_expect_err("wrong SLA order fails");
-
-    assert!(error.to_string().contains("SLA order mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_sla_performance_metric_mismatch() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SlaPerformanceMetricMismatch,
-    ))
-    .test_expect_err("SLA performance must match committed metric definitions");
-
-    assert!(error
-        .to_string()
-        .contains("SLA performance metric mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_missing_committed_sla_metric() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SlaPerformanceMissingCommittedMetric,
-    ))
-    .test_expect_err("SLA performance must cover every committed metric");
-
-    assert!(error.to_string().contains("SLA performance metric missing"));
-}
-
-#[test]
-fn trust_market_rejects_sla_performance_target_exceeded_even_if_report_passed() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SlaPerformanceTargetExceeded,
-    ))
-    .test_expect_err("SLA performance must be recomputed from committed target");
-
-    assert!(error.to_string().contains("SLA metric target exceeded"));
-}
-
-#[test]
-fn trust_market_rejects_unsupported_collateral_source_type() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::CollateralUnsupportedSource,
-    ))
-    .test_expect_err("unsupported collateral source type must fail");
-
-    assert!(error
-        .to_string()
-        .contains("collateral source type unsupported"));
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::TrustMarketUnsupported(_)
-    ));
-}
-
-#[test]
-fn trust_market_rejects_guarantee_without_backing() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::GuaranteeWithoutBacking,
-    ))
-    .test_expect_err("guarantee without backing fails");
-
-    assert!(error.to_string().contains("guarantee backing missing"));
-}
-
-#[test]
-fn trust_market_rejects_guarantee_wrong_beneficiary() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::GuaranteeWrongBeneficiary,
-    ))
-    .test_expect_err("guarantee beneficiary must match the SLA buyer");
-
-    assert!(error.to_string().contains("guarantee beneficiary mismatch"));
-}
-
-#[test]
-fn trust_market_rejects_unsupported_guarantee_type() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::GuaranteeUnsupportedType,
-    ))
-    .test_expect_err("unsupported guarantee type must fail");
-
-    assert!(error.to_string().contains("guarantee type unsupported"));
-    assert!(matches!(
-        error,
-        chio_transaction_passport::TransactionPassportError::TrustMarketUnsupported(_)
-    ));
-}
-
-#[test]
-fn trust_market_rejects_inverted_guarantee_claim_window() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::GuaranteeInvertedClaimWindow,
-    ))
-    .test_expect_err("guarantee claim window must be ordered");
-
-    assert!(error.to_string().contains("guarantee claim window invalid"));
-}
-
-#[test]
-fn trust_market_rejects_guarantee_claim_window_after_sla() {
-    let error =
-        verify_trust_market_context(&trust_market_bundle(TrustMarketCase::GuaranteeEndsAfterSla))
-            .test_expect_err("guarantee claim window must end inside the SLA");
-
-    assert!(error
-        .to_string()
-        .contains("guarantee ends outside SLA window"));
-}
-
-#[test]
-fn trust_market_rejects_collateral_lock_start_after_guarantee_start() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::CollateralLockStartsAfterGuarantee,
-    ))
-    .test_expect_err("collateral must be locked before the guarantee begins");
-
-    assert!(error
-        .to_string()
-        .contains("collateral lock starts after guarantee claim window"));
-}
-
-#[test]
-fn trust_market_rejects_slash_authority_outside_jurisdiction() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::SlashAuthorityOutsideJurisdiction,
-    ))
-    .test_expect_err("slash authority outside jurisdiction fails");
-
-    assert!(error
-        .to_string()
-        .contains("slash authority not bound to jurisdiction"));
 }
 
 #[test]
@@ -1786,178 +1291,76 @@ fn trust_market_rejects_required_unsupported_market_claim() {
 }
 
 #[test]
-fn trust_market_rejects_unbound_risk_report_ref() {
-    let error =
-        verify_trust_market_context(&trust_market_bundle(TrustMarketCase::RiskReportRefUnbound))
-            .test_expect_err("unbound risk report ref fails");
+fn retired_market_profile_cannot_report_success() {
+    let error = verify_trust_market_context(&trust_market_bundle(TrustMarketCase::Valid))
+        .test_expect_err("the retired market profile must not report success");
 
-    assert!(error
-        .to_string()
-        .contains("selection risk report ref mismatch"));
+    assert!(
+        error.to_string().contains("is retired signed evidence (D2)"),
+        "{error}"
+    );
 }
 
+// #2054: every signed trust-market input is D2 (f2-proof-bundles P1, core
+// deleted-pending-removal list), and the profile disposition is held for
+// B4. The discovery snapshot refuses before any selection, scorecard,
+// reputation, SLA, collateral, guarantee, jurisdiction or risk check runs, so
+// the case-specific tests for those checks, the market authority pinning
+// tests and the market artifact and receipt signature tests were removed.
+// Every former case must still fail closed.
 #[test]
-fn trust_market_rejects_unsigned_risk_comptroller_report() {
-    let error = verify_trust_market_context(&trust_market_bundle(
+fn no_trust_market_case_reaches_a_verified_report() {
+    for case in [
+        TrustMarketCase::Valid,
+        TrustMarketCase::SelectedProviderAbsent,
+        TrustMarketCase::StaleDiscovery,
+        TrustMarketCase::SelectionPredatesDiscovery,
+        TrustMarketCase::AmbiguousTopRank,
+        TrustMarketCase::LowerRankOverrideReceiptUnbound,
+        TrustMarketCase::LowerRankOverrideReceiptUnavailable,
+        TrustMarketCase::LowerRankOverrideReceiptUntrustedSigner,
+        TrustMarketCase::SelectionRankingMissingAvailableCandidate,
+        TrustMarketCase::SelectionRankingDuplicateProvider,
+        TrustMarketCase::SelectionRankingOrderMismatch,
+        TrustMarketCase::SelectionScorecardScoreMismatch,
+        TrustMarketCase::ScorecardStaleAtSelection,
+        TrustMarketCase::GlobalScorecardScope,
+        TrustMarketCase::ScoreRecomputeMismatch,
+        TrustMarketCase::ReputationImportOverweight,
+        TrustMarketCase::ScorecardPortableReputationOverweight,
+        TrustMarketCase::SlaWrongOrder,
+        TrustMarketCase::SlaPerformanceMetricMismatch,
+        TrustMarketCase::SlaPerformanceMissingCommittedMetric,
+        TrustMarketCase::SlaPerformanceTargetExceeded,
+        TrustMarketCase::CollateralUnsupportedSource,
+        TrustMarketCase::GuaranteeWithoutBacking,
+        TrustMarketCase::GuaranteeWrongBeneficiary,
+        TrustMarketCase::GuaranteeUnsupportedType,
+        TrustMarketCase::GuaranteeInvertedClaimWindow,
+        TrustMarketCase::GuaranteeEndsAfterSla,
+        TrustMarketCase::CollateralLockStartsAfterGuarantee,
+        TrustMarketCase::SlashAuthorityOutsideJurisdiction,
+        TrustMarketCase::RequiredUnsupportedMarketClaim,
+        TrustMarketCase::RiskReportRefUnbound,
         TrustMarketCase::RiskComptrollerReportUnsigned,
-    ))
-    .test_expect_err("risk comptroller report must be signed by a trusted market key");
-
-    assert!(error
-        .to_string()
-        .contains("trust-market artifact signature invalid"));
-}
-
-#[test]
-fn trust_market_rejects_risk_double_consumed_reserve() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskDoubleConsumedReserve,
-    ))
-    .test_expect_err("trust-market risk report must reject double reserve consumption");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve double consumption"));
-}
-
-#[test]
-fn trust_market_rejects_open_appeal_reserve_release() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskOpenAppealReserveRelease,
-    ))
-    .test_expect_err("trust-market open appeal must block reserve release");
-
-    assert!(error
-        .to_string()
-        .contains("risk open appeal blocks reserve action"));
-}
-
-#[test]
-fn trust_market_rejects_facility_lifecycle_replay_gap() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskFacilityLifecycleReplayGap,
-    ))
-    .test_expect_err("later facility state without lifecycle replay should fail");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle replay missing"));
-}
-
-#[test]
-fn trust_market_accepts_facility_lifecycle_replay() {
-    let report = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskFacilityLifecycleReplayed,
-    ))
-    .test_expect("facility lifecycle replay should verify");
-
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(
-        report.trust_market_sections.risk_comptroller_report_ref,
-        "risk-comptroller-market-valid"
-    );
-}
-
-#[test]
-fn trust_market_rejects_facility_lifecycle_missing_evidence() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskFacilityLifecycleMissingEvidence,
-    ))
-    .test_expect_err("trust-market lifecycle evidence must be graph-bound");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle evidence missing"));
-}
-
-#[test]
-fn trust_market_rejects_unsigned_risk_lifecycle_authority_evidence() {
-    let error = verify_trust_market_context(&trust_market_bundle(
-        TrustMarketCase::RiskFacilityLifecycleUnsignedAuthorityEvidence,
-    ))
-    .test_expect_err("risk lifecycle authority evidence must be signed by a trusted key");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle authority missing"));
-}
-
-#[test]
-fn trust_market_rejects_risk_evidence_ref_without_artifact() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskFacilityLifecycleMissingEvidenceArtifact,
-    ))
-    .test_expect_err("trust-market risk evidence refs must load their artifacts");
-
-    assert!(error
-        .to_string()
-        .contains("risk facility lifecycle evidence missing"));
-}
-
-#[test]
-fn trust_market_rejects_untrusted_risk_reserve_ledger_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
+        TrustMarketCase::RiskFacilityLifecycleUnsignedAuthorityEvidence,
         TrustMarketCase::RiskReserveLedgerReceiptUntrustedSigner,
-    ))
-    .test_expect_err("risk reserve ledger receipt must be signed by a trusted market key");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve ledger receipt missing"));
-}
-
-#[test]
-fn trust_market_rejects_untrusted_risk_settlement_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskSettlementReceiptUntrustedSigner,
-    ))
-    .test_expect_err("risk settlement receipt must be signed by a trusted market key");
-
-    assert!(error
-        .to_string()
-        .contains("risk reserve ledger settlement missing"));
-}
-
-#[test]
-fn trust_market_rejects_untrusted_risk_sanction_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskSanctionReserveLedgerReceiptUntrustedSigner,
-    ))
-    .test_expect_err("risk sanction receipt must be signed by a trusted market key");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("risk reserve ledger receipt missing"),
-        "{error}"
-    );
-}
-
-#[test]
-fn trust_market_rejects_untrusted_risk_sanction_authority_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskSanctionAuthorityReceiptUntrustedSigner,
-    ))
-    .test_expect_err("risk sanction authority receipt must be signed by a trusted market key");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("risk market slash sanction authority missing"),
-        "{error}"
-    );
-}
-
-#[test]
-fn trust_market_rejects_untrusted_risk_sanction_jurisdiction_receipt() {
-    let error = verify_trust_market_context(&trust_market_bundle(
         TrustMarketCase::RiskSanctionJurisdictionReceiptUntrustedSigner,
-    ))
-    .test_expect_err("risk sanction jurisdiction receipt must be signed by a trusted market key");
-    let error = error.to_string();
-
-    assert!(
-        error.contains("risk market slash jurisdiction missing"),
-        "{error}"
-    );
+    ] {
+        assert!(
+            verify_trust_market_context(&trust_market_bundle(case)).is_err(),
+            "{case:?} must fail closed"
+        );
+    }
 }
 
 #[path = "trust_market_context/original_input.rs"]

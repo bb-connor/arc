@@ -7,7 +7,7 @@ fn purchase_authority_status(
     status_authority: &Keypair,
 ) -> TestResult<SignedExportEnvelope<FindingAuthorityStatus>> {
     let policy = &profile.body.purchase_authority;
-    Ok(SignedExportEnvelope::sign(
+    Ok(sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: policy.revocation_status_ref.clone(),
@@ -34,7 +34,7 @@ fn replace_purchase_record(
     let mut record = signed.body;
     mutate(&mut record);
     record.validate()?;
-    let signed = SignedExportEnvelope::sign(record, &purchase_authority_keypair())?;
+    let signed = sign_export(record, &purchase_authority_keypair())?;
     replace_graph_artifact(
         bundle,
         "purchase-record.json",
@@ -55,7 +55,7 @@ fn cognition_market_delivery_claim_rejects_a_pre_sale_report() -> TestResult {
     report.finding_delivery_receipt_id = None;
     report.finding_delivery = None;
     report.report_id = compute_report_id(&report)?;
-    let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+    let replacement = sign_export(report, &verifier_keypair())?;
     replace_graph_artifact(
         &mut bundle,
         "report.json",
@@ -110,7 +110,7 @@ fn cognition_market_delivery_claim_rejects_cross_purchase_report_identity() -> T
             _ => return Err("unhandled transaction identity field".into()),
         }
         report.report_id = compute_report_id(&report)?;
-        let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+        let replacement = sign_export(report, &verifier_keypair())?;
         replace_graph_artifact(
             &mut bundle,
             "report.json",
@@ -134,7 +134,7 @@ fn cognition_market_delivery_claim_rejects_cross_purchase_report_identity() -> T
 fn cognition_market_qualified_profile_rejects_purchase_authority_as_passport_signer() -> TestResult
 {
     let mut bundle = build_bundle()?;
-    bundle.trust.trusted_passport_signer_keys = vec![bundle.trust.purchase_authority.clone()];
+    bundle.trust.trusted_passport_signer_keys = vec![purchase_authority_keypair().public_key()];
 
     let error = verify(&bundle)
         .err()
@@ -150,7 +150,7 @@ fn cognition_market_qualified_profile_rejects_purchase_authority_as_passport_sig
 #[test]
 fn cognition_market_qualified_profile_rejects_purchase_authority_outside_profile() -> TestResult {
     let mut bundle = build_bundle()?;
-    bundle.trust.purchase_authority = Keypair::from_seed(&[14_u8; 32]).public_key();
+    bundle.trust.purchase_authority = Keypair::from_seed(&[14_u8; 32]).public_key().id();
 
     let error = verify(&bundle)
         .err()
@@ -232,7 +232,7 @@ fn cognition_market_rejects_unanchored_purchase_after_authority_revocation() -> 
     let mut standing = purchase_status.signed_status.body.clone();
     standing.revoked_from = Some(CHECKED_AT);
     purchase_status.signed_status =
-        SignedExportEnvelope::sign(standing, &Keypair::from_seed(&[10_u8; 32]))?;
+        sign_export(standing, &Keypair::from_seed(&[10_u8; 32]))?;
 
     let error = verify(&bundle)
         .err()

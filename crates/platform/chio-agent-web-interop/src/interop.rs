@@ -14,7 +14,7 @@ use chio_core_types::{
         decision::Decision,
         kinds::{ReceiptKind, TrustLevel},
     },
-    sha256_hex, PublicKey, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
+    sha256_hex, KeyId, PublicKey, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
 };
 use chio_transaction_passport::{
     verify_minimal_passport_artifacts, verify_transaction_passport_signature_with_evidence_graph,
@@ -66,7 +66,6 @@ pub struct AgentWebVerifierTrust {
     standard_webhooks_replay_store: Option<Arc<dyn AgentWebReplayStore>>,
     standard_webhooks_replay_reservation_id: Option<String>,
     trusted_receipt_kernel_keys: Vec<PublicKey>,
-    trusted_envelope_sidecar_keys: Vec<PublicKey>,
 }
 
 pub const DEFAULT_AGENT_WEB_REPLAY_GLOBAL_CAPACITY: usize = 16_384;
@@ -443,14 +442,6 @@ impl AgentWebVerifierTrust {
         self
     }
 
-    pub fn with_trusted_envelope_sidecar_keys(
-        mut self,
-        keys: impl IntoIterator<Item = PublicKey>,
-    ) -> Self {
-        self.trusted_envelope_sidecar_keys.extend(keys);
-        self
-    }
-
     pub(crate) fn standard_webhooks_secret(&self, webhook_id: &str) -> Option<&[u8]> {
         let secret = self
             .standard_webhooks_secrets
@@ -471,16 +462,10 @@ impl AgentWebVerifierTrust {
         self.seen_standard_webhooks_ids.contains(webhook_id)
     }
 
-    fn trusts_receipt_kernel_key(&self, key: &PublicKey) -> bool {
+    fn receipt_kernel_key(&self, signer: &KeyId) -> Option<&PublicKey> {
         self.trusted_receipt_kernel_keys
             .iter()
-            .any(|trusted_key| trusted_key == key)
-    }
-
-    fn trusts_envelope_sidecar_key(&self, key: &PublicKey) -> bool {
-        self.trusted_envelope_sidecar_keys
-            .iter()
-            .any(|trusted_key| trusted_key == key)
+            .find(|trusted_key| trusted_key.id() == *signer)
     }
 
     fn validate_signer_role_separation(&self) -> Result<(), TransactionPassportError> {
@@ -490,22 +475,6 @@ impl AgentWebVerifierTrust {
         ) {
             return Err(claim_failed(
                 "Agent Web passport and kernel signer roles overlap",
-            ));
-        }
-        if trusted_key_sets_overlap(
-            &self.trusted_passport_signer_keys,
-            &self.trusted_envelope_sidecar_keys,
-        ) {
-            return Err(claim_failed(
-                "Agent Web passport and sidecar signer roles overlap",
-            ));
-        }
-        if trusted_key_sets_overlap(
-            &self.trusted_receipt_kernel_keys,
-            &self.trusted_envelope_sidecar_keys,
-        ) {
-            return Err(claim_failed(
-                "Agent Web kernel and sidecar signer roles overlap",
             ));
         }
         Ok(())
@@ -768,7 +737,7 @@ fn verify_agent_web_interop_with_trust_mode(
             envelope_node,
             CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
         )?;
-        validate_envelope(&bundle.passport, &passport_scope_sha256, &envelope, trust)?;
+        validate_envelope(&bundle.passport, &passport_scope_sha256, &envelope)?;
         if !envelope_ids.insert(envelope.envelope_id.clone()) {
             return Err(claim_failed(format!(
                 "duplicate Agent Web envelope id: {}",
@@ -964,8 +933,11 @@ fn validate_agent_web_receipt(
     trust: &AgentWebVerifierTrust,
 ) -> Result<(), TransactionPassportError> {
     let receipt: ChioReceipt = chio_transaction_passport::decode_evidence_json(receipt_bytes)?;
+    let pinned = trust
+        .receipt_kernel_key(&receipt.signer)
+        .ok_or_else(|| claim_failed("Agent Web receipt kernel key untrusted"))?;
     let signature_valid = receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(pinned)
         .map_err(|_| signature_invalid("Agent Web receipt signature invalid"))?;
     if !signature_valid {
         return Err(signature_invalid("Agent Web receipt signature invalid"));
@@ -981,9 +953,6 @@ fn validate_agent_web_receipt(
         || receipt.trust_level != TrustLevel::Mediated
     {
         return Err(claim_failed("Agent Web receipt is not a mediated decision"));
-    }
-    if !trust.trusts_receipt_kernel_key(&receipt.kernel_key) {
-        return Err(claim_failed("Agent Web receipt kernel key untrusted"));
     }
     if receipt.tool_server != "agent-web-sidecar"
         || receipt.tool_name != "project-external-evidence"
