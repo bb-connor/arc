@@ -667,19 +667,19 @@ impl chio_keyring::KeyEnterpriseReceiptSink for ControlPlaneKeyEnterpriseReceipt
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct KeyringRuntimeConfig {
+pub(crate) struct KeyringRuntimeConfig {
     schema: String,
-    database_path: PathBuf,
+    pub(crate) database_path: PathBuf,
     enterprise_migration: KeyLogVerificationMigrationConfig,
     log_id: String,
     authority_id: String,
     bootstrap_public_key: String,
     operator_public_key: String,
-    operator_seed_file_path: PathBuf,
+    pub(crate) operator_seed_file_path: PathBuf,
     witness_roster_id: String,
     witness_public_keys: BTreeMap<String, String>,
-    witness_service_endpoints: BTreeMap<String, PathBuf>,
-    audit_service_endpoints: BTreeMap<String, PathBuf>,
+    pub(crate) witness_service_endpoints: BTreeMap<String, PathBuf>,
+    pub(crate) audit_service_endpoints: BTreeMap<String, PathBuf>,
     audit_public_keys: BTreeMap<String, String>,
     recovery_policy_id: String,
     #[serde(default)]
@@ -899,12 +899,12 @@ pub fn load_keyring_runtime_composition_with_clock(
 }
 
 #[derive(Clone)]
-struct KeyringStartup {
-    config: KeyringRuntimeConfig,
+pub(crate) struct KeyringStartup {
+    pub(crate) config: KeyringRuntimeConfig,
     ledger: KeyLogMigrationLedger,
 }
 
-fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> {
+pub(crate) fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> {
     let config_bytes = fs::read(config_path)?;
     let config: KeyringRuntimeConfig = yaml_serde::from_slice(&config_bytes)?;
     if config.schema != "chio.keyring.runtime-config.v1" {
@@ -935,6 +935,50 @@ fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> 
     Ok(KeyringStartup { config, ledger })
 }
 
+/// The key-log policy a keyring runtime configuration pins. Shared by the
+/// runtime and the `chio key` admin commands.
+pub(crate) fn key_log_policy_from_config(
+    config: &KeyringRuntimeConfig,
+) -> Result<chio_keyring::KeyLogPolicy, CliError> {
+    let witnesses = parse_keyring_public_keys(config.witness_public_keys.clone(), |value| {
+        chio_keyring::WitnessId::new(value)
+    })?;
+    let recovery = parse_keyring_public_keys(config.recovery_public_keys.clone(), |value| {
+        chio_keyring::RecoveryAuthorizerId::new(value)
+    })?;
+    let artifact_time =
+        parse_keyring_public_keys(config.artifact_time_public_keys.clone(), |value| {
+            chio_keyring::AnchorId::new(value)
+        })?;
+    let audit_public_keys = config
+        .audit_public_keys
+        .clone()
+        .into_iter()
+        .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
+        .collect::<Result<BTreeMap<_, _>, CliError>>()?;
+    chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
+        log_id: chio_keyring::LogId::new(config.log_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        authority_id: chio_keyring::AuthorityId::new(config.authority_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        bootstrap_key: parse_keyring_public_key(&config.bootstrap_public_key)?,
+        operator_key: parse_keyring_public_key(&config.operator_public_key)?,
+        witness_roster_id: chio_keyring::WitnessRosterId::new(config.witness_roster_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        witness_keys: witnesses,
+        recovery_policy_id: chio_keyring::RecoveryPolicyId::new(config.recovery_policy_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        recovery_keys: recovery,
+        recovery_threshold: config.recovery_threshold,
+        max_checkpoint_future_skew: checkpoint_future_skew_millis(
+            config.max_checkpoint_future_skew_seconds,
+        )?,
+    })
+    .and_then(|policy| policy.with_artifact_time_roots(artifact_time))
+    .and_then(|policy| policy.with_auditor_roots(audit_public_keys))
+    .map_err(|error| CliError::cli_other_error(error.to_string()))
+}
+
 fn compose_keyring_runtime(
     kernel_kp: &Keypair,
     startup: KeyringStartup,
@@ -943,15 +987,10 @@ fn compose_keyring_runtime(
     let KeyringStartup { config, ledger } = startup;
     let migration_pins = ledger.pins.clone();
     migration_pins.require_distinct(&kernel_kp.public_key())?;
-    let witnesses = parse_keyring_public_keys(config.witness_public_keys, |value| {
-        chio_keyring::WitnessId::new(value)
-    })?;
-    let recovery = parse_keyring_public_keys(config.recovery_public_keys, |value| {
-        chio_keyring::RecoveryAuthorizerId::new(value)
-    })?;
-    let artifact_time = parse_keyring_public_keys(config.artifact_time_public_keys, |value| {
-        chio_keyring::AnchorId::new(value)
-    })?;
+    let artifact_time =
+        parse_keyring_public_keys(config.artifact_time_public_keys.clone(), |value| {
+            chio_keyring::AnchorId::new(value)
+        })?;
     let artifact_time_inner: Arc<dyn SigningBackend> = Arc::new(load_private_seed_backend(
         &config.artifact_time_seed_file_path,
     )?);
@@ -969,32 +1008,7 @@ fn compose_keyring_runtime(
                 "artifact-time signing seed does not match a configured trust root".to_string(),
             )
         })?;
-    let audit_public_keys = config
-        .audit_public_keys
-        .into_iter()
-        .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
-        .collect::<Result<BTreeMap<_, _>, CliError>>()?;
-    let key_log_policy = chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
-        log_id: chio_keyring::LogId::new(config.log_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        authority_id: chio_keyring::AuthorityId::new(config.authority_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        bootstrap_key: parse_keyring_public_key(&config.bootstrap_public_key)?,
-        operator_key: parse_keyring_public_key(&config.operator_public_key)?,
-        witness_roster_id: chio_keyring::WitnessRosterId::new(config.witness_roster_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        witness_keys: witnesses,
-        recovery_policy_id: chio_keyring::RecoveryPolicyId::new(config.recovery_policy_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        recovery_keys: recovery,
-        recovery_threshold: config.recovery_threshold,
-        max_checkpoint_future_skew: checkpoint_future_skew_millis(
-            config.max_checkpoint_future_skew_seconds,
-        )?,
-    })
-    .and_then(|policy| policy.with_artifact_time_roots(artifact_time))
-    .and_then(|policy| policy.with_auditor_roots(audit_public_keys))
-    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let key_log_policy = key_log_policy_from_config(&config)?;
     let migration_binding = load_key_log_verification_migration_binding(
         ledger,
         &key_log_policy,
