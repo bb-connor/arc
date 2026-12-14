@@ -9,9 +9,11 @@ use chio_attest_loopback::{
     verification_context, verification_context_json, verifier_trust_bundle_document_for_package,
     verifier_trust_bundle_json, verify_package, write_signed_negative_case_inputs,
     ChioPackageError, ChioProofPackage, ChioVerificationContext, ChioVerifierTrustBundle,
-    ChioVerifierTrustBundleDocument, VerifierReport,
+    ChioVerifierTrustBundleDocument, LoopbackRoleSeeds, VerifierReport, LOOPBACK_ROLE_SEEDS_SCHEMA,
 };
-use chio_core_types::Keypair;
+
+/// Names the file that holds the loopback role seeds. There is no default.
+const ROLE_SEEDS_ENV: &str = "CHIO_LOOPBACK_ROLE_SEEDS";
 
 pub fn run_from_env() -> Result<(), ChioPackageError> {
     let args = std::env::args().collect::<Vec<_>>();
@@ -26,19 +28,10 @@ pub fn run_with_args(args: &[String]) -> Result<(), ChioPackageError> {
 enum Command {
     PrintPackage,
     PrintReport,
-    WriteOutDir {
-        dir: PathBuf,
-    },
-    WriteSignedNegativeDir {
-        dir: PathBuf,
-    },
-    WriteAuthorityInputDir {
-        dir: PathBuf,
-    },
-    WriteAuthorityInputForPackage {
-        package: PathBuf,
-        dir: PathBuf,
-    },
+    WriteOutDir { dir: PathBuf },
+    WriteSignedNegativeDir { dir: PathBuf },
+    WriteAuthorityInputDir { dir: PathBuf },
+    WriteAuthorityInputForPackage { package: PathBuf, dir: PathBuf },
 }
 
 impl Command {
@@ -70,10 +63,22 @@ impl Command {
     }
 }
 
+fn load_role_seeds() -> Result<LoopbackRoleSeeds, ChioPackageError> {
+    let path = std::env::var_os(ROLE_SEEDS_ENV).ok_or_else(|| {
+        ChioPackageError::Json(format!(
+            "{ROLE_SEEDS_ENV} must name a {LOOPBACK_ROLE_SEEDS_SCHEMA} document"
+        ))
+    })?;
+    let json =
+        fs::read_to_string(path).map_err(|error| ChioPackageError::Json(error.to_string()))?;
+    LoopbackRoleSeeds::from_json(&json)
+}
+
 fn execute_command(command: Command) -> Result<(), ChioPackageError> {
+    let seeds = load_role_seeds()?;
     match command {
         Command::PrintPackage => {
-            let package = fresh_proof_package()?;
+            let package = fresh_proof_package(&seeds)?;
             println!("{}", package_json(&package)?);
         }
         Command::PrintReport => {
@@ -82,31 +87,31 @@ fn execute_command(command: Command) -> Result<(), ChioPackageError> {
                 context: _,
                 trust_bundle_document: _,
                 package: _,
-            } = verified_fixture(fresh_proof_package()?)?;
+            } = verified_fixture(&seeds, fresh_proof_package(&seeds)?)?;
             println!("{}", report_json(&report)?);
         }
         Command::WriteOutDir { dir } => {
-            let package = fresh_proof_package()?;
+            let package = fresh_proof_package(&seeds)?;
             let VerifiedFixture {
                 package,
                 context,
                 trust_bundle_document,
                 report,
-            } = verified_fixture(package)?;
+            } = verified_fixture(&seeds, package)?;
             write_out_dir(&package, &context, &trust_bundle_document, &report, dir)?;
         }
         Command::WriteSignedNegativeDir { dir } => {
-            write_signed_negative_case_inputs(&dir)?;
+            write_signed_negative_case_inputs(&seeds, &dir)?;
         }
         Command::WriteAuthorityInputDir { dir } => {
-            let package = fresh_proof_package()?;
-            write_authority_input_dir(&package, dir)?;
+            let package = fresh_proof_package(&seeds)?;
+            write_authority_input_dir(&seeds, &package, dir)?;
         }
         Command::WriteAuthorityInputForPackage { package, dir } => {
             let package_json = fs::read_to_string(package)
                 .map_err(|error| ChioPackageError::Json(error.to_string()))?;
             let package = proof_package_from_json(&package_json)?;
-            write_authority_input_dir(&package, dir)?;
+            write_authority_input_dir(&seeds, &package, dir)?;
         }
     }
     Ok(())
@@ -125,11 +130,12 @@ struct VerifiedFixture {
     report: VerifierReport,
 }
 
-fn verified_fixture(package: ChioProofPackage) -> Result<VerifiedFixture, ChioPackageError> {
+fn verified_fixture(
+    seeds: &LoopbackRoleSeeds,
+    package: ChioProofPackage,
+) -> Result<VerifiedFixture, ChioPackageError> {
     let context = verification_context();
-    let runtime_issuer_key = Keypair::from_seed(&[42; 32]);
-    let mut trust_bundle_document = verifier_trust_bundle_document_for_package(&package)?;
-    trust_bundle_document.runtime_policy_issuer_public_keys = vec![runtime_issuer_key.public_key()];
+    let trust_bundle_document = verifier_trust_bundle_document_for_package(seeds, &package)?;
     let trust_bundle = ChioVerifierTrustBundle::from_document(trust_bundle_document.clone())?;
     let report = verify_package(&package, &trust_bundle, &context)?;
     Ok(VerifiedFixture {
@@ -171,23 +177,24 @@ fn write_out_dir(
 }
 
 fn write_authority_input_dir(
+    seeds: &LoopbackRoleSeeds,
     package: &ChioProofPackage,
     dir: PathBuf,
 ) -> Result<(), ChioPackageError> {
     fs::create_dir_all(&dir).map_err(|error| ChioPackageError::Json(error.to_string()))?;
     fs::write(
         dir.join("authority-profile.json"),
-        authority_profile_json(&authority_profile_document()?)?,
+        authority_profile_json(&authority_profile_document(seeds)?)?,
     )
     .map_err(|error| ChioPackageError::Json(error.to_string()))?;
     fs::write(
         dir.join("issuance-request.json"),
-        issuance_request_json(&authority_issuance_request_for_package(package)?)?,
+        issuance_request_json(&authority_issuance_request_for_package(seeds, package)?)?,
     )
     .map_err(|error| ChioPackageError::Json(error.to_string()))?;
     write_private_file(
         &dir.join("local-signing-keys.json"),
-        signing_keys_json(&authority_signing_keys_document())?.as_bytes(),
+        signing_keys_json(&authority_signing_keys_document(seeds))?.as_bytes(),
     )?;
     fs::write(
         dir.join("peer-pins.json"),
@@ -236,10 +243,31 @@ fn write_private_file(path: &std::path::Path, contents: &[u8]) -> Result<(), Chi
 mod tests {
     use super::{
         fresh_proof_package, run_with_args, write_authority_input_dir, ChioPackageError, Command,
+        LoopbackRoleSeeds, LOOPBACK_ROLE_SEEDS_SCHEMA,
     };
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Deterministic role seeds for tests only.
+    fn test_seeds() -> Result<LoopbackRoleSeeds, ChioPackageError> {
+        let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+        let document = serde_json::json!({
+            "schema": LOOPBACK_ROLE_SEEDS_SCHEMA,
+            "leaseAuthoritySeedHex": hex(11),
+            "governanceAuthoritySeedHex": hex(12),
+            "revocationAuthoritySeedHex": hex(13),
+            "runtimePolicyIssuerSeedHex": hex(42),
+            "buyerDsseSeedHex": hex(14),
+            "buyerReceiptSeedHex": hex(15),
+            "vendors": [
+                {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
+                {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
+                {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
+            ],
+        });
+        LoopbackRoleSeeds::from_json(&document.to_string())
+    }
 
     fn unique_dir(prefix: &str) -> Result<PathBuf, ChioPackageError> {
         let nonce = SystemTime::now()
@@ -270,7 +298,11 @@ mod tests {
     fn retired_transit_flags_are_unknown() -> Result<(), ChioPackageError> {
         let argv0 = "generate-chio-three-vendor-fixtures".to_string();
         for args in [
-            vec!["--sign-transit-policy", "transit-policy-body.json", "out.json"],
+            vec![
+                "--sign-transit-policy",
+                "transit-policy-body.json",
+                "out.json",
+            ],
             vec!["--pheromone-out-dir", "pheromone"],
             vec!["--pheromone-package", "package.json", "pheromone"],
             vec!["--relay-directory-out-dir", "relay"],
@@ -296,14 +328,15 @@ mod tests {
         use std::os::unix::fs::MetadataExt as _;
 
         let dir = unique_dir("chio-three-vendor-authority-input")?;
-        let package = fresh_proof_package()?;
+        let seeds = test_seeds()?;
+        let package = fresh_proof_package(&seeds)?;
         fs::create_dir_all(&dir).map_err(|error| ChioPackageError::Json(error.to_string()))?;
         let keys = dir.join("local-signing-keys.json");
         let alias = dir.join("alias.json");
         fs::write(&keys, "{}\n").map_err(|error| ChioPackageError::Json(error.to_string()))?;
         fs::hard_link(&keys, &alias).map_err(|error| ChioPackageError::Json(error.to_string()))?;
 
-        let result = write_authority_input_dir(&package, dir.clone());
+        let result = write_authority_input_dir(&seeds, &package, dir.clone());
         let metadata = fs::symlink_metadata(&keys);
         let alias_contents = fs::read_to_string(&alias);
         let _ = fs::remove_dir_all(&dir);
