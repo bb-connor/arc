@@ -1,7 +1,9 @@
 use std::fs;
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{sha256_hex, Keypair};
+use std::sync::Arc;
+
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view, EconomicContentV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
@@ -65,14 +67,28 @@ fn digest(label: &str) -> String {
     sha256_hex(label.as_bytes())
 }
 
-fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[0x41; 32]).public_key(),
-    }
+fn anchor_key() -> Keypair {
+    Keypair::from_seed(&[0x41; 32])
+}
+
+fn anchor_key_id() -> KeyId {
+    anchor_key().public_key().id()
+}
+
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_key()))
+}
+
+fn pins() -> TestResult<EconomicStateAnchorPins> {
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, anchor_key().public_key())])?;
+    Ok(EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        anchor_key_id(),
+        1,
+        &keys,
+    )?)
 }
 
 fn key() -> EconomicResourceKeyV1 {
@@ -126,11 +142,11 @@ fn signed_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 100 + checkpoint_sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    view.seal(&anchor_signer(), &pins()?)?;
     Ok(view)
 }
 
@@ -158,7 +174,7 @@ fn verified_advance_for_operation(
     let resource_head = head()?;
     let current = verify_economic_state_view(
         signed_view(1, digest("checkpoint-1"), Vec::new(), vec![key()])?,
-        &pins(),
+        &pins()?,
     )?;
     let mut batch = EconomicStateBatchV1 {
         schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
@@ -181,12 +197,12 @@ fn verified_advance_for_operation(
         request_replays: Vec::new(),
         operation_id,
         issued_at: 101,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
-    let advance = verify_economic_state_batch_advance(&current, batch, &pins(), &DirectVerifier)?;
+    batch.seal(&anchor_signer(), &pins()?)?;
+    let advance = verify_economic_state_batch_advance(&current, batch, &pins()?, &DirectVerifier)?;
     let committed = verify_economic_state_view(
         signed_view(
             2,
@@ -194,7 +210,7 @@ fn verified_advance_for_operation(
             vec![resource_head],
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     Ok((advance, committed))
 }
@@ -214,7 +230,7 @@ fn verified_channel_shaped_advance() -> TestResult<VerifiedEconomicStateBatchAdv
             Vec::new(),
             vec![channel_key.clone()],
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let mut batch = EconomicStateBatchV1 {
         schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
@@ -237,15 +253,15 @@ fn verified_channel_shaped_advance() -> TestResult<VerifiedEconomicStateBatchAdv
         request_replays: Vec::new(),
         operation_id: Some(digest("channel-operation")),
         issued_at: 101,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     Ok(verify_economic_state_batch_advance(
         &current,
         batch,
-        &pins(),
+        &pins()?,
         &DirectVerifier,
     )?)
 }
@@ -291,12 +307,12 @@ fn verified_successor(
         request_replays: Vec::new(),
         operation_id: None,
         issued_at: 102,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
-    let advance = verify_economic_state_batch_advance(current, batch, &pins(), &DirectVerifier)?;
+    batch.seal(&anchor_signer(), &pins()?)?;
+    let advance = verify_economic_state_batch_advance(current, batch, &pins()?, &DirectVerifier)?;
     let committed = verify_economic_state_view(
         signed_view(
             advance.batch().checkpoint_sequence,
@@ -304,7 +320,7 @@ fn verified_successor(
             vec![next_head],
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     Ok((advance, committed))
 }
@@ -684,7 +700,7 @@ fn only_an_anchor_advanced_stage_can_publish_cached_heads() -> TestResult {
     let advanced = fixture.cache.record_anchor_advanced(
         &advance,
         &committed,
-        &pins(),
+        &pins()?,
         &fixture.fence,
         1_002,
     )?;
@@ -721,7 +737,7 @@ fn discarded_unanchored_stage_never_exposes_or_reopens_state() -> TestResult {
     assert!(fixture.cache.load_finalized_head(&key())?.is_none());
     assert!(fixture
         .cache
-        .record_anchor_advanced(&advance, &committed, &pins(), &fixture.fence, 1_002,)
+        .record_anchor_advanced(&advance, &committed, &pins()?, &fixture.fence, 1_002,)
         .is_err());
     Ok(())
 }
@@ -736,7 +752,7 @@ fn late_finalize_of_an_older_stage_cannot_regress_the_current_head() -> TestResu
     fixture.cache.record_anchor_advanced(
         &older,
         &older_committed,
-        &pins(),
+        &pins()?,
         &fixture.fence,
         1_001,
     )?;
@@ -748,7 +764,7 @@ fn late_finalize_of_an_older_stage_cannot_regress_the_current_head() -> TestResu
     fixture.cache.record_anchor_advanced(
         &newer,
         &newer_committed,
-        &pins(),
+        &pins()?,
         &fixture.fence,
         1_003,
     )?;
@@ -781,7 +797,7 @@ fn finalized_stage_recomputes_retained_head_digests() -> TestResult {
         .stage_batch(&advance, None, &fixture.fence, 1_000)?;
     fixture
         .cache
-        .record_anchor_advanced(&advance, &committed, &pins(), &fixture.fence, 1_001)?;
+        .record_anchor_advanced(&advance, &committed, &pins()?, &fixture.fence, 1_001)?;
     fixture
         .cache
         .finalize_stage(&batch_id, &fixture.fence, 1_002)?;

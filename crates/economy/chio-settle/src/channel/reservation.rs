@@ -1,5 +1,5 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{Keypair, KeyId, PublicKey};
+use chio_core::crypto::{AuthorityRole, KeyId, RoleKeyResolver, RoleSigner};
 use chio_core::economic_continuity::{
     EconomicAdmissionHandoffStateV1, EconomicContentV1, EconomicEffectSlotV1,
     EconomicEffectStateV1, EconomicRequestReplayV1, EconomicResourceHeadV1, EconomicResourceKeyV1,
@@ -112,13 +112,13 @@ impl ChannelReservationBodyV1 {
     }
 }
 
-/// One signer of a reservation: party id, key epoch and key. Both parties
+/// One signer of a reservation: party id, key epoch and key id. Both parties
 /// agree on both tuples before either signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelReservationSignerV1 {
     pub signer_id: String,
     pub key_epoch: u64,
-    pub signer_key: PublicKey,
+    pub signer: KeyId,
 }
 
 /// The ordered payer and authority tuples of one reservation.
@@ -135,7 +135,7 @@ impl ChannelReservationPartiesV1 {
             validate_positive("signer_key_epoch", signer.key_epoch)?;
         }
         if self.payer.signer_id == self.authority.signer_id
-            || self.payer.signer_key.id() == self.authority.signer_key.id()
+            || self.payer.signer == self.authority.signer
         {
             return Err(ChannelError::AuthorityVerification);
         }
@@ -162,8 +162,8 @@ pub(super) struct ChannelReservationSigningObjectV1<'a> {
 
 pub(super) fn reservation_signing_object<'a>(
     body: &'a ChannelReservationBodyV1,
-    payer: (&'a str, u64, &PublicKey),
-    authority: (&'a str, u64, &PublicKey),
+    payer: (&'a str, u64, KeyId),
+    authority: (&'a str, u64, KeyId),
 ) -> ChannelReservationSigningObjectV1<'a> {
     ChannelReservationSigningObjectV1 {
         body,
@@ -172,13 +172,13 @@ pub(super) fn reservation_signing_object<'a>(
                 slot: "payer",
                 signer_id: payer.0,
                 key_epoch: payer.1,
-                signer: payer.2.id(),
+                signer: payer.2,
             },
             ChannelReservationSignerBindingV1 {
                 slot: "authority",
                 signer_id: authority.0,
                 key_epoch: authority.1,
-                signer: authority.2.id(),
+                signer: authority.2,
             },
         ],
     }
@@ -188,12 +188,12 @@ fn sign_reservation_slot(
     body: &ChannelReservationBodyV1,
     parties: &ChannelReservationPartiesV1,
     schema: &'static str,
-    signer: &ChannelReservationSignerV1,
-    keypair: &Keypair,
+    slot: &ChannelReservationSignerV1,
+    signer: &RoleSigner,
 ) -> Result<ChannelSignatureV1, ChannelError> {
     body.validate()?;
     parties.validate()?;
-    if keypair.public_key() != signer.signer_key {
+    if super::signed::signer_key_id(signer)? != slot.signer {
         return Err(ChannelError::AuthorityVerification);
     }
     let object = reservation_signing_object(
@@ -201,52 +201,54 @@ fn sign_reservation_slot(
         (
             &parties.payer.signer_id,
             parties.payer.key_epoch,
-            &parties.payer.signer_key,
+            parties.payer.signer,
         ),
         (
             &parties.authority.signer_id,
             parties.authority.key_epoch,
-            &parties.authority.signer_key,
+            parties.authority.signer,
         ),
     );
     ChannelSignatureV1::sign_detached(
         schema,
         &object,
-        signer.signer_id.clone(),
-        signer.key_epoch,
-        keypair,
+        slot.signer_id.clone(),
+        slot.key_epoch,
+        slot.signer,
+        signer,
     )
 }
 
 /// Sign the payer slot of a reservation under
-/// [`CHANNEL_RESERVATION_PAYER_SIGNATURE_SCHEMA`].
+/// [`CHANNEL_RESERVATION_PAYER_SIGNATURE_SCHEMA`] with a Subject signer.
 pub fn sign_channel_reservation_payer(
     body: &ChannelReservationBodyV1,
     parties: &ChannelReservationPartiesV1,
-    payer_key: &Keypair,
+    payer: &RoleSigner,
 ) -> Result<ChannelSignatureV1, ChannelError> {
     sign_reservation_slot(
         body,
         parties,
         CHANNEL_RESERVATION_PAYER_SIGNATURE_SCHEMA,
         &parties.payer,
-        payer_key,
+        payer,
     )
 }
 
 /// Sign the authority slot of a reservation under
-/// [`CHANNEL_RESERVATION_AUTHORITY_SIGNATURE_SCHEMA`].
+/// [`CHANNEL_RESERVATION_AUTHORITY_SIGNATURE_SCHEMA`] with a
+/// ChannelReservation signer.
 pub fn sign_channel_reservation_authority(
     body: &ChannelReservationBodyV1,
     parties: &ChannelReservationPartiesV1,
-    authority_key: &Keypair,
+    authority: &RoleSigner,
 ) -> Result<ChannelSignatureV1, ChannelError> {
     sign_reservation_slot(
         body,
         parties,
         CHANNEL_RESERVATION_AUTHORITY_SIGNATURE_SCHEMA,
         &parties.authority,
-        authority_key,
+        authority,
     )
 }
 
@@ -290,7 +292,7 @@ impl VerifiedChannelReservationProposalV1 {
 pub struct ChannelReservationAuthorityV1 {
     pub authority_id: String,
     pub authority_key_epoch: u64,
-    pub authority_key: PublicKey,
+    pub authority_key_id: KeyId,
     pub trusted_time_unix_ms: u64,
 }
 
@@ -332,6 +334,7 @@ pub fn verify_channel_reservation_proposal(
     prior: &VerifiedChannelStateV1,
     authority: &ChannelReservationAuthorityV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelReservationProposalV1, ChannelError> {
     let lifecycle = open.snapshot().lifecycle();
     let open = open.consent();
@@ -345,7 +348,7 @@ pub fn verify_channel_reservation_proposal(
     authority.validate()?;
     trust.validate()?;
     let body = &reservation.body;
-    verify_reservation_signatures(reservation, authority, trust)?;
+    verify_reservation_signatures(reservation, authority, trust, keys)?;
     let open_digest = open_artifact.digest()?;
     let expected_reservation_id = derive_channel_reservation_id(
         &body.channel_id,
@@ -419,38 +422,41 @@ fn verify_reservation_signatures(
     reservation: &SignedChannelReservationV1,
     authority: &ChannelReservationAuthorityV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), ChannelError> {
     let payer = &reservation.payer_signature;
     let reservation_authority = &reservation.authority_signature;
-    payer.ensure_pinned(&trust.payer_id, trust.payer_key_epoch, &trust.payer_key)?;
+    payer.ensure_pinned(&trust.payer_id, trust.payer_key_epoch, &trust.payer_key_id)?;
     reservation_authority.ensure_pinned(
         &authority.authority_id,
         authority.authority_key_epoch,
-        &authority.authority_key,
+        &authority.authority_key_id,
     )?;
     if payer.signer_id == reservation_authority.signer_id
-        || payer.signer_key.id() == reservation_authority.signer_key.id()
+        || payer.signer == reservation_authority.signer
     {
         return Err(ChannelError::AuthorityVerification);
     }
     let object = reservation_signing_object(
         &reservation.body,
-        (&payer.signer_id, payer.key_epoch, &payer.signer_key),
+        (&payer.signer_id, payer.key_epoch, payer.signer),
         (
             &reservation_authority.signer_id,
             reservation_authority.key_epoch,
-            &reservation_authority.signer_key,
+            reservation_authority.signer,
         ),
     );
     payer.verify_detached(
         CHANNEL_RESERVATION_PAYER_SIGNATURE_SCHEMA,
+        AuthorityRole::Subject,
         &object,
-        &trust.payer_key,
+        keys,
     )?;
     reservation_authority.verify_detached(
         CHANNEL_RESERVATION_AUTHORITY_SIGNATURE_SCHEMA,
+        AuthorityRole::ChannelReservation,
         &object,
-        &authority.authority_key,
+        keys,
     )
 }
 

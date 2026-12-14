@@ -1,8 +1,9 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::economic_continuity::{EconomicContentV1, EconomicTerminalResultV1};
 use chio_core::web3::trust_profile::Web3FinalityMode;
 use chio_settle::channel::*;
@@ -27,6 +28,20 @@ const U128_MAX: &str = "340282366920938463463374607431768211455";
 const U128_OVERFLOW: &str = "340282366920938463463374607431768211456";
 const U64_MAX_CHAIN_ID: &str = "eip155:18446744073709551615";
 const U64_OVERFLOW_CHAIN_ID: &str = "eip155:18446744073709551616";
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// Sign `body` with `key` under the role its schema is registered to.
+fn sign_as<T: ChannelSignedBody>(
+    body: &T,
+    signer_id: String,
+    key_epoch: u64,
+    key: &Keypair,
+) -> Result<ChannelSignatureV1, ChannelError> {
+    ChannelSignatureV1::sign(body, signer_id, key_epoch, &role_signer(T::SIGNER_ROLE, key))
+}
 
 fn digest(label: &str) -> String {
     chio_core::crypto::sha256_hex(label.as_bytes())
@@ -147,7 +162,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
 
     let funding_body = funding_body();
     let funding = SignedChannelFundingEvidenceV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &funding_body,
             "funding-authority".to_owned(),
             4,
@@ -159,11 +174,11 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         schema: CHANNEL_OPEN_INTENT_SCHEMA.to_owned(),
         open_intent_id: digest("open-intent"),
         payer_id: "payer".to_owned(),
-        payer_key: payer_key.public_key(),
+        payer_key_id: payer_key.public_key().id(),
         payer_key_epoch: 2,
         payer_refund_address: funding.body.escrow_terms.depositor.clone(),
         payee_id: "payee".to_owned(),
-        payee_key: payee_key.public_key(),
+        payee_key_id: payee_key.public_key().id(),
         payee_key_epoch: 3,
         payee_beneficiary_address: funding.body.escrow_terms.beneficiary.clone(),
         settlement_authority_scope_id: "channel-settlement".to_owned(),
@@ -189,8 +204,8 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         participant_snapshot_digest: digest("participant-snapshot"),
     };
     let intent = SignedChannelOpenIntentV1 {
-        payer_signature: ChannelSignatureV1::sign(&intent_body, "payer".to_owned(), 2, &payer_key)?,
-        payee_signature: ChannelSignatureV1::sign(&intent_body, "payee".to_owned(), 3, &payee_key)?,
+        payer_signature: sign_as(&intent_body, "payer".to_owned(), 2, &payer_key)?,
+        payee_signature: sign_as(&intent_body, "payee".to_owned(), 3, &payee_key)?,
         body: intent_body,
     };
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
@@ -207,7 +222,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         expires_at_unix_ms: 1_800,
     };
     let acknowledgement = SignedChannelFundingAcknowledgementV1 {
-        authority_signature: ChannelSignatureV1::sign(
+        authority_signature: sign_as(
             &acknowledgement_body,
             "funding-authority".to_owned(),
             4,
@@ -231,8 +246,8 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         opened_at_unix_ms: 1_700,
     };
     let open = SignedChannelOpenV1 {
-        payer_signature: ChannelSignatureV1::sign(&open_body, "payer".to_owned(), 2, &payer_key)?,
-        payee_signature: ChannelSignatureV1::sign(&open_body, "payee".to_owned(), 3, &payee_key)?,
+        payer_signature: sign_as(&open_body, "payer".to_owned(), 2, &payer_key)?,
+        payee_signature: sign_as(&open_body, "payee".to_owned(), 3, &payee_key)?,
         body: open_body,
     };
     let reservation_body = ChannelReservationBodyV1 {
@@ -260,20 +275,24 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         payer: ChannelReservationSignerV1 {
             signer_id: "payer".to_owned(),
             key_epoch: 2,
-            signer_key: payer_key.public_key(),
+            signer: payer_key.public_key().id(),
         },
         authority: ChannelReservationSignerV1 {
             signer_id: "channel-authority".to_owned(),
             key_epoch: 4,
-            signer_key: authority_key.public_key(),
+            signer: authority_key.public_key().id(),
         },
     };
     let reservation = SignedChannelReservationV1 {
-        payer_signature: sign_channel_reservation_payer(&reservation_body, &parties, &payer_key)?,
+        payer_signature: sign_channel_reservation_payer(
+            &reservation_body,
+            &parties,
+            &role_signer(AuthorityRole::Subject, &payer_key),
+        )?,
         authority_signature: sign_channel_reservation_authority(
             &reservation_body,
             &parties,
-            &authority_key,
+            &role_signer(AuthorityRole::ChannelReservation, &authority_key),
         )?,
         body: reservation_body,
     };
@@ -302,7 +321,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
     };
     state_body.validate()?;
     let state = SignedChannelStateV1 {
-        payee_signature: ChannelSignatureV1::sign(&state_body, "payee".to_owned(), 3, &payee_key)?,
+        payee_signature: sign_as(&state_body, "payee".to_owned(), 3, &payee_key)?,
         body: state_body,
     };
     let close_body = ChannelCloseBodyV1 {
@@ -324,8 +343,8 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         lifecycle_fence: 3,
     };
     let close = SignedChannelCloseV1 {
-        payee_signature: ChannelSignatureV1::sign(&close_body, "payee".to_owned(), 3, &payee_key)?,
-        payer_signature: Some(ChannelSignatureV1::sign(
+        payee_signature: sign_as(&close_body, "payee".to_owned(), 3, &payee_key)?,
+        payer_signature: Some(sign_as(
             &close_body,
             "payer".to_owned(),
             2,
@@ -347,7 +366,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         submitted_at_unix_ms: 1_750,
     };
     let dispute = SignedChannelDisputeV1 {
-        submitter_signature: ChannelSignatureV1::sign(
+        submitter_signature: sign_as(
             &dispute_body,
             "payer".to_owned(),
             2,
@@ -639,17 +658,15 @@ fn signed_channel_artifacts_require_canonical_crypto_strings() -> TestResult {
     let decoded: SignedChannelOpenIntentV1 = serde_json::from_value(artifact.clone())?;
     assert_eq!(serde_json::to_value(decoded)?, artifact);
 
-    let mutations = [
-        mutate_string(&artifact, "/body/payerKey", str::to_ascii_uppercase)?,
-        mutate_string(&artifact, "/body/payerKey", |value| format!("0x{value}"))?,
-        mutate_string(
-            &artifact,
-            "/payerSignature/signerKey",
-            str::to_ascii_uppercase,
-        )?,
-        mutate_string(&artifact, "/payerSignature/signerKey", |value| {
+    let key_id_mutations = [
+        mutate_string(&artifact, "/body/payerKeyId", str::to_ascii_uppercase)?,
+        mutate_string(&artifact, "/body/payerKeyId", |value| format!("0x{value}"))?,
+        mutate_string(&artifact, "/payerSignature/signer", str::to_ascii_uppercase)?,
+        mutate_string(&artifact, "/payerSignature/signer", |value| {
             format!("0x{value}")
         })?,
+    ];
+    let signature_mutations = [
         mutate_string(
             &artifact,
             "/payerSignature/signature",
@@ -659,15 +676,20 @@ fn signed_channel_artifacts_require_canonical_crypto_strings() -> TestResult {
             format!("0x{value}")
         })?,
     ];
-    for mutation in mutations {
-        assert_schema_violation(
-            validate_schema("channel-open-intent.v1.json", &mutation),
-            "does not match",
-        );
-        assert_json_error(
-            serde_json::from_value::<SignedChannelOpenIntentV1>(mutation),
-            "noncanonical",
-        );
+    for (mutations, fragment) in [
+        (key_id_mutations.to_vec(), "invalid key id"),
+        (signature_mutations.to_vec(), "noncanonical"),
+    ] {
+        for mutation in mutations {
+            assert_schema_violation(
+                validate_schema("channel-open-intent.v1.json", &mutation),
+                "does not match",
+            );
+            assert_json_error(
+                serde_json::from_value::<SignedChannelOpenIntentV1>(mutation),
+                fragment,
+            );
+        }
     }
     Ok(())
 }

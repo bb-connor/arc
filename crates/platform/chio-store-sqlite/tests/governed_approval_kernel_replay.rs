@@ -208,8 +208,8 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     let approval_token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("approval-{request_id}"),
-            approver: approver.clone(),
-            subject,
+            approver: approver.id(),
+            subject: subject.id(),
             governed_intent_hash: bound_intent
                 .binding_hash()
                 .test_expect("bound intent hashes"),

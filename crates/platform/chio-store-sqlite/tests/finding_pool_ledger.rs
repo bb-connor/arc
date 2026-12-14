@@ -26,11 +26,11 @@ use chio_kernel::finding_pool::{
     FINDING_POOL_DEBIT_AUTHORIZATION_SCHEMA_V1,
 };
 use chio_kernel::finding_purchase::{
-    FindingPoolFunding, FindingPurchaseContextView, FindingPurchaseVerifier,
+    FindingCallerBinding, FindingPoolFunding, FindingPurchaseContextView, FindingPurchaseVerifier,
     FindingStatusProofContextView, FindingStatusProofVerifier, PurchaseSubjectUse,
     VerifiedFindingPurchase, VerifiedFindingStatusProof,
 };
-use chio_kernel::receipt_store::ReceiptStore;
+use chio_kernel::receipt_store::{ReceiptStore, ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::session::SessionState;
 use chio_kernel::{
     AuthorityProfile, ChioKernel, HotPathDeadlineConfig, KernelAuthorities, KernelAuthoritiesSpec,
@@ -342,6 +342,7 @@ fn fixture_for_pool(
         SqliteReceiptStore::open_for_finding_pool(
             receipt_directory.path().join("receipts.sqlite3"),
             rollback_anchor_root(),
+            pool_receipt_trust(),
         )
         .test_expect("open fixture receipt store"),
     );
@@ -393,6 +394,17 @@ fn fixture_for_pool(
         receipt_store,
         _receipt_directory: receipt_directory,
     }
+}
+
+/// Receipt trust for every kernel key these fixtures sign with: the ordinary
+/// key and the rotated key.
+fn pool_receipt_trust() -> ReceiptTrustSource {
+    let keys = [99_u8, 100].map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
+    let pins = DisjointRoleKeys::from_pins(keys.iter().map(|key| (AuthorityRole::Receipt, key.clone())))
+        .test_expect("pin kernel receipt keys");
+    ReceiptTrustSource::fixed(
+        TrustedKernelKeys::new(keys, &pins).test_expect("trust kernel receipt keys"),
+    )
 }
 
 fn pool_kernel(fixture: &PoolFixture, kernel_key: Keypair, policy_hash: &str) -> ChioKernel {
@@ -460,6 +472,30 @@ struct StaticPurchaseVerifier {
 }
 
 impl FindingPurchaseVerifier for StaticPurchaseVerifier {
+    fn resolve_caller(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial> {
+        let id = &self.purchase.purchase_intent_id;
+        if binding.request.request_id != format!("request:{id}")
+            || binding.tenant_id != self.tenant_id.as_deref()
+            || binding.durable_operation_id.is_empty()
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "caller binding does not match the enrolled context",
+            ));
+        }
+        let usage = match usage {
+            PurchaseSubjectUse::Fresh => FindingPoolDebitUse::Fresh,
+            PurchaseSubjectUse::Historical => FindingPoolDebitUse::Historical,
+        };
+        self.subject_pins
+            .resolve_debit_authorities(id, self.tenant_id.as_deref(), usage)
+            .map(|pins| pins.purchaser)
+            .map_err(|_| FindingDenial::authority_invalid("no caller enrollment"))
+    }
+
     fn resolve_purchase_subject(
         &self,
         request_id: &str,
@@ -501,6 +537,7 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
         purchase: &VerifiedFindingPurchase,
         durable_operation_id: &str,
         tenant_id: Option<&str>,
+        _caller: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial> {
         if purchase != &self.purchase
             || tenant_id != self.tenant_id.as_deref()
@@ -850,6 +887,7 @@ fn debit_at_with_policy_and_authority_and_tenant(
         purchaser_id: &fixture.allocation.body.purchaser_id,
         purchaser_authorization: &purchaser_authorization,
         purchase_context: FindingPurchaseContextView {
+            caller_subject: fixture.purchaser.public_key().id(),
             marker: &marker,
             context_b64,
             capability: &capability,
@@ -2189,6 +2227,7 @@ fn cognition_market_kernel_refuses_pool_ledger_replacement() {
             SqliteReceiptStore::open_for_finding_pool(
                 receipt_directory.path().join("receipts.sqlite3"),
                 rollback_anchor_root(),
+                pool_receipt_trust(),
             )
             .test_expect("open durable receipt store"),
         ))
@@ -2206,7 +2245,7 @@ fn cognition_market_kernel_refuses_pool_ledger_replacement() {
 fn sqlite_receipt_store_identity_survives_reopen() {
     let directory = tempfile::tempdir().test_expect("create receipt directory");
     let path = directory.path().join("receipts.sqlite3");
-    let first = SqliteReceiptStore::open_for_finding_pool(&path, rollback_anchor_root())
+    let first = SqliteReceiptStore::open_for_finding_pool(&path, rollback_anchor_root(), pool_receipt_trust())
         .test_expect("open first receipt store");
     let first_sink = first
         .durable_sink_id()
@@ -2215,7 +2254,7 @@ fn sqlite_receipt_store_identity_survives_reopen() {
     drop(first);
 
     let reopened =
-        SqliteReceiptStore::open_existing_for_finding_pool(&path, rollback_anchor_root())
+        SqliteReceiptStore::open_existing_for_finding_pool(&path, rollback_anchor_root(), pool_receipt_trust())
             .test_expect("reopen existing receipt store");
     assert_eq!(reopened.durable_sink_id(), Some(first_sink.as_str()));
 }
@@ -2226,7 +2265,7 @@ fn independent_receipt_anchors_produce_distinct_sink_identities() {
     let first_anchor = rollback_anchor_tempdir("chio-first-receipt-anchor");
     let second_anchor = rollback_anchor_tempdir("chio-second-receipt-anchor");
     let path = directory.path().join("receipts.sqlite3");
-    let first = SqliteReceiptStore::open_for_finding_pool(&path, first_anchor.path())
+    let first = SqliteReceiptStore::open_for_finding_pool(&path, first_anchor.path(), pool_receipt_trust())
         .test_expect("open receipt store with first anchor");
     let first_sink = first
         .durable_sink_id()
@@ -2234,7 +2273,7 @@ fn independent_receipt_anchors_produce_distinct_sink_identities() {
         .to_owned();
     drop(first);
 
-    let second = SqliteReceiptStore::open_existing_for_finding_pool(&path, second_anchor.path())
+    let second = SqliteReceiptStore::open_existing_for_finding_pool(&path, second_anchor.path(), pool_receipt_trust())
         .test_expect("open empty receipt clone with an independent anchor");
     let second_sink = second
         .durable_sink_id()
@@ -2249,7 +2288,7 @@ fn cloned_receipt_database_cannot_reuse_the_ledger_sink_binding() {
     let clone_path = directory.path().join("receipts-restored.sqlite3");
     let ledger = open_qualified(directory.path().join("pool.sqlite3"), ledger_domain())
         .test_expect("open qualified pool ledger");
-    let first = SqliteReceiptStore::open_for_finding_pool(&receipt_path, rollback_anchor_root())
+    let first = SqliteReceiptStore::open_for_finding_pool(&receipt_path, rollback_anchor_root(), pool_receipt_trust())
         .test_expect("open first receipt store");
     let first_sink = first
         .durable_sink_id()
@@ -2262,7 +2301,7 @@ fn cloned_receipt_database_cannot_reuse_the_ledger_sink_binding() {
 
     std::fs::copy(&receipt_path, &clone_path).test_expect("clone receipt database snapshot");
     let cloned =
-        SqliteReceiptStore::open_existing_for_finding_pool(&clone_path, rollback_anchor_root())
+        SqliteReceiptStore::open_existing_for_finding_pool(&clone_path, rollback_anchor_root(), pool_receipt_trust())
             .test_expect("open cloned receipt database");
     let cloned_sink = cloned
         .durable_sink_id()
@@ -2346,6 +2385,7 @@ fn cognition_market_receipt_sink_rejects_an_in_place_rollback_after_acknowledgme
         SqliteReceiptStore::open_existing_for_finding_pool(
             &receipt_path,
             rollback_anchor_root(),
+            pool_receipt_trust(),
         ),
         Err(chio_kernel::ReceiptStoreError::Conflict(message))
             if message.contains("rollback protection")
@@ -2355,10 +2395,10 @@ fn cognition_market_receipt_sink_rejects_an_in_place_rollback_after_acknowledgme
 #[test]
 fn in_memory_receipt_stores_never_advertise_a_durable_pool_sink() {
     for path in [":memory:", "file:receipt-pool?mode=memory"] {
-        if let Ok(ordinary) = SqliteReceiptStore::open(path) {
+        if let Ok(ordinary) = SqliteReceiptStore::open(path, pool_receipt_trust()) {
             assert_eq!(ordinary.durable_sink_id(), None);
         }
-        assert!(SqliteReceiptStore::open_for_finding_pool(path, rollback_anchor_root()).is_err());
+        assert!(SqliteReceiptStore::open_for_finding_pool(path, rollback_anchor_root(), pool_receipt_trust()).is_err());
     }
 }
 
@@ -2374,7 +2414,7 @@ fn finding_pool_receipt_sink_rejects_unsafe_file_permissions_and_links() {
         std::fs::set_permissions(&database, std::fs::Permissions::from_mode(mode))
             .test_expect("set unsafe receipt mode");
         assert!(matches!(
-            SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root()),
+            SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root(), pool_receipt_trust()),
             Err(chio_kernel::ReceiptStoreError::Conflict(message))
                 if message.contains("unsafe ownership or permissions")
         ));
@@ -2386,7 +2426,7 @@ fn finding_pool_receipt_sink_rejects_unsafe_file_permissions_and_links() {
     std::fs::File::create(&database).test_expect("create linked receipt database");
     std::fs::hard_link(&database, &link).test_expect("link receipt database");
     assert!(matches!(
-        SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root()),
+        SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root(), pool_receipt_trust()),
         Err(chio_kernel::ReceiptStoreError::Conflict(message))
             if message.contains("unsafe ownership or permissions")
     ));
@@ -2404,7 +2444,7 @@ fn finding_pool_receipt_sink_rejects_a_writable_parent_directory() {
         .test_expect("set unsafe parent permissions");
     let database = unsafe_parent.join("receipts.sqlite3");
     assert!(matches!(
-        SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root()),
+        SqliteReceiptStore::open_for_finding_pool(&database, rollback_anchor_root(), pool_receipt_trust()),
         Err(chio_kernel::ReceiptStoreError::Conflict(message))
             if message.contains("parent has unsafe ownership or permissions")
     ));

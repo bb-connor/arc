@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+
 use super::{
-    require_error, BoundaryClass, ChioReceipt, ChioReceiptBody, Decision, Keypair, PortErrorKind,
+    receipt_trust, require_error, BoundaryClass, ChioReceipt, ChioReceiptBody, Decision, Keypair, PortErrorKind,
     ReceiptKind, RedactionMode, SqliteReceiptStore, SqliteSecurityStateStore, ToolCallAction,
     ToolOrigin, TrustLevel,
 };
@@ -27,9 +31,11 @@ fn opening_refuses_namespace_extension_and_preserves_sibling_tables() {
     let directory =
         chio_test_support::private_tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let path = directory.path().join("state.db");
-    let receipt_store = SqliteReceiptStore::open(&path)
+    let keypair = Keypair::from_seed(&[0x53; 32]);
+    let trust = receipt_trust::receipt_trust(&keypair)
+        .unwrap_or_else(|error| panic!("receipt trust: {error}"));
+    let receipt_store = SqliteReceiptStore::open(&path, trust)
         .unwrap_or_else(|error| panic!("open receipt store: {error}"));
-    let keypair = Keypair::generate();
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: "security-cohosted-receipt".to_owned(),
@@ -52,10 +58,10 @@ fn opening_refuses_namespace_extension_and_preserves_sibling_tables() {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: Some("tenant-a".to_owned()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone())),
     )
     .unwrap_or_else(|error| panic!("sign receipt: {error}"));
     receipt_store
