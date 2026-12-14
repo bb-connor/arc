@@ -4,7 +4,7 @@ use chio_core_types::capability::{
     attenuation::scope_hash,
     scope::{ChioScope, Operation, ToolGrant},
 };
-use chio_core_types::SigningBackend;
+use chio_core_types::Signer;
 use chio_kernel::admission_operation::{
     AdmissionDigest, AdmissionIdentifier, DurableAdmissionMode,
 };
@@ -197,7 +197,7 @@ fn registered_composite_execution(
     let binding = verifier.binding().clone();
     #[cfg(target_os = "linux")]
     let (mut peer, ipc) = {
-        let signer = Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32])));
+        let signer = Arc::new(Keypair::from_seed(&[34; 32]));
         let peer = super::registration_peer::RegistrationPeer::new(
             directory.path(),
             signer.public_key()?,
@@ -249,11 +249,7 @@ fn registered_composite_execution(
     body.issued_at_unix_seconds = now;
     body.not_before_unix_seconds = now;
     body.expires_at_unix_seconds = now + 300;
-    execute.capability = issue_capability(
-        body,
-        &Ed25519Backend::new(Keypair::from_seed(&[31; 32])),
-        true,
-    )?;
+    execute.capability = issue_capability(body, &Keypair::from_seed(&[31; 32]), true)?;
     execute.proof = issue_request_proof(
         &execute.capability,
         &execute.request,
@@ -264,7 +260,7 @@ fn registered_composite_execution(
     let request = |execute: &BrokerExecuteRequest| -> TestResult<chio_kernel::ToolCallRequest> {
         Ok(serde_json::from_value(json!({
             "request_id": execute.invocation_id, "capability": parent, "tool_name": "execute", "server_id": "broker-tools",
-            "agent_id": caller.public_key().to_hex(), "arguments": execute,
+            "agent_id": caller.public_key().id().to_hex(), "arguments": execute,
             "supplemental_authorization": {"signed_extension": String::from_utf8(canonical_json_bytes(execute)?)?},
         }))?)
     };
@@ -434,11 +430,7 @@ fn registered_composite_execution(
     fresh.capability_id = "another-broker-capability".into();
     fresh.revocation_id = "another-broker-revocation".into();
     kernel.revoke_capability(&fresh.revocation_id)?;
-    execute.capability = issue_capability(
-        fresh,
-        &Ed25519Backend::new(Keypair::from_seed(&[31; 32])),
-        true,
-    )?;
+    execute.capability = issue_capability(fresh, &Keypair::from_seed(&[31; 32]), true)?;
     execute.invocation_id = "revoked-broker-request".into();
     execute.proof = issue_request_proof(
         &execute.capability,

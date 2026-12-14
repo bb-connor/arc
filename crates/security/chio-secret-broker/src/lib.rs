@@ -53,6 +53,8 @@ pub mod store;
 #[cfg(all(test, target_os = "linux"))]
 mod adapter_cause_tests;
 mod adapter_error;
+#[cfg(unix)]
+mod authority_replay;
 mod backend;
 mod encrypted_blob_backend;
 mod private_request_wire;
@@ -209,6 +211,20 @@ pub(crate) fn validate_identifier(value: &str, label: &str, maximum: usize) -> R
         )));
     }
     Ok(())
+}
+
+/// Body identity of a broker artifact: SHA-256 of `domain` (which ends in
+/// one zero byte) followed by the RFC 8785 canonical body. Signature bytes
+/// never enter an identity. Callers verify the artifact before relying on it.
+pub(crate) fn body_identity<T: serde::Serialize>(domain: &[u8], body: &T) -> Result<String> {
+    use sha2::Digest as _;
+    let canonical = chio_core_types::canonical_json_bytes(body).map_err(|error| {
+        BrokerError::Invariant(format!("body identity encoding failed: {error}"))
+    })?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(domain);
+    hasher.update(canonical);
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub(crate) fn validate_digest(value: &str, label: &str) -> Result<()> {

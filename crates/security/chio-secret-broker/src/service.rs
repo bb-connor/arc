@@ -41,9 +41,9 @@ use crate::store::{
     AttemptState, AttemptStore, AttemptTransitionEvidence, RegisterAttemptOutcome,
 };
 use crate::{validate_digest, validate_identifier, BrokerError, Result};
-use chio_core_types::{canonical_json_bytes, PublicKey, SigningBackend};
 #[cfg(test)]
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
+use chio_core_types::{canonical_json_bytes, PublicKey, Signer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -161,7 +161,7 @@ pub(crate) struct BrokerServiceAuthorityBundle {
     pub(crate) liveness: Arc<dyn CapabilityLiveness>,
     pub(crate) revocations: Arc<dyn BrokerRevocations>,
     pub(crate) receipt_sink: Arc<dyn BrokerReceiptSink>,
-    pub(crate) receipt_signer: Arc<dyn SigningBackend>,
+    pub(crate) receipt_signer: Arc<dyn Signer>,
     pub(crate) migration_enforcer: Arc<dyn BrokerMigrationEnforcer>,
 }
 
@@ -196,7 +196,7 @@ pub struct BrokerService {
     liveness: Arc<dyn CapabilityLiveness>,
     revocations: Arc<dyn BrokerRevocations>,
     receipt_sink: Arc<dyn BrokerReceiptSink>,
-    receipt_signer: Arc<dyn SigningBackend>,
+    receipt_signer: Arc<dyn Signer>,
     migration_enforcer: Arc<dyn BrokerMigrationEnforcer>,
     attempt_operation_gates: [Mutex<()>; ATTEMPT_OPERATION_GATE_COUNT],
     retained_dispatches: RetainedDispatchCustody,
