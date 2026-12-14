@@ -191,3 +191,201 @@ fn signature_lines_name_schema_body_digest_key_and_role() {
     assert!(lines[1].ends_with("role=key_log_operator"), "{text}");
     assert!(!text.contains("signed nothing"));
 }
+
+mod activation {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_keyring::test_support::TestSealKey;
+    use chio_keyring::{
+        AuthorityId, BootstrapAuthorization, EventId, KeyLogAuthorizations, KeyLogEventBody,
+        KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession,
+        OldKeyAuthorization, RecoveryPolicyId, SignedKeyLogEvent, SqliteKeyLogStore, WitnessId,
+        WitnessRosterId, WitnessSignature, KEY_LOG_EVENT_SCHEMA,
+    };
+
+    use super::super::witness::{replay_activation_commits, replayed_activation_commits};
+    use super::{private_dir, Outcome};
+
+    fn signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
+    }
+
+    struct Log {
+        store: SqliteKeyLogStore,
+        policy: KeyLogPolicy,
+        _dir: tempfile::TempDir,
+    }
+
+    /// A Receipt key log with a witnessed Genesis and an activated Rotate.
+    fn activated_log() -> Result<Log, Box<dyn std::error::Error>> {
+        let bootstrap = Keypair::from_seed(&[1; 32]);
+        let operator = signer(AuthorityRole::KeyLogOperator, 10);
+        let old = Keypair::from_seed(&[2; 32]);
+        let new = Keypair::from_seed(&[3; 32]);
+        let witnesses = [20_u8, 21, 22].map(|seed| signer(AuthorityRole::KeyLogWitness, seed));
+        let witness_ids = ["witness.a", "witness.b", "witness.c"];
+        let mut witness_keys = BTreeMap::new();
+        for (id, witness) in witness_ids.iter().zip(&witnesses) {
+            witness_keys.insert(WitnessId::new(*id)?, witness.public_key()?);
+        }
+        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: AuthorityRole::Receipt,
+            cold_root: TestSealKey::from_seed(0xc0)?.public_key().clone(),
+            log_id: LogId::new("log.key-admin")?,
+            authority_id: AuthorityId::new("authority.key-admin")?,
+            bootstrap_key: bootstrap.public_key(),
+            operator_key: operator.public_key()?,
+            witness_roster_id: WitnessRosterId::new("roster.key-admin.v1")?,
+            witness_keys,
+            recovery_policy_id: RecoveryPolicyId::new("recovery.key-admin.v1")?,
+            recovery_keys: BTreeMap::new(),
+            recovery_threshold: 0,
+            max_checkpoint_future_skew: u64::MAX / 4,
+        })?;
+        let dir = private_dir()?;
+        let path = std::fs::canonicalize(dir.path())?.join("key-log.sqlite");
+        let store = SqliteKeyLogStore::open(&path, policy.clone())?;
+
+        let genesis_body = KeyLogEventBody {
+            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+            log_id: LogId::new("log.key-admin")?,
+            sequence: 0,
+            event_id: EventId::new("genesis.0")?,
+            previous_event_hash: None,
+            authority_id: AuthorityId::new("authority.key-admin")?,
+            key_id: old.public_key().id(),
+            public_key: old.public_key(),
+            operation: KeyLogOperation::Genesis,
+            effective_at: 1_000,
+            verify_until: None,
+            reason: None,
+            issued_at: 1_000,
+        };
+        let genesis = SignedKeyLogEvent {
+            authorizations: KeyLogAuthorizations::bootstrap(BootstrapAuthorization::sign(
+                &genesis_body,
+                &bootstrap,
+            )?),
+            body: genesis_body,
+        };
+        let rotation_body = KeyLogEventBody {
+            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+            log_id: genesis.body.log_id.clone(),
+            sequence: 1,
+            event_id: EventId::new("rotate.1")?,
+            previous_event_hash: Some(genesis.event_hash()?),
+            authority_id: genesis.body.authority_id.clone(),
+            key_id: new.public_key().id(),
+            public_key: new.public_key(),
+            operation: KeyLogOperation::Rotate {
+                previous_key_id: old.public_key().id(),
+                witness_roster_id: WitnessRosterId::new("roster.key-admin.v1")?,
+                witness_roster_binding: policy.witness_roster_binding()?,
+            },
+            effective_at: 2_000,
+            verify_until: None,
+            reason: None,
+            issued_at: 2_000,
+        };
+        let rotation = SignedKeyLogEvent {
+            authorizations: KeyLogAuthorizations::rotation(
+                OldKeyAuthorization::sign(&rotation_body, &old)?,
+                NewKeyProofOfPossession::sign(&rotation_body, &new)?,
+            ),
+            body: rotation_body,
+        };
+        for event in [&genesis, &rotation] {
+            let checkpoint = store.append_event(event, &operator)?;
+            let hash = checkpoint.checkpoint_hash()?;
+            for (id, witness) in witness_ids.iter().zip(&witnesses).take(2) {
+                store.store_witness_signature(
+                    &hash,
+                    &WitnessSignature::sign(&checkpoint, WitnessId::new(*id)?, witness)?,
+                )?;
+            }
+            if event.body.sequence == 1 {
+                store.activate_rotation(&event.body.event_id, &hash, &operator)?;
+            }
+        }
+        Ok(Log {
+            store,
+            policy,
+            _dir: dir,
+        })
+    }
+
+    fn history(
+        log: &Log,
+    ) -> Result<
+        (
+            Vec<SignedKeyLogEvent>,
+            Vec<chio_keyring::SignedKeyLogCheckpoint>,
+            Vec<chio_keyring::SignedKeyActivationCommit>,
+        ),
+        Box<dyn std::error::Error>,
+    > {
+        Ok((
+            log.store.load_events()?,
+            log.store
+                .load_checkpoints()?
+                .into_iter()
+                .map(|stored| stored.checkpoint)
+                .collect(),
+            log.store.load_activation_commits()?,
+        ))
+    }
+
+    #[test]
+    fn stored_activation_commits_are_accepted_only_after_replay() -> Outcome {
+        let log = activated_log()?;
+        let commits = replayed_activation_commits(&log.store)?;
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].body.event_id.as_str(), "rotate.1");
+        let report = super::super::key_log_status(&log.store)?;
+        assert_eq!(super::fact(&report, "activations"), Some("1"));
+        assert_eq!(super::fact(&report, "head_stage"), Some("activated"));
+        assert_eq!(super::fact(&report, "activation_due"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tampered_activation_commit_is_refused() -> Outcome {
+        let log = activated_log()?;
+        let (events, checkpoints, mut commits) = history(&log)?;
+        let other = commits[0].clone();
+        commits[0].operator_signature = commits[0]
+            .witness_signatures
+            .first()
+            .ok_or("activation commit has no witness signature")?
+            .signature
+            .clone();
+        assert!(replay_activation_commits(&log.policy, &events, &checkpoints, commits).is_err());
+        let mut retargeted = other;
+        retargeted.body.checkpoint_sequence = 0;
+        assert!(
+            replay_activation_commits(&log.policy, &events, &checkpoints, vec![retargeted])
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_activation_commit_without_its_history_is_refused() -> Outcome {
+        let log = activated_log()?;
+        let (events, checkpoints, commits) = history(&log)?;
+        // The rotation it activates is not in the replayed history.
+        assert!(replay_activation_commits(
+            &log.policy,
+            &events[..1],
+            &checkpoints[..1],
+            commits.clone()
+        )
+        .is_err());
+        // A commit replayed twice is not one the log made.
+        let doubled = vec![commits[0].clone(), commits[0].clone()];
+        assert!(replay_activation_commits(&log.policy, &events, &checkpoints, doubled).is_err());
+        Ok(())
+    }
+}

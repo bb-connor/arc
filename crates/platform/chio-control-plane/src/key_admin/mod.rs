@@ -1,7 +1,6 @@
 //! `chio key` (card w8k): role seed files, key inspection, the three steps
-//! of a key-log event (prepare, authorize, append) and status. Witness
-//! (collecting witness signatures and writing the activation commit) is not
-//! here yet.
+//! of a key-log event (prepare, authorize, append), witness (collecting
+//! witness signatures and writing the activation commit) and status.
 //!
 //! Every operation returns a [`KeyAdminReport`] naming each signature it
 //! made. Nothing here returns, prints or logs a seed. Seeds are read only
@@ -19,6 +18,7 @@ mod generate;
 mod report;
 mod show;
 mod status;
+mod witness;
 
 pub use append::append_prepared_event;
 pub use authorize::{authorize_prepared_event, AuthorizeRequest, AuthorizeSlot};
@@ -31,6 +31,7 @@ pub use generate::generate_seed_file;
 pub use report::{KeyAdminExit, KeyAdminReport, SignatureLine};
 pub use show::{show_public_key, show_seed_file};
 pub use status::key_log_status;
+pub use witness::witness_head;
 
 #[cfg(all(test, unix))]
 mod tests;
