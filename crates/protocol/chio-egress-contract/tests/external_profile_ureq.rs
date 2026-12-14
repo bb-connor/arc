@@ -12,7 +12,7 @@ use std::time::Duration;
 use chio_tls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use chio_tls::rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned};
 use chio_tls::{ClientAuth, ExternalTrust, Identity, Profile};
-use ureq::tls::{Certificate, ClientCert, KeyKind, PrivateKey, RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig, TlsProvider};
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -23,6 +23,7 @@ struct Fixture {
     root: CertificateDer<'static>,
     leaf: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
+    key_pem: String,
 }
 
 fn fixture() -> TestResult<Fixture> {
@@ -31,6 +32,7 @@ fn fixture() -> TestResult<Fixture> {
         root: fixture.root_der,
         leaf: fixture.leaf_der,
         key: PrivateKeyDer::Pkcs8(fixture.leaf_key_der),
+        key_pem: fixture.leaf_key_pem,
     })
 }
 
@@ -147,7 +149,8 @@ fn ureq_presents_a_client_certificate_on_the_external_profile() -> TestResult<()
         ClientAuth::Required(vec![fixture.root.clone()]),
     )?)?;
     let chain = [Certificate::from_der(fixture.leaf.as_ref()).to_owned()];
-    let key = PrivateKey::from_der(KeyKind::Pkcs8, fixture.key.secret_der()).to_owned();
+    // ureq 3.6 does not export the key kind its DER constructor takes.
+    let key = PrivateKey::from_pem(fixture.key_pem.as_bytes())?;
     let client = ClientCert::new_with_certs(&chain, key);
     let mut response = agent(fixture.root.clone(), Some(client))?
         .get(&format!("https://{HOST}:{port}/"))
