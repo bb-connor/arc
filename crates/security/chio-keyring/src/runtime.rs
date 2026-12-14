@@ -501,8 +501,7 @@ impl SqliteKeyLogStore {
             };
             let signature = witness.sign_candidate(candidate, &response)?;
             let candidate_hash = candidate.checkpoint_hash()?;
-            self.store
-                .store_witness_signature(&candidate_hash, &signature)?;
+            self.store_witness_signature(&candidate_hash, &signature)?;
             if candidate_hash == target_hash {
                 return Ok(signature);
             }
