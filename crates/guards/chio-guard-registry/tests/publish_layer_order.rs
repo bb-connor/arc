@@ -1,12 +1,17 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
 use std::collections::HashMap;
 
 use chio_guard_registry::{
-    GuardArtifactConfig, GuardPublishArtifact, GuardPublishArtifactInput,
-    GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_LAYER_ROLE_ANNOTATION,
-    GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MANIFEST_LAYER_ROLE, GUARD_MODULE_LAYER_MEDIA_TYPE,
-    GUARD_MODULE_LAYER_ROLE, GUARD_OCI_MANIFEST_MEDIA_TYPE, GUARD_SIGNER_SUBJECT_ANNOTATION,
+    GuardArtifactConfig, GuardPublishArtifact, GuardPublishArtifactInput, GuardRegistryError,
+    GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_CONFIG_SCHEMA_VERSION,
+    GUARD_LAYER_ROLE_ANNOTATION, GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MANIFEST_LAYER_ROLE,
+    GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_ROLE, GUARD_OCI_MANIFEST_MEDIA_TYPE,
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, GUARD_WIT_WORLD, GUARD_WIT_WORLD_ANNOTATION,
 };
+use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
 use oci_distribution::manifest::OciDescriptor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,29 +20,19 @@ use sha2::{Digest, Sha256};
 fn publish_artifact_uses_normative_three_layer_order() {
     let wit = b"package chio:guard@0.2.0;".to_vec();
     let module = b"\0asm\x01\0\0\0".to_vec();
-    let manifest = br#"name: tool-gate
-version: "1.0.0"
-abi_version: "1"
-wit_world: "chio:guard/guard@0.2.0"
-wasm_path: "tool_gate.wasm"
-wasm_sha256: "abc"
-"#
-    .to_vec();
-    let signer = "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let publisher = Publisher::from_seed(PUBLISHER_SEED);
+    let manifest = common::guard_manifest_yaml(&module, &publisher.id);
+    let signed = publisher.sign(&module, NAME, VERSION);
 
     let artifact = match GuardPublishArtifact::build(GuardPublishArtifactInput {
         wit: wit.clone(),
         module: module.clone(),
         manifest: manifest.clone(),
         config: GuardArtifactConfig::new(
-            signer,
+            signed.clone(),
             5_000_000,
             16_777_216,
             "01HX0000000000000000000000",
-        ),
-        signer_subject: Some(
-            "https://github.com/chio-protocol/.github/workflows/release.yml@refs/tags/v1"
-                .to_owned(),
         ),
     }) {
         Ok(artifact) => artifact,
@@ -49,9 +44,15 @@ wasm_sha256: "abc"
         Ok(value) => value,
         Err(error) => panic!("config blob should be JSON: {error}"),
     };
-    assert_eq!(config_json["schema_version"], "chio.guard.config.v1");
+    assert_eq!(config_json["schema_version"], GUARD_CONFIG_SCHEMA_VERSION);
+    assert_eq!(config_json["schema_version"], "chio.guard.config.v2");
     assert_eq!(config_json["wit_world"], GUARD_WIT_WORLD);
-    assert_eq!(config_json["signer_public_key"], signer);
+    assert_eq!(config_json["signer"], publisher.id.to_hex());
+    assert_eq!(
+        config_json["module_signature"],
+        serde_json::to_value(&signed).unwrap()
+    );
+    assert!(config_json.get("signer_public_key").is_none());
     assert_eq!(config_json["fuel_limit"], 5_000_000);
     assert_eq!(config_json["memory_limit_bytes"], 16_777_216);
     assert_eq!(config_json["epoch_id_seed"], "01HX0000000000000000000000");
@@ -78,11 +79,9 @@ wasm_sha256: "abc"
         GUARD_WIT_WORLD
     );
     assert_eq!(
-        annotation(
-            &artifact.manifest.annotations,
-            GUARD_SIGNER_SUBJECT_ANNOTATION
-        ),
-        "https://github.com/chio-protocol/.github/workflows/release.yml@refs/tags/v1"
+        artifact.manifest.annotations.as_ref().map(HashMap::len),
+        Some(1),
+        "the only manifest annotation is the WIT world"
     );
 
     assert_eq!(artifact.layers.len(), 3);
@@ -148,4 +147,46 @@ fn annotation<'a>(annotations: &'a Option<HashMap<String, String>>, key: &str) -
 
 fn sha256_digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+#[test]
+fn publish_refuses_a_statement_over_other_module_bytes() {
+    let publisher = Publisher::from_seed(PUBLISHER_SEED);
+    let module = b"\0asm\x01\0\0\0".to_vec();
+    let signed = publisher.sign(b"\0asm\x01\0\0\0other", NAME, VERSION);
+    let result = GuardPublishArtifact::build(GuardPublishArtifactInput {
+        wit: b"package chio:guard@0.2.0;".to_vec(),
+        module: module.clone(),
+        manifest: common::guard_manifest_yaml(&module, &publisher.id),
+        config: GuardArtifactConfig::new(signed, 1, 65_536, "fixture"),
+    });
+    assert!(
+        matches!(
+            result,
+            Err(GuardRegistryError::GuardModuleAdmissionDigestMismatch { .. })
+        ),
+        "publish must refuse a statement over other bytes"
+    );
+}
+
+#[test]
+fn publish_refuses_a_config_signer_other_than_the_statement_signer() {
+    let publisher = Publisher::from_seed(PUBLISHER_SEED);
+    let module = b"\0asm\x01\0\0\0".to_vec();
+    let mut config =
+        GuardArtifactConfig::new(publisher.sign(&module, NAME, VERSION), 1, 65_536, "fixture");
+    config.signer = Publisher::from_seed(42).id;
+    let result = GuardPublishArtifact::build(GuardPublishArtifactInput {
+        wit: b"package chio:guard@0.2.0;".to_vec(),
+        module: module.clone(),
+        manifest: common::guard_manifest_yaml(&module, &publisher.id),
+        config,
+    });
+    assert!(
+        matches!(
+            result,
+            Err(GuardRegistryError::GuardConfigSignerMismatch { .. })
+        ),
+        "publish must refuse mismatched signers"
+    );
 }

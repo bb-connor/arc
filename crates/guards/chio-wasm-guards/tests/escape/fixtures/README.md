@@ -3,8 +3,8 @@
 Static byte fixtures consumed by `crates/guards/chio-wasm-guards/tests/escape/`.
 The malformed-component-encoding class lives here (raw `.wasm` blobs);
 the signed-but-malicious class is generated programmatically at test
-time via `ed25519_dalek` so the harness does not depend on a checked-in
-private key.
+time with a fresh ML-DSA-87 guard module publisher so the harness does
+not depend on a checked-in private key.
 
 Files:
 
