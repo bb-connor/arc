@@ -77,13 +77,14 @@ fn operator_filing_resolver_retains_pre_rotation_authority_policies() -> TestRes
     Ok(())
 }
 
-fn production_operator_bundle(web: &MarketWeb) -> FindingOperatorBundle {
+pub(super) fn production_operator_bundle(web: &MarketWeb) -> FindingOperatorBundle {
     let mut listing = web.listing_entry();
     listing.freshness.generated_at = ISSUED_AT;
     listing.freshness.age_secs = 0;
     FindingOperatorBundle {
         schema: FINDING_OPERATOR_BUNDLE_SCHEMA.to_owned(),
         finding: web.finding.clone(),
+        namespace: web.namespace.clone(),
         listing,
         admission: web.admission.clone(),
         market_terms: web.terms.clone(),

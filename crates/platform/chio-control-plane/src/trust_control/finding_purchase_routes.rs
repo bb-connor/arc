@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use super::caller_credentials::Scope;
 use super::report_validation::validate_caller;
+use super::service_types::kernel_receipt_verifies;
 use super::{plain_http_error, FindingMarketConfig, TrustServiceState};
 
 #[path = "finding_purchase_routes/bounded_serving.rs"]
@@ -248,8 +249,8 @@ impl FindingPurchaseResult {
     }
 
     /// Validate the response shape and all caller-visible conservation rules.
-    /// This verifies embedded signatures, but only the route's stronger
-    /// `validate_authorized` check pins the purchase authorities.
+    /// Signatures are not checked here: only the route's stronger
+    /// `validate_authorized` check resolves the kernel and purchase keys.
     pub fn validate_shape(&self, request: &FindingPurchaseRequest) -> Result<(), String> {
         if self.schema != FINDING_PURCHASE_RESULT_SCHEMA {
             return Err("unsupported purchase result schema".to_owned());
@@ -288,12 +289,8 @@ impl FindingPurchaseResult {
         {
             return Err("purchase result violates the price ceiling".to_owned());
         }
-        if !matches!(
-            self.delivery_receipt.verify_integrity_embedded_key(),
-            Ok(true)
-        ) || !matches!(self.delivery_receipt.action.verify_hash(), Ok(true))
-        {
-            return Err("delivery receipt signature or action hash is invalid".to_owned());
+        if !matches!(self.delivery_receipt.action.verify_hash(), Ok(true)) {
+            return Err("delivery receipt action hash is invalid".to_owned());
         }
         let Some(parameters) = self.delivery_receipt.action.parameters.as_object() else {
             return Err("delivery receipt action parameters are not an object".to_owned());
@@ -377,6 +374,11 @@ impl FindingPurchaseResult {
         keys: &dyn RoleKeyResolver,
     ) -> Result<(), String> {
         self.validate_shape(request)?;
+        // The delivery receipt verifies only under the market's `Receipt`
+        // pins, never under a key the receipt carries.
+        if !kernel_receipt_verifies(keys, &self.delivery_receipt) {
+            return Err("delivery receipt signature is invalid".to_owned());
+        }
         if finding.finding_id != self.finding_id || admission.body.finding_id != self.finding_id {
             return Err("purchase result names a different finding artifact".to_owned());
         }
@@ -837,8 +839,8 @@ fn parse_stored_finding(raw: &str, market: &FindingMarketConfig) -> Result<Findi
             "stored finding failed canonicalization",
         )
     })?;
-    // The seller is a market party; its key resolves only through the
-    // market resolver, so this fails closed until the seller is enrolled.
+    // The seller is a market party: its key resolves only through the
+    // market resolver (the listing pin or `partyKeys`).
     if typed != strict || chio_finding::verify_finding(&finding, &finding.issuer, market).is_err() {
         return Err(purchase_error(
             StatusCode::INTERNAL_SERVER_ERROR,

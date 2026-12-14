@@ -8,7 +8,9 @@ use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
 use std::sync::Arc;
 
-use chio_core::crypto::{sign_wrapped, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer};
+use chio_core::crypto::{
+    sign_wrapped, AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner, Signer,
+};
 use chio_core::merkle::MerkleTree;
 use chio_core::message::{
     ExecutionNonce, NonceBinding, SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA,
@@ -59,9 +61,11 @@ use chio_open_market::listing::{
     GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
     GenericListingCompatibilityReference, GenericListingFreshnessState,
     GenericListingReplicaFreshness, GenericListingStatus, GenericListingSubject,
-    GenericNamespaceOwnership, GenericRegistryPublisher, GenericRegistryPublisherRole, Listing,
-    ListingPricingHint, ListingSla, SignedGenericListing, SignedListingPricingHint,
-    GENERIC_LISTING_ARTIFACT_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
+    GenericNamespaceArtifact, GenericNamespaceLifecycleState, GenericNamespaceOwnership,
+    GenericRegistryPublisher, GenericRegistryPublisherRole, Listing, ListingPricingHint,
+    ListingSla, SignedGenericListing, SignedGenericNamespace, SignedListingPricingHint,
+    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    LISTING_PRICING_HINT_SCHEMA,
 };
 use chio_store_sqlite::finding_market_store::finding_fee_idempotency_key;
 use serde::{Deserialize, Serialize};
@@ -146,6 +150,9 @@ pub struct FindingOperatorReceiptEvidence {
 pub struct FindingVerifiedFixDraft {
     pub schema: String,
     pub finding: Finding,
+    /// The venue's namespace record, signed under `GovernanceAuthority`. It
+    /// names the listing owner the listing must be signed by.
+    pub namespace: SignedGenericNamespace,
     pub listing: Listing,
     pub market_terms: SignedFindingMarketTerms,
     pub seller_authorization: SignedFindingSellerAuthorization,
@@ -336,6 +343,12 @@ impl FindingVerifiedFixDraft {
             finding_issued_at,
             expires_at,
         )?;
+        let namespace = build_namespace(
+            profile,
+            &keys.governance_authority,
+            keys.listing.public_key().id(),
+            finding_issued_at,
+        )?;
         let listing = build_listing(
             profile,
             &keys.listing,
@@ -352,6 +365,7 @@ impl FindingVerifiedFixDraft {
         Ok(Self {
             schema: VERIFIED_FIX_DRAFT_SCHEMA.to_owned(),
             finding,
+            namespace,
             listing,
             market_terms,
             seller_authorization,
@@ -420,7 +434,7 @@ impl FindingVerifiedFixDraft {
             &keys,
         )
         .map_err(string_error)?;
-        verify_listing(&self.listing, profile)?;
+        verify_listing(&self.namespace, &self.listing, &self.finding, profile)?;
         self.validate_evidence_shape()
     }
 
@@ -441,6 +455,7 @@ impl FindingVerifiedFixDraft {
         let bundle = FindingOperatorBundle {
             schema: FINDING_OPERATOR_BUNDLE_SCHEMA.to_owned(),
             finding: self.finding.clone(),
+            namespace: self.namespace.clone(),
             listing: self.listing.clone(),
             admission,
             market_terms: self.market_terms.clone(),
@@ -1215,6 +1230,9 @@ fn build_listing(
     expires_at: u64,
 ) -> Result<Listing, String> {
     let namespace = operator_namespace(profile);
+    // The listing and its pricing hint are `Subject` artifacts signed by the
+    // venue listing key, the owner the namespace record names.
+    let subject = RoleSigner::new(AuthorityRole::Subject, Arc::new(signer.clone()));
     let listing = SignedGenericListing::sign(
         GenericListingArtifact {
             schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_owned(),
@@ -1228,7 +1246,7 @@ fn build_listing(
                 owner_id: profile.market.listing.authority_id.clone(),
                 owner_name: Some("Local Cognition Market".to_owned()),
                 registry_url: namespace.clone(),
-                signer_public_key: signer.public_key(),
+                signer: signer.public_key().id(),
                 registered_at: issued_at,
                 transferred_from_owner_id: None,
             },
@@ -1243,11 +1261,14 @@ fn build_listing(
             compatibility: GenericListingCompatibilityReference {
                 source_schema: FINDING_SCHEMA_V1.to_owned(),
                 source_artifact_id: finding.finding_id.clone(),
-                source_artifact_sha256: digest(finding)?,
+                // The Finding's body digest is its content-addressed id
+                // (f2 3.9): it excludes the inline signature, so it is
+                // unchanged by re-signing.
+                source_artifact_sha256: compute_finding_id(finding).map_err(string_error)?,
             },
             boundary: GenericListingBoundary::default(),
         },
-        signer,
+        &subject,
     )
     .map_err(string_error)?;
     let pricing = SignedListingPricingHint::sign(
@@ -1268,7 +1289,7 @@ fn build_listing(
             issued_at,
             expires_at,
         },
-        signer,
+        &subject,
     )
     .map_err(string_error)?;
     Ok(Listing {
@@ -1290,6 +1311,49 @@ fn build_listing(
             generated_at: issued_at,
         },
     })
+}
+
+/// The venue's namespace record (f2 3.7), signed under `GovernanceAuthority`.
+/// It names `listing_signer` as the only key whose listings the namespace
+/// admits.
+fn build_namespace(
+    profile: &FindingOperatorProfile,
+    governance_authority: &RoleSigner,
+    listing_signer: KeyId,
+    registered_at: u64,
+) -> Result<SignedGenericNamespace, String> {
+    let namespace = operator_namespace(profile);
+    let ownership = GenericNamespaceOwnership {
+        namespace: namespace.clone(),
+        owner_id: profile.market.listing.authority_id.clone(),
+        owner_name: Some("Local Cognition Market".to_owned()),
+        registry_url: namespace,
+        signer: listing_signer,
+        registered_at,
+        transferred_from_owner_id: None,
+    };
+    let namespace_id = format!(
+        "ns-{}",
+        sha256_hex(
+            &canonical_json_bytes(&(
+                GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+                &ownership.namespace,
+                &ownership.owner_id,
+                &ownership.registry_url,
+                &ownership.signer,
+            ))
+            .map_err(string_error)?
+        )
+    );
+    let artifact = GenericNamespaceArtifact {
+        schema: GENERIC_NAMESPACE_ARTIFACT_SCHEMA.to_owned(),
+        namespace_id,
+        lifecycle_state: GenericNamespaceLifecycleState::Active,
+        ownership,
+        boundary: GenericListingBoundary::default(),
+    };
+    artifact.validate()?;
+    SignedGenericNamespace::sign(artifact, governance_authority).map_err(string_error)
 }
 
 fn build_evidence_receipts(
@@ -1596,20 +1660,36 @@ fn resource_caps() -> FindingResourceCaps {
     }
 }
 
-fn verify_listing(listing: &Listing, profile: &FindingOperatorProfile) -> Result<(), String> {
-    let listing_key = profile.market.listing.key().map_err(string_error)?;
-    let listing_keys = KeySet::from_untrusted_keys([listing_key.clone()]).map_err(string_error)?;
-    chio_open_market::listing::verify_listing(&listing.listing, &listing_keys)?;
-    if listing.listing.body.namespace_ownership.signer != listing_key.id()
-        || listing
-            .pricing
-            .clone()
-            .verify_as(&listing_key.id(), &listing_keys)
-            .is_err()
+/// Verify the venue listing through the one market resolver: the namespace
+/// record names the owner, the listing signer must be that owner and in the
+/// seller set, the pricing hint must come from the same key, and the listing
+/// must name the Finding by its body digest.
+fn verify_listing(
+    namespace: &SignedGenericNamespace,
+    listing: &Listing,
+    finding: &Finding,
+    profile: &FindingOperatorProfile,
+) -> Result<(), String> {
+    profile
+        .market
+        .verify_listing(&listing.listing, namespace)
+        .map_err(string_error)?;
+    if listing.listing.body.compatibility.source_artifact_sha256
+        != compute_finding_id(finding).map_err(string_error)?
+    {
+        return Err("verified-fix listing does not name the Finding body digest".to_owned());
+    }
+    listing.pricing.body.validate()?;
+    if listing
+        .pricing
+        .clone()
+        .verify(&profile.market)
+        .map_err(string_error)?
+        .signer()
+        != &listing.listing.signer
     {
         return Err("verified-fix listing authority is invalid".to_owned());
     }
-    listing.pricing.body.validate()?;
     Ok(())
 }
 

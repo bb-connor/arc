@@ -6,6 +6,7 @@ pub(super) fn market_config() -> FindingMarketConfig {
         venue: authority_pin(6, "venue"),
         listing: listing_authority_pin(),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
@@ -62,6 +63,9 @@ pub(super) fn market_config() -> FindingMarketConfig {
         receipt_signer_keys: vec![keypair(21).public_key().to_text()],
         dispatch_key: keypair(97).public_key().to_text(),
         checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
+        // The Finding issuer. The seller that signs the listing and terms
+        // is the listing pin.
+        party_keys: vec![keypair(3).public_key().to_text()],
     }
 }
 

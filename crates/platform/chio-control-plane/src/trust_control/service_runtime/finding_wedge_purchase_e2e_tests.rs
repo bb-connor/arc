@@ -31,7 +31,7 @@ use chio_core::capability::scope::{
     ResourceGrant, ToolGrant,
 };
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::{DisjointRoleKeys, Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, ReceiptInclusionProof};
@@ -104,9 +104,11 @@ use chio_open_market::listing::{
     GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
     GenericListingCompatibilityReference, GenericListingFreshnessState,
     GenericListingReplicaFreshness, GenericListingStatus, GenericListingSubject,
-    GenericNamespaceOwnership, GenericRegistryPublisher, GenericRegistryPublisherRole, Listing,
-    ListingPricingHint, ListingSla, SignedGenericListing, SignedListingPricingHint,
-    GENERIC_LISTING_ARTIFACT_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
+    GenericNamespaceArtifact, GenericNamespaceLifecycleState, GenericNamespaceOwnership,
+    GenericRegistryPublisher, GenericRegistryPublisherRole, Listing, ListingPricingHint,
+    ListingSla, SignedGenericListing, SignedGenericNamespace, SignedListingPricingHint,
+    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    LISTING_PRICING_HINT_SCHEMA,
 };
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id, PurchaseVerificationAuthorities,
@@ -510,13 +512,14 @@ fn market_config() -> FindingMarketConfig {
         venue: authority_pin(6, "venue"),
         listing: listing_authority_pin(),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
         purchase: authority_pin(16, "purchase"),
         failed_delivery: authority_pin(17, "failed-delivery"),
-        challenge_evaluator: authority_pin(31, "challenge-evaluator"),
-        venue_finalization: authority_pin(32, "venue-finalization"),
+        challenge_evaluator: authority_pin(61, "challenge-evaluator"),
+        venue_finalization: authority_pin(62, "venue-finalization"),
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
@@ -566,6 +569,13 @@ fn market_config() -> FindingMarketConfig {
         receipt_signer_keys: vec![keypair(21).public_key().to_text()],
         dispatch_key: keypair(97).public_key().to_text(),
         checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
+        // The Finding issuer and the two buyers. The seller that signs the
+        // listing and terms is the listing pin.
+        party_keys: vec![
+            keypair(3).public_key().to_text(),
+            keypair(31).public_key().to_text(),
+            keypair(32).public_key().to_text(),
+        ],
     }
 }
 
@@ -1088,8 +1098,37 @@ fn metadata_url(finding_id: &str) -> String {
     format!("https://registry.seller.example/finding/{finding_id}")
 }
 
-fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericListing, AnyError> {
-    let body = GenericListingArtifact {
+/// The registry governance key, enrolled under `GovernanceAuthority`.
+fn governance_authority_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(keypair(60)))
+}
+
+/// The venue's namespace record naming `owner` as the listing signer.
+fn build_namespace(owner: KeyId) -> Result<SignedGenericNamespace, AnyError> {
+    let body = GenericNamespaceArtifact {
+        schema: GENERIC_NAMESPACE_ARTIFACT_SCHEMA.to_string(),
+        namespace_id: "ns-registry-seller-example".to_string(),
+        lifecycle_state: GenericNamespaceLifecycleState::Active,
+        ownership: GenericNamespaceOwnership {
+            namespace: "https://registry.seller.example".to_string(),
+            owner_id: PUBLISHER_OPERATOR_ID.to_string(),
+            owner_name: Some("Seller Operator".to_string()),
+            registry_url: "https://registry.seller.example".to_string(),
+            signer: owner,
+            registered_at: 1,
+            transferred_from_owner_id: None,
+        },
+        boundary: GenericListingBoundary::default(),
+    };
+    Ok(SignedGenericNamespace::sign(
+        body,
+        &governance_authority_signer(),
+    )?)
+}
+
+/// The listing body `owner` claims, naming `finding` by its body digest.
+fn listing_body(owner: KeyId, finding: &Finding) -> Result<GenericListingArtifact, AnyError> {
+    Ok(GenericListingArtifact {
         schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_string(),
         listing_id: LISTING_ID.to_string(),
         namespace: "https://registry.seller.example".to_string(),
@@ -1101,7 +1140,7 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             owner_id: PUBLISHER_OPERATOR_ID.to_string(),
             owner_name: Some("Seller Operator".to_string()),
             registry_url: "https://registry.seller.example".to_string(),
-            signer_public_key: operator.public_key(),
+            signer: owner,
             registered_at: 1,
             transferred_from_owner_id: None,
         },
@@ -1109,18 +1148,26 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             actor_kind: GenericListingActorKind::ToolServer,
             actor_id: SERVER_ID.to_string(),
             display_name: Some("Finding server".to_string()),
-            metadata_url: Some(metadata_url(finding_id)),
+            metadata_url: Some(metadata_url(&finding.finding_id)),
             resolution_url: None,
             homepage_url: None,
         },
         compatibility: GenericListingCompatibilityReference {
-            source_schema: "chio.certify.check.v1".to_string(),
-            source_artifact_id: format!("artifact-{LISTING_ID}"),
-            source_artifact_sha256: format!("sha-{LISTING_ID}"),
+            source_schema: FINDING_SCHEMA_V1.to_string(),
+            source_artifact_id: finding.finding_id.clone(),
+            // The Finding's body digest: its content-addressed id.
+            source_artifact_sha256: compute_finding_id(finding)?,
         },
         boundary: GenericListingBoundary::default(),
-    };
-    Ok(SignedGenericListing::sign(body, operator)?)
+    })
+}
+
+/// A listing `operator` signs under `Subject`, claiming itself as owner.
+fn build_listing(operator: &Keypair, finding: &Finding) -> Result<SignedGenericListing, AnyError> {
+    Ok(SignedGenericListing::sign(
+        listing_body(operator.public_key().id(), finding)?,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(operator.clone())),
+    )?)
 }
 
 fn build_pricing_hint(
@@ -1260,6 +1307,7 @@ struct MarketWeb {
     terms: SignedFindingMarketTerms,
     backing: SignedFindingBondBacking,
     allocation_id: String,
+    namespace: SignedGenericNamespace,
     listing: SignedGenericListing,
     pricing_hint: SignedListingPricingHint,
     authorization: SignedFindingSellerAuthorization,
@@ -1368,7 +1416,8 @@ impl MarketWeb {
         )?;
         let backing_sha256 = digest_of(&backing)?;
         let allocation_id = backing.body.allocation_id.clone();
-        let listing = build_listing(&operator, &finding.finding_id)?;
+        let namespace = build_namespace(operator.public_key().id())?;
+        let listing = build_listing(&operator, &finding)?;
         let listing_sha256 = digest_of(&listing)?;
         let scope = format!("finding:{}", finding.finding_id);
         let pricing_hint = build_pricing_hint(&operator, &scope)?;
@@ -1475,6 +1524,7 @@ impl MarketWeb {
             terms,
             backing,
             allocation_id,
+            namespace,
             listing,
             pricing_hint,
             authorization,
@@ -1519,6 +1569,7 @@ impl MarketWeb {
             "verifierAuthorityStatus": serde_json::to_value(signed_verifier_authority_status(
                 unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
             )?)?,
+            "namespace": serde_json::to_value(&self.namespace)?,
             "listing": serde_json::to_value(&self.listing)?,
             "pricingHint": serde_json::to_value(&self.pricing_hint)?,
         })
@@ -5510,6 +5561,7 @@ async fn wedge_purchase_superseded_admission_stops_transacting() -> TestResult {
         "verifierAuthorityStatus": serde_json::to_value(signed_verifier_authority_status(
             unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
         )?)?,
+        "namespace": serde_json::to_value(&web.namespace)?,
         "listing": serde_json::to_value(&web.listing)?,
         "pricingHint": serde_json::to_value(&web.pricing_hint)?,
     })

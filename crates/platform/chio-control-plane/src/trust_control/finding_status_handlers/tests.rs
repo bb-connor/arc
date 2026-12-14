@@ -119,6 +119,7 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         venue: authority_pin(1, "venue", now),
         listing: authority_pin(12, "listing", now),
         governance_root: authority_pin(2, "governance", now),
+        governance_authority: authority_pin(16, "governance-authority", now),
         authority_status: authority_pin(13, "authority-status", now),
         verifier_report: authority_pin(3, "verifier", now),
         collateral: authority_pin(4, "collateral", now),
@@ -168,6 +169,8 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         receipt_signer_keys: vec![Keypair::from_seed(&[91; 32]).public_key().to_text()],
         dispatch_key: Keypair::from_seed(&[92; 32]).public_key().to_text(),
         checkpoint_signer_keys: vec![Keypair::from_seed(&[93; 32]).public_key().to_text()],
+        // The seller whose signed retraction receipts the status tests file.
+        party_keys: vec![Keypair::from_seed(&[83; 32]).public_key().to_text()],
     }
 }
 

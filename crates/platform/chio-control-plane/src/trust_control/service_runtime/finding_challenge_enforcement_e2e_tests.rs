@@ -408,6 +408,7 @@ fn market_config() -> FindingMarketConfig {
         venue: authority_pin(6, "venue"),
         listing: authority_pin(24, "listing"),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
@@ -471,6 +472,14 @@ fn market_config() -> FindingMarketConfig {
             production_log_signer().public_key().to_text(),
             delivery_log_signer().public_key().to_text(),
             replay_log_signer().public_key().to_text(),
+        ],
+        // The Finding issuer, the seller and both buyers, who also file
+        // buyer challenges.
+        party_keys: vec![
+            keypair(9).public_key().to_text(),
+            keypair(22).public_key().to_text(),
+            keypair(41).public_key().to_text(),
+            keypair(42).public_key().to_text(),
         ],
     }
 }
@@ -984,18 +993,21 @@ fn deployment_publishing_terms_and_rounds(
         .publish_terms(&narrow_bond_terms()?)?
         .publish_admission(&admission, config.venue.clone())?
         .publish_profile_policy(&verifier_profile()?, config.governance_root.clone())?
-        .publish_governance_policy(&retained_governance.charter, config.governance_root.clone())?
+        .publish_governance_policy(
+            &retained_governance.charter,
+            config.governance_authority.clone(),
+        )?
         .publish_governance_policy(
             &retained_governance.activation,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?
         .publish_governance_policy(
             &retained_governance.sanction_case,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?
         .publish_governance_policy(
             &retained_governance.appeal_case,
-            config.governance_root.clone(),
+            config.governance_authority.clone(),
         )?;
     for terms in extra_terms {
         filings = filings.publish_terms(terms)?;
@@ -1506,7 +1518,7 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, AnyError>
     let mut body = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_string(),
         profile_id: String::new(),
-        governance_authority: governing_keypair().public_key(),
+        governance_authority: governance_root_keypair().public_key(),
         operator: VENUE_ID.to_string(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
@@ -1564,7 +1576,10 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, AnyError>
         expires_at: KEY_VALID_UNTIL,
     };
     body.profile_id = compute_profile_id(&body)?;
-    Ok(SignedExportEnvelope::sign(body, &governing_keypair())?)
+    Ok(SignedExportEnvelope::sign(
+        body,
+        &governance_root_keypair(),
+    )?)
 }
 
 /// The execution environment the recipe commits to. Every reproduction
@@ -3007,8 +3022,29 @@ struct Governance {
     appeal_case: SignedGenericGovernanceCase,
 }
 
+/// Signs registry governance records under `GovernanceAuthority`. It is
+/// not the governance root, which signs verifier profiles under `Subject`.
 fn governing_keypair() -> Keypair {
+    keypair(60)
+}
+
+/// `signer` under `GovernanceAuthority`, the role registry governance
+/// records carry.
+fn governance_authority_role(signer: &Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::GovernanceAuthority,
+        Arc::new(signer.clone()),
+    )
+}
+
+/// Signs verifier profiles and audit authorizations under `Subject`.
+fn governance_root_keypair() -> Keypair {
     keypair(1)
+}
+
+/// The venue listing key, the namespace owner the listing pin names.
+fn listing_keypair() -> Keypair {
+    keypair(24)
 }
 
 /// The pinned fee-schedule operator. It is deliberately not the
@@ -3037,7 +3073,7 @@ fn governance_signed_by(
         &hex64('6'),
         &signed_envelope_sha256(&fee_schedule)?,
     )?;
-    let listing = sample_listing(&signer)?;
+    let listing = sample_listing(&listing_keypair())?;
     let activation = sample_activation(&signer, &listing)?;
     let charter = sample_charter(&signer)?;
     let sanction_case = sample_case(
@@ -3107,7 +3143,7 @@ fn sample_listing(signer: &Keypair) -> Result<SignedGenericListing, AnyError> {
             owner_id: OPERATOR_ID.to_string(),
             owner_name: Some("Registry Operator".to_string()),
             registry_url: NAMESPACE.to_string(),
-            signer_public_key: signer.public_key(),
+            signer: signer.public_key().id(),
             registered_at: 100,
             transferred_from_owner_id: None,
         },
@@ -3136,7 +3172,13 @@ fn sample_listing(signer: &Keypair) -> Result<SignedGenericListing, AnyError> {
         },
         boundary: GenericListingBoundary::default(),
     };
-    Ok(SignedGenericListing::sign(listing, signer)?)
+    Ok(SignedGenericListing::sign(
+        listing,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::new(signer.clone()),
+        ),
+    )?)
 }
 
 fn sample_activation(
@@ -3178,7 +3220,10 @@ fn sample_activation(
         },
         NOW - 900,
     )?;
-    Ok(SignedGenericTrustActivation::sign(artifact, signer)?)
+    Ok(SignedGenericTrustActivation::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 fn sample_charter(signer: &Keypair) -> Result<SignedGenericGovernanceCharter, AnyError> {
@@ -3204,7 +3249,10 @@ fn sample_charter(signer: &Keypair) -> Result<SignedGenericGovernanceCharter, An
         },
         NOW - 700,
     )?;
-    Ok(SignedGenericGovernanceCharter::sign(artifact, signer)?)
+    Ok(SignedGenericGovernanceCharter::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 fn sample_case(
@@ -3272,7 +3320,10 @@ fn sample_case_at(
         },
         opened_at,
     )?;
-    Ok(SignedGenericGovernanceCase::sign(artifact, signer)?)
+    Ok(SignedGenericGovernanceCase::sign(
+        artifact,
+        &governance_authority_role(signer),
+    )?)
 }
 
 /// The one schedule this venue published, signed by the pinned
@@ -6611,7 +6662,7 @@ fn finding_challenge_appeal_accepts_a_retained_activation_across_governance_rota
         .filings
         .retain_governance_policy(&appeal_case, rotated_policy.clone())?;
     let mut rotated_config = market_config();
-    rotated_config.governance_root = rotated_policy;
+    rotated_config.governance_authority = rotated_policy;
     let coordinator = case
         .deployment
         .coordinator_under(&rotated_config, FindingDisputeLockDisposition::Forfeited)?;

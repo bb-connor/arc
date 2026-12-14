@@ -29,9 +29,7 @@ use chio_open_market::finding_admission::{
     FindingConstituentExpiryBounds, FindingFeeScheduleGate,
 };
 use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
-use chio_open_market::listing::{
-    normalize_namespace, verify_listing, GenericListingStatus, SignedGenericListing,
-};
+use chio_open_market::listing::{normalize_namespace, GenericListingStatus, SignedGenericListing};
 use chio_store_sqlite::finding_market_store::{
     finding_fee_idempotency_key, FindingActivationAttemptState, FindingActivationOutcome,
     FindingActivationPreparationOutcome, FindingAdmissionSnapshot, FindingAllocationState,
@@ -855,6 +853,9 @@ pub(crate) struct FindingActivateRequest {
     pub fee_schedule: SignedOpenMarketFeeSchedule,
     pub verifier_report: SignedFindingVerifierReport,
     pub verifier_authority_status: SignedFindingAuthorityStatus,
+    /// The venue namespace record, signed under `GovernanceAuthority`, that
+    /// names the listing owner.
+    pub namespace: chio_open_market::listing::SignedGenericNamespace,
     pub listing: SignedGenericListing,
     pub pricing_hint: chio_open_market::listing::SignedListingPricingHint,
 }
@@ -1431,15 +1432,11 @@ pub(crate) async fn handle_activate_finding(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    let listing_keys =
-        match chio_core::crypto::KeySet::from_untrusted_keys([listing_authority.clone()]) {
-            Ok(keys) => keys,
-            Err(error) => {
-                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            }
-        };
-    if let Err(error) = verify_listing(&request.listing, &listing_keys) {
-        return plain_http_error(StatusCode::BAD_REQUEST, &error);
+    // The owner comes from the governance-signed namespace record and the
+    // signer must be in the seller set; the listing's own claim is not the
+    // source.
+    if let Err(error) = config.verify_listing(&request.listing, &request.namespace) {
+        return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     if request.listing.signer != listing_authority.id()
         || request.listing.body.namespace_ownership.owner_id != config.listing.authority_id
@@ -1483,11 +1480,11 @@ pub(crate) async fn handle_activate_finding(
     if let Err(error) = request.pricing_hint.body.validate() {
         return plain_http_error(StatusCode::BAD_REQUEST, &error);
     }
-    if request
+    if !request
         .pricing_hint
         .clone()
-        .verify_as(&listing_authority.id(), &listing_keys)
-        .is_err()
+        .verify(&config)
+        .is_ok_and(|hint| hint.signer() == &listing_authority.id())
     {
         return plain_http_error(StatusCode::BAD_REQUEST, "pricing hint signature is invalid");
     }

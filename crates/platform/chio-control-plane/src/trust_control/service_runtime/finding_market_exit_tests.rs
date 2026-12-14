@@ -1075,6 +1075,41 @@ fn metadata_url(finding_id: &str) -> String {
     format!("https://registry.seller.example/finding/{finding_id}")
 }
 
+/// The venue namespace record naming `operator`, the listing pin, as the
+/// listing owner, signed by the registry governance key under
+/// `GovernanceAuthority`.
+fn venue_namespace(
+    operator: &Keypair,
+) -> Result<chio_open_market::listing::SignedGenericNamespace, AnyError> {
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
+    use chio_open_market::listing::{
+        GenericNamespaceArtifact, GenericNamespaceLifecycleState, SignedGenericNamespace,
+        GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    };
+    let body = GenericNamespaceArtifact {
+        schema: GENERIC_NAMESPACE_ARTIFACT_SCHEMA.to_string(),
+        namespace_id: "ns-registry-seller-example".to_string(),
+        lifecycle_state: GenericNamespaceLifecycleState::Active,
+        ownership: GenericNamespaceOwnership {
+            namespace: "https://registry.seller.example".to_string(),
+            owner_id: PUBLISHER_OPERATOR_ID.to_string(),
+            owner_name: Some("Seller Operator".to_string()),
+            registry_url: "https://registry.seller.example".to_string(),
+            signer: operator.public_key().id(),
+            registered_at: 1,
+            transferred_from_owner_id: None,
+        },
+        boundary: GenericListingBoundary::default(),
+    };
+    Ok(SignedGenericNamespace::sign(
+        body,
+        &RoleSigner::new(
+            AuthorityRole::GovernanceAuthority,
+            std::sync::Arc::new(keypair(60)),
+        ),
+    )?)
+}
+
 fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericListing, AnyError> {
     let body = GenericListingArtifact {
         schema: GENERIC_LISTING_ARTIFACT_SCHEMA.to_string(),
@@ -1088,7 +1123,7 @@ fn build_listing(operator: &Keypair, finding_id: &str) -> Result<SignedGenericLi
             owner_id: PUBLISHER_OPERATOR_ID.to_string(),
             owner_name: Some("Seller Operator".to_string()),
             registry_url: "https://registry.seller.example".to_string(),
-            signer_public_key: operator.public_key(),
+            signer: operator.public_key().id(),
             registered_at: 1,
             transferred_from_owner_id: None,
         },
@@ -1625,6 +1660,7 @@ impl MarketWeb {
                 unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
                 None,
             )?)?,
+            "namespace": serde_json::to_value(venue_namespace(&self.operator)?)?,
             "listing": serde_json::to_value(listing)?,
             "pricingHint": serde_json::to_value(pricing_hint)?,
         });

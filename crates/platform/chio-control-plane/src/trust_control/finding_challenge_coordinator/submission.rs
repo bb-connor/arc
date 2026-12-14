@@ -68,10 +68,25 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        // No independently verified challenger pin reaches this point, so a
-        // buyer submission fails closed until the challenger is enrolled.
-        verify_signed_challenge(challenge, &audit_authority.id(), None, &self.market_config)
-            .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
+        // A buyer challenger must be an enrolled market party; the pin comes
+        // from the market configuration, not from the challenge.
+        let pinned_challenger = match &body.authorization {
+            FindingChallengeAuthorization::BuyerSubmission(submission) => Some(
+                self.market_config
+                    .enrolled_party(&submission.challenger)
+                    .ok_or(ChallengeCoordinatorError::AuthorityPinMismatch(
+                        "challenger",
+                    ))?,
+            ),
+            FindingChallengeAuthorization::VenueAudit(_) => None,
+        };
+        verify_signed_challenge(
+            challenge,
+            &audit_authority.id(),
+            pinned_challenger.as_ref(),
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         if body.filed_at > now {
             return Err(ChallengeCoordinatorError::FilingClock);
         }

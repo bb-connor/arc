@@ -63,8 +63,8 @@ use chio_store_sqlite::{
 use super::finding_challenge_coordinator::FindingAuthorityStatusResolver;
 use super::finding_purchase_verifier::{PurchaseReservationReader, ReservationExpectation};
 use super::service_types::{
-    require_status_feed_through, FindingAuthorityPin, FindingStatusOperatorPin,
-    FindingStatusServiceBond, FINDING_STATUS_MAX_EPOCH_AGE_SECS,
+    kernel_receipt_verifies, require_status_feed_through, FindingAuthorityPin,
+    FindingStatusOperatorPin, FindingStatusServiceBond, FINDING_STATUS_MAX_EPOCH_AGE_SECS,
 };
 
 /// Domain separator for the deterministic reservation identity.
@@ -924,7 +924,8 @@ impl FindingPurchaseCoordinator {
             return Err(PurchaseCoordinatorError::SellerAuthorizationBinding);
         }
         // The seller is a market party: its key resolves only through the
-        // market resolver, so this fails closed until the seller is enrolled.
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
         verify_signed_seller_authorization(
             seller_authorization,
             &seller_authorization.body.issuer,
@@ -1279,7 +1280,9 @@ impl FindingPurchaseCoordinator {
         receipt: &ChioReceipt,
         expected: ExpectedPurchaseTerminal,
     ) -> Result<VerifiedPurchaseTerminal, PurchaseCoordinatorError> {
-        if !matches!(receipt.verify_integrity_embedded_key(), Ok(true)) {
+        // The terminal receipt verifies only under the market's `Receipt`
+        // pins in the one resolver, never under a key the receipt carries.
+        if !kernel_receipt_verifies(self.role_keys.as_ref(), receipt) {
             return Err(PurchaseCoordinatorError::TerminalEvidence(
                 "receipt signature or content-addressed id is invalid".to_owned(),
             ));

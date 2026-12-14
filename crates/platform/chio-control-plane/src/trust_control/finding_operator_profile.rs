@@ -90,6 +90,9 @@ pub struct FindingOperatorSecretSeeds {
     pub venue: String,
     pub listing: String,
     pub governance_root: String,
+    /// Registry governance signer (namespace records, charters, cases,
+    /// trust activations), enrolled under `GovernanceAuthority`.
+    pub governance_authority: String,
     pub authority_status: String,
     pub verifier_report: String,
     pub collateral: String,
@@ -142,6 +145,7 @@ pub struct FindingOperatorAuthoringKeys {
     pub venue: Keypair,
     pub listing: Keypair,
     pub governance_root: Keypair,
+    pub governance_authority: RoleSigner,
     pub authority_status: Keypair,
     pub verifier_report: RoleSigner,
     pub collateral: Keypair,
@@ -277,6 +281,13 @@ impl FindingOperatorProfile {
             if !public_keys.insert(buyer_key.public_key().id().to_hex()) {
                 return Err("buyer key must be distinct from every operator role".to_owned());
             }
+            if !self
+                .market
+                .party_keys
+                .contains(&buyer_key.public_key().to_text())
+            {
+                return Err("buyer key must be one of the market party keys".to_owned());
+            }
             chio_finding::canonical_evm_payout_destination(&buyer.payout_destination)
                 .map_err(|error| error.to_string())?;
         }
@@ -321,6 +332,11 @@ impl FindingOperatorProfile {
             venue: canonical_keypair(&self.secrets.venue, "venue")?,
             listing: canonical_keypair(&self.secrets.listing, "listing")?,
             governance_root: canonical_keypair(&self.secrets.governance_root, "governance root")?,
+            governance_authority: role_signer(
+                &self.secrets.governance_authority,
+                AuthorityRole::GovernanceAuthority,
+                "governance authority",
+            )?,
             authority_status: canonical_keypair(
                 &self.secrets.authority_status,
                 "authority status",
@@ -410,24 +426,12 @@ impl FindingOperatorProfile {
             .ok_or_else(|| "seller principal is not configured".to_owned())
     }
 
-    /// The market resolver with this operator's local sellers enrolled as
-    /// `Subject` parties, so seller-signed artifacts verify under keys the
-    /// operator configured rather than keys an envelope names. The kernel,
-    /// dispatch and checkpoint keys are market pins; [`Self::validate`]
-    /// binds this operator's seeds to them.
+    /// The market resolver. The local seller is the listing pin and each
+    /// local buyer is one of the market's party keys ([`Self::validate`]
+    /// binds the seeds to them), so party-signed artifacts verify under keys
+    /// the market configured rather than keys an envelope names.
     pub fn role_keys(&self) -> Result<DisjointRoleKeys, String> {
-        let sellers = self
-            .sellers
-            .iter()
-            .map(|seller| {
-                Keypair::from_seed_hex(&seller.signing_seed)
-                    .map(|key| (AuthorityRole::Subject, key.public_key()))
-                    .map_err(|error| error.to_string())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.market
-            .role_keys_with(sellers)
-            .map_err(|error| error.to_string())
+        self.market.role_keys().map_err(|error| error.to_string())
     }
 
     pub fn purchase_keys(&self) -> Result<FindingOperatorPurchaseKeys, String> {
@@ -501,6 +505,14 @@ impl FindingOperatorProfile {
                 &self.secrets.governance_root,
                 self.market.governance_root.key().map_err(string_error)?,
                 "governance root",
+            ),
+            (
+                &self.secrets.governance_authority,
+                self.market
+                    .governance_authority
+                    .key()
+                    .map_err(string_error)?,
+                "governance authority",
             ),
             (
                 &self.secrets.authority_status,

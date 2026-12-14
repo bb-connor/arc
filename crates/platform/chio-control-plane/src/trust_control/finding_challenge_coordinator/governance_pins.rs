@@ -462,9 +462,9 @@ impl FindingChallengeCoordinator {
                 "envelope digest",
             ));
         }
-        // The seller is a market party with no configured pin; its key
-        // resolves only through the market resolver, so this fails closed
-        // until the seller is enrolled.
+        // The seller is a market party: its key resolves only through the
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
         verify_signed_market_terms(&terms, &terms.body.seller, &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::TermsEnvelope(error.to_string()))?;
         if terms.body.finding_id != challenge.finding_id {

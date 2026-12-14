@@ -346,10 +346,9 @@ pub(crate) async fn handle_submit_finding_challenge(
         // that historical policy after binding the exact durable envelope.
         // Checking an audit against only the deployment's current key here
         // would strand an otherwise valid in-flight round after rotation.
-        if matches!(
-            &request.challenge.body.authorization,
-            chio_finding::FindingChallengeAuthorization::BuyerSubmission(_)
-        ) {
+        if let chio_finding::FindingChallengeAuthorization::BuyerSubmission(submission) =
+            &request.challenge.body.authorization
+        {
             let audit_authority = match config.audit_authority.key() {
                 Ok(authority) => authority,
                 Err(_) => {
@@ -359,10 +358,18 @@ pub(crate) async fn handle_submit_finding_challenge(
                     )
                 }
             };
-            // No independently verified challenger pin reaches this point, so
-            // a buyer submission fails closed until the challenger is enrolled.
-            if verify_signed_challenge(&request.challenge, &audit_authority.id(), None, &config)
-                .is_err()
+            // The challenger must be an enrolled market party; the pin comes
+            // from the market configuration, not from the challenge.
+            let Some(challenger) = config.enrolled_party(&submission.challenger) else {
+                return plain_http_error(StatusCode::BAD_REQUEST, "signed challenge rejected");
+            };
+            if verify_signed_challenge(
+                &request.challenge,
+                &audit_authority.id(),
+                Some(&challenger),
+                &config,
+            )
+            .is_err()
             {
                 return plain_http_error(StatusCode::BAD_REQUEST, "signed challenge rejected");
             }
@@ -392,8 +399,9 @@ pub(crate) async fn handle_submit_finding_challenge(
                 )
             }
         };
-        // The seller is a market party; its key resolves only through the
-        // market resolver, so this fails closed until the seller is enrolled.
+        // The seller is a market party: its key resolves only through the
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
         if chio_finding::verify_finding(&stored_finding, &stored_finding.issuer, &config).is_err()
             || stored_finding.finding_id != finding_id
         {

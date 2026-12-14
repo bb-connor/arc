@@ -103,6 +103,7 @@ pub(super) struct SecretSeedsCustody {
     venue: SecretText,
     listing: SecretText,
     governance_root: SecretText,
+    governance_authority: SecretText,
     authority_status: SecretText,
     verifier_report: SecretText,
     collateral: SecretText,
@@ -127,6 +128,7 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             venue: value.venue.into_owned(),
             listing: value.listing.into_owned(),
             governance_root: value.governance_root.into_owned(),
+            governance_authority: value.governance_authority.into_owned(),
             authority_status: value.authority_status.into_owned(),
             verifier_report: value.verifier_report.into_owned(),
             collateral: value.collateral.into_owned(),
@@ -152,6 +154,7 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.venue.zeroize();
         self.listing.zeroize();
         self.governance_root.zeroize();
+        self.governance_authority.zeroize();
         self.authority_status.zeroize();
         self.verifier_report.zeroize();
         self.collateral.zeroize();

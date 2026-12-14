@@ -128,7 +128,7 @@ impl FindingOperatorFilingResolver {
             envelope_sha256,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 
@@ -142,7 +142,7 @@ impl FindingOperatorFilingResolver {
             envelope_sha256,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 

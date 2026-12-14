@@ -669,7 +669,10 @@ fn fixture_slash_penalty() -> Result<SignedOpenMarketPenalty, AnyError> {
         note: None,
     };
     artifact.validate()?;
-    Ok(SignedOpenMarketPenalty::sign(artifact, &keypair(33))?)
+    Ok(SignedOpenMarketPenalty::sign(
+        artifact,
+        &governance_authority_role(&keypair(33)),
+    )?)
 }
 
 /// The exact settlement pair the choke point verifies, plus the finding

@@ -160,8 +160,8 @@ pub(super) fn verify_current_admission_authorities(
         chio_core::canonical::UntrustedJsonText::from_wire(&authorization_bytes, 64 * 1024 * 1024)
             .and_then(|input| input.decode_signed())
             .map_err(|error| error.code().to_owned())?;
-    // The seller is a market party, not a configured authority. Its key
-    // resolves only through the market resolver, so an unenrolled seller
+    // The seller is a market party. Its key resolves only through the market
+    // resolver (the listing pin or `partyKeys`), so an unenrolled seller
     // refuses here.
     chio_finding::verify_signed_seller_authorization(
         &authorization,

@@ -1,16 +1,15 @@
 //! Closed public-artifact bundle for the single-operator purchase runtime.
 
-use chio_core::crypto::KeySet;
 use chio_finding::{
-    signed_envelope_sha256, verify_finding, verify_signed_admission, verify_signed_bond_backing,
-    verify_signed_market_terms, verify_signed_profile, verify_signed_seller_authorization,
-    verify_signed_verifier_report, Finding, SignedFindingAdmission, SignedFindingBondBacking,
-    SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
-    SignedFindingSellerAuthorization, SignedFindingVerifierReport,
+    compute_finding_id, signed_envelope_sha256, verify_finding, verify_signed_admission,
+    verify_signed_bond_backing, verify_signed_market_terms, verify_signed_profile,
+    verify_signed_seller_authorization, verify_signed_verifier_report, Finding,
+    SignedFindingAdmission, SignedFindingBondBacking, SignedFindingChallengeVerifierProfile,
+    SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
 };
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
-use chio_open_market::listing::{verify_listing, Listing};
+use chio_open_market::listing::{Listing, SignedGenericNamespace};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -25,6 +24,9 @@ pub const FINDING_OPERATOR_BUNDLE_SCHEMA: &str = "chio.finding.operator-bundle.v
 pub struct FindingOperatorBundle {
     pub schema: String,
     pub finding: Finding,
+    /// The venue's namespace record, signed under `GovernanceAuthority`. It
+    /// names the only key whose listings the namespace admits.
+    pub namespace: SignedGenericNamespace,
     pub listing: Listing,
     pub admission: SignedFindingAdmission,
     pub market_terms: SignedFindingMarketTerms,
@@ -61,7 +63,7 @@ impl FindingOperatorBundle {
             return Err(FindingOperatorBundleError::UnsupportedSchema);
         }
         // Seller artifacts resolve the seller only through the market
-        // resolver, so they fail closed until the seller is enrolled.
+        // resolver (the listing pin or `partyKeys`).
         verify_finding(&self.finding, &self.finding.issuer, config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
 
@@ -71,30 +73,32 @@ impl FindingOperatorBundle {
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
         verify_signed_admission(&self.admission, &venue.id(), &config.venue_id, config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        let listing_key = config
+        // The listing owner comes from the authenticated namespace record,
+        // and the signer must also be in the seller set.
+        config
+            .verify_listing(&self.listing.listing, &self.namespace)
+            .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
+        if self
             .listing
-            .key()
-            .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        let listing_keys = KeySet::from_untrusted_keys([listing_key.clone()])
-            .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_listing(&self.listing.listing, &listing_keys)
-            .map_err(FindingOperatorBundleError::Artifact)?;
-        if self.listing.listing.body.namespace_ownership.signer != listing_key.id() {
-            return Err(FindingOperatorBundleError::Binding("listing authority"));
+            .listing
+            .body
+            .compatibility
+            .source_artifact_sha256
+            != compute_finding_id(&self.finding)
+                .map_err(|_| FindingOperatorBundleError::Canonicalization)?
+        {
+            return Err(FindingOperatorBundleError::Binding(
+                "listing source artifact",
+            ));
         }
         self.listing
             .pricing
             .body
             .validate()
             .map_err(FindingOperatorBundleError::Artifact)?;
-        if self
-            .listing
-            .pricing
-            .clone()
-            .verify_as(&listing_key.id(), &listing_keys)
-            .is_err()
-        {
-            return Err(FindingOperatorBundleError::Binding("pricing authority"));
+        match self.listing.pricing.clone().verify(config) {
+            Ok(pricing) if pricing.signer() == &self.listing.listing.signer => {}
+            _ => return Err(FindingOperatorBundleError::Binding("pricing authority")),
         }
 
         verify_signed_seller_authorization(
