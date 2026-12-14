@@ -615,6 +615,7 @@ pub(crate) async fn handle_behavioral_feed_report(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
         &query,
+        &state.config.receipt_trust,
     ) {
         Ok(feed) => Json::<SignedBehavioralFeed>(feed).into_response(),
         Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

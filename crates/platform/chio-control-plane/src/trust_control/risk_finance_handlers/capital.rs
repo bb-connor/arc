@@ -104,6 +104,7 @@ pub(crate) async fn handle_issue_capital_allocation_decision(
         state.config.certification_registry_file.as_deref(),
         &request,
         capital_authority,
+        &state.config.receipt_trust,
     ) {
         Ok(signed) => Json::<SignedCapitalAllocationDecision>(signed).into_response(),
         Err(error) => error.into_response(),

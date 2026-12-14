@@ -1,5 +1,6 @@
 use super::reports::ResolvedBudgetGrant;
 use super::*;
+use chio_kernel::receipt_store::ReceiptTrustSource;
 
 pub(crate) fn latest_credit_facility_snapshot(
     receipt_store: &SqliteReceiptStore,
@@ -985,22 +986,20 @@ pub fn build_signed_underwriting_policy_input(
     authority_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingPolicyInput, CliError> {
-    // Load the signing keypair up front so its public key can anchor the
-    // reputation scoring trust set; an empty set would silently filter every
-    // signed receipt out (see chio-reputation::receipt_integrity_valid).
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        &trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)?;
-    SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into)
+    enrollment.checked(|| SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into))
 }
 
 pub fn build_underwriting_decision_report(
@@ -1008,7 +1007,7 @@ pub fn build_underwriting_decision_report(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingDecisionReport, CliError> {
     build_underwriting_decision_report_from_store(
         receipt_store,
@@ -1016,7 +1015,7 @@ pub fn build_underwriting_decision_report(
         certification_registry_file,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1027,19 +1026,22 @@ pub(crate) fn build_underwriting_decision_report_from_store(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingDecisionReport, TrustHttpError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         query,
         read_context,
-        trusted_kernel_keys,
+        receipt_trust,
     )?;
     let policy = UnderwritingDecisionPolicy::default();
-    chio_kernel::evaluate_underwriting_policy_input(input, &policy)
-        .map_err(TrustHttpError::bad_request)
+    let decision = chio_kernel::evaluate_underwriting_policy_input(input, &policy)
+        .map_err(TrustHttpError::bad_request)?;
+    enrollment.current()?;
+    Ok(decision)
 }
 
 pub fn build_underwriting_simulation_report(
@@ -1047,7 +1049,7 @@ pub fn build_underwriting_simulation_report(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     request: &UnderwritingSimulationRequest,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingSimulationReport, CliError> {
     build_underwriting_simulation_report_from_store(
         receipt_store,
@@ -1055,7 +1057,7 @@ pub fn build_underwriting_simulation_report(
         certification_registry_file,
         request,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1066,8 +1068,9 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
     certification_registry_file: Option<&Path>,
     request: &UnderwritingSimulationRequest,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingSimulationReport, TrustHttpError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
     let input = build_underwriting_policy_input(
         receipt_store,
@@ -1075,7 +1078,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
         certification_registry_file,
         &request.query,
         read_context,
-        trusted_kernel_keys,
+        receipt_trust,
     )?;
     let default_evaluation = chio_kernel::evaluate_underwriting_policy_input(
         input.clone(),
@@ -1086,6 +1089,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
         chio_kernel::evaluate_underwriting_policy_input(input.clone(), &request.policy)
             .map_err(TrustHttpError::bad_request)?;
 
+    enrollment.current()?;
     Ok(UnderwritingSimulationReport {
         schema: UNDERWRITING_SIMULATION_REPORT_SCHEMA.to_string(),
         generated_at: clock_now,
@@ -1104,6 +1108,7 @@ pub fn issue_signed_underwriting_decision(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingDecision, CliError> {
     issue_signed_underwriting_decision_detailed(
         receipt_store,
@@ -1115,6 +1120,7 @@ pub fn issue_signed_underwriting_decision(
         supersedes_decision_id,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         None,
+        receipt_trust,
     )
     .map_err(CliError::from)
 }
@@ -1129,21 +1135,19 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     supersedes_decision_id: Option<&str>,
     read_context: chio_kernel::ReceiptReadContext,
     fiscal_runtime: Option<&TrustFiscalRuntime>,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingDecision, TrustHttpError> {
+    let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
-    // Load the signing keypair first so its public key anchors the reputation
-    // scoring trust set (chio-reputation::receipt_integrity_valid fails closed
-    // on an empty set, which would zero out the reputation contribution).
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         query,
         read_context.clone(),
-        &trusted_kernel_keys,
+        receipt_trust,
     )?;
     let quoted_exposure = build_underwriting_quoted_exposure(receipt_store, query, read_context)?;
     let issued_at = clock_now;
@@ -1170,8 +1174,10 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
         .map_err(TrustHttpError::bad_request)?
     };
     quoted_exposure.apply_to_artifact(&mut artifact);
-    let signed = SignedUnderwritingDecision::sign(artifact, &keypair)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+    let signed = enrollment.checked(|| {
+        SignedUnderwritingDecision::sign(artifact, &keypair)
+            .map_err(|error| TrustHttpError::internal(error.to_string()))
+    })?;
     receipt_store
         .record_underwriting_decision(&signed)
         .map_err(trust_http_error_from_receipt_store)?;

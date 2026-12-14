@@ -629,17 +629,19 @@ pub(crate) fn evaluate_federation_policy_request(
 
     if let Some(minimum_score) = record.minimum_reputation_score {
         let read_context = chio_kernel::ReceiptReadContext::admin_service();
-        let trusted_kernel_keys = admitted_authority_signers(state)
-            .map_err(|response| {
-                CliError::cli_other_error(format!(
-                    "federation reputation requires an admitted trust-control authority: {}",
-                    response_status_text(&response)
-                ))
-            })?
-            .trusted()
-            .iter()
-            .map(PublicKey::to_hex)
-            .collect::<Vec<_>>();
+        let selected = state
+            .config
+            .receipt_trust
+            .snapshot()
+            .map_err(TrustServiceConfig::receipt_trust_error)?;
+        // Authority admission is a separate prerequisite for federation.
+        admitted_authority_signers(state).map_err(|response| {
+            CliError::cli_other_error(format!(
+                "federation reputation requires an admitted trust-control authority: {}",
+                response_status_text(&response)
+            ))
+        })?;
+        state.config.require_current_receipt_trust(&selected)?;
         let inspection = match state.receipt_store.as_deref() {
             Some(receipt_store) => crate::issuance::inspect_local_reputation_with_store(
                 &request.subject_key,
@@ -648,7 +650,7 @@ pub(crate) fn evaluate_federation_policy_request(
                 None,
                 None,
                 state.config.issuance_policy.as_ref(),
-                &trusted_kernel_keys,
+                &state.config.receipt_trust,
                 &read_context,
             ),
             None => crate::issuance::inspect_local_reputation_with_read_context(
@@ -658,7 +660,7 @@ pub(crate) fn evaluate_federation_policy_request(
                 None,
                 None,
                 state.config.issuance_policy.as_ref(),
-                &trusted_kernel_keys,
+                &state.config.receipt_trust,
                 &read_context,
             ),
         }
@@ -667,6 +669,7 @@ pub(crate) fn evaluate_federation_policy_request(
                 "failed to inspect local reputation for federation admission: {error}"
             ))
         })?;
+        state.config.require_current_receipt_trust(&selected)?;
         response.observed_reputation_score = Some(inspection.effective_score);
         if inspection.effective_score < minimum_score {
             response.decision_reason = format!(

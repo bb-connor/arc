@@ -9,6 +9,7 @@ use chio_control_plane::{prepare_private_directory, PreparedPrivateDirectory};
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, ExecutionNonceStore};
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::ChioKernel;
 use chio_manifest::ToolManifest;
 use chio_mcp_adapter::transport::StdioRequestTimeouts;
@@ -425,6 +426,7 @@ pub(super) fn kernel(
     loaded: policy::LoadedPolicy,
     initializing: bool,
     keyring_config: Option<&super::keyring::Config>,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<KernelAssembly, CliError> {
     kernel_with_clock(
         directory,
@@ -432,6 +434,7 @@ pub(super) fn kernel(
         initializing,
         keyring_config,
         Arc::new(chio_security_types::clock::SystemClock),
+        receipt_trust,
     )
 }
 
@@ -441,7 +444,9 @@ pub(super) fn kernel_with_clock(
     initializing: bool,
     keyring_config: Option<&super::keyring::Config>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
+    receipt_trust: &ReceiptTrustSource,
 ) -> Result<KernelAssembly, CliError> {
+    let selected = receipt_trust.snapshot().map_err(error)?;
     if loaded.default_capabilities.len() != 1 {
         return Err(error(
             "host policy must define one default capability TTL group",
@@ -480,18 +485,22 @@ pub(super) fn kernel_with_clock(
         Box::new(OperationOwnedNonceOnly),
     );
     kernel.set_capability_trust_root(key.public_key(), scope_hash(&root_scope).map_err(error)?);
+    receipt_trust.require_current(&selected).map_err(error)?;
     let receipts = Arc::new(match keyring_config {
         Some(config) => chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool_with_clock(
             directory.join("receipts.db"),
             &config.receipt_anchor_directory,
             kernel.authority_clock(),
+            receipt_trust.clone(),
         )?,
         None => chio_store_sqlite::SqliteReceiptStore::open_with_clock(
             directory.join("receipts.db"),
             kernel.authority_clock(),
+            receipt_trust.clone(),
         )?,
     });
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
+    receipts.require_current_receipt_trust(&selected)?;
     kernel
         .set_receipt_store_handle(receipts.clone())
         .map_err(error)?;
@@ -514,6 +523,7 @@ pub(super) fn kernel_with_clock(
                 issuance,
                 assurance,
                 Some(&directory.join("receipts.db")),
+                Some(receipt_trust),
                 None,
                 kernel.authority_clock(),
             ),
@@ -531,6 +541,7 @@ pub(super) fn kernel_with_clock(
             None,
             None,
             Some(&directory.join("receipts.db")),
+            Some(receipt_trust),
             None,
             None,
             None,
@@ -538,6 +549,7 @@ pub(super) fn kernel_with_clock(
             assurance,
         )?;
     }
+    receipts.require_current_receipt_trust(&selected)?;
     Ok(KernelAssembly {
         kernel,
         key,
@@ -573,7 +585,11 @@ pub(super) struct Host {
 }
 
 impl Host {
-    pub fn open(path: &Path, connect: bool) -> Result<Self, CliError> {
+    pub fn open(
+        path: &Path,
+        connect: bool,
+        receipt_trust: &ReceiptTrustSource,
+    ) -> Result<Self, CliError> {
         let lease = Lease::acquire(path, false)?;
         let record = read_current_record(&lease.directory.path().join("host.json"))?;
         require_abi(&record.abi, "host state")?;
@@ -607,6 +623,7 @@ impl Host {
                 .native_broker
                 .as_ref()
                 .and_then(|broker| broker.keyring.as_ref()),
+            receipt_trust,
         )?;
         let lifecycle = if connect && !record.config.spawn_templates.is_empty() {
             Some(Arc::new(super::lifecycle::Service::new(

@@ -2,18 +2,17 @@
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_reputation(
     command: ReputationCommands,
     json_output: bool,
     receipt_db: Option<PathBuf>,
     budget_db: Option<PathBuf>,
-    authority_seed_file: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
 ) -> Result<(), CliError> {
     match command {
         ReputationCommands::Local {
+            receipt_keys,
             subject_public_key,
             since,
             until,
@@ -28,9 +27,10 @@ pub(crate) fn dispatch_reputation(
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
         }),
         ReputationCommands::Compare {
+            receipt_keys,
             subject_public_key,
             passport,
             since,
@@ -49,7 +49,7 @@ pub(crate) fn dispatch_reputation(
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
         }),
     }
 }

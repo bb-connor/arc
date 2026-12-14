@@ -20,7 +20,8 @@
 pub use chio_agent_web_interop as agent_web;
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::crypto::Keypair;
-use chio_kernel::{ChioKernel, KernelConfig};
+use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource};
+use chio_kernel::{ChioKernel, KernelConfig, ReceiptStoreError};
 use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
@@ -255,9 +256,12 @@ fn build_kernel_components(
     kernel
 }
 
+/// Local persistence requires the host's explicit Receipt enrollment. Remote
+/// persistence uses the service's own enrollment at the admission boundary.
 pub fn configure_receipt_store(
     kernel: &mut ChioKernel,
     receipt_db_path: Option<&Path>,
+    receipt_trust: Option<&ReceiptTrustSource>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -289,11 +293,17 @@ pub fn configure_receipt_store(
                         .to_string(),
                 ));
             }
+            let source = receipt_trust.ok_or(ReceiptStoreError::from(
+                ReceiptTrustError::TrustedKernelSetEmpty,
+            ))?;
+            let selected = source.snapshot().map_err(ReceiptStoreError::from)?;
             let store = chio_store_sqlite::SqliteReceiptStore::open_with_clock(
                 path,
                 kernel.authority_clock(),
+                source.clone(),
             )?;
             store.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
+            store.require_current_receipt_trust(&selected)?;
             kernel.set_receipt_store(Box::new(store))?;
         }
         (None, Some(url)) => {
@@ -344,12 +354,15 @@ pub fn configure_revocation_store(
     Ok(())
 }
 
+/// Pass the same reader as local receipt persistence. Capability authority
+/// selection does not enroll Receipt keys.
 pub fn configure_capability_authority(
     kernel: &mut ChioKernel,
     default_authority_keypair: &Keypair,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     receipt_db_path: Option<&Path>,
+    receipt_trust: Option<&ReceiptTrustSource>,
     budget_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -376,60 +389,46 @@ pub fn configure_capability_authority(
         return Ok(());
     }
 
-    match (authority_seed_path, authority_db_path) {
-        (Some(_), Some(_)) => {
-            return Err(CliError::cli_other_error(
-                "use either --authority-seed-file or --authority-db, not both".to_string(),
-            ));
-        }
-        (Some(path), None) => {
-            let keypair = load_or_create_authority_keypair(path)?;
-            kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                    keypair,
-                    kernel.authority_clock(),
-                )),
-                issuance_policy,
-                runtime_assurance_policy,
-                receipt_db_path,
-                budget_db_path,
-                kernel.authority_clock(),
-            ));
-        }
-        (None, Some(path)) => {
-            kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                Box::new(
-                    chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
-                        path,
-                        kernel.authority_clock(),
-                    )?,
-                ),
-                issuance_policy,
-                runtime_assurance_policy,
-                receipt_db_path,
-                budget_db_path,
-                kernel.authority_clock(),
-            ));
-        }
-        (None, None) => {
-            if issuance_policy.is_some()
-                || runtime_assurance_policy.is_some()
-                || receipt_db_path.is_some()
-            {
-                kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-                    Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                        default_authority_keypair.clone(),
-                        kernel.authority_clock(),
-                    )),
-                    issuance_policy,
-                    runtime_assurance_policy,
-                    receipt_db_path,
-                    budget_db_path,
-                    kernel.authority_clock(),
+    let needs_receipts = issuance_policy.is_some() || receipt_db_path.is_some();
+    if needs_receipts {
+        receipt_trust
+            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)
+            .and_then(ReceiptTrustSource::snapshot)
+            .map_err(ReceiptStoreError::from)?;
+    }
+
+    let authority: Box<dyn chio_kernel::CapabilityAuthority> =
+        match (authority_seed_path, authority_db_path) {
+            (Some(_), Some(_)) => {
+                return Err(CliError::cli_other_error(
+                    "use either --authority-seed-file or --authority-db, not both".to_string(),
                 ));
             }
-        }
-    }
+            (Some(path), None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
+                load_or_create_authority_keypair(path)?,
+                kernel.authority_clock(),
+            )),
+            (None, Some(path)) => Box::new(
+                chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
+                    path,
+                    kernel.authority_clock(),
+                )?,
+            ),
+            (None, None) if !needs_receipts && runtime_assurance_policy.is_none() => return Ok(()),
+            (None, None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
+                default_authority_keypair.clone(),
+                kernel.authority_clock(),
+            )),
+        };
+    kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
+        authority,
+        issuance_policy,
+        runtime_assurance_policy,
+        receipt_db_path,
+        receipt_trust,
+        budget_db_path,
+        kernel.authority_clock(),
+    ));
     Ok(())
 }
 

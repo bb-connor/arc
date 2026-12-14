@@ -1121,6 +1121,8 @@ pub(crate) enum DidCommands {
 pub(crate) enum ReputationCommands {
     /// Compute the local reputation scorecard for one subject.
     Local {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Subject Ed25519 public key in hex.
         #[arg(long)]
         subject_public_key: String,
@@ -1137,6 +1139,8 @@ pub(crate) enum ReputationCommands {
 
     /// Compare the live local reputation corpus against a portable passport artifact.
     Compare {
+        #[command(flatten)]
+        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         /// Subject Ed25519 public key in hex.
         #[arg(long)]
         subject_public_key: String,

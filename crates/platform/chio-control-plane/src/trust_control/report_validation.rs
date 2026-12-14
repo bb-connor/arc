@@ -492,6 +492,7 @@ fn load_capability_authority_with_lineage_mode(
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             Arc::clone(receipt_store),
+            &config.receipt_trust,
             config.budget_db_path.as_deref(),
             persist_lineage_immediately,
         ),
@@ -500,6 +501,7 @@ fn load_capability_authority_with_lineage_mode(
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
+            Some(&config.receipt_trust),
             config.budget_db_path.as_deref(),
         ),
         None => issuance::wrap_capability_authority_with_deferred_lineage(
@@ -507,6 +509,7 @@ fn load_capability_authority_with_lineage_mode(
             config.issuance_policy.clone(),
             config.runtime_assurance_policy.clone(),
             None,
+            Some(&config.receipt_trust),
             config.budget_db_path.as_deref(),
         ),
     };

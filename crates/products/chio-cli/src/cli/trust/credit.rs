@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_cli::receipt_trust::ReportReceiptTrust;
 use crate::runtime_trust_reports::build_credit_loss_lifecycle_query;
 
 pub(crate) struct CreditLossLifecycleListArgs<'a> {
@@ -40,6 +41,7 @@ pub(crate) struct ProviderRiskPackageExportArgs<'a> {
 }
 
 pub(crate) fn cmd_trust_credit_loss_lifecycle_evaluate(
+    report_trust: ReportReceiptTrust,
     bond_id: &str,
     event_kind: &str,
     amount_units: Option<u64>,
@@ -63,7 +65,9 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_evaluate(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_credit_loss_lifecycle_report(&receipt_store, &query)?
     };
 
@@ -100,6 +104,7 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_evaluate(
 }
 
 pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
+    report_trust: ReportReceiptTrust,
     bond_id: &str,
     event_kind: &str,
     amount_units: Option<u64>,
@@ -154,7 +159,9 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
             )
         })?;
         let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
             authority_db_path,
@@ -186,6 +193,7 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
 }
 
 pub(crate) fn cmd_trust_credit_loss_lifecycle_list(
+    report_trust: ReportReceiptTrust,
     args: CreditLossLifecycleListArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -215,7 +223,9 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_list(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::list_credit_loss_lifecycle(&receipt_store, &query)?
     };
 
@@ -265,6 +275,7 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_list(
 }
 
 pub(crate) fn cmd_trust_credit_backtest_export(
+    report_trust: ReportReceiptTrust,
     args: CreditBacktestExportArgs<'_>,
     backend: BudgetQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -292,15 +303,16 @@ pub(crate) fn cmd_trust_credit_backtest_export(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_credit_backtest_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
             None,
             &query,
-            &trusted_kernel_keys,
+            receipt_trust,
         )?
     };
 
@@ -330,6 +342,7 @@ pub(crate) fn cmd_trust_credit_backtest_export(
 }
 
 pub(crate) fn cmd_trust_provider_risk_package_export(
+    report_trust: ReportReceiptTrust,
     args: ProviderRiskPackageExportArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
@@ -356,7 +369,9 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
                     .to_string(),
             )
         })?;
-        let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
+        let receipt_trust = report_trust.local()?;
+        let receipt_store =
+            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
         trust_control::build_signed_credit_provider_risk_package(
             &receipt_store,
             backend.budget_db_path,
@@ -365,6 +380,7 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
             backend.certification_registry_file,
             None,
             &query,
+            receipt_trust,
         )?
     };
 

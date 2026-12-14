@@ -330,7 +330,6 @@ pub(crate) fn run() {
             json_output,
             receipt_db,
             budget_db,
-            authority_seed_file,
             control_url,
             control_token,
         ),

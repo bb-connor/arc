@@ -11,6 +11,7 @@ pub fn issue_signed_portable_reputation_summary(
                 .to_string(),
         ));
     };
+    let selection = ReportReceiptTrust::select(receipt_store, &config.receipt_trust)?;
     let signer_keypair = load_behavioral_feed_signing_keypair(
         config.authority_seed_path.as_deref(),
         config.authority_db_path.as_deref(),
@@ -18,7 +19,6 @@ pub fn issue_signed_portable_reputation_summary(
     let local_operator = public_generic_registry_publisher(config)?;
     let issued_at = request.issued_at.unwrap_or(now_unix_secs()?);
     let read_context = chio_kernel::ReceiptReadContext::admin_service();
-    let trusted_kernel_keys = vec![signer_keypair.public_key().to_hex()];
     let inspection = crate::issuance::inspect_local_reputation_with_store(
         &request.subject_key,
         receipt_store,
@@ -26,7 +26,7 @@ pub fn issue_signed_portable_reputation_summary(
         request.since,
         request.until,
         config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &config.receipt_trust,
         &read_context,
     )
     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -51,10 +51,12 @@ pub fn issue_signed_portable_reputation_summary(
             issued_at,
         },
     )?;
-    SignedPortableReputationSummary::sign(artifact, &signer_keypair).map_err(|error| {
-        CliError::cli_other_error(format!(
-            "failed to sign portable reputation summary artifact: {error}"
-        ))
+    selection.checked(|| {
+        SignedPortableReputationSummary::sign(artifact, &signer_keypair).map_err(|error| {
+            CliError::cli_other_error(format!(
+                "failed to sign portable reputation summary artifact: {error}"
+            ))
+        })
     })
 }
 

@@ -309,11 +309,9 @@ pub(crate) async fn handle_fiscal_marketplace_credit_limit(
             "trust control service requires --receipt-db for marketplace credit limits",
         );
     };
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let selection = match ReportReceiptTrust::select(receipt_store, &state.config.receipt_trust) {
+        Ok(selection) => selection,
+        Err(error) => return error.into_response(),
     };
     let inspection = match issuance::inspect_local_reputation_with_store(
         &request.tenant_id,
@@ -322,7 +320,7 @@ pub(crate) async fn handle_fiscal_marketplace_credit_limit(
         None,
         None,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &state.config.receipt_trust,
         &principal.receipt_read_context(),
     ) {
         Ok(inspection) => inspection,
@@ -346,7 +344,12 @@ pub(crate) async fn handle_fiscal_marketplace_credit_limit(
     match runtime.with_resolver(|resolver| {
         chio_underwriting::compute_fiscal_marketplace_credit_limit(&authoritative_request, resolver)
     }) {
-        Ok(Ok(decision)) => Json(decision).into_response(),
+        Ok(Ok(decision)) => {
+            if let Err(error) = selection.current() {
+                return error.into_response();
+            }
+            Json(decision).into_response()
+        }
         Ok(Err(reason)) => plain_http_error(
             StatusCode::SERVICE_UNAVAILABLE,
             &format!("fiscal marketplace credit-limit resolution denied: {reason:?}"),

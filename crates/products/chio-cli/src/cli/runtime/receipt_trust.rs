@@ -4,10 +4,63 @@ use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource, Tru
 use chio_reputation::TrustedKernelKeys as OperatorReceiptKeys;
 use std::path::Path;
 
+/// Local reports pin an explicit Receipt set for a single command. Remote
+/// queries always use the service's independently enrolled set.
+#[derive(clap::Args)]
+pub(crate) struct ReportReceiptKeys {
+    /// Canonical pk1. Receipt public key. Repeat for each signer. Required for local reports.
+    #[arg(
+        long = "trusted-kernel-key",
+        value_name = "PK1_PUBLIC_KEY",
+        global = true
+    )]
+    trusted_kernel_keys: Vec<String>,
+}
+
+pub(crate) struct ReportReceiptTrust(Option<ReceiptTrustSource>);
+
+impl ReportReceiptKeys {
+    pub(crate) fn select(self, control_url: Option<&str>) -> Result<ReportReceiptTrust, CliError> {
+        if control_url.is_some() {
+            if !self.trusted_kernel_keys.is_empty() {
+                return Err(CliError::policy_error(
+                    "--trusted-kernel-key applies only to local reports",
+                ));
+            }
+            return Ok(ReportReceiptTrust(None));
+        }
+        if self.trusted_kernel_keys.is_empty() {
+            return Err(CliError::policy_error(
+                "local reports require --trusted-kernel-key",
+            ));
+        }
+        let initial = operator_receipt_keys(&self.trusted_kernel_keys, None)?;
+        Ok(ReportReceiptTrust(Some(ReceiptTrustSource::fixed(initial))))
+    }
+}
+
+impl ReportReceiptTrust {
+    pub(crate) fn local(&self) -> Result<&ReceiptTrustSource, CliError> {
+        self.source()
+            .ok_or_else(|| CliError::policy_error("local reports require --trusted-kernel-key"))
+    }
+
+    pub(crate) fn source(&self) -> Option<&ReceiptTrustSource> {
+        self.0.as_ref()
+    }
+}
+
 pub(crate) fn operator_receipt_trust(
     keys: &[String],
     file: Option<&Path>,
 ) -> Result<(ReceiptTrustController, ReceiptTrustSource), CliError> {
+    operator_receipt_keys(keys, file).map(ReceiptTrustController::new)
+}
+
+fn operator_receipt_keys(
+    keys: &[String],
+    file: Option<&Path>,
+) -> Result<TrustedKernelKeys, CliError> {
     let pins = match (keys.is_empty(), file) {
         (false, Some(_)) => {
             return Err(CliError::policy_error(
@@ -40,10 +93,9 @@ pub(crate) fn operator_receipt_trust(
             .cloned()
             .map(|key| (AuthorityRole::Receipt, key)),
     )
-    .map_err(|_| CliError::policy_error("invalid trust service Receipt enrollment"))?;
-    let initial = TrustedKernelKeys::new(pins.iter().cloned(), &enrolled)
-        .map_err(|error| CliError::policy_error(error.to_string()))?;
-    Ok(ReceiptTrustController::new(initial))
+    .map_err(|_| CliError::policy_error("invalid operator Receipt enrollment"))?;
+    TrustedKernelKeys::new(pins.iter().cloned(), &enrolled)
+        .map_err(|error| CliError::policy_error(error.to_string()))
 }
 
 fn receipt_keys_from_json(bytes: &[u8]) -> Result<OperatorReceiptKeys, CliError> {
@@ -60,6 +112,48 @@ fn receipt_keys_from_json(bytes: &[u8]) -> Result<OperatorReceiptKeys, CliError>
 mod tests {
     use super::*;
     use chio_core::crypto::PUBLIC_KEY_LEN;
+
+    fn report_keys(trusted_kernel_keys: Vec<String>) -> ReportReceiptKeys {
+        ReportReceiptKeys {
+            trusted_kernel_keys,
+        }
+    }
+
+    #[test]
+    fn local_report_without_a_trusted_kernel_key_is_refused() {
+        assert!(matches!(
+            report_keys(vec![]).select(None),
+            Err(CliError::Chio(_))
+        ));
+    }
+
+    #[test]
+    fn remote_report_cannot_replace_service_enrollment() -> Result<(), Box<dyn std::error::Error>> {
+        let remote = Some("https://service.invalid");
+        assert!(report_keys(vec![]).select(remote)?.source().is_none());
+        let key = PublicKey::from_bytes(&[4; PUBLIC_KEY_LEN])?.to_text();
+        assert!(report_keys(vec![key]).select(remote).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_report_uses_exactly_the_supplied_signers() -> Result<(), Box<dyn std::error::Error>> {
+        let first = PublicKey::from_bytes(&[1; PUBLIC_KEY_LEN])?;
+        let second = PublicKey::from_bytes(&[2; PUBLIC_KEY_LEN])?;
+        let selection = report_keys(vec![first.to_text(), second.to_text()]).select(None)?;
+        let source = selection.source().ok_or("local enrollment missing")?;
+        let selected = source.snapshot()?;
+        assert_eq!(selected.keys().count(), 2);
+        assert!(selected.keys().any(|key| key == &first));
+        assert!(selected.keys().any(|key| key == &second));
+        assert!(report_keys(vec![first.to_text(), first.to_text()])
+            .select(None)
+            .is_err());
+        assert!(report_keys(vec![first.to_text(), "bad".to_owned()])
+            .select(None)
+            .is_err());
+        Ok(())
+    }
 
     #[test]
     fn rejects_missing_and_malformed_sources() {
