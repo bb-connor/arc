@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use chio_core_types::hashing::sha256_hex;
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
 use chio_core_types::receipt::checkpoint::{
@@ -94,12 +94,9 @@ pub fn trusted_keys(trust: &VerifierTrust) -> Result<DisjointRoleKeys, BundleVer
         .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))
 }
 
-/// The pinned Receipt key a receipt names, or a missing-trust refusal.
-fn receipt_key(
-    keys: &dyn RoleKeyResolver,
-    receipt: &ChioReceipt,
-) -> Result<PublicKey, BundleVerifyError> {
-    keys.resolve(AuthorityRole::Receipt, &receipt.signer)
+/// The pinned Receipt key `signer` names, or a missing-trust refusal.
+fn receipt_key(keys: &dyn RoleKeyResolver, signer: &KeyId) -> Result<PublicKey, BundleVerifyError> {
+    keys.resolve(AuthorityRole::Receipt, signer)
         .ok_or_else(|| BundleVerifyError::trust_missing(UNTRUSTED_SIGNER))
 }
 
@@ -315,7 +312,7 @@ pub fn verify_decoded_package(
         }
     }
 
-    let lineage_by_capability = verify_lineage(&package.bundle.capability_lineage)?;
+    let lineage_by_capability = verify_lineage(&package.bundle.capability_lineage, &keys)?;
     let tool_receipts_by_seq =
         verify_tool_receipts(&package.bundle.tool_receipts, &keys, embedded_http)?;
     verify_child_receipts(&package.bundle.child_receipts, &keys)?;
@@ -408,13 +405,18 @@ fn verify_bundle_signers(
     bundle: &EvidenceExportBundle,
     keys: &dyn RoleKeyResolver,
 ) -> Result<(), BundleVerifyError> {
-    for receipt in bundle
+    for signer in bundle
         .tool_receipts
         .iter()
-        .map(|record| &record.receipt)
-        .chain(bundle.child_receipts.iter().map(|record| &record.receipt))
+        .map(|record| record.receipt.signer)
+        .chain(
+            bundle
+                .child_receipts
+                .iter()
+                .map(|record| record.receipt.kernel_key.id()),
+        )
     {
-        receipt_key(keys, receipt)?;
+        receipt_key(keys, &signer)?;
     }
     for checkpoint in &bundle.checkpoints {
         if keys
@@ -515,7 +517,7 @@ pub fn verify_tool_receipts<'a>(
         }
         let signed = record
             .receipt
-            .verify_signature(&receipt_key(keys, &record.receipt)?)
+            .verify_signature(&receipt_key(keys, &record.receipt.signer)?)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "tool receipt signature verification failed: {}: {error}",
@@ -602,7 +604,7 @@ pub fn verify_child_receipts(
         }
         let signed = record
             .receipt
-            .verify_signature(&receipt_key(keys, &record.receipt)?)
+            .verify_signature(&receipt_key(keys, &record.receipt.kernel_key.id())?)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "child receipt signature verification failed: {}: {error}",
@@ -670,13 +672,15 @@ pub fn verify_checkpoints<'a>(
     Ok(by_seq)
 }
 
-/// Lineage snapshots validate and are unique by capability.
-pub fn verify_lineage(
-    capability_lineage: &[CapabilitySnapshot],
-) -> Result<BTreeMap<String, &CapabilitySnapshot>, BundleVerifyError> {
+/// Lineage snapshots validate and are unique by capability. A signed-token
+/// snapshot needs its issuer pinned under Capability in `keys`.
+pub fn verify_lineage<'a>(
+    capability_lineage: &'a [CapabilitySnapshot],
+    keys: &dyn RoleKeyResolver,
+) -> Result<BTreeMap<String, &'a CapabilitySnapshot>, BundleVerifyError> {
     let mut by_capability = BTreeMap::new();
     for snapshot in capability_lineage {
-        snapshot.validate().map_err(|error| {
+        snapshot.validate(keys).map_err(|error| {
             BundleVerifyError::inconsistent(format!(
                 "invalid capability lineage snapshot in evidence package: {error}"
             ))

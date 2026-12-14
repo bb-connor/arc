@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_core_types::crypto::{sign_wrapped_bytes, AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::crypto::{sign_wrapped_bytes, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_manifest::{
     sign_manifest, EnvironmentVariableName, LatencyHint, NativeSyscallProfile, NetworkDestination,
     RequiredPermissions, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
