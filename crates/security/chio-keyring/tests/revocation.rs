@@ -16,7 +16,7 @@ use chio_keyring::{
 mod log_fixture;
 mod support;
 
-use log_fixture::{FixedClock, LogFixture};
+use log_fixture::{seal_evidence, FixedClock, LogFixture};
 use support::{private_tempdir, trusted_temp_path};
 
 /// Genesis of `old`, a rotation to `new` activated at index 1, and a
@@ -1083,9 +1083,9 @@ fn durable_revocation_refuses_after_and_accepts_before_at_the_verifier() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
+#[ignore = "w2a B1: the archive-verified result under a retained seal is a later l8b step"]
 fn forged_unsealed_revoke_does_not_change_the_verdict_under_an_earlier_sealed_head() {
-    // B1: the head at sequence 1 (position 2) is sealed under a delegated
+    // The head at sequence 1 (position 2) is sealed under a delegated
     // key. The unsealed `Revoke` at position 3 cannot change the verdict
     // for an artifact anchored at position 2, which is archive verified.
     let log = Deactivated::new(KeyLogOperation::Revoke);
@@ -1093,7 +1093,7 @@ fn forged_unsealed_revoke_does_not_change_the_verdict_under_an_earlier_sealed_he
     let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
     let verifier = synced_verifier(&directory, &log, &store);
     verifier
-        .import_seal(&undelegated_seal(&head(&store, 1)))
+        .import_seal(&seal_evidence(&head(&store, 1)))
         .test_unwrap();
     let artifact_hash = sha256(b"sealed position artifact");
     let evidence = log
@@ -1121,7 +1121,7 @@ fn sealed_branch(directory: &tempfile::TempDir) -> (Deactivated, Arc<SqliteKeyLo
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
+#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
 fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
     // B1: a sealed head at sequence 2 whose root omits the `Revoke` wins.
     // The verifier drops its unsealed branch and re-syncs the sealed one.
@@ -1131,7 +1131,7 @@ fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
     let verifier = synced_verifier(&directory, &log, &store);
     let (_, sealed) = sealed_branch(&directory);
     verifier
-        .import_seal(&undelegated_seal(&head(&sealed, 2)))
+        .import_seal(&seal_evidence(&head(&sealed, 2)))
         .test_unwrap();
     verifier
         .apply_sync(&sealed.synchronization_response(None).test_unwrap())
@@ -1147,7 +1147,7 @@ fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
+#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
 fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
     // B1: dropping the unsealed branch persists the equivocation evidence
     // and moves the pin back to the last common head, sequence 1.
@@ -1157,7 +1157,7 @@ fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
     let verifier = synced_verifier(&directory, &log, &store);
     let (_, sealed) = sealed_branch(&directory);
     verifier
-        .import_seal(&undelegated_seal(&head(&sealed, 2)))
+        .import_seal(&seal_evidence(&head(&sealed, 2)))
         .test_unwrap();
     assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
     assert_eq!(
@@ -1171,7 +1171,7 @@ fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
+#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
 fn sealed_head_conflicting_with_an_earlier_sealed_head_halts() {
     // B1: two sealed heads for one sequence halt with equivocation; a
     // sealed head is never discarded.
@@ -1180,11 +1180,11 @@ fn sealed_head_conflicting_with_an_earlier_sealed_head_halts() {
     let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
     let verifier = synced_verifier(&directory, &log, &store);
     verifier
-        .import_seal(&undelegated_seal(&head(&store, 2)))
+        .import_seal(&seal_evidence(&head(&store, 2)))
         .test_unwrap();
     let (_, sealed) = sealed_branch(&directory);
     assert!(matches!(
-        verifier.import_seal(&undelegated_seal(&head(&sealed, 2))),
+        verifier.import_seal(&seal_evidence(&head(&sealed, 2))),
         Err(KeyringError::EquivocationDetected)
     ));
 }
