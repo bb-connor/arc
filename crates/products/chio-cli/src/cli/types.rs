@@ -863,11 +863,10 @@ pub(crate) enum Commands {
     ///
     /// 1. Toolchain version vs. workspace MSRV / `rust-toolchain.toml`.
     /// 2. OCI guard registry reachability.
-    /// 3. Cosign guard-bundle freshness.
-    /// 4. OTEL exporter endpoint resolution.
-    /// 5. Kernel runtime `/metrics` (asserts the
+    /// 3. OTEL exporter endpoint resolution.
+    /// 4. Kernel runtime `/metrics` (asserts the
     ///    `chio_kernel_dispatch_inflight` gauge is reachable).
-    /// 6. `chio.yaml` schema validity.
+    /// 5. `chio.yaml` schema validity.
     ///
     /// Exit codes follow the worst observed severity: 0 for ok / info /
     /// warning, 1 for error. The optional `--fix` flag
@@ -890,44 +889,28 @@ pub(crate) enum Commands {
 
     /// Bind a provider under a signed model card.
     ///
-    /// `chio bind <provider> --card <path>` loads the model card from
-    /// `<path>` (canonical-JSON encoded per spec/schemas/model-card.v1.json),
-    /// validates its structural shape, and prints the resolved
-    /// `weights_hash` and `allowed_capability_set` so an operator can sanity
-    /// check before promoting to production policy. The cosign bundle
-    /// verify path consumes `chio-attest-verify` when `--bundle` is
-    /// supplied; otherwise the helper prints the card fields without
-    /// attesting authenticity.
+    /// `chio bind <provider> --card <path>` verifies the signed model card
+    /// envelope at `<path>` (`chio.weights.model-card.v1`, ML-DSA-87 under
+    /// the `OperatorConfig` role) against the pinned `--publisher-key` set and
+    /// prints the resolved `weights_hash` and `allowed_capability_set` so an
+    /// operator can sanity check before promoting to production policy. An
+    /// unsigned card, an unpinned publisher or an empty key set is refused.
     Bind {
         /// Provider identifier to bind under the card. Free-form string
         /// surfaced in the resolved-binding summary; not interpreted by
         /// the helper.
         provider: String,
 
-        /// Path to the canonical-JSON encoded model card.
+        /// Path to the canonical-JSON signed model card envelope.
         #[arg(long, value_name = "PATH")]
         card: PathBuf,
 
-        /// Optional path to the cosign bundle for the card. When supplied,
-        /// the helper verifies the bundle through
-        /// `chio_attest_verify::SigstoreVerifier::verify_bundle`
-        /// and refuses to print the binding summary on failure.
-        #[arg(long, value_name = "PATH")]
-        bundle: Option<PathBuf>,
+        /// Trusted model publisher key in `pk1.` text. Repeatable. At
+        /// least one is required.
+        #[arg(long = "publisher-key", value_name = "PK1", required = true)]
+        publisher_keys: Vec<String>,
 
-        /// Cosign certificate identity SAN regex required when `--bundle`
-        /// is supplied. Forwarded verbatim to
-        /// `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-        #[arg(long, value_name = "REGEX")]
-        issuer_san_regex: Option<String>,
-
-        /// OIDC issuer expected on the cosign certificate. Required with
-        /// `--bundle`.
-        #[arg(long, value_name = "URL")]
-        issuer_oidc: Option<String>,
-
-        /// Runtime weights binding mode. `required` and `required_with_pin`
-        /// require `--bundle` so card verification cannot be silently skipped.
+        /// Runtime weights binding mode.
         #[arg(long, value_name = "MODE", default_value = "not_required")]
         weights_binding_mode: String,
     },

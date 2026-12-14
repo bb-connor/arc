@@ -96,11 +96,11 @@ use crate::policy::load_policy;
 mod types_cli;
 pub(crate) use types_cli::{
     ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
-    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands,
-    ChioSupplyChainCommands, Cli, Commands, CommerceCommands, ConformanceCommands, DidCommands,
-    EvidenceCommands, EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands,
-    GuardMarketCommands, LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands,
-    PassportCommands, PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
+    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands, Cli,
+    Commands, CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
+    EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
+    LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
+    PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
     PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProofCollectKind, ProofCommands,
     ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
     ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
