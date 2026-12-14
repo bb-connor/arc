@@ -670,6 +670,249 @@ fn trust_roots_refuse_forged_signature() {
     assert!(error.contains("trust roots signature invalid"), "{error}");
 }
 
+/// Sign `unsigned` (a body without `signature`) under `schema_id` with
+/// `keypair` and return the `sig1.` text.
+fn sign_body_under(unsigned: &Value, schema_id: &str, keypair: &Keypair) -> String {
+    let (outcome, _) = chio_core_types::crypto::sign_wrapped_for_identity(
+        keypair,
+        &keypair.public_key(),
+        schema_id,
+        unsigned,
+    )
+    .test_expect("body signs under the requested schema id");
+    outcome.signature.to_text()
+}
+
+#[test]
+fn trust_roots_over_16_entries_is_refused() {
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    let signer_id = value["signer"].clone();
+    let mut roots = (0u8..16)
+        .map(|seed| {
+            json!({
+                "label": format!("root-{seed}"),
+                "key_id": Keypair::from_seed(&[100 + seed; 32]).public_key().id().to_hex(),
+            })
+        })
+        .collect::<Vec<_>>();
+    roots.push(json!({"label": "first-run-root", "key_id": signer_id}));
+    roots.sort_by(|left, right| left["key_id"].as_str().cmp(&right["key_id"].as_str()));
+    value["roots"] = Value::Array(roots);
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(
+        error.contains("trust roots must list 1 to 16 roots"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trust_domain_with_a_did_chio_prefix_is_refused() {
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    value["trust_domain"] = json!("did:chio:proof-room-collected:passport-minimal-valid");
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(
+        error.contains("trust domain must start with chio-proof-room:"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trust_roots_key_id_that_is_a_public_key_hex_of_another_length_is_refused() {
+    // 33-byte compressed and 65-byte uncompressed EC keys in hex. A 64-hex
+    // string parses as a KeyId and is refused later as unpinned.
+    for legacy in ["a".repeat(66), "b".repeat(130)] {
+        let mut value: Value = serde_json::from_slice(&first_run_trust_roots_bytes())
+            .test_expect("trust roots parse");
+        value["roots"][0]["key_id"] = json!(legacy);
+        let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+        let error = chio_transaction_passport::verify_first_run_trust_roots(
+            &bytes,
+            &governed_action_trusted_root_keys(),
+        )
+        .test_expect_err("a hex public key is not a KeyId");
+        assert!(
+            matches!(
+                error,
+                chio_transaction_passport::TransactionPassportError::Input(_)
+            ),
+            "{}: {error}",
+            legacy.len()
+        );
+    }
+}
+
+#[test]
+fn trust_roots_signed_under_the_passport_schema_id_does_not_verify() {
+    let signer = Keypair::from_seed(&GOVERNED_ACTION_ROOT_SEED);
+    let mut value: Value =
+        serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
+    let mut unsigned = value.clone();
+    unsigned
+        .as_object_mut()
+        .test_expect("trust roots are an object")
+        .remove("signature");
+    value["signature"] = json!(sign_body_under(
+        &unsigned,
+        chio_transaction_passport::TRANSACTION_PASSPORT_SCHEMA_ID,
+        &signer,
+    ));
+    let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
+    let error = trust_roots_error(&bytes);
+    assert!(error.contains("trust roots signature invalid"), "{error}");
+}
+
+#[test]
+fn passport_signed_under_the_trust_roots_schema_id_does_not_verify(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let keypair = Keypair::from_seed(&[7u8; 32]);
+    let mut passport = signed_minimal_passport(&keypair)?;
+    let mut unsigned = serde_json::to_value(&passport)?;
+    unsigned
+        .as_object_mut()
+        .test_expect("passport is an object")
+        .remove("signature");
+    passport.signature = Signature::from_text(&sign_body_under(
+        &unsigned,
+        chio_transaction_passport::FIRST_RUN_TRUST_ROOTS_SCHEMA_ID,
+        &keypair,
+    ))?;
+    let error = chio_transaction_passport::verify_transaction_passport_signature(
+        &passport,
+        &[keypair.public_key()],
+    )
+    .test_expect_err("a passport signed under another schema id must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("transaction passport signature invalid"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// P5 (f2-proof-bundles 3.2 and 3.3 (d)): two valid signatures of one
+/// unchanged body keep one body digest while the delivered file hashes
+/// differ, and a tampered body changes the digest.
+#[test]
+fn passport_body_digest_is_independent_of_the_signature(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let keypair = Keypair::from_seed(&[7u8; 32]);
+    let first = signed_minimal_passport(&keypair)?;
+    let mut second = first.clone();
+    second.signature = chio_transaction_passport::sign_transaction_passport(&second, &keypair)?;
+    assert_ne!(first.signature, second.signature, "ML-DSA-87 signing is hedged");
+    for passport in [&first, &second] {
+        chio_transaction_passport::verify_transaction_passport_signature(
+            passport,
+            &[keypair.public_key()],
+        )?;
+    }
+    assert_eq!(
+        chio_transaction_passport::transaction_passport_body_digest(&first)?,
+        chio_transaction_passport::transaction_passport_body_digest(&second)?,
+    );
+    assert_ne!(
+        sha256_hex(&serde_json::to_vec(&first)?),
+        sha256_hex(&serde_json::to_vec(&second)?),
+    );
+    let mut relabelled = first.clone();
+    relabelled.id = "passport-minimal-relabelled".to_string();
+    assert_ne!(
+        chio_transaction_passport::transaction_passport_body_digest(&first)?,
+        chio_transaction_passport::transaction_passport_body_digest(&relabelled)?,
+    );
+    Ok(())
+}
+
+#[test]
+fn trust_roots_body_digest_is_independent_of_the_signature() {
+    let signer = Keypair::from_seed(&GOVERNED_ACTION_ROOT_SEED);
+    let first = first_run_trust_roots();
+    let mut second = first.clone();
+    chio_transaction_passport::sign_first_run_trust_roots(&mut second, &signer)
+        .test_expect("trust roots re-sign");
+    assert_ne!(first.signature, second.signature, "ML-DSA-87 signing is hedged");
+    for trust_roots in [&first, &second] {
+        let bytes = serde_json::to_vec(trust_roots).test_expect("trust roots serialize");
+        chio_transaction_passport::verify_first_run_trust_roots(
+            &bytes,
+            &governed_action_trusted_root_keys(),
+        )
+        .test_expect("each signature verifies");
+    }
+    let digest = |trust_roots: &chio_transaction_passport::FirstRunTrustRoots| {
+        chio_transaction_passport::first_run_trust_roots_body_digest(trust_roots)
+            .test_expect("trust roots body digest")
+    };
+    assert_eq!(digest(&first), digest(&second));
+    assert_ne!(
+        sha256_hex(&serde_json::to_vec(&first).test_expect("trust roots serialize")),
+        sha256_hex(&serde_json::to_vec(&second).test_expect("trust roots serialize")),
+    );
+    let mut other_domain = first.clone();
+    other_domain.trust_domain = "chio-proof-room:other".to_string();
+    assert_ne!(digest(&first), digest(&other_domain));
+}
+
+/// A trust roots file re-signed after the graph pinned it is a substituted
+/// file: its signature is valid, but the graph's file digest no longer
+/// matches, so the bundle is refused until every dependent commitment is
+/// rebuilt (P5).
+#[test]
+fn re_signed_trust_roots_under_a_stale_graph_digest_is_refused() {
+    let artifacts = governed_action_artifacts();
+    let evidence_graph_bytes = governed_action_evidence_graph_bytes(&artifacts);
+    let verifier_policy_bytes = valid_verifier_policy_bytes();
+    let passport =
+        standalone_passport_for_artifact_bytes(&evidence_graph_bytes, verifier_policy_bytes);
+
+    let signer = Keypair::from_seed(&GOVERNED_ACTION_ROOT_SEED);
+    let mut re_signed = first_run_trust_roots();
+    chio_transaction_passport::sign_first_run_trust_roots(&mut re_signed, &signer)
+        .test_expect("trust roots re-sign");
+    let mut substituted = artifacts.clone();
+    substituted.insert(
+        "trust-root.json".to_string(),
+        serde_json::to_vec(&re_signed).test_expect("trust roots serialize"),
+    );
+    let error = chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
+        &passport,
+        "transaction-passport.json".to_string(),
+        &evidence_graph_bytes,
+        verifier_policy_bytes,
+        &substituted,
+        &governed_action_trusted_root_keys(),
+    )
+    .test_expect_err("a substituted trust roots file must fail the graph digest");
+    assert!(
+        matches!(
+            &error,
+            chio_transaction_passport::TransactionPassportError::EvidenceGraphArtifactDigestMismatch {
+                path,
+                ..
+            } if path == "trust-root.json"
+        ),
+        "{error}"
+    );
+
+    let rebuilt_graph = governed_action_evidence_graph_bytes(&substituted);
+    let rebuilt_passport =
+        standalone_passport_for_artifact_bytes(&rebuilt_graph, verifier_policy_bytes);
+    chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
+        &rebuilt_passport,
+        "transaction-passport.json".to_string(),
+        &rebuilt_graph,
+        verifier_policy_bytes,
+        &substituted,
+        &governed_action_trusted_root_keys(),
+    )
+    .test_expect("rebuilt commitments verify");
+}
+
 #[test]
 fn standalone_minimal_passport_rejects_legacy_trust_root_schema() {
     let artifacts = governed_action_artifacts();

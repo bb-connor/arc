@@ -36,11 +36,12 @@ pub use minimal::{
     verify_passport_root_and_claim_set_artifacts_with_transparency_anchors,
     verify_standalone_minimal_passport_artifacts,
     verify_standalone_minimal_passport_artifacts_with_transparency_anchors,
-    verify_transaction_passport_signature,
+    transaction_passport_body_digest, verify_transaction_passport_signature,
     verify_transaction_passport_signature_with_evidence_graph, TransactionTrustAnchors,
 };
 pub use trust_roots::{
-    sign_first_run_trust_roots, verify_first_run_trust_roots, FirstRunTrustRootEntry,
+    first_run_trust_roots_body_digest, sign_first_run_trust_roots, verify_first_run_trust_roots,
+    FirstRunTrustRootEntry,
     FirstRunTrustRoots,
 };
 pub use types::{TransactionOmissionPolicyEntry, TransactionPassport, TransactionVerifierReport};
