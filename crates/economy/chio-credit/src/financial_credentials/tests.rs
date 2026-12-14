@@ -296,7 +296,7 @@ fn signed_underwriting_decision_fixture(
         },
         reputation: Some(crate::underwriting::UnderwritingReputationEvidence {
             subject_key: subject_key.to_string(),
-            effective_score_ppm: chio_reputation::Ppm::from_const(930_000),
+            effective_score_ppm: chio_core_types::Ppm::from_const(930_000),
             probationary: false,
             resolved_tier: Some("trusted".to_string()),
             imported_signal_count: 0,

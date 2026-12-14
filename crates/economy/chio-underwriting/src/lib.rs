@@ -50,7 +50,7 @@ pub use premium::{
 };
 
 use serde::{Deserialize, Serialize};
-use chio_reputation::Ppm;
+use chio_core_types::Ppm;
 
 use crate::appraisal::AttestationVerifierFamily;
 use crate::capability::runtime_attestation::RuntimeAssuranceTier;

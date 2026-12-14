@@ -19,7 +19,6 @@ kani = []
 chio-security-types = { workspace = true }
 chio-appraisal = { workspace = true }
 chio-core-types = { workspace = true }
-chio-reputation = { workspace = true }
 chio-did = { workspace = true }
 chio-federation = { workspace = true }
 chio-fincred = { workspace = true }

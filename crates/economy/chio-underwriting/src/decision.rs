@@ -5,7 +5,7 @@ use chio_fiscal::{
     FiscalResolver,
 };
 use serde::{Deserialize, Serialize};
-use chio_reputation::Ppm;
+use chio_core_types::Ppm;
 
 use crate::canonical::canonical_json_bytes;
 use crate::capability::{runtime_attestation::RuntimeAssuranceTier, scope::MonetaryAmount};
