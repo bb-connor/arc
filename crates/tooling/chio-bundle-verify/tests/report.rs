@@ -12,7 +12,7 @@ use support::*;
 
 fn bundle_dir() -> tempfile::TempDir {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     directory
 }
 
@@ -68,7 +68,7 @@ fn settlement_requirement_is_unsupported_for_an_empty_bundle() {
     bundle.tool_receipts.clear();
     bundle.checkpoints.clear();
     bundle.inclusion_proofs.clear();
-    write(directory.path(), &bundle, &package_keypair());
+    write(directory.path(), &bundle, &package_signer());
     let mut trust = package_trust();
     let report = verify_bundle(directory.path(), &trust, None)
         .test_unwrap()
@@ -142,7 +142,7 @@ fn observation_receipts_do_not_satisfy_a_required_decision_column() {
         seq: 1,
         receipt_id: bundle.tool_receipts[0].receipt.id.clone(),
     }];
-    write(directory.path(), &bundle, &package_keypair());
+    write(directory.path(), &bundle, &package_signer());
 
     let mut trust = package_trust();
     trust.required_columns = vec![ReportColumn::Decision];

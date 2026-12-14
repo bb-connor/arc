@@ -211,6 +211,11 @@ fn abi2_error_numbers() {
         ffi_error_code_from_helper_code(ErrorCode::UnresolvedSigner),
         41
     );
+    // Signing-service failures have no ABI 2 code of their own. No ABI 2 entry
+    // point signs, so they surface only as a signing failure.
+    for code in [ErrorCode::Transport, ErrorCode::ServiceRefused] {
+        assert_eq!(ffi_error_code_from_helper_code(code), 36);
+    }
     assert_eq!(CHIO_FFI_ERROR_INTERNAL, 255);
 }
 
@@ -562,6 +567,7 @@ fn sample_receipt(signer: &RoleSigner, decision: Decision) -> helpers::Result<Ch
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
         signer: signer.public_key()?.id(),
+        subject: None,
     };
     Ok(ChioReceipt::sign(body, signer)?)
 }

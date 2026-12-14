@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver};
 use chio_core_types::hashing::sha256_hex;
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
 use chio_core_types::receipt::checkpoint::{
@@ -29,7 +29,7 @@ use chio_core_types::root_authority::VerifierTrust;
 use chio_kernel_core::evidence_verify::{
     build_evidence_transparency_claims, checkpoint_body_sha256, validate_checkpoint_transparency,
     verify_checkpoint_signature, verify_checkpoint_transparency_records, CheckpointError,
-    VerifiedCheckpoint,
+    SignatureVerifiedCheckpoint,
 };
 
 use crate::error::BundleVerifyError;
@@ -76,19 +76,31 @@ pub struct VerifiedPackage {
     pub manifest_sha256: String,
 }
 
-fn load_trust(trust: &VerifierTrust) -> Result<(), BundleVerifyError> {
+const UNTRUSTED_SIGNER: &str = "evidence signer is outside the trusted kernel key set";
+
+/// The trust file's pins by role: `kernel_keys` sign receipts and the export
+/// envelope (Receipt), `checkpoint_keys` sign checkpoints (Checkpoint). No
+/// key is trusted in both roles.
+pub fn trusted_keys(trust: &VerifierTrust) -> Result<DisjointRoleKeys, BundleVerifyError> {
     trust
         .validate()
+        .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))?;
+    let receipt = trust.kernel_keys.iter().map(|key| (AuthorityRole::Receipt, key.clone()));
+    let checkpoint = trust
+        .checkpoint_keys
+        .iter()
+        .map(|key| (AuthorityRole::Checkpoint, key.clone()));
+    DisjointRoleKeys::from_pins(receipt.chain(checkpoint))
         .map_err(|error| BundleVerifyError::trust_invalid(error.to_string()))
 }
 
-fn require_kernel_signer(trust: &VerifierTrust, key: &PublicKey) -> Result<(), BundleVerifyError> {
-    if !trust.is_kernel_key(key) {
-        return Err(BundleVerifyError::trust_missing(
-            "evidence signer is outside the trusted kernel key set",
-        ));
-    }
-    Ok(())
+/// The pinned Receipt key a receipt names, or a missing-trust refusal.
+fn receipt_key(
+    keys: &dyn RoleKeyResolver,
+    receipt: &ChioReceipt,
+) -> Result<PublicKey, BundleVerifyError> {
+    keys.resolve(AuthorityRole::Receipt, &receipt.signer)
+        .ok_or_else(|| BundleVerifyError::trust_missing(UNTRUSTED_SIGNER))
 }
 
 /// Read a package directory and verify it. Receipts that embed an HTTP
@@ -98,7 +110,7 @@ pub fn verify_package(
     trust: &VerifierTrust,
     embedded_http: Option<&dyn EmbeddedHttpReceiptVerifier>,
 ) -> Result<VerifiedPackage, BundleVerifyError> {
-    load_trust(trust)?;
+    trusted_keys(trust)?;
     let package = read_package(dir)?;
     let (transparency, claims) = verify_decoded_package(&package, trust, embedded_http)?;
     let manifest_sha256 = manifest_sha256(&package.manifest)?;
@@ -245,8 +257,8 @@ pub fn verify_decoded_package(
     trust: &VerifierTrust,
     embedded_http: Option<&dyn EmbeddedHttpReceiptVerifier>,
 ) -> Result<(CheckpointTransparencySummary, EvidenceTransparencyClaims), BundleVerifyError> {
-    load_trust(trust)?;
-    verify_envelope(&package.envelope, &package.manifest, trust)?;
+    let keys = trusted_keys(trust)?;
+    verify_envelope(&package.envelope, &package.manifest, &keys)?;
     let actual_payload = payload_sha256(
         &package.bundle,
         package.transparency.as_ref(),
@@ -257,7 +269,7 @@ pub fn verify_decoded_package(
             "evidence payload does not match its signed envelope commitment",
         ));
     }
-    verify_bundle_signers(&package.bundle, trust)?;
+    verify_bundle_signers(&package.bundle, &keys)?;
     if package.manifest.schema != EVIDENCE_EXPORT_MANIFEST_SCHEMA {
         return Err(BundleVerifyError::schema(format!(
             "unsupported evidence manifest schema: expected {}, got {}",
@@ -304,13 +316,14 @@ pub fn verify_decoded_package(
     }
 
     let lineage_by_capability = verify_lineage(&package.bundle.capability_lineage)?;
-    let tool_receipts_by_seq = verify_tool_receipts(&package.bundle.tool_receipts, embedded_http)?;
-    verify_child_receipts(&package.bundle.child_receipts)?;
-    let checkpoints_by_seq = verify_checkpoints(&package.bundle.checkpoints, trust)?;
+    let tool_receipts_by_seq =
+        verify_tool_receipts(&package.bundle.tool_receipts, &keys, embedded_http)?;
+    verify_child_receipts(&package.bundle.child_receipts, &keys)?;
+    let checkpoints_by_seq = verify_checkpoints(&package.bundle.checkpoints, &keys)?;
     let transparency = verify_transparency(
         &package.bundle.checkpoints,
         package.transparency.as_ref(),
-        &trusted_checkpoint_keys(trust),
+        &keys,
     )?;
     let claims = transparency_claims(trust, &package.bundle, &transparency)?;
     verify_transparency_claim_boundary(
@@ -368,17 +381,17 @@ fn count(len: usize) -> u64 {
 fn verify_envelope(
     envelope: &EvidencePackageEnvelope,
     manifest: &EvidenceExportManifest,
-    trust: &VerifierTrust,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), BundleVerifyError> {
-    require_kernel_signer(trust, &envelope.signer_key)?;
-    let signed = envelope
-        .verify_signature(&envelope.signer_key)
-        .map_err(|error| {
-            BundleVerifyError::envelope(format!(
-                "evidence export envelope signature or schema is invalid: {error}"
-            ))
-        })?;
-    if envelope.body.schema != EVIDENCE_EXPORT_COMMITMENT_SCHEMA || !signed {
+    envelope.clone().verify(keys).map_err(|error| match error {
+        chio_core_types::Error::UnresolvedSigner { .. } => {
+            BundleVerifyError::trust_missing(UNTRUSTED_SIGNER)
+        }
+        error => BundleVerifyError::envelope(format!(
+            "evidence export envelope signature or schema is invalid: {error}"
+        )),
+    })?;
+    if envelope.body.schema != EVIDENCE_EXPORT_COMMITMENT_SCHEMA {
         return Err(BundleVerifyError::envelope(
             "evidence export envelope signature or schema is invalid",
         ));
@@ -393,34 +406,25 @@ fn verify_envelope(
 
 fn verify_bundle_signers(
     bundle: &EvidenceExportBundle,
-    trust: &VerifierTrust,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), BundleVerifyError> {
-    for record in &bundle.tool_receipts {
-        require_kernel_signer(trust, &record.receipt.kernel_key)?;
-    }
-    for record in &bundle.child_receipts {
-        require_kernel_signer(trust, &record.receipt.kernel_key)?;
+    for receipt in bundle
+        .tool_receipts
+        .iter()
+        .map(|record| &record.receipt)
+        .chain(bundle.child_receipts.iter().map(|record| &record.receipt))
+    {
+        receipt_key(keys, receipt)?;
     }
     for checkpoint in &bundle.checkpoints {
-        if !trust.is_checkpoint_key(&checkpoint.body.kernel_key) {
-            return Err(BundleVerifyError::trust_missing(
-                "evidence signer is outside the trusted kernel key set",
-            ));
+        if keys
+            .resolve(AuthorityRole::Checkpoint, &checkpoint.body.kernel_key.id())
+            .is_none()
+        {
+            return Err(BundleVerifyError::trust_missing(UNTRUSTED_SIGNER));
         }
     }
     Ok(())
-}
-
-/// Every key the trust file lets sign a checkpoint statement.
-#[must_use]
-pub fn trusted_checkpoint_keys(trust: &VerifierTrust) -> Vec<PublicKey> {
-    let mut keys = trust.kernel_keys.clone();
-    for key in &trust.checkpoint_keys {
-        if !keys.contains(key) {
-            keys.push(key.clone());
-        }
-    }
-    keys
 }
 
 /// Check supplied transparency records against the signed checkpoints, or
@@ -428,13 +432,11 @@ pub fn trusted_checkpoint_keys(trust: &VerifierTrust) -> Vec<PublicKey> {
 pub fn verify_transparency(
     checkpoints: &[KernelCheckpoint],
     supplied: Option<&CheckpointTransparencySummary>,
-    trusted_checkpoint_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointTransparencySummary, BundleVerifyError> {
     match supplied {
-        Some(summary) => {
-            verify_checkpoint_transparency_records(checkpoints, summary, trusted_checkpoint_keys)
-        }
-        None => validate_checkpoint_transparency(checkpoints, trusted_checkpoint_keys),
+        Some(summary) => verify_checkpoint_transparency_records(checkpoints, summary, keys),
+        None => validate_checkpoint_transparency(checkpoints, keys),
     }
     .map_err(|error| {
         BundleVerifyError::inconsistent(format!(
@@ -496,10 +498,11 @@ pub fn verify_transparency_claim_boundary(
     Ok(())
 }
 
-/// Tool receipts are unique by sequence, signed, hash-consistent and carry
-/// any embedded HTTP evidence they claim.
+/// Tool receipts are unique by sequence, signed under a pinned Receipt key,
+/// hash-consistent and carry any embedded HTTP evidence they claim.
 pub fn verify_tool_receipts<'a>(
     tool_receipts: &'a [EvidenceToolReceiptRecord],
+    keys: &dyn RoleKeyResolver,
     embedded_http: Option<&dyn EmbeddedHttpReceiptVerifier>,
 ) -> Result<BTreeMap<u64, &'a ChioReceipt>, BundleVerifyError> {
     let mut by_seq = BTreeMap::new();
@@ -512,7 +515,7 @@ pub fn verify_tool_receipts<'a>(
         }
         let signed = record
             .receipt
-            .verify_signature(&record.receipt.kernel_key)
+            .verify_signature(&receipt_key(keys, &record.receipt)?)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "tool receipt signature verification failed: {}: {error}",
@@ -583,9 +586,11 @@ fn verify_embedded_http_receipt(
     }
 }
 
-/// Child receipts are unique by sequence and signed.
+/// Child receipts are unique by sequence and signed under a pinned Receipt
+/// key.
 pub fn verify_child_receipts(
     child_receipts: &[EvidenceChildReceiptRecord],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), BundleVerifyError> {
     let mut seen = BTreeSet::new();
     for record in child_receipts {
@@ -597,7 +602,7 @@ pub fn verify_child_receipts(
         }
         let signed = record
             .receipt
-            .verify_signature(&record.receipt.kernel_key)
+            .verify_signature(&receipt_key(keys, &record.receipt)?)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "child receipt signature verification failed: {}: {error}",
@@ -615,12 +620,12 @@ pub fn verify_child_receipts(
 }
 
 /// Checkpoints have a supported schema, a valid signature under a pinned
-/// key and unique sequences.
+/// Checkpoint key and unique sequences.
 pub fn verify_checkpoints<'a>(
     checkpoints: &'a [KernelCheckpoint],
-    trust: &VerifierTrust,
-) -> Result<BTreeMap<u64, VerifiedCheckpoint<'a>>, BundleVerifyError> {
-    let mut by_seq = BTreeMap::<u64, VerifiedCheckpoint<'a>>::new();
+    keys: &dyn RoleKeyResolver,
+) -> Result<BTreeMap<u64, SignatureVerifiedCheckpoint<'a>>, BundleVerifyError> {
+    let mut by_seq = BTreeMap::<u64, SignatureVerifiedCheckpoint<'a>>::new();
     for checkpoint in checkpoints {
         if !is_supported_checkpoint_schema(&checkpoint.body.schema) {
             return Err(BundleVerifyError::schema(format!(
@@ -628,16 +633,8 @@ pub fn verify_checkpoints<'a>(
                 checkpoint.body.schema
             )));
         }
-        if !trust.is_checkpoint_key(&checkpoint.body.kernel_key) {
-            return Err(BundleVerifyError::trust_missing(
-                "evidence signer is outside the trusted kernel key set",
-            ));
-        }
-        let checkpoint = verify_checkpoint_signature(
-            checkpoint,
-            core::slice::from_ref(&checkpoint.body.kernel_key),
-        )
-        .map_err(|error| match error {
+        let checkpoint = verify_checkpoint_signature(checkpoint, keys).map_err(|error| match error {
+            CheckpointError::UntrustedSigner => BundleVerifyError::trust_missing(UNTRUSTED_SIGNER),
             CheckpointError::InvalidSignature => BundleVerifyError::signature(format!(
                 "checkpoint signature verification failed: {}",
                 checkpoint.body.checkpoint_seq
@@ -697,11 +694,12 @@ pub fn verify_lineage(
     Ok(by_capability)
 }
 
-/// Every inclusion proof binds a known receipt to a known checkpoint signed
-/// by the same key, and the unproved receipts match the manifest count.
+/// Every inclusion proof binds a known receipt to a known checkpoint, and the
+/// unproved receipts match the manifest count. Receipt and checkpoint keys
+/// are pinned in disjoint roles, so the two signers always differ.
 pub fn verify_inclusion_proofs(
     tool_receipts_by_seq: &BTreeMap<u64, &ChioReceipt>,
-    checkpoints_by_seq: &BTreeMap<u64, VerifiedCheckpoint<'_>>,
+    checkpoints_by_seq: &BTreeMap<u64, SignatureVerifiedCheckpoint<'_>>,
     inclusion_proofs: &[ReceiptInclusionProof],
     expected_uncheckpointed_receipts: u64,
 ) -> Result<(), BundleVerifyError> {
@@ -723,11 +721,6 @@ pub fn verify_inclusion_proofs(
                     proof.receipt_seq
                 ))
             })?;
-        if receipt.kernel_key != checkpoint.body.kernel_key {
-            return Err(BundleVerifyError::signature(
-                "receipt signer does not match its checkpoint signer",
-            ));
-        }
         if proof.merkle_root != checkpoint.body.merkle_root {
             return Err(BundleVerifyError::inconsistent(format!(
                 "inclusion proof root mismatch for receipt seq {}",
@@ -780,8 +773,9 @@ pub fn verify_inclusion_proofs(
 }
 
 /// Kind and boundary tallies, and the count of receipts that are authorized
-/// decisions with a valid id, signature and action hash. A signed
-/// observation is not authorized.
+/// decisions with a valid id and action hash. Signatures are checked under
+/// pinned keys by [`verify_tool_receipts`], never here under a key a record
+/// names. An observation is not authorized.
 #[must_use]
 pub fn receipt_semantic_summary(
     tool_receipts: &[EvidenceToolReceiptRecord],
@@ -804,10 +798,6 @@ pub fn receipt_semantic_summary(
             .map(|id| id == record.receipt.id)
             .unwrap_or(false)
             && record.receipt.is_allowed()
-            && record
-                .receipt
-                .verify_signature(&record.receipt.kernel_key)
-                .unwrap_or(false)
             && record.receipt.action.verify_hash().unwrap_or(false)
         {
             summary.authorized += 1;

@@ -158,7 +158,9 @@ fn ffi_error_code_from_helper_code(code: ErrorCode) -> i32 {
         ErrorCode::SignerKeyMismatch => CHIO_FFI_ERROR_SIGNER_KEY_MISMATCH,
         ErrorCode::RoleRefusedSchema => CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA,
         ErrorCode::NotOwnCustodySchema => CHIO_FFI_ERROR_NOT_OWN_CUSTODY_SCHEMA,
-        ErrorCode::SigningFailed => CHIO_FFI_ERROR_SIGNING_FAILED,
+        ErrorCode::SigningFailed | ErrorCode::Transport | ErrorCode::ServiceRefused => {
+            CHIO_FFI_ERROR_SIGNING_FAILED
+        }
         ErrorCode::EntropyUnavailable => CHIO_FFI_ERROR_ENTROPY_UNAVAILABLE,
         ErrorCode::InvalidKeyId => CHIO_FFI_ERROR_INVALID_KEY_ID,
         ErrorCode::ExemptFormatRejected => CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED,
