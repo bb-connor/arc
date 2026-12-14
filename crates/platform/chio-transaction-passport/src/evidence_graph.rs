@@ -546,11 +546,12 @@ pub(super) fn validate_evidence_graph_artifact_bytes(
 }
 
 /// Verify the trust-roots node under the caller's pinned `ProofBundleIssuer`
-/// keys. Only `chio.proof.first-run.trust-roots.v1` is accepted.
+/// keys and pinned trust domain. Only `chio.proof.first-run.trust-roots.v1` is accepted.
 pub(super) fn validate_minimal_governed_action_artifact_bindings(
     graph: &TransactionEvidenceGraph,
     artifacts: &BTreeMap<String, Vec<u8>>,
     trusted_root_signer_keys: &[PublicKey],
+    expected_trust_domain: &str,
 ) -> Result<(), TransactionPassportError> {
     let node = node_for_role(graph, EvidenceNodeRole::TrustRoot).ok_or_else(|| {
         TransactionPassportError::InvalidEvidenceGraphArtifact(
@@ -563,7 +564,7 @@ pub(super) fn validate_minimal_governed_action_artifact_bindings(
         )));
     }
     let bytes = artifact_bytes_for_node(node, artifacts)?;
-    verify_first_run_trust_roots(bytes, trusted_root_signer_keys)?;
+    verify_first_run_trust_roots(bytes, trusted_root_signer_keys, expected_trust_domain)?;
     Ok(())
 }
 
