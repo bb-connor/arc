@@ -48,23 +48,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "affinidi-bbs"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18dd1385d8e17c89ae28c813cefc49e3b1170ed7b86b9dce3840e4de63b4ad79"
-dependencies = [
- "bls12_381_plus",
- "elliptic-curve 0.13.8",
- "ff 0.13.1",
- "group 0.13.0",
- "hex",
- "rand 0.9.2",
- "sha2 0.10.9",
- "thiserror 2.0.18",
- "zeroize",
-]
-
-[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,7 +121,7 @@ dependencies = [
  "k256",
  "once_cell",
  "rand 0.8.6",
- "secp256k1 0.30.0",
+ "secp256k1",
  "serde",
  "serde_json",
  "serde_with",
@@ -1045,12 +1028,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayref"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
-
-[[package]]
 name = "arrayvec"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1068,7 +1045,7 @@ version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5493c3bedbacf7fd7382c6346bbd66687d12bbaad3a89a2d2c303ee6cf20b048"
 dependencies = [
- "asn1-rs-derive",
+ "asn1-rs-derive 0.5.1",
  "asn1-rs-impl",
  "displaydoc",
  "nom",
@@ -1079,10 +1056,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "asn1-rs"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+dependencies = [
+ "asn1-rs-derive 0.6.0",
+ "asn1-rs-impl",
+ "displaydoc",
+ "nom",
+ "num-traits",
+ "rusticata-macros",
+ "thiserror 2.0.18",
+ "time",
+]
+
+[[package]]
 name = "asn1-rs-derive"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "965c2d33e53cb6b267e148a4cb0760bc01f4904c1cd4bb4002a085bb016d1490"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+ "synstructure",
+]
+
+[[package]]
+name = "asn1-rs-derive"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1693,6 +1698,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "base64-simd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1734,7 +1745,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
 dependencies = [
- "bit-vec",
+ "bit-vec 0.8.0",
 ]
 
 [[package]]
@@ -1742,6 +1753,15 @@ name = "bit-vec"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+
+[[package]]
+name = "bit-vec"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "bitcoin-io"
@@ -1856,24 +1876,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bls12_381_plus"
-version = "0.8.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7533858fe2da020c4fba936036e702de0f73144fe13f9c71113f6f804cde3466"
-dependencies = [
- "arrayref",
- "elliptic-curve 0.13.8",
- "ff 0.13.1",
- "group 0.13.0",
- "hex",
- "pairing",
- "rand_core 0.6.4",
- "serde",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "blst"
 version = "0.3.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1940,7 +1942,7 @@ dependencies = [
  "prost-types",
  "tonic",
  "tonic-prost",
- "ureq 3.3.0",
+ "ureq 3.6.0",
 ]
 
 [[package]]
@@ -2189,13 +2191,14 @@ dependencies = [
  "chio-kernel",
  "chio-manifest",
  "chio-security-types",
- "rcgen",
+ "chio-tls",
+ "rcgen 0.14.12",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
- "ureq 2.12.1",
+ "ureq 3.6.0",
  "url",
 ]
 
@@ -2367,13 +2370,14 @@ dependencies = [
  "chio-kernel",
  "chio-metrics-spec",
  "chio-openapi",
+ "chio-pki",
  "chio-security-types",
  "chio-store-sqlite",
  "chio-test-support",
+ "chio-tls",
  "chrono",
  "hex",
  "percent-encoding",
- "rcgen",
  "reqwest 0.13.2",
  "rusqlite",
  "serde",
@@ -2473,8 +2477,8 @@ dependencies = [
  "futures-util",
  "p256 0.13.2",
  "p384",
- "pem",
- "rcgen",
+ "pem 3.0.6",
+ "rcgen 0.13.2",
  "regex",
  "rustls-pki-types",
  "rustls-webpki",
@@ -2665,6 +2669,7 @@ dependencies = [
  "chio-swarm-authority",
  "chio-tee-frame",
  "chio-test-support",
+ "chio-tls",
  "chio-tool-call-fabric",
  "chio-trace-validate",
  "chio-transaction-passport",
@@ -2804,6 +2809,7 @@ dependencies = [
  "chio-swarm-authority",
  "chio-tee-frame",
  "chio-test-support",
+ "chio-tls",
  "chio-trace-validate",
  "chio-wasm-guards",
  "chio-web3",
@@ -2912,7 +2918,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "rand_core 0.6.4",
- "rcgen",
+ "rcgen 0.13.2",
  "reqwest 0.13.2",
  "rsa",
  "rusqlite",
@@ -3036,8 +3042,6 @@ dependencies = [
  "chio-underwriting",
  "hex",
  "proptest",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -3078,7 +3082,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
- "x509-parser",
+ "x509-parser 0.16.0",
 ]
 
 [[package]]
@@ -3175,16 +3179,17 @@ name = "chio-egress-contract"
 version = "0.1.0"
 dependencies = [
  "chio-core-types",
+ "chio-pki",
+ "chio-tls",
  "http 1.4.0",
- "rcgen",
  "reqwest 0.13.2",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "ureq 2.12.1",
+ "tokio-rustls",
+ "ureq 3.6.0",
  "url",
- "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -3236,6 +3241,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
+ "chio-federation",
  "chio-kernel-core",
  "chio-keyring",
  "chio-listing",
@@ -3243,6 +3249,7 @@ dependencies = [
  "chio-open-market",
  "chio-revocation-oracle",
  "chio-spec-validate",
+ "chio-test-support",
  "criterion",
  "hex",
  "proptest",
@@ -3334,7 +3341,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "rand_core 0.6.4",
- "rcgen",
+ "rcgen 0.13.2",
  "rustls",
  "rustls-webpki",
  "serde",
@@ -3346,7 +3353,7 @@ dependencies = [
  "tokio",
  "tower",
  "url",
- "x509-parser",
+ "x509-parser 0.16.0",
  "zeroize",
 ]
 
@@ -3597,7 +3604,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "rcgen",
+ "chio-pki",
+ "chio-tls",
  "rustls",
  "thiserror 1.0.69",
  "tokio",
@@ -3720,6 +3728,7 @@ version = "0.1.0"
 dependencies = [
  "chio-core-types",
  "chio-file-custody",
+ "chio-keyring",
  "chio-secure-ipc",
  "chio-security-types",
  "chio-test-support",
@@ -3728,6 +3737,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "slh-dsa",
  "tempfile",
  "thiserror 1.0.69",
  "zeroize",
@@ -3774,6 +3784,27 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "chio-lms"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.2",
+ "hex",
+ "hkdf",
+ "lms-signature",
+ "proptest",
+ "rand_core 0.10.1",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signature 3.0.0",
+ "subtle",
+ "tempfile",
+ "thiserror 1.0.69",
+ "zeroize",
 ]
 
 [[package]]
@@ -3879,15 +3910,16 @@ dependencies = [
  "chio-manifest",
  "chio-mcp-adapter",
  "chio-metrics-spec",
+ "chio-pki",
  "chio-secure-ipc",
  "chio-security-types",
  "chio-siem",
  "chio-store-sqlite",
  "chio-test-support",
+ "chio-tls",
  "hmac 0.12.1",
  "p256 0.13.2",
  "p384",
- "rcgen",
  "reqwest 0.13.2",
  "rsa",
  "rusqlite",
@@ -4024,6 +4056,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chio-pki"
+version = "0.1.0"
+dependencies = [
+ "chio-tls",
+ "rcgen 0.14.12",
+ "rustls",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "time",
+ "x509-parser 0.16.0",
+ "zeroize",
+]
+
+[[package]]
 name = "chio-policy"
 version = "0.1.0"
 dependencies = [
@@ -4096,6 +4143,7 @@ dependencies = [
  "chio-runtime-proof-parity",
  "chio-selective-disclosure",
  "chio-swarm-authority",
+ "chio-tls",
  "chio-transaction-passport",
  "chio-trust-market-context",
  "chio-web3",
@@ -4121,6 +4169,7 @@ dependencies = [
  "async-trait",
  "chio-core-types",
  "chio-test-support",
+ "chio-tls",
  "chio-tool-call-fabric",
  "reqwest 0.13.2",
  "serde",
@@ -4357,7 +4406,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "rand_core 0.6.4",
- "rcgen",
+ "rcgen 0.13.2",
  "rusqlite",
  "rustix",
  "rustls",
@@ -4423,16 +4472,8 @@ dependencies = [
 name = "chio-selective-disclosure"
 version = "0.1.0"
 dependencies = [
- "affinidi-bbs",
  "chio-core-types",
  "chio-disclosure-lineage",
- "chio-workflow",
- "hex",
- "jsonschema",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -4453,6 +4494,7 @@ dependencies = [
  "alloy-sol-types",
  "chio-anchor",
  "chio-core",
+ "chio-core-types",
  "chio-credit",
  "chio-egress-contract",
  "chio-federation",
@@ -4460,16 +4502,16 @@ dependencies = [
  "chio-kernel",
  "chio-kernel-core",
  "chio-link",
+ "chio-lms",
  "chio-open-market",
  "chio-security-types",
  "chio-spec-validate",
  "chio-test-support",
  "chio-web3",
  "chio-web3-bindings",
+ "chio-web3-release",
  "hex",
  "reqwest 0.13.2",
- "secp256k1 0.31.1",
- "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4507,12 +4549,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
+ "chio-egress-contract",
  "chio-test-support",
  "hex",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
- "ureq 2.12.1",
+ "ureq 3.6.0",
  "url",
  "zeroize",
 ]
@@ -4673,6 +4716,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chio-tls"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rcgen 0.14.12",
+ "rustls",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "webpki-root-certs",
+]
+
+[[package]]
 name = "chio-tool-call-fabric"
 version = "0.1.0"
 dependencies = [
@@ -4803,6 +4859,23 @@ dependencies = [
  "chio-link",
  "chio-web3",
  "serde_json",
+]
+
+[[package]]
+name = "chio-web3-release"
+version = "0.1.0"
+dependencies = [
+ "alloy-primitives",
+ "alloy-sol-types",
+ "chio-core-types",
+ "chio-lms",
+ "chio-web3-bindings",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -5090,6 +5163,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
  "unicode-segmentation",
+]
+
+[[package]]
+name = "cookie"
+version = "0.18.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
+dependencies = [
+ "percent-encoding",
+ "time",
+ "version_check",
+]
+
+[[package]]
+name = "cookie_store"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b2c103cf610ec6cae3da84a766285b42fd16aad564758459e6ecf128c75206"
+dependencies = [
+ "cookie",
+ "document-features",
+ "idna",
+ "indexmap 2.14.1",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "time",
+ "url",
 ]
 
 [[package]]
@@ -5661,7 +5763,21 @@ version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5cd0a5c643689626bec213c4d8bd4d96acc8ffdb4ad4bb6bc16abf27d5f4b553"
 dependencies = [
- "asn1-rs",
+ "asn1-rs 0.6.2",
+ "displaydoc",
+ "nom",
+ "num-bigint",
+ "num-traits",
+ "rusticata-macros",
+]
+
+[[package]]
+name = "der-parser"
+version = "10.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+dependencies = [
+ "asn1-rs 0.7.2",
  "displaydoc",
  "nom",
  "num-bigint",
@@ -5896,6 +6012,15 @@ dependencies = [
  "base64 0.21.7",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "document-features"
+version = "0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
+dependencies = [
+ "litrs",
 ]
 
 [[package]]
@@ -6255,7 +6380,6 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
- "bitvec",
  "rand_core 0.6.4",
  "subtle",
 ]
@@ -7489,7 +7613,7 @@ checksum = "5a87cc7a48537badeae96744432de36f4be2b4a34a05a5ef32e9dd8a1c169dde"
 dependencies = [
  "base64 0.22.1",
  "js-sys",
- "pem",
+ "pem 3.0.6",
  "ring",
  "serde",
  "serde_json",
@@ -7684,6 +7808,29 @@ name = "litemap"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
+
+[[package]]
+name = "litrs"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+
+[[package]]
+name = "lms-signature"
+version = "0.1.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d7470de7b4f6d4c3f8c1d3860d0ea21c4f5b260c4791c507e95cef7f68be2f4"
+dependencies = [
+ "digest 0.11.2",
+ "getrandom 0.4.2",
+ "hybrid-array",
+ "rand_core 0.10.1",
+ "sha2 0.11.0",
+ "signature 3.0.0",
+ "static_assertions",
+ "typenum",
+ "zeroize",
+]
 
 [[package]]
 name = "lock_api"
@@ -8279,7 +8426,16 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8d8034d9489cdaf79228eb9f6a3b8d7bb32ba00d6645ebd48eef4077ceb5bd9"
 dependencies = [
- "asn1-rs",
+ "asn1-rs 0.6.2",
+]
+
+[[package]]
+name = "oid-registry"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+dependencies = [
+ "asn1-rs 0.7.2",
 ]
 
 [[package]]
@@ -8428,15 +8584,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pairing"
-version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81fec4625e73cf41ef4bb6846cafa6d44736525f442ba45e407c4a000a13996f"
-dependencies = [
- "group 0.13.0",
-]
-
-[[package]]
 name = "parity-scale-codec"
 version = "3.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8560,6 +8707,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be"
 dependencies = [
  "base64 0.22.1",
+ "serde_core",
+]
+
+[[package]]
+name = "pem"
+version = "4.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+dependencies = [
+ "base64 0.23.1",
  "serde_core",
 ]
 
@@ -8946,7 +9103,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37566cb3fdacef14c0737f9546df7cfeadbfbc9fef10991038bf5015d0c80532"
 dependencies = [
  "bit-set",
- "bit-vec",
+ "bit-vec 0.8.0",
  "bitflags 2.11.0",
  "num-traits",
  "rand 0.9.2",
@@ -9331,11 +9488,26 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
 dependencies = [
- "pem",
+ "pem 3.0.6",
  "ring",
  "rustls-pki-types",
  "time",
- "yasna",
+ "yasna 0.5.2",
+]
+
+[[package]]
+name = "rcgen"
+version = "0.14.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+dependencies = [
+ "aws-lc-rs",
+ "pem 4.0.1",
+ "rustls-pki-types",
+ "time",
+ "x509-parser 0.18.1",
+ "yasna 0.6.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -9788,9 +9960,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -10067,19 +10239,8 @@ checksum = "b50c5943d326858130af85e049f2661ba3c78b26589b8ab98e65e80ae44a1252"
 dependencies = [
  "bitcoin_hashes 0.14.1",
  "rand 0.8.6",
- "secp256k1-sys 0.10.1",
+ "secp256k1-sys",
  "serde",
-]
-
-[[package]]
-name = "secp256k1"
-version = "0.31.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c3c81b43dc2d8877c216a3fccf76677ee1ebccd429566d3e67447290d0c42b2"
-dependencies = [
- "bitcoin_hashes 0.14.1",
- "rand 0.9.2",
- "secp256k1-sys 0.11.0",
 ]
 
 [[package]]
@@ -10087,15 +10248,6 @@ name = "secp256k1-sys"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "secp256k1-sys"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcb913707158fadaf0d8702c2db0e857de66eb003ccfdda5924b5f5ac98efb38"
 dependencies = [
  "cc",
 ]
@@ -10534,15 +10686,13 @@ dependencies = [
  "const-oid 0.9.6",
  "crypto_secretbox",
  "digest 0.10.7",
- "ecdsa 0.16.9",
  "futures",
  "futures-util",
  "hex",
  "hex-literal",
  "oci-client",
  "openidconnect",
- "p256 0.13.2",
- "pem",
+ "pem 3.0.6",
  "pkcs8 0.10.2",
  "regex",
  "reqwest 0.13.2",
@@ -10555,7 +10705,6 @@ dependencies = [
  "serde_repr",
  "serde_with",
  "sha2 0.10.9",
- "signature 3.0.0",
  "sigstore_protobuf_specs",
  "thiserror 2.0.18",
  "tls_codec",
@@ -11522,7 +11671,7 @@ dependencies = [
  "hex",
  "log",
  "olpc-cjson",
- "pem",
+ "pem 3.0.6",
  "percent-encoding",
  "rustls",
  "serde",
@@ -11853,26 +12002,29 @@ dependencies = [
 
 [[package]]
 name = "ureq"
-version = "3.3.0"
+version = "3.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dea7109cdcd5864d4eeb1b58a1648dc9bf520360d7af16ec26d0a9354bafcfc0"
+checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
+ "cookie_store",
  "log",
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "ureq-proto",
  "utf8-zero",
 ]
 
 [[package]]
 name = "ureq-proto"
-version = "0.6.0"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e994ba84b0bd1b1b0cf92878b7ef898a5c1760108fe7b6010327e274917a808c"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http 1.4.0",
  "httparse",
  "log",
@@ -13248,15 +13400,33 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fcbc162f30700d6f3f82a24bf7cc62ffe7caea42c0b2cba8bf7f3ae50cf51f69"
 dependencies = [
- "asn1-rs",
+ "asn1-rs 0.6.2",
  "data-encoding",
- "der-parser",
+ "der-parser 9.0.0",
  "lazy_static",
  "nom",
- "oid-registry",
+ "oid-registry 0.7.1",
  "ring",
  "rusticata-macros",
  "thiserror 1.0.69",
+ "time",
+]
+
+[[package]]
+name = "x509-parser"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+dependencies = [
+ "asn1-rs 0.7.2",
+ "aws-lc-rs",
+ "data-encoding",
+ "der-parser 10.0.0",
+ "lazy_static",
+ "nom",
+ "oid-registry 0.8.1",
+ "rusticata-macros",
+ "thiserror 2.0.18",
  "time",
 ]
 
@@ -13301,6 +13471,16 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
 dependencies = [
+ "time",
+]
+
+[[package]]
+name = "yasna"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+dependencies = [
+ "bit-vec 0.9.1",
  "time",
 ]
 

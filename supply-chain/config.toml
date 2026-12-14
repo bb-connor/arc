@@ -452,11 +452,6 @@ criteria = "safe-to-deploy"
 version = "0.8.4"
 criteria = "safe-to-deploy"
 
-[[exemptions.affinidi-bbs]]
-version = "0.1.0"
-criteria = "safe-to-deploy"
-notes = "Bootstrap exemption; not yet formally audited."
-
 [[exemptions.ahash]]
 version = "0.8.12"
 criteria = "safe-to-deploy"
@@ -574,6 +569,14 @@ version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ark-std]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.asn1-rs]]
+version = "0.7.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.asn1-rs-derive]]
 version = "0.6.0"
 criteria = "safe-to-deploy"
 
@@ -695,11 +698,6 @@ criteria = "safe-to-deploy"
 [[exemptions.block-padding]]
 version = "0.3.3"
 criteria = "safe-to-deploy"
-
-[[exemptions.bls12_381_plus]]
-version = "0.8.13"
-criteria = "safe-to-deploy"
-notes = "Bootstrap exemption; not yet formally audited."
 
 [[exemptions.blst]]
 version = "0.3.16"
@@ -985,6 +983,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.der]]
 version = "0.8.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.der-parser]]
+version = "10.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.der_derive]]
@@ -1584,6 +1586,10 @@ criteria = "safe-to-deploy"
 version = "0.9.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.oid-registry]]
+version = "0.8.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.olpc-cjson]]
 version = "0.1.4"
 criteria = "safe-to-deploy"
@@ -1631,11 +1637,6 @@ criteria = "safe-to-deploy"
 [[exemptions.p384]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
-
-[[exemptions.pairing]]
-version = "0.23.0"
-criteria = "safe-to-deploy"
-notes = "Bootstrap exemption; not yet formally audited."
 
 [[exemptions.parity-scale-codec]]
 version = "3.7.5"
@@ -2143,16 +2144,8 @@ criteria = "safe-to-deploy"
 version = "0.30.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.secp256k1]]
-version = "0.31.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.secp256k1-sys]]
 version = "0.10.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.secp256k1-sys]]
-version = "0.11.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.security-framework]]
@@ -2820,6 +2813,10 @@ criteria = "safe-to-deploy"
 version = "0.2.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.x509-parser]]
+version = "0.18.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.xmlparser]]
 version = "0.13.6"
 criteria = "safe-to-deploy"
@@ -2836,6 +2833,10 @@ notes = "Bootstrap exemption; not yet formally audited."
 [[exemptions.yasna]]
 version = "0.5.2"
 criteria = "safe-to-run"
+
+[[exemptions.yasna]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
 
 [[exemptions.yoke]]
 version = "0.8.1"
