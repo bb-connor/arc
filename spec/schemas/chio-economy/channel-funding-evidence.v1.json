@@ -16,7 +16,6 @@
         "escrowState",
         "escrowStateRead",
         "creationEvent",
-        "identityObservation",
         "tokenObservation",
         "assetBinding",
         "blockPin",
@@ -29,7 +28,6 @@
         "escrowState": { "$ref": "#/$defs/escrowState" },
         "escrowStateRead": { "$ref": "#/$defs/pinnedStateRead" },
         "creationEvent": { "$ref": "#/$defs/creationEvent" },
-        "identityObservation": { "$ref": "#/$defs/identityObservation" },
         "tokenObservation": { "$ref": "#/$defs/tokenObservation" },
         "assetBinding": { "$ref": "#/$defs/assetBinding" },
         "blockPin": { "$ref": "#/$defs/blockPin" },
@@ -150,19 +148,6 @@
         "maxTokenBaseUnits": { "$ref": "#/$defs/baseUnits" },
         "deadlineUnixSecs": { "$ref": "#/$defs/positiveInteger" },
         "operator": { "$ref": "#/$defs/evmAddress" }
-      }
-    },
-    "identityObservation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["registryContract", "operator", "active", "operatorKeyHash", "blockNumber", "blockHash"],
-      "properties": {
-        "registryContract": { "$ref": "#/$defs/evmAddress" },
-        "operator": { "$ref": "#/$defs/evmAddress" },
-        "active": { "const": true },
-        "operatorKeyHash": { "$ref": "#/$defs/evmHash" },
-        "blockNumber": { "$ref": "#/$defs/positiveInteger" },
-        "blockHash": { "$ref": "#/$defs/evmHash" }
       }
     },
     "tokenObservation": {
