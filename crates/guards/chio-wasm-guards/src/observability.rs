@@ -34,7 +34,7 @@ pub const RELOAD_APPLIED: &str = "applied";
 pub const RELOAD_CANARY_FAILED: &str = "canary_failed";
 pub const RELOAD_ROLLED_BACK: &str = "rolled_back";
 
-pub const VERIFY_MODE_ED25519: &str = "ed25519";
+pub const VERIFY_MODE_ML_DSA_87: &str = "ml_dsa_87";
 pub const VERIFY_RESULT_OK: &str = "ok";
 pub const VERIFY_RESULT_FAIL: &str = "fail";
 
@@ -146,7 +146,7 @@ mod tests {
                 "guard.reload must emit under the chio.guard target"
             );
             assert!(
-                !guard_verify_span(VERIFY_MODE_ED25519, Some(VERIFY_RESULT_OK)).is_disabled(),
+                !guard_verify_span(VERIFY_MODE_ML_DSA_87, Some(VERIFY_RESULT_OK)).is_disabled(),
                 "guard.verify must emit under the chio.guard target"
             );
         });

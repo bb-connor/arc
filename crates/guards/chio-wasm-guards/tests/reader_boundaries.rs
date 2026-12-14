@@ -37,7 +37,7 @@ fn original_yaml_duplicate_config_and_json_sidecar_extensions_reject(
     let dir = tempfile::tempdir()?;
     let wasm = dir.path().join("guard.wasm");
     let wasm = wasm.to_str().ok_or("UTF-8 path")?;
-    let manifest = "name: test\nversion: \"1\"\nabi_version: \"1\"\nwit_world: chio:guard/guard@0.2.0\nwasm_path: guard.wasm\nwasm_sha256: hash\nconfig:\n  token: first\n";
+    let manifest = "name: test\nversion: \"1\"\nabi_version: \"1\"\nwit_world: chio:guard/guard@0.2.0\nwasm_path: guard.wasm\nwasm_sha256: hash\nsigner: \"1111111111111111111111111111111111111111111111111111111111111111\"\nconfig:\n  token: first\n";
     std::fs::write(dir.path().join("guard-manifest.yaml"), manifest)?;
     assert_eq!(
         load_manifest(wasm)?.config.get("token").map(String::as_str),
