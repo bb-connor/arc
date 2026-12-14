@@ -13,7 +13,7 @@ use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyErrorClass, DecoyEvidenceRef, DecoyLifecycle,
     DecoyOperationAttempt, DecoyRecord, DecoyScan, DecoySurface, DecoyVersion,
     EncryptedDecoyEnvelope, SealedDecoyCasRequest, SealedDecoyRecord, SealedMarkerLookup,
-    SealedPublicRefLookup, MAX_DECOY_EXPORT_PAGE, MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
+    MAX_DECOY_EXPORT_PAGE, MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
 };
 use hmac::{Hmac, Mac};
 use rand_core::RngCore;
@@ -34,7 +34,6 @@ use crate::materialize::{
 const PRIVATE_ENVELOPE_SCHEMA: &str = "chio.decoy-private-envelope.v1";
 const ARTIFACT_INDEX_DOMAIN: &[u8] = b"chio-decoy-artifact-index-v1";
 const MARKER_INDEX_DOMAIN: &[u8] = b"chio-decoy-marker-index-v1";
-const PUBLIC_REF_INDEX_DOMAIN: &[u8] = b"chio-decoy-public-ref-index-v1";
 const OPERATION_INDEX_DOMAIN: &[u8] = b"chio-decoy-operation-index-v1";
 const TRANSITION_INDEX_DOMAIN: &[u8] = b"chio-decoy-transition-index-v1";
 const VERSION_HASH_DOMAIN: &[u8] = b"chio-decoy-version-hash-v1";
@@ -576,7 +575,6 @@ impl PrivilegedExportPage {
 pub(crate) struct ResolvedDecoy {
     pub(crate) record: DecoyRecord,
     pub(crate) evidence: DecoyEvidenceRef,
-    pub(crate) public_ref_token: Option<Digest32>,
 }
 
 struct OpenedEnvelope<'a> {
@@ -642,11 +640,8 @@ impl PrivateDecoyRegistry {
             return Err(RegistryError::Conflict);
         }
 
-        let public_marker_ref = (request.surface == DecoySurface::SignedWatermark)
-            .then(generate_public_marker_ref)
-            .transpose()?;
         let marker_digest = sha256_parts(&[request.marker.as_bytes()]);
-        let version_hash = version_hash(&request, public_marker_ref.as_ref(), marker_digest)?;
+        let version_hash = version_hash(&request, marker_digest)?;
         let marker_token = marker_token(
             key.key(),
             &request.tenant_id,
@@ -656,7 +651,7 @@ impl PrivateDecoyRegistry {
         let record = DecoyRecord {
             tenant_id: request.tenant_id.clone(),
             artifact_id: request.artifact_id.clone(),
-            public_marker_ref,
+            public_marker_ref: None,
             surface: request.surface,
             scope_id: request.scope_id.clone(),
             marker_digest,
@@ -725,40 +720,6 @@ impl PrivateDecoyRegistry {
         let keys = self.keys.keyring_for(tenant_id)?;
         let opened = self.load_envelope(&keys, tenant_id, artifact_id)?;
         Ok(opened.map(|opened| opened.envelope.record.clone()))
-    }
-
-    pub(crate) fn resolve_public_marker_ref(
-        &self,
-        tenant_id: &TenantId,
-        public_marker_ref: &RecordId,
-    ) -> Result<Option<ResolvedDecoy>, RegistryError> {
-        let keys = self.keys.keyring_for(tenant_id)?;
-        let Some(opened) = self.load_public_ref_envelope(&keys, tenant_id, public_marker_ref)?
-        else {
-            return Ok(None);
-        };
-        let sealed = opened.sealed;
-        let envelope = opened.envelope;
-        if envelope.record.surface != DecoySurface::SignedWatermark
-            || envelope.record.public_marker_ref.as_ref() != Some(public_marker_ref)
-        {
-            return Err(RegistryError::IntegrityFailure);
-        }
-        Ok(Some(ResolvedDecoy {
-            public_ref_token: Some(
-                sealed
-                    .public_ref_token
-                    .ok_or(RegistryError::IntegrityFailure)?,
-            ),
-            evidence: DecoyEvidenceRef {
-                artifact_id_hash: evidence_artifact_hash(
-                    &envelope.record.tenant_id,
-                    &envelope.record.artifact_id,
-                ),
-                version_hash: envelope.record.version_hash,
-            },
-            record: envelope.record.clone(),
-        }))
     }
 
     pub fn materialize_file(
@@ -1029,7 +990,6 @@ impl PrivateDecoyRegistry {
         let Some(opened) = self.load_marker_envelope(&keys, tenant_id, surface, presented)? else {
             return Ok(None);
         };
-        let sealed = opened.sealed;
         let envelope = opened.envelope;
         let evidence = DecoyEvidenceRef {
             artifact_id_hash: evidence_artifact_hash(
@@ -1041,7 +1001,6 @@ impl PrivateDecoyRegistry {
         Ok(Some(ResolvedDecoy {
             record: envelope.record.clone(),
             evidence,
-            public_ref_token: sealed.public_ref_token,
         }))
     }
 
@@ -1105,23 +1064,6 @@ impl PrivateDecoyRegistry {
                 marker_token: marker_token(key, tenant_id, surface, marker)?,
             };
             self.store.load_by_marker(&lookup).map_err(map_port_error)
-        })
-    }
-
-    fn load_public_ref_envelope<'a>(
-        &self,
-        keys: &'a RegistryKeyRing,
-        tenant_id: &TenantId,
-        public_marker_ref: &RecordId,
-    ) -> Result<Option<OpenedEnvelope<'a>>, RegistryError> {
-        self.find_envelope(keys, |key| {
-            let lookup = SealedPublicRefLookup {
-                tenant_id: tenant_id.clone(),
-                public_ref_token: public_ref_token(key, tenant_id, public_marker_ref)?,
-            };
-            self.store
-                .load_by_public_ref(&lookup)
-                .map_err(map_port_error)
         })
     }
 
@@ -1396,8 +1338,6 @@ impl UpdateKind {
 fn create_request_matches(request: &DecoyCreateRequest, envelope: &PrivateEnvelope) -> bool {
     envelope.record.tenant_id == request.tenant_id
         && envelope.record.artifact_id == request.artifact_id
-        && (envelope.record.surface != DecoySurface::SignedWatermark
-            || envelope.record.public_marker_ref.is_some())
         && envelope.record.surface == request.surface
         && envelope.record.scope_id == request.scope_id
         && envelope.record.creation_policy_id == request.creation_policy_id
@@ -1430,8 +1370,6 @@ fn validate_rotation_successor(
         || predecessor.artifact_id == successor.artifact_id
         || predecessor.surface != successor.surface
         || predecessor.scope_id != successor.scope_id
-        || (predecessor.surface == DecoySurface::SignedWatermark
-            && predecessor.public_marker_ref == successor.public_marker_ref)
         || successor.predecessor_artifact_id.as_ref() != Some(&predecessor.artifact_id)
         || successor.version != expected_version
     {
@@ -1557,14 +1495,9 @@ fn seal_envelope(
     if envelope.schema != PRIVATE_ENVELOPE_SCHEMA || envelope.key_version != key.version() {
         return Err(RegistryError::IntegrityFailure);
     }
-    let public_ref_token = envelope
-        .record
-        .public_marker_ref
-        .as_ref()
-        .map(|public_marker_ref| {
-            public_ref_token(key.key(), &envelope.record.tenant_id, public_marker_ref)
-        })
-        .transpose()?;
+    if envelope.record.public_marker_ref.is_some() {
+        return Err(RegistryError::IntegrityFailure);
+    }
     let plaintext =
         Zeroizing::new(canonical_json_bytes(envelope).map_err(|_| RegistryError::Serialization)?);
     let aad = envelope_aad(
@@ -1572,7 +1505,7 @@ fn seal_envelope(
         artifact_token,
         surface,
         marker_token,
-        public_ref_token,
+        None,
         version_hash,
         generation,
     )?;
@@ -1591,7 +1524,7 @@ fn seal_envelope(
     Ok(SealedDecoyRecord {
         tenant_id: envelope.record.tenant_id.clone(),
         artifact_token,
-        public_ref_token,
+        public_ref_token: None,
         surface,
         marker_token,
         version_hash,
@@ -1665,15 +1598,8 @@ fn validate_opened_envelope(
             envelope.record.surface,
             envelope.marker.as_slice(),
         )? != sealed.marker_token
-        || envelope
-            .record
-            .public_marker_ref
-            .as_ref()
-            .map(|public_marker_ref| {
-                public_ref_token(key.key(), &envelope.record.tenant_id, public_marker_ref)
-            })
-            .transpose()?
-            != sealed.public_ref_token
+        || envelope.record.public_marker_ref.is_some()
+        || sealed.public_ref_token.is_some()
     {
         return Err(RegistryError::IntegrityFailure);
     }
@@ -1760,28 +1686,6 @@ fn marker_token(
     )
 }
 
-fn public_ref_token(
-    key: &RegistryKey,
-    tenant_id: &TenantId,
-    public_marker_ref: &RecordId,
-) -> Result<Digest32, RegistryError> {
-    keyed_digest(
-        key.index_key(),
-        PUBLIC_REF_INDEX_DOMAIN,
-        &[
-            tenant_id.as_str().as_bytes(),
-            public_marker_ref.as_str().as_bytes(),
-        ],
-    )
-}
-
-fn generate_public_marker_ref() -> Result<RecordId, RegistryError> {
-    let mut entropy = [0_u8; 24];
-    OsRng.fill_bytes(&mut entropy);
-    RecordId::new(format!("wmref_{}", hex::encode(entropy)))
-        .map_err(|_| RegistryError::IntegrityFailure)
-}
-
 fn operation_token(
     key: &RegistryKey,
     tenant_id: &TenantId,
@@ -1842,7 +1746,6 @@ fn update_framed(mac: &mut HmacSha256, value: &[u8]) -> Result<(), RegistryError
 
 fn version_hash(
     request: &DecoyCreateRequest,
-    public_marker_ref: Option<&RecordId>,
     marker_digest: Digest32,
 ) -> Result<Digest32, RegistryError> {
     let version = request.version.get().to_be_bytes();
@@ -1850,7 +1753,6 @@ fn version_hash(
         .predecessor_artifact_id
         .as_ref()
         .map_or(&[][..], |id| id.as_str().as_bytes());
-    let public_marker_ref = public_marker_ref.map_or(&[][..], |id| id.as_str().as_bytes());
     sha256_framed(&[
         VERSION_HASH_DOMAIN,
         request.tenant_id.as_str().as_bytes(),
@@ -1860,7 +1762,8 @@ fn version_hash(
         request.creation_policy_id.as_str().as_bytes(),
         &version,
         marker_digest.as_bytes(),
-        public_marker_ref,
+        // The retired public marker reference slot stays empty.
+        &[],
         predecessor,
     ])
 }

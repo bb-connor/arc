@@ -357,7 +357,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.session_anchor.v1`: `kernel/session-anchor.schema.json`
 - `chio.settlement-closure.v1`: `receipt/settlement-closure-body.schema.json`
 - `chio.signed-admission-terminal-projection.v1`: `kernel/signed-admission-terminal-projection.schema.json`
-- `chio.signed-watermark-envelope.v1`: `security/signed-watermark-envelope.schema.json`
 - `chio.signer-readiness-probe.v1`: `kernel/signer-readiness-probe.schema.json`
 - `chio.stop-operator-config-approval.v1`: `kernel/stop-operator-config-approval.schema.json`
 - `chio.stop-operator-config.v1`: `kernel/stop-operator-config.schema.json`
