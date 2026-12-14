@@ -830,8 +830,8 @@ fn governed_audit_authorization(fixture: &Fixture, intent_digest: &str) -> Admin
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("broker-audit-approval-{sequence}"),
-            approver: fixture.audit_approver.public_key(),
-            subject: fixture.audit_subject.clone(),
+            approver: fixture.audit_approver.public_key().id(),
+            subject: fixture.audit_subject.id(),
             governed_intent_hash: intent_digest.to_string(),
             threshold_proposal_hash: Some("ab".repeat(32)),
             request_id: format!("broker-audit-request-{sequence}"),
@@ -839,7 +839,10 @@ fn governed_audit_authorization(fixture: &Fixture, intent_digest: &str) -> Admin
             expires_at: 80,
             decision: GovernedApprovalDecision::Approved,
         },
-        &fixture.audit_approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            std::sync::Arc::new(fixture.audit_approver.clone()),
+        ),
     )
     .test_expect("sign governed audit approval");
     let envelope = crate::provision::GovernedAdminAuthorizationEnvelope::new(vec![token])

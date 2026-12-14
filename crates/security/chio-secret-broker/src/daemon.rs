@@ -1476,8 +1476,8 @@ mod tests {
         let approval = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: approval_id.to_string(),
-                approver: approver.public_key(),
-                subject: subject.clone(),
+                approver: approver.public_key().id(),
+                subject: subject.id(),
                 governed_intent_hash: intent.to_string(),
                 threshold_proposal_hash: Some("cc".repeat(32)),
                 request_id: request_id.to_string(),
@@ -1485,7 +1485,10 @@ mod tests {
                 expires_at: 110,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver,
+            &chio_core_types::RoleSigner::new(
+                chio_core_types::AuthorityRole::Subject,
+                std::sync::Arc::new(approver.clone()),
+            ),
         )
         .test_expect("approval");
         GovernedAdminAuthorizationEnvelope::new(vec![approval])

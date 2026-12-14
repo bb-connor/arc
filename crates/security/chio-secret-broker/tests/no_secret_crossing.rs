@@ -379,8 +379,8 @@ mod linux_process {
         let approval = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "process-approval-production".to_string(),
-                approver: approver.public_key(),
-                subject: admin_subject,
+                approver: approver.public_key().id(),
+                subject: admin_subject.id(),
                 governed_intent_hash: intent,
                 threshold_proposal_hash: Some("dd".repeat(32)),
                 request_id: "process-admin-request-production".to_string(),
@@ -388,7 +388,10 @@ mod linux_process {
                 expires_at: now + 30,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &chio_core_types::RoleSigner::new(
+                chio_core_types::AuthorityRole::Subject,
+                Arc::new(approver.clone()),
+            ),
         )
         .test_expect("approval");
         let authorization = GovernedAdminAuthorizationEnvelope::new(vec![approval])

@@ -405,8 +405,8 @@ pub(super) fn provision_credential(
     let approval = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-process-boundary".to_string(),
-            approver: approver.public_key(),
-            subject: admin_subject.clone(),
+            approver: approver.public_key().id(),
+            subject: admin_subject.id(),
             governed_intent_hash: intent,
             threshold_proposal_hash: Some("dd".repeat(32)),
             request_id: "admin-request-process-boundary".to_string(),
@@ -414,7 +414,10 @@ pub(super) fn provision_credential(
             expires_at: now + 60,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            std::sync::Arc::new(approver.clone()),
+        ),
     )
     .test_expect("credential provisioning approval");
     let authorization = GovernedAdminAuthorizationEnvelope::new(vec![approval])

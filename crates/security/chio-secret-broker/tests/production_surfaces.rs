@@ -153,8 +153,8 @@ fn approval(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: id.to_string(),
-            approver: signer.public_key(),
-            subject: subject.clone(),
+            approver: signer.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: intent_digest.to_string(),
             threshold_proposal_hash: Some("7a".repeat(32)),
             request_id: request_id.to_string(),
@@ -162,7 +162,10 @@ fn approval(
             expires_at: 110,
             decision: GovernedApprovalDecision::Approved,
         },
-        signer,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(signer.clone()),
+        ),
     )
     .test_expect("signed approval")
 }
