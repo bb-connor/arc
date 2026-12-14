@@ -40,7 +40,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use chio_core_types::crypto::AuthorityRole;
-use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::ReceiptSigningError;
 use chio_log_redact::redacted;
@@ -938,14 +937,17 @@ pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
 mod admission_tests {
     use super::super::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
     use super::{
-        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, Decision, KernelAuthoritySnapshot,
+        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, KernelAuthoritySnapshot,
         KernelError, SigningTaskHandle,
     };
     use chio_core_types::crypto::{
         sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
         SigningOutcome,
     };
-    use chio_core_types::receipt::{decision::ToolCallAction, kinds::TrustLevel};
+    use chio_core_types::receipt::{
+        decision::{Decision, ToolCallAction},
+        kinds::TrustLevel,
+    };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::Arc;

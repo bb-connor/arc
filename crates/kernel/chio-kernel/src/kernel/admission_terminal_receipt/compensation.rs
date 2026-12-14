@@ -72,12 +72,9 @@ impl ChioKernel {
         if operator.id() != current.capability_id() || tenant.is_empty() {
             return Err(changed());
         }
-        let mut metadata = security_admission_operation_metadata(&terminal);
-        metadata["receipt_context"] = serde_json::json!({ "request_id": terminal.request_id() });
-        metadata["protocol_admission"]["admission_operation"]["approval_action_id"] =
-            serde_json::Value::String(approval_action_id.to_owned());
+        let metadata = security_admission_operation_metadata(&terminal, Some(approval_action_id));
         let metadata = crate::kernel::receipt_identity::with_identity_disposition(
-            Some(metadata),
+            Some(serde_json::Value::Object(metadata)),
             crate::kernel::receipt_identity::IdentityDisposition::Terminal,
         );
         let content = b"null".to_vec();

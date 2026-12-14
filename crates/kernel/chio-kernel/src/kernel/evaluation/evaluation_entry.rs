@@ -3,6 +3,10 @@ use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
 use crate::kernel::responses::ResponseAuthority;
 
 impl ChioKernel {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     pub(super) async fn evaluate_tool_call_async_with_session_context(
         &self,
         authority: super::EvaluationAuthority<'_>,
