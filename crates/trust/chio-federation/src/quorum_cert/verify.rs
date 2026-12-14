@@ -130,6 +130,36 @@ impl QuorumHistoryContext<'_> {
     }
 }
 
+/// Owned host inputs for historical verification. No part is read from the
+/// evidence being verified.
+pub struct QuorumHistory {
+    resolver: Arc<dyn QuorumRosterLinkResolver + Send + Sync>,
+    log: Arc<dyn SealedLogRoots + Send + Sync>,
+    trust: Arc<QuorumTrustStore>,
+}
+
+impl QuorumHistory {
+    pub fn new(
+        resolver: Arc<dyn QuorumRosterLinkResolver + Send + Sync>,
+        log: Arc<dyn SealedLogRoots + Send + Sync>,
+        trust: Arc<QuorumTrustStore>,
+    ) -> Self {
+        Self {
+            resolver,
+            log,
+            trust,
+        }
+    }
+
+    pub fn context(&self) -> QuorumHistoryContext<'_> {
+        QuorumHistoryContext {
+            resolver: self.resolver.as_ref(),
+            log: self.log.as_ref(),
+            trust: self.trust.as_ref(),
+        }
+    }
+}
+
 pub struct QuorumExecutionContext<'a> {
     pub history: QuorumHistoryContext<'a>,
     pub epoch_anchor: &'a dyn QuorumEpochAnchor,
@@ -335,6 +365,21 @@ pub(super) fn valid_member(
         )
         .is_ok()
         && verify_wrapped(key, CHIO_QUORUM_AUTHORIZATION_SCHEMA, body, &sig.signature).is_ok()
+}
+
+/// Verify one member's signature over `body` under a chain-verified roster:
+/// the body must bind that roster, and the seat's key must verify the
+/// signature. A valid signature counts toward no quorum by itself.
+pub fn verify_quorum_member_signature(
+    body: &QuorumAuthorizationBodyV1,
+    roster: &VerifiedQuorumRoster,
+    signature: &QuorumMemberSignatureV1,
+) -> Result<(), Error> {
+    check_binding(body, roster)?;
+    if !valid_member(body, roster, signature) {
+        return Err(Error::MemberSignature);
+    }
+    Ok(())
 }
 
 pub(super) fn verify_quorum_signatures(
