@@ -1,28 +1,18 @@
 use crate::evidence_io::canonical_sha256_json;
 use crate::kernel::runtime_loopback_policy_summary;
+use crate::keys::{public_key, LoopbackStepKeys};
 use crate::scenario::RuntimeLoopbackStep;
 use crate::RuntimeLoopbackError;
 
-#[derive(Clone)]
-pub(crate) struct RuntimeLoopbackTreatyContext {
-    pub(crate) treaty_scope: chio_runtime_core::TreatyScope,
-    pub(crate) treaty_scope_sha256: String,
-    pub(crate) ladder_intersection: chio_runtime_core::LadderIntersection,
-    pub(crate) ladder_intersection_sha256: String,
-    pub(crate) continuation: chio_runtime_core::CrossKernelContinuation,
-    pub(crate) continuation_sha256: String,
-    pub(crate) lineage_bundle_id: String,
-    pub(crate) intent_context: serde_json::Value,
-}
-
+/// Store the step's treaty artifacts and return the governed intent's
+/// `chioTreaty` context that names them.
 pub(crate) fn insert_runtime_loopback_treaty_context(
     hook_store: &chio_runtime_core::SqliteRuntimeOrchestrationStore,
     step_index: usize,
     step: &RuntimeLoopbackStep,
-    vendor_key: &chio_core::Keypair,
-    epoch_backend: &dyn chio_core_types::crypto::SigningBackend,
+    keys: &LoopbackStepKeys,
     arguments: &serde_json::Value,
-) -> Result<RuntimeLoopbackTreatyContext, RuntimeLoopbackError> {
+) -> Result<serde_json::Value, RuntimeLoopbackError> {
     let source_kernel_id = step.request.origin_kernel_id.clone().ok_or_else(|| {
         RuntimeLoopbackError::message(
             "Chio runtime loopback treaty context requires an origin kernel",
@@ -32,7 +22,10 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
     let action_class_id = format!("workflow.cross_kernel.{}", step.request.tool_name);
     let issued_at_unix_ms = 1_700_000_000_000_u64;
     let expires_at_unix_ms = 1_900_000_000_000_u64;
-    let origin_key = chio_attest_loopback::runtime_buyer_keypair();
+    // Treaty participants are bound by their bilateral DSSE keys.
+    let origin_dsse = public_key(&keys.buyer_dsse)?;
+    let vendor_dsse = public_key(&keys.vendor_dsse)?;
+    let vendor_receipt = public_key(&keys.vendor_receipt)?;
     let manifest_hashes = vec![
         chio_core::sha256_hex(format!("runtime-loopback:{source_kernel_id}:manifest").as_bytes()),
         chio_core::sha256_hex(format!("runtime-loopback:{target_kernel_id}:manifest").as_bytes()),
@@ -43,10 +36,10 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
             sign_treaty_epoch_record, TreatyEpochParticipantV1, TreatyEpochRecordV1,
             TreatyEpochStatusV1, CHIO_TREATY_EPOCH_SCHEMA,
         };
-        let pin = epoch_backend.public_key()?;
+        let pin = public_key(&keys.operator)?;
         let participants = [
-            (&source_kernel_id, origin_key.public_key()),
-            (&target_kernel_id, vendor_key.public_key()),
+            (&source_kernel_id, origin_dsse.clone()),
+            (&target_kernel_id, vendor_dsse.clone()),
         ]
         .into_iter()
         .zip(&manifest_hashes)
@@ -80,7 +73,7 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
                 issued_at_unix_ms,
                 expires_at_unix_ms,
             },
-            epoch_backend,
+            &keys.operator,
             &pin,
         )?;
         hook_store.provision_treaty_epoch_authority(
@@ -98,7 +91,7 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
         schema: chio_runtime_core::CHIO_FEDERATION_TREATY_SCOPE_SCHEMA.to_string(),
         treaty_id: format!("treaty:runtime-loopback:{step_index}"),
         participant_kernel_ids: vec![source_kernel_id.clone(), target_kernel_id.clone()],
-        participant_public_keys: vec![origin_key.public_key(), vendor_key.public_key()],
+        participant_public_keys: vec![origin_dsse, vendor_dsse],
         ladder_manifest_sha256s: manifest_hashes.clone(),
         allowed_action_classes: vec![action_class_id.clone()],
         issued_at_unix_ms,
@@ -182,10 +175,10 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: vendor_key.public_key(),
-            bbs_projection_version: None,
+            signer: vendor_receipt.id(),
+            subject: None,
         },
-        vendor_key,
+        &keys.vendor_receipt,
     )
     .map_err(|error| {
         RuntimeLoopbackError::message(format!("Chio runtime loopback receipt signing: {error}"))
@@ -310,8 +303,11 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
     .to_string();
     let envelope = chio_federation::bilateral_dsse::sign_chio_bilateral_dsse_envelope(
         &proof_receipt,
-        &origin_key,
-        vendor_key,
+        &keys.buyer_dsse,
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &keys.vendor_dsse,
+            receipt: &vendor_receipt,
+        },
         &source_kernel_id,
         &target_kernel_id,
         &step.request.tool_name,
@@ -458,16 +454,7 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
             }),
         );
     }
-    Ok(RuntimeLoopbackTreatyContext {
-        treaty_scope,
-        treaty_scope_sha256,
-        ladder_intersection,
-        ladder_intersection_sha256,
-        continuation,
-        continuation_sha256,
-        lineage_bundle_id: lineage_bundle.bundle_id,
-        intent_context,
-    })
+    Ok(intent_context)
 }
 
 #[cfg(test)]
@@ -578,19 +565,12 @@ mod tests {
         let store =
             chio_runtime_core::SqliteRuntimeOrchestrationStore::open(root.join("source.sqlite"))
                 .map_err(|error| crate::RuntimeLoopbackError::message(error.to_string()))?;
-        let vendor_key = chio_attest_loopback::runtime_vendor_keypair(2).map_err(|error| {
-            crate::RuntimeLoopbackError::message(format!(
-                "runtime loopback vendor key failed: {error}"
-            ))
-        })?;
+        let keys = crate::keys::LoopbackStepKeys::new(&crate::tests::role_seeds()?, 2)?;
         let context = insert_runtime_loopback_treaty_context(
             &store,
             2,
             &step,
-            &vendor_key,
-            &chio_core_types::crypto::Ed25519Backend::new(chio_core::Keypair::from_seed(
-                &[1_u8; 32],
-            )),
+            &keys,
             step.arguments.as_ref().ok_or_else(|| {
                 crate::RuntimeLoopbackError::message(
                     "runtime loopback test step missing arguments".to_string(),
@@ -598,44 +578,42 @@ mod tests {
             })?,
         )?;
 
-        assert_eq!(
-            context.treaty_scope.schema,
-            chio_runtime_core::CHIO_FEDERATION_TREATY_SCOPE_SCHEMA
-        );
-        assert_eq!(
-            context.ladder_intersection.schema,
-            chio_runtime_core::CHIO_FEDERATION_LADDER_INTERSECTION_SCHEMA
-        );
-        assert_eq!(
-            context.continuation.schema,
-            chio_runtime_core::CHIO_FEDERATION_CROSS_KERNEL_CONTINUATION_SCHEMA
-        );
-        assert_eq!(
-            stored_schema(&store, "treaty_scope", &context.treaty_scope.treaty_id)?,
-            chio_runtime_core::CHIO_FEDERATION_TREATY_SCOPE_SCHEMA
-        );
-        assert_eq!(
-            stored_schema(
-                &store,
+        let id = |pointer: &str| {
+            context
+                .pointer(pointer)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    crate::RuntimeLoopbackError::message(format!(
+                        "runtime loopback treaty context missing {pointer}"
+                    ))
+                })
+        };
+        for (kind, pointer, schema) in [
+            (
+                "treaty_scope",
+                "/treatyScopeId",
+                chio_runtime_core::CHIO_FEDERATION_TREATY_SCOPE_SCHEMA,
+            ),
+            (
                 "ladder_intersection",
-                &context.ladder_intersection.intersection_id
-            )?,
-            chio_runtime_core::CHIO_FEDERATION_LADDER_INTERSECTION_SCHEMA
-        );
-        assert_eq!(
-            stored_schema(
-                &store,
+                "/ladderIntersectionId",
+                chio_runtime_core::CHIO_FEDERATION_LADDER_INTERSECTION_SCHEMA,
+            ),
+            (
                 "cross_kernel_continuation",
-                &context.continuation.continuation_id
-            )?,
-            chio_runtime_core::CHIO_FEDERATION_CROSS_KERNEL_CONTINUATION_SCHEMA
-        );
-        assert_eq!(
-            stored_schema(&store, "receipt_lineage_bundle", &context.lineage_bundle_id)?,
-            chio_runtime_core::CHIO_FEDERATION_RECEIPT_LINEAGE_BUNDLE_SCHEMA
-        );
+                "/crossKernelContinuation/id",
+                chio_runtime_core::CHIO_FEDERATION_CROSS_KERNEL_CONTINUATION_SCHEMA,
+            ),
+            (
+                "receipt_lineage_bundle",
+                "/receiptLineageBundle/id",
+                chio_runtime_core::CHIO_FEDERATION_RECEIPT_LINEAGE_BUNDLE_SCHEMA,
+            ),
+        ] {
+            assert_eq!(stored_schema(&store, kind, &id(pointer)?)?, schema);
+        }
         let bilateral_id = context
-            .intent_context
             .pointer("/bilateralInvocation/id")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| {
@@ -648,7 +626,6 @@ mod tests {
             chio_runtime_core::CHIO_FEDERATION_BILATERAL_INVOCATION_SCHEMA
         );
         let bilateral_dsse_id = context
-            .intent_context
             .pointer("/bilateralDsse/id")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| {
@@ -690,19 +667,12 @@ mod tests {
         let store =
             chio_runtime_core::SqliteRuntimeOrchestrationStore::open(root.join("source.sqlite"))
                 .map_err(|error| crate::RuntimeLoopbackError::message(error.to_string()))?;
-        let vendor_key = chio_attest_loopback::runtime_vendor_keypair(0).map_err(|error| {
-            crate::RuntimeLoopbackError::message(format!(
-                "runtime loopback vendor key failed: {error}"
-            ))
-        })?;
+        let keys = crate::keys::LoopbackStepKeys::new(&crate::tests::role_seeds()?, 0)?;
         let context = insert_runtime_loopback_treaty_context(
             &store,
             0,
             &step,
-            &vendor_key,
-            &chio_core_types::crypto::Ed25519Backend::new(chio_core::Keypair::from_seed(
-                &[1_u8; 32],
-            )),
+            &keys,
             step.arguments.as_ref().ok_or_else(|| {
                 crate::RuntimeLoopbackError::message(
                     "runtime loopback test step missing arguments".to_string(),
@@ -711,7 +681,6 @@ mod tests {
         )?;
 
         let bilateral_id = context
-            .intent_context
             .pointer("/bilateralInvocation/id")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| {
@@ -724,7 +693,6 @@ mod tests {
             chio_runtime_core::CHIO_FEDERATION_BILATERAL_INVOCATION_SCHEMA
         );
         let bilateral_dsse_id = context
-            .intent_context
             .pointer("/bilateralDsse/id")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| {
