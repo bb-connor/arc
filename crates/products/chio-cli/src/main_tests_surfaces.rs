@@ -232,10 +232,11 @@ fn chio_attest_runtime_quote_verify_surface_parses() {
 fn chio_attest_runtime_quote_report_data_only_is_unresolved() {
     let kernel_public_key = chio_core_types::Keypair::from_seed(&[9u8; 32]).public_key();
     let receipt_root = [8u8; 32];
-    let report_data = chio_attest_verify::expect_report_data(&kernel_public_key, &receipt_root);
+    let report_data =
+        chio_attest_verify::expect_report_data(&kernel_public_key.id(), &receipt_root);
 
     let error = cmd_chio_attest_runtime_quote_verify(
-        &kernel_public_key.to_hex(),
+        &kernel_public_key.to_text(),
         &hex::encode(receipt_root),
         Some(&hex::encode(report_data)),
         None,
@@ -265,7 +266,7 @@ fn chio_attest_runtime_quote_default_build_rejects_backend_claims() {
     let kernel_public_key = chio_core_types::Keypair::from_seed(&[9u8; 32]).public_key();
     let receipt_root = [8u8; 32];
     let error = cmd_chio_attest_runtime_quote_verify(
-        &kernel_public_key.to_hex(),
+        &kernel_public_key.to_text(),
         &hex::encode(receipt_root),
         None,
         Some("intel-tdx"),

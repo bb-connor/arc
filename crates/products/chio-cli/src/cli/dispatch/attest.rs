@@ -74,13 +74,13 @@ pub(crate) fn cmd_chio_attest_runtime_quote_verify(
     collateral: Option<&Path>,
     report: Option<&Path>,
 ) -> Result<(), CliError> {
-    let kernel_public_key = chio_core::crypto::PublicKey::from_hex(kernel_public_key)?;
+    let kernel_public_key = chio_core::crypto::PublicKey::from_text(kernel_public_key)?;
     let receipt_root = decode_fixed_hex::<32>(receipt_root, "receipt-root")?;
     let observed_report_data = report_data
         .map(|value| decode_fixed_hex::<64>(value, "report-data"))
         .transpose()?;
     let expected_report_data =
-        chio_attest_verify::expect_report_data(&kernel_public_key, &receipt_root);
+        chio_attest_verify::expect_report_data(&kernel_public_key.id(), &receipt_root);
 
     let Some(quote) = quote else {
         let report_json = serde_json::json!({
@@ -90,7 +90,7 @@ pub(crate) fn cmd_chio_attest_runtime_quote_verify(
             "verificationState": "unresolved",
             "failureCode": "quote_evidence_missing",
             "detail": "report-data binding alone is not runtime quote verification",
-            "kernelPublicKey": kernel_public_key.to_hex(),
+            "kernelPublicKey": kernel_public_key.to_text(),
             "receiptRoot": hex::encode(receipt_root),
             "expectedReportData": hex::encode(expected_report_data),
             "observedReportData": observed_report_data.map(hex::encode)
@@ -124,7 +124,7 @@ pub(crate) fn cmd_chio_attest_runtime_quote_verify(
                         "verificationState": "rejected",
                         "failureCode": "provided_report_data_mismatch",
                         "teeKind": verified.tee_kind,
-                        "kernelPublicKey": kernel_public_key.to_hex(),
+                        "kernelPublicKey": kernel_public_key.to_text(),
                         "receiptRoot": hex::encode(receipt_root),
                         "expectedReportData": hex::encode(expected_report_data),
                         "verifiedReportData": hex::encode(verified.report_data),
@@ -145,7 +145,7 @@ pub(crate) fn cmd_chio_attest_runtime_quote_verify(
                 "teeKind": verified.tee_kind,
                 "tcbStatus": verified.tcb_status,
                 "signedAtUnixSeconds": verified.signed_at_unix_seconds,
-                "kernelPublicKey": kernel_public_key.to_hex(),
+                "kernelPublicKey": kernel_public_key.to_text(),
                 "receiptRoot": hex::encode(receipt_root),
                 "expectedReportData": hex::encode(expected_report_data),
                 "observedReportData": hex::encode(verified.report_data)
@@ -166,7 +166,7 @@ pub(crate) fn cmd_chio_attest_runtime_quote_verify(
                 "failureCode": failure_code,
                 "detail": error.to_string(),
                 "teeKind": tee_kind,
-                "kernelPublicKey": kernel_public_key.to_hex(),
+                "kernelPublicKey": kernel_public_key.to_text(),
                 "receiptRoot": hex::encode(receipt_root),
                 "expectedReportData": hex::encode(expected_report_data),
                 "observedReportData": observed_report_data.map(hex::encode)
@@ -201,8 +201,8 @@ pub(crate) fn verify_runtime_quote_with_backend(
         .verification_time_unix_seconds
         .map(unix_seconds_to_system_time)
         .transpose()?;
-    let context =
-        chio_attest_verify::QuoteVerificationContext::new(kernel_public_key, receipt_root);
+    let kernel_key_id = kernel_public_key.id();
+    let context = chio_attest_verify::QuoteVerificationContext::new(&kernel_key_id, receipt_root);
     let verified = match tee_kind {
         "intel-tdx" => {
             let verification_time = verification_time.map_or_else(
