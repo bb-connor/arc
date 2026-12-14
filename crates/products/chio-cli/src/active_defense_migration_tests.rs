@@ -46,7 +46,7 @@ fn signed_registration(
         tools: vec![tool("send", flow)],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        public_key: signer.public_key().to_text(),
     };
     let signed = sign_manifest(&manifest, signer).test_expect("sign manifest");
     ManifestRegistration {
@@ -119,7 +119,7 @@ fn rejects_the_old_manifest_shape_under_the_current_id_even_when_signed() {
             "input_schema": {"type": "object"},
             "has_side_effects": false
         }],
-        "public_key": signer.public_key().to_hex()
+        "public_key": signer.public_key().to_text()
     });
     let signature = signer
         .sign_wrapped(
