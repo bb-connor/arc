@@ -9,9 +9,10 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
-use chio_binding_helpers::{Error, ErrorCode};
+use chio_binding_helpers::{self as helpers, Error, ErrorCode};
+use chio_core::crypto::{AuthorityRole, KeyId, PublicKey};
 
-pub const CHIO_FFI_ABI_VERSION: u32 = 1;
+pub const CHIO_FFI_ABI_VERSION: u32 = 2;
 pub const CHIO_FFI_NO_MAX_DELEGATION_DEPTH: u32 = u32::MAX;
 
 pub const CHIO_FFI_STATUS_OK: i32 = 0;
@@ -50,9 +51,16 @@ pub const CHIO_FFI_ERROR_INVALID_REQUIRED_PERMISSION: i32 = 27;
 pub const CHIO_FFI_ERROR_DUPLICATE_REQUIRED_PERMISSION: i32 = 28;
 pub const CHIO_FFI_ERROR_UNTRUSTED_INPUT: i32 = 29;
 pub const CHIO_FFI_ERROR_UNREGISTERED_SCHEMA_ID: i32 = 30;
-pub const CHIO_FFI_ERROR_SIGNATURE_ALGORITHM_MISMATCH: i32 = 31;
 pub const CHIO_FFI_ERROR_SIGNATURE_REJECTED: i32 = 32;
 pub const CHIO_FFI_ERROR_SIGNER_KEY_MISMATCH: i32 = 33;
+pub const CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA: i32 = 34;
+pub const CHIO_FFI_ERROR_NOT_OWN_CUSTODY_SCHEMA: i32 = 35;
+pub const CHIO_FFI_ERROR_SIGNING_FAILED: i32 = 36;
+pub const CHIO_FFI_ERROR_ENTROPY_UNAVAILABLE: i32 = 37;
+pub const CHIO_FFI_ERROR_INVALID_KEY_ID: i32 = 38;
+pub const CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED: i32 = 39;
+pub const CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED: i32 = 40;
+pub const CHIO_FFI_ERROR_UNRESOLVED_SIGNER: i32 = 41;
 pub const CHIO_FFI_ERROR_INTERNAL: i32 = 255;
 
 #[repr(C)]
@@ -146,9 +154,16 @@ fn ffi_error_code_from_helper_code(code: ErrorCode) -> i32 {
         ErrorCode::EmptyTree => CHIO_FFI_ERROR_EMPTY_TREE,
         ErrorCode::InvalidProofIndex => CHIO_FFI_ERROR_INVALID_PROOF_INDEX,
         ErrorCode::UnregisteredSchemaId => CHIO_FFI_ERROR_UNREGISTERED_SCHEMA_ID,
-        ErrorCode::SignatureAlgorithmMismatch => CHIO_FFI_ERROR_SIGNATURE_ALGORITHM_MISMATCH,
         ErrorCode::SignatureRejected => CHIO_FFI_ERROR_SIGNATURE_REJECTED,
         ErrorCode::SignerKeyMismatch => CHIO_FFI_ERROR_SIGNER_KEY_MISMATCH,
+        ErrorCode::RoleRefusedSchema => CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA,
+        ErrorCode::NotOwnCustodySchema => CHIO_FFI_ERROR_NOT_OWN_CUSTODY_SCHEMA,
+        ErrorCode::SigningFailed => CHIO_FFI_ERROR_SIGNING_FAILED,
+        ErrorCode::EntropyUnavailable => CHIO_FFI_ERROR_ENTROPY_UNAVAILABLE,
+        ErrorCode::InvalidKeyId => CHIO_FFI_ERROR_INVALID_KEY_ID,
+        ErrorCode::ExemptFormatRejected => CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED,
+        ErrorCode::ThresholdApprovalRefused => CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED,
+        ErrorCode::UnresolvedSigner => CHIO_FFI_ERROR_UNRESOLVED_SIGNER,
         ErrorCode::EmptyManifest => CHIO_FFI_ERROR_EMPTY_MANIFEST,
         ErrorCode::DuplicateToolName => CHIO_FFI_ERROR_DUPLICATE_TOOL_NAME,
         ErrorCode::InvalidToolName => CHIO_FFI_ERROR_INVALID_TOOL_NAME,
@@ -273,515 +288,128 @@ pub extern "C" fn chio_sha256_hex_bytes(input: *const u8, input_len: usize) -> C
     ok_string(chio_binding_helpers::sha256_hex_bytes(&bytes))
 }
 
-#[no_mangle]
-pub extern "C" fn chio_public_key_from_seed_ed25519(seed_hex: *const c_char) -> ChioFfiResult {
-    let seed = match read_c_str(seed_hex, "seed_hex") {
-        Ok(value) => value,
-        Err(result) => return result,
+struct TrustInputs {
+    keys: Vec<(KeyId, PublicKey)>,
+    pins: Vec<(AuthorityRole, KeyId)>,
+}
+
+fn parse_role(role: &str) -> Result<AuthorityRole, Error> {
+    use serde::Deserialize;
+    AuthorityRole::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(
+        role,
+    ))
+    .map_err(|_| chio_core::Error::InvalidKeyId("invalid pin role".into()).into())
+}
+
+fn pairs(input: &str) -> Result<Vec<(String, String)>, Error> {
+    if input.len() > 1024 * 1024 {
+        return Err(chio_core::Error::InvalidKeyId("trust input too large".into()).into());
+    }
+    Ok(serde_json::from_str(input)?)
+}
+
+impl TrustInputs {
+    fn parse(keys_json: &str, pins_json: &str) -> Result<Self, Error> {
+        let mut keys = Vec::new();
+        for (id, key) in pairs(keys_json)? {
+            keys.push((KeyId::from_hex(&id)?, PublicKey::from_text(&key)?));
+        }
+        let mut pins = Vec::new();
+        for (role, id) in pairs(pins_json)? {
+            pins.push((parse_role(&role)?, KeyId::from_hex(&id)?));
+        }
+        Ok(Self { keys, pins })
+    }
+}
+
+macro_rules! read_strings {
+    ($($arg:ident),+ ) => {
+        $(let $arg = match read_c_str($arg, stringify!($arg)) {
+            Ok(value) => value,
+            Err(result) => return result,
+        };)+
     };
-    run_ffi(|| chio_binding_helpers::public_key_from_seed_ed25519(seed))
 }
 
 #[no_mangle]
-pub extern "C" fn chio_sign_wrapped_json_ed25519(
+pub extern "C" fn chio_verify_json(
     schema_id: *const c_char,
     input_json: *const c_char,
-    seed_hex: *const c_char,
+    role: *const c_char,
+    signer: *const c_char,
+    keys_json: *const c_char,
+    pins_json: *const c_char,
+    signature: *const c_char,
 ) -> ChioFfiResult {
-    let schema_id = match read_c_str(schema_id, "schema_id") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let seed = match read_c_str(seed_hex, "seed_hex") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
+    read_strings!(schema_id, input_json, role, signer, keys_json, pins_json, signature);
     run_ffi(|| {
-        json(&chio_binding_helpers::sign_wrapped_json_ed25519(
-            schema_id, input, seed,
-        )?)
-    })
-}
-
-/// Succeeds with `true` only when the signature verifies; every refusal is an
-/// error result.
-#[no_mangle]
-pub extern "C" fn chio_verify_wrapped_json(
-    schema_id: *const c_char,
-    input_json: *const c_char,
-    public_key_hex: *const c_char,
-    signature_hex: *const c_char,
-) -> ChioFfiResult {
-    let schema_id = match read_c_str(schema_id, "schema_id") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let public_key = match read_c_str(public_key_hex, "public_key_hex") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let signature = match read_c_str(signature_hex, "signature_hex") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    run_ffi(|| {
-        chio_binding_helpers::verify_wrapped_json(schema_id, input, public_key, signature)?;
-        Ok(true.to_string())
+        let role = parse_role(role)?;
+        let signer = KeyId::from_hex(signer)?;
+        let trust = TrustInputs::parse(keys_json, pins_json)?;
+        let resolver = helpers::trusted_keys(&trust.keys, &trust.pins)?;
+        #[cfg(test)]
+        let resolver = tests::Observed(resolver);
+        helpers::verify_json(schema_id, input_json, role, &signer, &resolver, signature)?;
+        Ok("true".into())
     })
 }
 
 #[no_mangle]
 pub extern "C" fn chio_verify_capability_json(
     input_json: *const c_char,
-    now_secs: u64,
-    max_delegation_depth: u32,
+    keys_json: *const c_char,
+    pins_json: *const c_char,
+    now: u64,
+    max_depth: u32,
 ) -> ChioFfiResult {
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let max_depth = if max_delegation_depth == CHIO_FFI_NO_MAX_DELEGATION_DEPTH {
-        None
-    } else {
-        Some(max_delegation_depth)
-    };
+    read_strings!(input_json, keys_json, pins_json);
     run_ffi(|| {
-        json(&chio_binding_helpers::verify_capability_json(
-            input, now_secs, max_depth,
+        let trust = TrustInputs::parse(keys_json, pins_json)?;
+        json(&helpers::verify_capability_json(
+            input_json,
+            &trust.keys,
+            &trust.pins,
+            now,
+            max_depth,
         )?)
     })
 }
 
 #[no_mangle]
-pub extern "C" fn chio_verify_receipt_json(input_json: *const c_char) -> ChioFfiResult {
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    run_ffi(|| json(&chio_binding_helpers::verify_receipt_json(input)?))
-}
-
-#[no_mangle]
-pub extern "C" fn chio_verify_receipt_json_with_trusted_signers(
+pub extern "C" fn chio_verify_receipt_json(
     input_json: *const c_char,
-    trusted_signers_json: *const c_char,
+    keys_json: *const c_char,
+    pins_json: *const c_char,
 ) -> ChioFfiResult {
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    let trusted_signers = match read_c_str(trusted_signers_json, "trusted_signers_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
+    read_strings!(input_json, keys_json, pins_json);
     run_ffi(|| {
-        let trusted_signers: Vec<String> = serde_json::from_str(trusted_signers)?;
-        json(
-            &chio_binding_helpers::verify_receipt_json_with_trusted_signer_hex(
-                input,
-                &trusted_signers,
-            )?,
-        )
+        let trust = TrustInputs::parse(keys_json, pins_json)?;
+        json(&helpers::verify_receipt_json(
+            input_json,
+            &trust.keys,
+            &trust.pins,
+        )?)
     })
 }
 
 #[no_mangle]
-pub extern "C" fn chio_verify_manifest_json(input_json: *const c_char) -> ChioFfiResult {
-    let input = match read_c_str(input_json, "input_json") {
-        Ok(value) => value,
-        Err(result) => return result,
-    };
-    run_ffi(|| json(&chio_binding_helpers::verify_signed_manifest_json(input)?))
+pub extern "C" fn chio_verify_signed_manifest_json(
+    input_json: *const c_char,
+    server_id: *const c_char,
+    keys_json: *const c_char,
+    pins_json: *const c_char,
+) -> ChioFfiResult {
+    read_strings!(input_json, server_id, keys_json, pins_json);
+    run_ffi(|| {
+        let trust = TrustInputs::parse(keys_json, pins_json)?;
+        json(&helpers::verify_signed_manifest_json(
+            input_json,
+            server_id,
+            &trust.keys,
+            &trust.pins,
+        )?)
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        chio_buffer_free, chio_canonicalize_json, chio_ffi_abi_version, chio_ffi_build_info,
-        chio_public_key_from_seed_ed25519, chio_sha256_hex_bytes, chio_sha256_hex_utf8,
-        chio_sign_wrapped_json_ed25519, chio_verify_receipt_json_with_trusted_signers,
-        chio_verify_wrapped_json, ffi_error_code_from_helper_code, ChioFfiBuffer,
-        CHIO_FFI_ERROR_DUPLICATE_REQUIRED_PERMISSION, CHIO_FFI_ERROR_INVALID_HEX,
-        CHIO_FFI_ERROR_INVALID_INPUT_SCHEMA, CHIO_FFI_ERROR_INVALID_MANIFEST_FIELD,
-        CHIO_FFI_ERROR_INVALID_OUTPUT_SCHEMA, CHIO_FFI_ERROR_INVALID_REQUIRED_PERMISSION,
-        CHIO_FFI_ERROR_INVALID_TOOL_NAME, CHIO_FFI_ERROR_SIGNATURE_REJECTED,
-        CHIO_FFI_ERROR_UNREGISTERED_SCHEMA_ID, CHIO_FFI_STATUS_ERROR,
-        CHIO_FFI_STATUS_NULL_ARGUMENT, CHIO_FFI_STATUS_OK,
-    };
-    use std::ffi::CString;
-    use std::os::raw::c_char;
-
-    fn result_to_string(buffer: ChioFfiBuffer) -> String {
-        let bytes = if buffer.len == 0 {
-            Vec::new()
-        } else {
-            // SAFETY: test consumes a buffer returned by this crate exactly once.
-            unsafe { std::slice::from_raw_parts(buffer.ptr, buffer.len).to_vec() }
-        };
-        chio_buffer_free(buffer);
-        match String::from_utf8(bytes) {
-            Ok(value) => value,
-            Err(error) => panic!("ffi output must be utf8: {error}"),
-        }
-    }
-
-    fn c_string(value: &str) -> CString {
-        match CString::new(value) {
-            Ok(value) => value,
-            Err(error) => panic!("test input contained interior nul: {error}"),
-        }
-    }
-
-    #[test]
-    fn canonicalize_roundtrips_over_c_abi() {
-        let input = c_string(r#"{"z":1,"a":2}"#);
-        let result = chio_canonicalize_json(input.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(result_to_string(result.data), r#"{"a":2,"z":1}"#);
-    }
-
-    #[test]
-    fn canonicalize_normalizes_rfc8785_numbers_over_c_abi() {
-        let input = c_string("[4.50,1E30,2e-3]");
-        let result = chio_canonicalize_json(input.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(result_to_string(result.data), "[4.5,1e+30,0.002]");
-    }
-
-    #[test]
-    fn hashing_roundtrips_over_c_abi() {
-        let input = c_string("hello");
-        let result = chio_sha256_hex_utf8(input.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(
-            result_to_string(result.data),
-            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
-        );
-    }
-
-    #[test]
-    fn signing_roundtrips_over_c_abi() {
-        let schema_id = c_string("chio.receipt.v1");
-        let input = c_string(r#"{"z":1,"a":2}"#);
-        let seed = c_string(&"09".repeat(32));
-        let result =
-            chio_sign_wrapped_json_ed25519(schema_id.as_ptr(), input.as_ptr(), seed.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        let signed: serde_json::Value = match serde_json::from_str(&result_to_string(result.data)) {
-            Ok(value) => value,
-            Err(error) => panic!("signed json: {error}"),
-        };
-        let public_key = c_string(signed["public_key_hex"].as_str().unwrap_or_default());
-        let signature = c_string(signed["signature_hex"].as_str().unwrap_or_default());
-
-        let key_result = chio_public_key_from_seed_ed25519(seed.as_ptr());
-        assert_eq!(key_result.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(
-            result_to_string(key_result.data),
-            signed["public_key_hex"].as_str().unwrap_or_default()
-        );
-
-        let verified = chio_verify_wrapped_json(
-            schema_id.as_ptr(),
-            input.as_ptr(),
-            public_key.as_ptr(),
-            signature.as_ptr(),
-        );
-        assert_eq!(verified.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(result_to_string(verified.data), "true");
-
-        let other_schema = c_string("chio.capability.v1");
-        let substituted = chio_verify_wrapped_json(
-            other_schema.as_ptr(),
-            input.as_ptr(),
-            public_key.as_ptr(),
-            signature.as_ptr(),
-        );
-        assert_eq!(substituted.status, CHIO_FFI_STATUS_ERROR);
-        assert_eq!(substituted.error_code, CHIO_FFI_ERROR_SIGNATURE_REJECTED);
-        let _ = result_to_string(substituted.data);
-    }
-
-    #[test]
-    fn unregistered_schema_id_refuses_over_c_abi() {
-        let schema_id = c_string("chio.unregistered-fixture.v1");
-        let input = c_string("{}");
-        let seed = c_string(&"09".repeat(32));
-        let result =
-            chio_sign_wrapped_json_ed25519(schema_id.as_ptr(), input.as_ptr(), seed.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert_eq!(result.error_code, CHIO_FFI_ERROR_UNREGISTERED_SCHEMA_ID);
-        let _ = result_to_string(result.data);
-    }
-
-    #[test]
-    fn abi_version_is_stable_one() {
-        assert_eq!(chio_ffi_abi_version(), 1);
-    }
-
-    #[test]
-    fn build_info_reports_version_target_and_features() {
-        let result = chio_ffi_build_info();
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        let output = result_to_string(result.data);
-        let parsed: serde_json::Value = match serde_json::from_str(&output) {
-            Ok(value) => value,
-            Err(error) => panic!("build info must be valid json: {error}; output={output}"),
-        };
-
-        assert_eq!(parsed["crate_name"], "chio-bindings-ffi");
-        assert_eq!(parsed["crate_version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(parsed["abi_version"], 1);
-        assert!(parsed["target"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty()));
-        assert!(parsed["features"].as_array().is_some());
-    }
-
-    #[test]
-    fn null_string_argument_returns_null_argument_status() {
-        let result = chio_canonicalize_json(std::ptr::null());
-        assert_eq!(result.status, CHIO_FFI_STATUS_NULL_ARGUMENT);
-        assert!(result_to_string(result.data).contains("input_json must not be null"));
-    }
-
-    #[test]
-    fn null_bytes_with_nonzero_len_returns_null_argument_status() {
-        let result = chio_sha256_hex_bytes(std::ptr::null(), 1);
-        assert_eq!(result.status, CHIO_FFI_STATUS_NULL_ARGUMENT);
-        assert!(result_to_string(result.data).contains("input pointer must not be null"));
-    }
-
-    #[test]
-    fn null_bytes_with_zero_len_hashes_empty_buffer() {
-        let result = chio_sha256_hex_bytes(std::ptr::null(), 0);
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        assert_eq!(
-            result_to_string(result.data),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-    }
-
-    #[test]
-    fn invalid_utf8_argument_returns_error_status() {
-        let input = [0xff_u8, 0x00_u8];
-        let result = chio_sha256_hex_utf8(input.as_ptr().cast::<c_char>());
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert!(result_to_string(result.data).contains("input_utf8 must be valid UTF-8"));
-    }
-
-    #[test]
-    fn malformed_json_returns_error_status() {
-        let input = c_string(r#"{"unterminated": true"#);
-        let result = chio_canonicalize_json(input.as_ptr());
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert_ne!(result.error_code, 0);
-        assert!(!result_to_string(result.data).is_empty());
-    }
-
-    #[test]
-    fn malformed_hex_returns_error_status() {
-        let schema_id = c_string("chio.receipt.v1");
-        let input = c_string("{}");
-        let public_key = c_string("not-hex");
-        let signature = c_string("also-not-hex");
-        let result = chio_verify_wrapped_json(
-            schema_id.as_ptr(),
-            input.as_ptr(),
-            public_key.as_ptr(),
-            signature.as_ptr(),
-        );
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert_ne!(result.error_code, 0);
-        assert!(!result_to_string(result.data).is_empty());
-    }
-
-    #[test]
-    fn receipt_json_trusted_signers_roundtrip_over_c_abi() {
-        let (receipt, signer) = fixture_allow_receipt();
-        let trusted_signers = trusted_signers_json(&signer);
-        let result = chio_verify_receipt_json_with_trusted_signers(
-            receipt.as_ptr(),
-            trusted_signers.as_ptr(),
-        );
-        assert_eq!(result.status, CHIO_FFI_STATUS_OK);
-        let output = result_to_string(result.data);
-        assert!(output.contains(r#""signer_trusted":true"#));
-        assert!(output.contains(r#""ok":true"#));
-        assert!(output.contains(r#""authorized":true"#));
-    }
-
-    #[test]
-    fn receipt_json_trusted_signers_rejects_malformed_signer_hex() {
-        let receipt = fixture_receipt_json();
-        let trusted_signers = c_string(r#"["not-a-public-key"]"#);
-        let result = chio_verify_receipt_json_with_trusted_signers(
-            receipt.as_ptr(),
-            trusted_signers.as_ptr(),
-        );
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert_eq!(result.error_code, CHIO_FFI_ERROR_INVALID_HEX);
-        assert!(!result_to_string(result.data).is_empty());
-    }
-
-    #[test]
-    fn receipt_json_trusted_signers_rejects_malformed_json_list() {
-        let receipt = fixture_receipt_json();
-        let trusted_signers = c_string(r#"{"not":"an array"}"#);
-        let result = chio_verify_receipt_json_with_trusted_signers(
-            receipt.as_ptr(),
-            trusted_signers.as_ptr(),
-        );
-        assert_eq!(result.status, CHIO_FFI_STATUS_ERROR);
-        assert_ne!(result.error_code, 0);
-        assert!(!result_to_string(result.data).is_empty());
-    }
-
-    #[test]
-    fn invalid_manifest_tool_name_maps_to_stable_ffi_error_code() {
-        assert_eq!(
-            ffi_error_code_from_helper_code(chio_binding_helpers::ErrorCode::InvalidToolName),
-            CHIO_FFI_ERROR_INVALID_TOOL_NAME
-        );
-    }
-
-    #[test]
-    fn invalid_manifest_schema_errors_map_to_stable_ffi_error_codes() {
-        assert_eq!(
-            ffi_error_code_from_helper_code(chio_binding_helpers::ErrorCode::InvalidInputSchema),
-            CHIO_FFI_ERROR_INVALID_INPUT_SCHEMA
-        );
-        assert_eq!(
-            ffi_error_code_from_helper_code(chio_binding_helpers::ErrorCode::InvalidOutputSchema),
-            CHIO_FFI_ERROR_INVALID_OUTPUT_SCHEMA
-        );
-    }
-
-    #[test]
-    fn invalid_manifest_permission_errors_map_to_stable_ffi_error_codes() {
-        assert_eq!(
-            ffi_error_code_from_helper_code(chio_binding_helpers::ErrorCode::InvalidManifestField),
-            CHIO_FFI_ERROR_INVALID_MANIFEST_FIELD
-        );
-        assert_eq!(
-            ffi_error_code_from_helper_code(
-                chio_binding_helpers::ErrorCode::InvalidRequiredPermission
-            ),
-            CHIO_FFI_ERROR_INVALID_REQUIRED_PERMISSION
-        );
-        assert_eq!(
-            ffi_error_code_from_helper_code(
-                chio_binding_helpers::ErrorCode::DuplicateRequiredPermission
-            ),
-            CHIO_FFI_ERROR_DUPLICATE_REQUIRED_PERMISSION
-        );
-    }
-
-    #[test]
-    fn freeing_empty_and_null_buffers_is_noop() {
-        chio_buffer_free(ChioFfiBuffer {
-            ptr: std::ptr::null_mut(),
-            len: 0,
-        });
-        chio_buffer_free(ChioFfiBuffer {
-            ptr: std::ptr::null_mut(),
-            len: 16,
-        });
-    }
-
-    #[test]
-    fn returned_buffer_can_be_read_modified_and_freed() {
-        let mut value = String::with_capacity(64);
-        value.push_str("data");
-        let buffer = ChioFfiBuffer::from_string(value);
-        assert_eq!(buffer.len, 4);
-        // SAFETY: this buffer owns four initialized bytes and has not been freed.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(buffer.ptr, buffer.len) };
-        assert_eq!(bytes, b"data");
-        bytes[0] = b'D';
-        assert_eq!(bytes, b"Data");
-        chio_buffer_free(buffer);
-    }
-
-    #[test]
-    fn abi_symbol_snapshot_lists_exported_functions() {
-        let snapshot = include_str!("../../../../tests/abi/chio-bindings-ffi.symbols");
-        let expected = [
-            "chio_buffer_free",
-            "chio_canonicalize_json",
-            "chio_ffi_abi_version",
-            "chio_ffi_build_info",
-            "chio_public_key_from_seed_ed25519",
-            "chio_sha256_hex_bytes",
-            "chio_sha256_hex_utf8",
-            "chio_sign_wrapped_json_ed25519",
-            "chio_verify_capability_json",
-            "chio_verify_manifest_json",
-            "chio_verify_receipt_json",
-            "chio_verify_receipt_json_with_trusted_signers",
-            "chio_verify_wrapped_json",
-        ];
-
-        let actual: Vec<&str> = snapshot
-            .lines()
-            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
-            .collect();
-        assert_eq!(actual, expected);
-    }
-
-    fn fixture_receipt_json() -> CString {
-        let (receipt, _) = fixture_allow_receipt();
-        receipt
-    }
-
-    fn fixture_allow_receipt() -> (CString, String) {
-        let fixture: serde_json::Value = match serde_json::from_str(include_str!(
-            "../../../../tests/bindings/vectors/receipt/v1.json"
-        )) {
-            Ok(value) => value,
-            Err(error) => panic!("receipt fixture must parse: {error}"),
-        };
-        let cases = match fixture.get("cases").and_then(serde_json::Value::as_array) {
-            Some(value) => value,
-            None => panic!("receipt fixture cases must be an array"),
-        };
-        let receipt_case = match cases.iter().find(|case| {
-            case.get("id").and_then(serde_json::Value::as_str) == Some("allow_receipt")
-        }) {
-            Some(value) => value,
-            None => panic!("receipt fixture must contain allow_receipt"),
-        };
-        let receipt = match receipt_case.get("receipt") {
-            Some(value) => value,
-            None => panic!("allow_receipt must contain receipt"),
-        };
-        let signer = match receipt
-            .get("kernel_key")
-            .and_then(serde_json::Value::as_str)
-        {
-            Some(value) => value.to_owned(),
-            None => panic!("allow_receipt receipt must contain kernel_key"),
-        };
-        let receipt_json = match serde_json::to_string(receipt) {
-            Ok(value) => value,
-            Err(error) => panic!("receipt fixture case must serialize: {error}"),
-        };
-        (c_string(&receipt_json), signer)
-    }
-
-    fn trusted_signers_json(signer: &str) -> CString {
-        let payload = match serde_json::to_string(&[signer]) {
-            Ok(value) => value,
-            Err(error) => panic!("trusted signer fixture must serialize: {error}"),
-        };
-        c_string(&payload)
-    }
-}
+mod tests;
