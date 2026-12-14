@@ -69,6 +69,7 @@ impl ArenaRuntime {
                     step_id: step.id.clone(),
                     expected: step.expect_verdict,
                     actual: verdict,
+                    reason: response.reason,
                 });
             }
             receipts.push(ArenaReceipt {
@@ -157,6 +158,7 @@ impl ArenaRuntime {
                     step_id: step.step_id.clone(),
                     expected: scenario_step.expect_verdict,
                     actual: verdict,
+                    reason: response.reason,
                 });
             }
             receipts.push(ArenaReceipt {
@@ -220,11 +222,16 @@ pub enum ArenaRuntimeError {
     RequestCountMismatch { requests: usize, steps: usize },
     #[error("runtime request step {actual} does not match scenario step {expected}")]
     StepMismatch { expected: String, actual: String },
-    #[error("runtime step {step_id} produced verdict {actual:?}, expected {expected:?}")]
+    #[error(
+        "runtime step {step_id} produced verdict {actual:?}, expected {expected:?}: {}",
+        reason.as_deref().unwrap_or("no kernel reason")
+    )]
     UnexpectedVerdict {
         step_id: String,
         expected: ScenarioVerdict,
         actual: ScenarioVerdict,
+        /// The kernel's stated reason for the verdict, when it gave one.
+        reason: Option<String>,
     },
     #[error("kernel evaluation failed: {0}")]
     Kernel(#[from] chio_kernel::KernelError),
