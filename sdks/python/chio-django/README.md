@@ -31,6 +31,8 @@ CHIO_EXCLUDE_METHODS = ["OPTIONS"]
 CHIO_RECEIPT_HEADER = "X-Chio-Receipt"
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 ## Settings
 
 - `CHIO_SIDECAR_URL` -- sidecar base URL (default `http://127.0.0.1:9090`).

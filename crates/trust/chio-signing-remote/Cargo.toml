@@ -12,11 +12,12 @@ publish = false
 [dependencies]
 base64 = { workspace = true }
 chio-core-types = { workspace = true }
+chio-egress-contract = { workspace = true, features = ["ureq-egress"] }
 hex = { workspace = true }
 rand_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-ureq = { version = "2.10", features = ["json"] }
+ureq = { workspace = true }
 url = { workspace = true }
 zeroize = { workspace = true }
 

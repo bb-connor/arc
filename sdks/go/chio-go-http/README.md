@@ -22,6 +22,7 @@ go get github.com/backbay-labs/chio/sdks/go/chio-go-http
 
 Requires Go 1.26.9 or newer and a running Chio sidecar (defaults to
 `http://127.0.0.1:9090`).
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ## Quickstart
 

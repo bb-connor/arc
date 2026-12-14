@@ -17,6 +17,7 @@ JOBS = yaml.safe_load((ROOT / ".github/workflows/process-workers.yml").read_text
 MEMBERS = (
     "chio",
     "chio-docker-adapter",
+    "chio-loopback-tls-bridge",
     "chio-repository-adapter",
     "chio-broker-mcp",
     "chio-secret-broker-test",
@@ -198,6 +199,7 @@ class ProcessConsumerJobsTests(unittest.TestCase):
                 (
                     None,
                     "CHIO_DOCKER_ADAPTER",
+                    "CHIO_LOOPBACK_TLS_BRIDGE",
                     "CHIO_REPOSITORY_ADAPTER",
                     "CHIO_BROKER_MCP_TOOL",
                     "CHIO_BROKER_TEST_BINARY",
@@ -260,6 +262,7 @@ class ProcessConsumerJobsTests(unittest.TestCase):
                 set(paths),
                 {
                     "CHIO_DOCKER_ADAPTER",
+                    "CHIO_LOOPBACK_TLS_BRIDGE",
                     "CHIO_REPOSITORY_ADAPTER",
                     "CHIO_BROKER_MCP_TOOL",
                     "CHIO_BROKER_TEST_BINARY",

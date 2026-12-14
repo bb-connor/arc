@@ -155,6 +155,7 @@ tokio = { version = "1", features = ["full"] }
 thiserror = "1"
 miette = { version = "7.6.0", features = ["fancy"] }
 chrono = "0.4"
+time = { version = "0.3", default-features = false, features = ["std"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-65"] }
 frost-ed25519 = { version = "3.0.0", default-features = false, features = ["serialization"] }
@@ -182,14 +183,19 @@ chacha20poly1305 = "0.10"
 ryu = "1"
 sha2 = "0.10"
 reqwest = { version = "0.13.2", default-features = false }
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
+webpki-root-certs = "1"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "aws_lc_rs_unstable", "pem"] }
 rusqlite = { version = "0.39", features = ["bundled"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
 rs_merkle = "1.5"
 uuid = "1"
 url = "2"
+# Blocking HTTP client. No `rustls` feature (it bundles a crypto provider and
+# `webpki-roots`): every agent takes its provider and roots from `chio-tls`.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "json"] }
 webauthn-rs = "=0.5.2"
 webauthn-rs-proto = "=0.5.2"
 proptest = "1.10"
@@ -353,6 +359,8 @@ chio-security-kernel = { version = "=0.1.0", path = "crates/security/chio-securi
 chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-semantic-contracts" }
 chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
+chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
+chio-pki = { version = "=0.1.0", path = "crates/security/chio-pki" }
 chio-secret-broker = { version = "=0.1.0", path = "crates/security/chio-secret-broker" }
 chio-siem = { version = "=0.1.0", path = "crates/observability/chio-siem" }
 chio-sqlite-file-identity = { version = "=0.1.0", path = "crates/platform/chio-sqlite-file-identity" }

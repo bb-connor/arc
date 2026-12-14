@@ -1961,6 +1961,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "base64-simd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2833,7 +2839,7 @@ dependencies = [
  "futures-util",
  "p256 0.13.2",
  "p384",
- "pem",
+ "pem 3.0.6",
  "rcgen 0.13.2",
  "regex",
  "rustls-pki-types",
@@ -4838,6 +4844,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chio-pki"
+version = "0.1.0"
+dependencies = [
+ "chio-tls",
+ "rcgen 0.14.12",
+ "rustls",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "time",
+ "x509-parser 0.16.0",
+ "zeroize",
+]
+
+[[package]]
 name = "chio-policy"
 version = "0.1.0"
 dependencies = [
@@ -5549,6 +5570,18 @@ dependencies = [
  "chio-pheromone-runtime",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chio-tls"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rcgen 0.14.12",
+ "rustls",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "webpki-root-certs",
 ]
 
 [[package]]
@@ -9036,7 +9069,7 @@ dependencies = [
  "n0-future",
  "noq",
  "postcard",
- "rcgen 0.14.8",
+ "rcgen 0.14.12",
  "rustls",
  "serde",
  "smallvec",
@@ -9255,7 +9288,7 @@ checksum = "5a87cc7a48537badeae96744432de36f4be2b4a34a05a5ef32e9dd8a1c169dde"
 dependencies = [
  "base64 0.22.1",
  "js-sys",
- "pem",
+ "pem 3.0.6",
  "ring",
  "serde",
  "serde_json",
@@ -10748,6 +10781,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pem"
+version = "4.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+dependencies = [
+ "base64 0.23.1",
+ "serde_core",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11776,7 +11819,7 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
 dependencies = [
- "pem",
+ "pem 3.0.6",
  "ring",
  "rustls-pki-types",
  "time",
@@ -11785,16 +11828,18 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.14.8"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57f6d249aad744e274e682777a50283a225a32705394ee6d5fcc01efa25e4055"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
- "pem",
+ "aws-lc-rs",
+ "pem 4.0.1",
  "ring",
  "rustls-pki-types",
  "time",
  "x509-parser 0.18.1",
  "yasna 0.6.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -12286,9 +12331,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -13109,7 +13154,7 @@ dependencies = [
  "oci-client",
  "openidconnect",
  "p256 0.13.2",
- "pem",
+ "pem 3.0.6",
  "pkcs8 0.10.2",
  "regex",
  "reqwest 0.13.2",
@@ -14293,7 +14338,7 @@ dependencies = [
  "hex",
  "log",
  "olpc-cjson",
- "pem",
+ "pem 3.0.6",
  "percent-encoding",
  "rustls",
  "serde",
@@ -16521,6 +16566,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs 0.7.2",
+ "aws-lc-rs",
  "data-encoding",
  "der-parser 10.0.0",
  "lazy_static",

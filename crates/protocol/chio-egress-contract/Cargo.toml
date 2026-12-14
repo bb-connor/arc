@@ -13,6 +13,7 @@ name = "chio_egress_contract"
 
 [dependencies]
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
+chio-tls = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
@@ -20,29 +21,41 @@ url = { workspace = true }
 http = { version = "1", optional = true }
 reqwest = { workspace = true, default-features = false, features = ["form", "json", "query", "rustls"], optional = true }
 tokio = { workspace = true, features = ["net"], optional = true }
-ureq = { version = "2.10", optional = true }
-webpki-roots = { version = "0.26", optional = true }
+ureq = { workspace = true, optional = true }
 
 [features]
 default = []
 # Opt-in helper that wraps a `reqwest` dispatch with `HttpEgressContract`
 # enforcement on the initial URL, on every redirect, and on observed response
 # size. Callers that depend on this feature get `send_with_contract`.
-reqwest-egress = ["dep:http", "dep:reqwest", "dep:serde_json", "dep:tokio"]
+reqwest-egress = ["dep:chio-tls", "dep:http", "dep:reqwest", "dep:serde_json", "dep:tokio"]
 # Blocking ureq helper: `BlockingContractAgent` enforces the contract on the
 # request URL, on every resolved address, and on the response size, and never
 # follows redirects.
-ureq-egress = ["dep:ureq", "dep:webpki-roots"]
+ureq-egress = ["dep:chio-tls", "dep:ureq"]
 
 [[test]]
 name = "ureq_proxy_env"
 required-features = ["ureq-egress"]
 
+[[test]]
+name = "external_profile_reqwest"
+required-features = ["reqwest-egress"]
+
+[[test]]
+name = "external_profile_ureq"
+required-features = ["ureq-egress"]
+
+[[test]]
+name = "ureq_extra_roots_env"
+required-features = ["ureq-egress"]
+
 [dev-dependencies]
-rcgen = "0.13"
+chio-pki = { workspace = true, features = ["fixtures"] }
 serde_json = { workspace = true }
-reqwest = { workspace = true, default-features = false, features = ["rustls", "http2"] }
+reqwest = { workspace = true, default-features = false, features = ["blocking", "rustls", "http2"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-rustls = { workspace = true }
 
 [lints]
 workspace = true

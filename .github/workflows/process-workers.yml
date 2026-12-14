@@ -248,11 +248,12 @@ jobs:
           mkdir -p "$bundle"
           install -m 755 target/docker-release/chio "$bundle/chio"
           install -m 755 "$CHIO_DOCKER_ADAPTER" "$bundle/chio-docker-adapter"
+          install -m 755 "$CHIO_LOOPBACK_TLS_BRIDGE" "$bundle/chio-loopback-tls-bridge"
           install -m 755 "$CHIO_REPOSITORY_ADAPTER" "$bundle/chio-repository-adapter"
           install -m 755 "$CHIO_BROKER_MCP_TOOL" "$bundle/chio-broker-mcp"
           install -m 755 "$CHIO_BROKER_TEST_BINARY" "$bundle/chio-secret-broker-test"
           archive="$RUNNER_TEMP/native-consumer-binaries.tar.gz"
-          tar -C "$bundle" -czf "$archive" chio chio-docker-adapter chio-repository-adapter chio-broker-mcp chio-secret-broker-test
+          tar -C "$bundle" -czf "$archive" chio chio-docker-adapter chio-loopback-tls-bridge chio-repository-adapter chio-broker-mcp chio-secret-broker-test
           archive_sha256=$(sha256sum "$archive" | cut -d' ' -f1)
           printf 'sha256=%s\n' "$archive_sha256" >> "$GITHUB_OUTPUT"
       - name: Preserve prepared native binaries
@@ -318,7 +319,7 @@ jobs:
           bundle="$RUNNER_TEMP/installed-native-binaries"
           mkdir -p "$bundle"
           tar -xzf "$archive" -C "$bundle" --no-same-owner --no-same-permissions
-          for binary in chio chio-docker-adapter chio-repository-adapter chio-broker-mcp chio-secret-broker-test; do
+          for binary in chio chio-docker-adapter chio-loopback-tls-bridge chio-repository-adapter chio-broker-mcp chio-secret-broker-test; do
             test -f "$bundle/$binary"
             test -x "$bundle/$binary"
           done
@@ -326,6 +327,7 @@ jobs:
           install -m 755 "$bundle/chio" target/docker-release/chio
           {
             printf 'CHIO_DOCKER_ADAPTER=%s/chio-docker-adapter\n' "$bundle"
+            printf 'CHIO_LOOPBACK_TLS_BRIDGE=%s/chio-loopback-tls-bridge\n' "$bundle"
             printf 'CHIO_REPOSITORY_ADAPTER=%s/chio-repository-adapter\n' "$bundle"
             printf 'CHIO_BROKER_MCP_TOOL=%s/chio-broker-mcp\n' "$bundle"
             printf 'CHIO_BROKER_TEST_BINARY=%s/chio-secret-broker-test\n' "$bundle"
