@@ -68,6 +68,7 @@
     {"file": "spec/schemas/chio-finding/v1/bond-backing.schema.json", "pointer": "/$defs/ed25519PublicKey", "def": "keyId"},
     {"file": "spec/schemas/chio-finding/v1/bond-backing.schema.json", "pointer": "/$defs/ed25519Signature", "def": "signature"},
     {"file": "spec/schemas/chio-finding/v1/bond-observation-request.schema.json", "pointer": "/$defs/keyId", "def": "keyId"},
+    {"file": "spec/schemas/chio-finding/v1/bond-observation-response.schema.json", "pointer": "/$defs/keyId", "def": "keyId"},
     {"file": "spec/schemas/chio-finding/v1/challenge-enforcement.schema.json", "pointer": "/$defs/ed25519PublicKey", "def": "keyId"},
     {"file": "spec/schemas/chio-finding/v1/challenge-enforcement.schema.json", "pointer": "/properties/signature", "def": "signature"},
     {"file": "spec/schemas/chio-finding/v1/challenge-outcome.schema.json", "pointer": "/$defs/ed25519PublicKey", "def": "keyId"},
