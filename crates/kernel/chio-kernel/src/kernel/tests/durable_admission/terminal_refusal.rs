@@ -427,7 +427,7 @@ fn terminal_refusal_replay_requires_its_canonical_receipt() -> TestResult {
         request,
         store,
         calls,
-        original,
+        original: _,
     } = enrolled(
         "refusal-receipt-absent",
         make_config(),

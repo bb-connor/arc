@@ -608,7 +608,6 @@ fn operation_owned_hook_is_refused_and_released(
         request,
         store,
         invocations,
-        snapshot,
         ..
     } = claim_fixture(
         "runtime-claim-refused-metadata",

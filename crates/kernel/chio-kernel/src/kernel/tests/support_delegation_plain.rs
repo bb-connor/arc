@@ -1,4 +1,5 @@
 use super::*;
+use chio_core_types::crypto::Signer as _;
 pub(super) fn make_chain_bound_plain_capability(
     kernel: &ChioKernel,
     id: &str,

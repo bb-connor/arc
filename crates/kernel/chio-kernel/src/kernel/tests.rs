@@ -118,7 +118,7 @@ use support::{
     make_chain_bound_capability, make_chain_bound_delegation_link, make_config,
     make_direct_attenuated_capability, make_elicited_content, make_grant, make_kernel,
     make_keypair, make_operation_context, make_request, make_request_with_arguments, make_scope,
-    make_signed_receipt, make_v2_delegated_child, receipt_slot_key, session_capability_list,
+    make_signed_receipt, make_v2_delegated_child, session_capability_list,
     session_completion, session_prompt_get, session_prompt_list, session_resource_list,
     session_resource_read, session_root_list,
     session_tool_call, set_capability_trust_root_for_scope, tool_call_stream_output,
