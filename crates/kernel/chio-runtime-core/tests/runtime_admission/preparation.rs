@@ -86,14 +86,13 @@ fn invalid_core_preparation_never_updates_trust_floor() -> TestResult {
         "request_binding_mismatch",
         "missing_destructive_lease",
         "missing_governance_receipt",
-        "runtime_pheromone_policy_deny",
+        "destructive_admission_gate_unavailable",
     ] {
         let inner = InMemoryRuntimeAdmissionStore::new();
         let (mut request, extra_metadata) = preparation_request(&inner, true)?;
         let mut original = inner.bundle("adm-live-1")?.ok_or("original bundle")?;
         let mut first_bundle = original.clone();
         let mut admission_profile = profile();
-        let mut strength = 0.10;
         match expected_code {
             "unsupported_profile_schema" => admission_profile.schema = "invalid-profile".into(),
             "stale_profile" => admission_profile.expires_at_unix_ms = 1_800_000_001_000,
@@ -101,14 +100,22 @@ fn invalid_core_preparation_never_updates_trust_floor() -> TestResult {
             "admission_bundle_id_mismatch" => first_bundle.admission_id = "adm-other".into(),
             "host_kernel_mismatch" => admission_profile.local_kernel_id = "other-kernel".into(),
             "request_binding_mismatch" => first_bundle.binding.request_id = "other-request".into(),
-            "missing_destructive_lease" => first_bundle.lease_id = None,
-            "missing_governance_receipt" => first_bundle.governance_receipt_id = None,
-            "runtime_pheromone_policy_deny" => strength = 0.95,
+            "missing_destructive_lease" => {
+                first_bundle.destructive = true;
+                first_bundle.lease_id = None;
+            }
+            "missing_governance_receipt" => {
+                first_bundle.destructive = true;
+                first_bundle.governance_receipt_id = None;
+            }
+            "destructive_admission_gate_unavailable" => first_bundle.destructive = true,
             _ => return Err("unhandled invalid preparation case".into()),
         }
         let swarm_only = matches!(
             expected_code,
-            "missing_destructive_lease" | "missing_governance_receipt"
+            "missing_destructive_lease"
+                | "missing_governance_receipt"
+                | "destructive_admission_gate_unavailable"
         );
         if swarm_only {
             // The treaty DSSE independently requires its original lease and
@@ -136,12 +143,9 @@ fn invalid_core_preparation_never_updates_trust_floor() -> TestResult {
         let mut store = PreparationStore::new(inner.clone());
         store.bundle_snapshots = Some((first_bundle, original));
         let observer = store.clone();
-        let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
-            signed_policy_inputs(strength)?;
+        let (signed_trust, trusted) = signed_trust_inputs()?;
         let hook = ChioRuntimeAdmissionHook::new(admission_profile, store, uninstalled_binding()?)
             .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights)
             .with_swarm_witness_keys(trusted_swarm_witness_keys())
             .with_swarm_graph_source(retained_swarm_graphs(&runtime_swarm_bundle(false)?));
 

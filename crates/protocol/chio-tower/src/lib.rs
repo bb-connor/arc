@@ -12,18 +12,26 @@
 //! # Example with Tower service
 //!
 //! ```rust
+//! use std::sync::Arc;
+//! use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+//! use chio_http_core::HttpAuthoritySigners;
 //! use chio_tower::ChioLayer;
-//! use chio_core_types::crypto::Keypair;
 //! use tower::Layer;
 //!
-//! let keypair = Keypair::generate();
-//! let layer = ChioLayer::new(keypair, "policy-hash-abc".to_string());
+//! let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+//! let signers = HttpAuthoritySigners {
+//!     receipt: signer(AuthorityRole::Receipt),
+//!     dispatch: signer(AuthorityRole::Dispatch),
+//!     capability: signer(AuthorityRole::Capability),
+//! };
+//! let layer = ChioLayer::new(signers, "policy-hash-abc".to_string())?;
 //!
 //! // Wrap any tower Service with Chio evaluation.
 //! let inner = tower::service_fn(|_req: http::Request<http_body_util::Full<bytes::Bytes>>| async {
 //!     Ok::<_, Box<dyn std::error::Error + Send + Sync>>(http::Response::new(()))
 //! });
 //! let _service = layer.layer(inner);
+//! # Ok::<(), chio_tower::ChioTowerError>(())
 //! ```
 
 #![forbid(unsafe_code)]

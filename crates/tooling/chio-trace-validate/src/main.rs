@@ -58,7 +58,7 @@ fn run() -> Result<(), TraceError> {
     let trusted_observer_keys = args
         .trusted_keys
         .iter()
-        .map(|key| PublicKey::from_hex(key).map_err(TraceError::from))
+        .map(|key| PublicKey::from_text(key).map_err(TraceError::from))
         .collect::<Result<Vec<_>, _>>()?;
     let report = validate_file(&ValidationOptions {
         log_path: args.log,

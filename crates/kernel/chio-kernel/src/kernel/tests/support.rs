@@ -55,6 +55,21 @@ pub(super) fn make_signed_receipt(snapshot: &KernelAuthoritySnapshot, id: &str) 
     .expect("sign receipt")
 }
 
+/// The kernel's installed Receipt slot key, resolved from its authority
+/// snapshot rather than from any receipt it signed.
+pub(super) fn kernel_receipt_key(kernel: &ChioKernel) -> PublicKey {
+    receipt_slot_key(&kernel.authority_snapshot())
+}
+
+/// The Receipt slot key installed in `snapshot`.
+pub(super) fn receipt_slot_key(snapshot: &KernelAuthoritySnapshot) -> PublicKey {
+    snapshot
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == AuthorityRole::Receipt).then(|| key.clone()))
+        .expect("installed Receipt slot")
+}
+
 pub(super) fn unique_receipt_db_path(prefix: &str) -> std::path::PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -103,9 +103,9 @@ impl WatermarkFixture {
         );
         let record = create_marker(&registry, "watermark-a-v1", 1, None);
         arm_marker(&registry, "watermark-a-v1");
-        let signer = Ed25519Backend::new(Keypair::from_seed(&[62_u8; 32]));
+        let signer = Keypair::from_seed(&[62_u8; 32]);
         let keys = Arc::new(SigningKeys(TrustedWatermarkKey {
-            public_key: signer.keypair().public_key(),
+            public_key: signer.public_key(),
             status: WatermarkKeyStatus::Active,
             not_before_unix_ms: 900,
             signing_cutoff_unix_ms: 2_000,
@@ -372,7 +372,7 @@ fn a_retried_request_with_two_inactive_tokens_keeps_both_first_observations() {
 
 fn other_principal(request: &ToolCallRequest) -> ToolCallRequest {
     ToolCallRequest {
-        agent_id: Keypair::from_seed(&[63_u8; 32]).public_key().to_hex(),
+        agent_id: Keypair::from_seed(&[63_u8; 32]).public_key().id().to_hex(),
         ..request.clone()
     }
 }

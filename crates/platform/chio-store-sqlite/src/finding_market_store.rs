@@ -1496,7 +1496,6 @@ impl SqliteFindingMarketStore {
 
 struct FindingRow {
     artifact_json: String,
-    artifact_sha256: String,
     artifact_ref: SignedBodyRef,
     topic: String,
     context_sha256: String,
@@ -1551,7 +1550,6 @@ fn load_finding_row_tx(
         .map_err(|_| invariant("stored finding artifact_ref is not a body ref"))?;
     Ok(Some(FindingRow {
         artifact_json,
-        artifact_sha256,
         artifact_ref,
         topic,
         context_sha256,

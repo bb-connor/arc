@@ -5,20 +5,18 @@ use chio_test_support::prelude::*;
 
 use std::sync::Arc;
 
-use chio_core_types::{
-    sha256, AuthorityRole, KeyId, RoleSigner, SealSignature, SEAL_SIGNATURE_LEN,
-};
+use chio_core_types::{sha256, AuthorityRole, RoleSigner};
 use chio_keyring::{
     ActiveKeyAuthorization, KeyLogAuthorizations, KeyLogOperation, KeyStatus, KeyringError,
     KeyringSigningRouter, LogPosition, RecoveryAuthorization, RecoveryAuthorizerId,
-    SealedKeyLogHead, SignedKeyLogEvent, WitnessRosterId,
+    SignedKeyLogEvent, WitnessRosterId,
 };
 
 #[path = "support/log.rs"]
 mod log_fixture;
 mod support;
 
-use log_fixture::{LogFixture, RECOVERY_IDS, ROSTER_ID};
+use log_fixture::{seal_evidence, LogFixture, RECOVERY_IDS, ROSTER_ID};
 use support::{keypair, private_tempdir, trusted_temp_path, LOG_ROLE_SCHEMA};
 
 /// Genesis of `old` and a `Suspend` of it by the quorum.
@@ -476,9 +474,8 @@ fn recover_must_name_the_suspended_key_and_the_configured_policy() {
 }
 
 #[test]
-#[ignore = "pq-cutover-freeze: seal delegation id (held on w2a B1)"]
 fn sealed_recover_lifts_it() {
-    // B1: a seal under a delegated key on the head that includes the
+    // A seal under a delegated key on the head that includes the
     // `Recover` makes it take effect: the suspended key becomes `Revoked`
     // at the earlier of its two positions, and the new key signs.
     let fixture = LogFixture::new();
@@ -488,14 +485,7 @@ fn sealed_recover_lifts_it() {
     fixture.append_witnessed(&store, &suspend);
     let recover = fixture.recover(&suspend, &fixture.old.public_key(), 3_000);
     let head = fixture.append_witnessed(&store, &recover);
-    store
-        .attach_seal(SealedKeyLogHead {
-            checkpoint_sequence: head.body.checkpoint_sequence,
-            checkpoint_hash: head.checkpoint_hash().test_unwrap(),
-            seal_key_id: KeyId::from_bytes([0x33; 32]),
-            seal: SealSignature::from_bytes(&[0u8; SEAL_SIGNATURE_LEN]).test_unwrap(),
-        })
-        .test_unwrap();
+    store.attach_seal(seal_evidence(&head)).test_unwrap();
     let state = store.load_state().test_unwrap().test_unwrap();
     assert_eq!(
         state.active_signing_key().test_unwrap().key_id,

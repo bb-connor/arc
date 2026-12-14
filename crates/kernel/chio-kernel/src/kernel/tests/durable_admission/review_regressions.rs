@@ -1,6 +1,7 @@
 use super::review_boundaries::ReviewFixture;
 use super::*;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 struct ToggleExactOutputGuard {
     live: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -383,16 +384,13 @@ fn durable_server_url_elicitation_finalizes_the_pool_claim() {
     use crate::finding_pool::FindingPoolLedger;
 
     let (mut kernel, request, store, _invocations) =
-        durable_admission_fixture("durable-url-elicit-pool-release-crash");
+        finding_pool_durable_fixture("durable-url-elicit-pool-release-crash", |_| {});
     kernel.register_tool_server(Box::new(DurableUrlElicitationServer {
         store: store.clone(),
     }));
     kernel
         .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
         .expect("pool mutation receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[93; 32]))
-        .expect("pool mutation receipt authority");
     let ledger = std::sync::Arc::new(RecordingLedger::default());
     kernel
         .set_finding_pool_ledger(ledger.clone())
@@ -446,13 +444,10 @@ fn durable_startup_reconciliation_rejects_late_pool_ledger_installation() {
     use crate::finding_pool::FindingPoolLedgerError;
 
     let (mut kernel, _request, _store, _invocations) =
-        durable_admission_fixture("late-pool-ledger-installation");
+        finding_pool_durable_fixture("late-pool-ledger-installation", |_| {});
     kernel
         .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
         .expect("pool mutation receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[95; 32]))
-        .expect("pool mutation receipt authority");
     kernel
         .reconcile_durable_admission_startup()
         .expect("complete startup reconciliation before pool configuration");
@@ -470,14 +465,11 @@ fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
     use crate::finding_pool::tests::{funding, purchase, RecordingLedger};
 
     let (mut kernel, _request, _store, _invocations) =
-        durable_admission_fixture("startup-pool-outbox-drain");
+        finding_pool_durable_fixture("startup-pool-outbox-drain", |_| {});
     let projection = AdmissionReceiptProjectionStore::default();
     kernel
         .set_receipt_store(Box::new(projection.clone()))
         .expect("pool mutation receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[97; 32]))
-        .expect("pool mutation receipt authority");
     let ledger = std::sync::Arc::new(RecordingLedger::default());
     kernel
         .set_finding_pool_ledger(ledger.clone())
@@ -522,25 +514,12 @@ fn configured_pool_ledger_freezes_the_durable_admission_runtime() {
     use crate::admission_operation::AdmissionOperationError;
     use crate::finding_pool::tests::RecordingLedger;
 
-    let ReviewFixture {
-        mut kernel,
-        store,
-        enrollment,
-        ..
-    } = ReviewFixture::new(
-        "pool-freezes-durable-admission-runtime",
-        b"durable-admission-test-policy",
-        chio_test_support::clock::clock(),
-        TestAdmissionEnrollment::empty(),
-        |_| {},
-    )
-    .expect("enrolled durable runtime");
+    let (mut kernel, _request, store, _invocations) =
+        finding_pool_durable_fixture("pool-freezes-durable-admission-runtime", |_| {});
+    let enrollment = TestAdmissionEnrollment::empty();
     kernel
         .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
         .expect("pool mutation receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[96; 32]))
-        .expect("pool mutation receipt authority");
     kernel
         .set_finding_pool_ledger(std::sync::Arc::new(RecordingLedger::default()))
         .expect("qualified finding pool ledger");
@@ -562,29 +541,16 @@ fn pool_ledger_allows_the_initial_durable_admission_runtime() {
     use crate::admission_operation::AdmissionOperationError;
     use crate::finding_pool::tests::RecordingLedger;
 
-    let ReviewFixture {
-        mut kernel,
-        store,
-        enrollment,
-        ..
-    } = ReviewFixture::new(
-        "pool-before-durable-runtime",
-        b"pool-before-durable-runtime",
-        chio_test_support::clock::clock(),
-        TestAdmissionEnrollment::empty(),
-        |kernel| {
+    let (mut kernel, _request, store, _invocations) =
+        finding_pool_durable_fixture("pool-before-durable-runtime", |kernel| {
             kernel
                 .set_receipt_store(Box::new(AdmissionReceiptProjectionStore::default()))
                 .expect("pool mutation receipt store");
             kernel
-                .set_finding_pool_receipt_authority(Keypair::from_seed(&[97; 32]))
-                .expect("pool mutation receipt authority");
-            kernel
                 .set_finding_pool_ledger(std::sync::Arc::new(RecordingLedger::default()))
                 .expect("qualified finding pool ledger");
-        },
-    )
-    .expect("initial durable runtime after the pool ledger");
+        });
+    let enrollment = TestAdmissionEnrollment::empty();
     assert_eq!(
         kernel.set_durable_admission_store(
             store.clone(),
@@ -619,10 +585,12 @@ fn nested_durable_url_elicitation_terminalizes_as_outcome_unknown() {
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
         .expect("begin parent request");
     let mut client = NoopNestedFlowClient;
+    let snapshot = kernel.authority_snapshot();
 
     let incident =
         super::unknown_incident_assertions::IncidentOrigin::before_dispatch(&kernel, &request);
     assert_durable_url_elicitation(kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&snapshot),
         &parent_context,
         &request,
         &mut client,
@@ -638,6 +606,7 @@ fn nested_durable_url_elicitation_terminalizes_as_outcome_unknown() {
     assert_unknown_replay(
         &incident,
         kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
             &parent_context,
             &request,
             &mut client,
@@ -650,6 +619,7 @@ fn nested_durable_url_elicitation_terminalizes_as_outcome_unknown() {
     assert_unknown_replay(
         &incident,
         kernel.evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
             &parent_context,
             &request,
             &mut client,
@@ -672,7 +642,7 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
     let (kernel, request, store, invocations) = durable_admission_fixture(request_id);
     let session_id = kernel
         .open_session(
-            request.capability.subject.id().to_hex(),
+            request.capability.subject.to_hex(),
             vec![request.capability.clone()],
         )
         .expect("tenant session");
@@ -688,7 +658,7 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
     let context = make_operation_context(
         &session_id,
         request_id,
-        &request.capability.subject.id().to_hex(),
+        &request.capability.subject.to_hex(),
     );
     kernel
         .begin_session_request(&context, OperationKind::ToolCall, true)
@@ -709,7 +679,7 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
     );
     assert!(response
         .receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&kernel_receipt_key(&kernel))
         .expect("signed receipt"));
     assert_eq!(
         store
@@ -767,16 +737,9 @@ fn startup_recovery_rejects_a_changed_post_return_plan() {
     recovered_config.authorities = authorities;
     recovered_config.capability_trust_roots = snapshot.capability_trust_roots().clone();
     recovered_config.policy_hash = sha256_hex(b"durable-admission-test-policy");
-    let original = crate::kernel::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel,
-        &snapshot,
-        &request,
-        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-    )
-    .expect("original evaluation");
     store.fail_next_evaluation_begin();
     kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("injected finalization crash");
     assert_eq!(
         store.operation().state(),
@@ -932,9 +895,21 @@ fn an_unrelated_cumulative_grant_does_not_withdraw_an_exempt_admission() {
         )
         .expect("matching grant");
         let snapshot = kernel.authority_snapshot();
+        let verified = kernel
+            .verify_capability_full_pre_admit(
+                &snapshot,
+                &capability,
+                None,
+                kernel
+                    .read_authority_time()
+                    .expect("trusted authority time")
+                    .as_secs(),
+            )
+            .expect("verified capability");
         kernel
             .begin_durable_tool_admission(
                 &snapshot,
+                &verified,
                 crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
                 &request,
                 &matching,
@@ -983,9 +958,16 @@ fn a_missing_nested_session_root_compensates_the_durable_admission() {
         &request.agent_id,
     );
     let mut client = NoopNestedFlowClient;
+    let snapshot = kernel.authority_snapshot();
 
     let response = kernel
-        .evaluate_tool_call_with_nested_flow_client(&parent_context, &request, &mut client, None)
+        .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
+            &parent_context,
+            &request,
+            &mut client,
+            None,
+        )
         .expect("missing session roots must fail closed as a deny, not propagate");
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -1002,7 +984,10 @@ fn a_missing_nested_session_root_compensates_the_durable_admission() {
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch
     );
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     let metadata = response.receipt.metadata.as_ref().unwrap();
     assert_eq!(
         metadata

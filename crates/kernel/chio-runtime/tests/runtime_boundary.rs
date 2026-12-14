@@ -195,13 +195,6 @@ fn runtime_cli_helper_parsers_return_chio_errors() {
 
 #[test]
 fn runtime_cli_hash_helpers_return_chio_error_results() {
-    fn accepts_peer_weights_hash_helper(
-        _helper: fn(
-            &chio_runtime::RuntimePeerWeights,
-        ) -> Result<String, chio_runtime::ChioRuntimeError>,
-    ) {
-    }
-
     fn accepts_orchestration_profile_hash_helper(
         _helper: fn(
             &chio_runtime::RuntimeOrchestrationProfile,
@@ -209,7 +202,6 @@ fn runtime_cli_hash_helpers_return_chio_error_results() {
     ) {
     }
 
-    accepts_peer_weights_hash_helper(chio_runtime::runtime_peer_weights_sha256);
     accepts_orchestration_profile_hash_helper(chio_runtime::runtime_orchestration_profile_sha256);
 }
 
@@ -262,7 +254,6 @@ fn runtime_cli_helper_reexports_are_not_runtime_core_reexports() {
         "runtime_supervisor_profile_from_json",
         "runtime_artifact_retention_profile_from_json",
         "runtime_provider_bindings_from_json",
-        "runtime_peer_weights_sha256",
         "runtime_orchestration_profile_sha256",
         "runtime_run_contract_sha256",
         "build_runtime_orchestration_plan",

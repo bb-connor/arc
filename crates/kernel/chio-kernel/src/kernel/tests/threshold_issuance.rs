@@ -26,8 +26,6 @@ struct Fixture {
     store: StdArc<TestAdmissionOperationStore>,
     invocations: StdArc<AtomicU64>,
     snapshot: StdArc<KernelAuthoritySnapshot>,
-    verified: chio_kernel_core::VerifiedCapability,
-    enrollment: StdArc<TestAdmissionEnrollment>,
     issuer: KeyId,
     subject: KeyId,
     receipt_pin: PublicKey,
@@ -188,8 +186,6 @@ impl Fixture {
             store,
             invocations,
             snapshot,
-            verified,
-            enrollment,
             issuer,
             subject: subject.id(),
             receipt_pin,
@@ -197,18 +193,6 @@ impl Fixture {
             approver,
             vote_keys,
         })
-    }
-
-    // Issue a fresh one-use borrow for each attempt against the original
-    // enrollment, including both replays and attempts that must be refused.
-    fn direct_attempt(&self) -> Result<OriginalEvaluationAuthority<'_>, KernelError> {
-        OriginalEvaluationAuthority::for_test_cumulative_evaluation(
-            &self.kernel,
-            &self.snapshot,
-            &self.request,
-            &self.verified,
-            &self.enrollment,
-        )
     }
 
     fn verify_proposal(&self, proposal: &ThresholdApprovalProposal) -> TestResult {
@@ -221,7 +205,7 @@ impl Fixture {
     fn pending(&mut self) -> TestResult<ThresholdApprovalProposal> {
         let response = self
             .kernel
-            .evaluate_tool_call_blocking(self.direct_attempt()?, &self.request)?;
+            .evaluate_tool_call_blocking(&self.request)?;
         assert_eq!(
             response.verdict,
             Verdict::PendingApproval,
@@ -365,7 +349,7 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
 
     let initial = fixture
         .kernel
-        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
+        .evaluate_tool_call_blocking(&fixture.request)?;
     assert_eq!(initial.verdict, Verdict::Deny);
     assert_eq!(
         initial.reason.as_deref(),
@@ -417,7 +401,7 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
     for _ in 0..2 {
         let replay = fixture
             .kernel
-            .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)?;
+            .evaluate_tool_call_blocking(&fixture.request)?;
         assert_eq!(replay.request_id, initial.request_id);
         assert_eq!(replay.verdict, initial.verdict);
         assert_eq!(replay.reason, initial.reason);
@@ -524,7 +508,7 @@ impl Fixture {
         for _ in 0..2 {
             let response = self
                 .kernel
-                .evaluate_tool_call_blocking(self.direct_attempt()?, &self.request)?;
+                .evaluate_tool_call_blocking(&self.request)?;
             assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
             assert_eq!(self.invocations.load(Ordering::SeqCst), 1);
             assert_eq!(
@@ -596,7 +580,7 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
     let receipts = fixture.kernel.receipt_log().len();
     let error = fixture
         .kernel
-        .evaluate_tool_call_blocking(fixture.direct_attempt()?, &fixture.request)
+        .evaluate_tool_call_blocking(&fixture.request)
         .expect_err("changed policy cannot terminalize the pending approval");
     assert!(
         matches!(error, KernelError::GovernedTransactionDenied(ref reason)

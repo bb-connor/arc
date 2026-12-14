@@ -28,6 +28,7 @@ pub(super) struct BuyerReviewRuntimeReportContext<'a> {
     pub(super) trust_bundle_sha256: &'a str,
     pub(super) verification_context_sha256: &'a str,
     pub(super) artifact_refs: &'a [BuyerAttestationReviewArtifactRef],
+    pub(super) trusted_receipt_keys: &'a chio_kernel::receipt_store::TrustedKernelKeys,
 }
 
 pub(super) fn verify_buyer_review_runtime_reports(
@@ -48,6 +49,7 @@ pub(super) fn verify_buyer_review_runtime_reports(
         trust_bundle_sha256,
         verification_context_sha256,
         artifact_refs,
+        trusted_receipt_keys,
     } = context;
     if validate_runtime_workflow_run_report(runtime_run_report).is_err()
         || validate_runtime_proof_regeneration_report(proof_regeneration_report).is_err()
@@ -107,7 +109,11 @@ pub(super) fn verify_buyer_review_runtime_reports(
     if !workflow_receipt_contains_step_hash(workflow_receipt, &step.workflow_step_sha256)? {
         return Err("chio_buyer_review_runtime_report_mismatch");
     }
-    if !proof_package_contains_signed_receipt(proof_package, &step.tool_receipt_sha256)? {
+    if !proof_package_contains_signed_receipt(
+        proof_package,
+        &step.tool_receipt_sha256,
+        trusted_receipt_keys,
+    )? {
         return Err("chio_buyer_review_proof_package_mismatch");
     }
     if let Some(parent_receipt_sha256) = step.parent_receipt_sha256.as_deref() {
@@ -116,6 +122,7 @@ pub(super) fn verify_buyer_review_runtime_reports(
             workflow_receipt,
             &step.workflow_step_sha256,
             parent_receipt_sha256,
+            trusted_receipt_keys,
         )? {
             return Err("chio_buyer_review_proof_package_mismatch");
         }

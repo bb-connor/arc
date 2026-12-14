@@ -19,8 +19,6 @@ fn chio_runtime_admission_hook_denies_before_tool_dispatch_and_records_metadata(
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
-    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-deny",
@@ -30,10 +28,7 @@ fn chio_runtime_admission_hook_denies_before_tool_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -199,7 +194,7 @@ fn chio_runtime_admission_hook_denies_federated_call_before_dispatch_or_cosign(
         std::sync::Arc::clone(&invocations),
     )));
 
-    let trust = KernelTrustExchange::new(tool_host_kernel_id, kernel.config.keypair.clone())
+    let trust = KernelTrustExchange::new(tool_host_kernel_id, make_keypair())
         .with_trusted_peer(origin_kernel_id, origin_kp.public_key());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -248,7 +243,9 @@ fn chio_runtime_admission_hook_denies_federated_call_before_dispatch_or_cosign(
         "runtime admission denial must not request federation cosign"
     );
     assert!(
-        response.receipt.verify_integrity_embedded_key()?,
+        response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))?,
         "deny response receipt signature must verify"
     );
     assert!(response.receipt.is_denied());
@@ -276,7 +273,7 @@ fn federated_origin_without_runtime_hook_or_context_fails_closed(
         std::sync::Arc::clone(&invocations),
     )));
 
-    let trust = KernelTrustExchange::new(tool_host_kernel_id, kernel.config.keypair.clone())
+    let trust = KernelTrustExchange::new(tool_host_kernel_id, make_keypair())
         .with_trusted_peer(origin_kernel_id, origin_kp.public_key());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -485,8 +482,6 @@ fn chio_runtime_admission_hook_allows_dispatch_and_records_metadata(
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
-    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-allow",
@@ -496,10 +491,7 @@ fn chio_runtime_admission_hook_allows_dispatch_and_records_metadata(
         serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
     );
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
-    let response = kernel.evaluate_tool_call_blocking(original, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(&request)?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -538,8 +530,6 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let snapshot = kernel.authority_snapshot();
-    let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request_with_arguments(
         "req-chio-runtime-route-metadata",
@@ -555,11 +545,8 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
         }
     });
 
-    let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
-        &kernel, &snapshot, &request, tenant,
-    )?;
     let response =
-        kernel.evaluate_tool_call_blocking_with_metadata(original, &request, Some(metadata))?;
+        kernel.evaluate_tool_call_blocking_with_metadata(&request, Some(metadata))?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -692,8 +679,9 @@ fn chio_runtime_live_parent_and_vendor_calls_expose_package_valid_receipts(
 
     assert_eq!(admission_calls.load(Ordering::SeqCst), 2);
     assert_eq!(invocations.load(Ordering::SeqCst), 2);
-    assert_package_valid_allow_receipt(&parent_response, &parent_request)?;
-    assert_package_valid_allow_receipt(&vendor_response, &vendor_request)?;
+    let receipt_pin = kernel_receipt_key(&kernel);
+    assert_package_valid_allow_receipt(&parent_response, &parent_request, &receipt_pin)?;
+    assert_package_valid_allow_receipt(&vendor_response, &vendor_request, &receipt_pin)?;
 
     let receipt_log = kernel.receipt_log();
     assert_eq!(receipt_log.len(), 2);

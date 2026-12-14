@@ -3,6 +3,7 @@ use crate::kernel::admission_coordinator::{
     CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
 };
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_kernel_core::VerifiedCapability;
@@ -261,14 +262,7 @@ impl CumulativeCase {
 
     fn evaluate(&self, request: &ToolCallRequest) -> Result<ToolCallResponse, KernelError> {
         // Each presentation receives a new borrow of the same pre-dispatch evidence.
-        let original = OriginalEvaluationAuthority::for_test_cumulative_evaluation(
-            &self.kernel,
-            &self.snapshot,
-            request,
-            &self.verified,
-            &self.enrollment,
-        )?;
-        self.kernel.evaluate_tool_call_blocking(original, request)
+        self.kernel.evaluate_tool_call_blocking(request)
     }
 
     fn matching<'a>(&'a self, request: &'a ToolCallRequest) -> CaseResult<Vec<MatchingGrant<'a>>> {
@@ -694,13 +688,14 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
 {
     let (mut kernel, mut request, _store, invocations) =
         durable_admission_fixture("nested-cumulative-approval");
-    let approver = CoreKeypair::generate();
+    let approver_key = CoreKeypair::generate();
+    let approver_id = approver_key.public_key().id();
     let requirement = ThresholdApprovalRequirement::new(
         kernel.config.policy_hash.clone(),
         1,
         vec![ThresholdApproverIdentity {
             identifier: "nested-approver".to_owned(),
-            public_key: approver.public_key(),
+            public_key: approver_key.public_key(),
         }],
         "nested-cumulative-directory-v1".to_owned(),
         300,
@@ -721,7 +716,8 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
             approval_budget_epoch: 1,
             cumulative_approval_root_binding: None,
         });
-    request.capability = CapabilityToken::sign(body, &kernel.config.keypair)
+    let snapshot = kernel.authority_snapshot();
+    request.capability = CapabilityToken::sign(body, snapshot.authorities().capability())
         .expect("cumulative capability must sign");
     let mut intent = GovernedTransactionIntent {
         id: "nested-cumulative-intent".to_owned(),
@@ -767,7 +763,13 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
     let mut client = NoopNestedFlowClient;
 
     let pending = kernel
-        .evaluate_tool_call_with_nested_flow_client(&parent_context, &request, &mut client, None)
+        .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
+            &parent_context,
+            &request,
+            &mut client,
+            None,
+        )
         .expect("nested pending response");
     assert_eq!(
         pending.verdict,
@@ -786,7 +788,7 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "nested-cumulative-token".to_owned(),
-            approver: approver.public_key(),
+            approver: approver_id,
             subject: request.capability.subject.clone(),
             governed_intent_hash: intent_hash,
             request_id: request.request_id.clone(),
@@ -795,14 +797,20 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
             expires_at: proposal.body.proposal_deadline,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver_key)),
     )
     .expect("nested approval token");
     request.threshold_approval_proposal = Some(proposal);
     request.approval_tokens = vec![token];
 
     let response = kernel
-        .evaluate_tool_call_with_nested_flow_client(&parent_context, &request, &mut client, None)
+        .evaluate_tool_call_with_nested_flow_client(
+            EvaluationAuthority::local(&snapshot),
+            &parent_context,
+            &request,
+            &mut client,
+            None,
+        )
         .expect("nested approved response");
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(invocations.load(Ordering::SeqCst), 1);

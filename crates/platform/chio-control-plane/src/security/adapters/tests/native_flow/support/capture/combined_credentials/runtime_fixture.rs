@@ -5,7 +5,8 @@ use chio_runtime_core::*;
 
 pub(super) fn install(fixture: &mut Fixture) -> TestResult {
     let now = now_ms()?;
-    let expires = now.checked_add(600_000).ok_or("fixture expiry overflow")?;
+    // Revalidation refuses the profile from epoch + 60s + 1ms.
+    let expires = now.checked_add(60_001).ok_or("fixture expiry overflow")?;
     let local_kernel = "native-combined-runtime-kernel";
     fixture.kernel.set_federation_local_kernel_id(local_kernel);
     let path = fixture._directory.path().join("native-runtime.db");
@@ -17,9 +18,9 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
         workflow_id: "native-workflow".into(),
         workflow_grant_id: "native-workflow-grant".into(),
         step_index: 1,
-        destructive: true,
-        lease_id: Some("native-runtime-lease".into()),
-        governance_receipt_id: Some("native-runtime-governance".into()),
+        destructive: false,
+        lease_id: None,
+        governance_receipt_id: None,
         trust_bundle_sha256: "b".repeat(64),
         verification_context_sha256: "c".repeat(64),
     };
@@ -56,42 +57,6 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
     let verifier = Keypair::generate();
     let verifier_id = "native-runtime-verifier";
     let key_id = "native-runtime-key";
-    let weights = RuntimePeerWeights {
-        schema: CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA.into(),
-        verifier_id: verifier_id.into(),
-        key_id: key_id.into(),
-        reputation_epoch: 1,
-        issued_at_unix_ms: now,
-        expires_at_unix_ms: expires,
-        weights: vec![RuntimePeerWeight {
-            peer_kernel_id: local_kernel.into(),
-            weight: 1.0,
-        }],
-    };
-    let policy = RuntimePheromonePolicy {
-        schema: CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA.into(),
-        policy_id: "native-runtime-policy".into(),
-        verifier_id: verifier_id.into(),
-        key_id: key_id.into(),
-        policy_version: 1,
-        mode: "enforce".into(),
-        issued_at_unix_ms: now,
-        expires_at_unix_ms: expires,
-        allowed_reputation_epochs: vec![1],
-        max_query_report_age_ms: 60_000,
-        min_distinct_origin_pairs: 1,
-        runtime_trust_bundle_sha256: "b".repeat(64),
-        peer_weights_sha256: runtime_peer_weights_sha256(&weights)?,
-        rules: vec![RuntimePheromonePolicyRule {
-            rule_id: "deny-high-risk".into(),
-            subject_class: "native-execution".into(),
-            subject_class_namespace: "chio.runtime".into(),
-            action_class_id: "*".into(),
-            direction: "deny_if_at_or_above".into(),
-            threshold_total_strength: 0.75,
-            effect: "deny".into(),
-        }],
-    };
     let hook = ChioRuntimeAdmissionHook::new(RuntimeAdmissionProfile {
         schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.into(), profile_id: "native-runtime-profile".into(),
         local_kernel_id: local_kernel.into(), verifier_id: verifier_id.into(),
@@ -106,14 +71,7 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
         }, &verifier)?, vec![RuntimeTrustedVerifierKey {
             verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: verifier.public_key(),
             valid_from_unix_ms: now, valid_until_unix_ms: expires, status: "active".into(),
-        }])
-        .with_pheromone_query_report(SignedExportEnvelope::sign(RuntimePheromoneQueryReport(serde_json::json!({
-            "schema": "chio.pheromone.query-report.v1", "accepted": true,
-            "concentration": { "subjectClass": "native-execution", "subjectClassNamespace": "chio.runtime",
-                "totalStrength": 0.1, "distinctOriginPairs": 1, "reputationEpoch": 1, "evaluatedAtUnixMs": now },
-        })), &verifier)?)
-        .with_runtime_pheromone_policy(SignedExportEnvelope::sign(policy, &verifier)?, SignedExportEnvelope::sign(weights, &verifier)?)
-        ;
+        }]);
     fixture.kernel.set_runtime_admission_hook(Arc::new(hook));
     Ok(())
 }

@@ -36,10 +36,6 @@
       "type": "array",
       "items": { "$ref": "#/$defs/check" }
     },
-    "pheromoneAdvisory": { "$ref": "#/$defs/pheromoneAdvisory" },
-    "pheromonePolicyDecision": {
-      "$ref": "pheromone-policy-decision.schema.json"
-    },
     "receiptMetadata": {
       "type": "object",
       "additionalProperties": true
@@ -53,35 +49,6 @@
       "properties": {
         "code": { "type": "string", "minLength": 1 },
         "passed": { "type": "boolean" }
-      }
-    },
-    "pheromoneAdvisory": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "sourceReportSha256",
-        "accepted",
-        "subjectClass",
-        "subjectClassNamespace",
-        "totalStrength",
-        "distinctOriginPairs",
-        "reputationEpoch",
-        "evaluatedAtUnixMs",
-        "observeOnly"
-      ],
-      "properties": {
-        "sourceReportSha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "accepted": { "type": "boolean" },
-        "subjectClass": { "type": "string", "minLength": 1 },
-        "subjectClassNamespace": { "type": "string", "minLength": 1 },
-        "totalStrength": { "type": "number", "minimum": 0 },
-        "distinctOriginPairs": { "type": "integer", "minimum": 0 },
-        "reputationEpoch": { "type": "integer", "minimum": 0 },
-        "evaluatedAtUnixMs": { "type": "integer", "minimum": 0 },
-        "observeOnly": { "const": true }
       }
     }
   }

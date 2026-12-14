@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use chio_test_support::ctx::TestUnwrap;
 use tempfile::TempDir;
 
 use super::*;
@@ -145,7 +146,7 @@ fn inclusion<'a>(
 /// can be run against exactly the state the store decided on.
 struct StoredFacts {
     floor_map_epoch: u64,
-    operator_authorization_sha256: String,
+    operator_authorization_ref: chio_core::receipt::lineage::SignedBodyRef,
     epoch_generated_at: u64,
     proof: chio_finding::FindingStatusProofFacts,
 }
@@ -160,7 +161,7 @@ impl chio_finding::FindingStatusSource for StoredFacts {
     fn floor(&self) -> Result<Option<chio_finding::FindingStatusFloorFacts>, Self::Error> {
         Ok(Some(chio_finding::FindingStatusFloorFacts {
             map_epoch: self.floor_map_epoch,
-            operator_authorization_sha256: self.operator_authorization_sha256.clone(),
+            operator_authorization_ref: self.operator_authorization_ref,
         }))
     }
 
@@ -217,7 +218,10 @@ fn the_store_decision_tracks_the_shared_rule_on_identical_facts() {
         .expect("proof exists");
     let facts = StoredFacts {
         floor_map_epoch: current.map_epoch,
-        operator_authorization_sha256: current.operator_authorization_sha256.clone(),
+        operator_authorization_ref: chio_core::receipt::lineage::SignedBodyRef::from_hex(
+            &current.operator_authorization_sha256,
+        )
+        .test_unwrap("operator authorization ref"),
         epoch_generated_at: current.generated_at,
         proof: chio_finding::FindingStatusProofFacts {
             kind: proof.kind,
@@ -237,7 +241,7 @@ fn the_store_decision_tracks_the_shared_rule_on_identical_facts() {
                 &chio_finding::FindingStatusAdmissionRequest {
                     trusted_now,
                     max_epoch_age_secs: MAX_EPOCH_AGE_SECS,
-                    expected_operator_authorization_sha256: None,
+                    expected_operator_authorization_ref: None,
                     operator_status_observed_at: None,
                 },
             ),

@@ -1,6 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, KeyId, PublicKey, RoleKeyResolver};
+use chio_core::crypto::{sha256_hex, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::economics::{
     ChannelSettlementModeV1, SettlementStatus, CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA,

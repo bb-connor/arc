@@ -7,11 +7,11 @@ use chio_kernel::admission_operation::runtime_participant::RuntimeParticipantDis
 use chio_store_sqlite::admission_operation_store::NativeDispatchLedgerTestFault;
 use std::sync::Mutex;
 
-// The combined profile accepts its runtime report through epoch + 60s.
+// The combined runtime profile is valid through epoch + 60s.
 const RUNTIME_REPORT_EXPIRED_AT_MS: u64 = 60_001;
 const RECONCILIATION_REQUIRED: &str = "security dispatch outcome requires reconciliation: security native dispatch capture callback failed; authoritative recovery required";
 const RUNTIME_EXPIRED: &str =
-    "internal error: runtime pheromone policy revalidation failed: runtime_pheromone_advisory_stale";
+    "internal error: runtime admission profile is not valid at the dispatch boundary";
 const ALREADY_ATTEMPTED: &str =
     "durable admission failed: native capture authority already attempted capture";
 const EGRESS_EXPIRED: &str =

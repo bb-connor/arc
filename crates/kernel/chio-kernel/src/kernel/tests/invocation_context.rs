@@ -95,7 +95,6 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
         let agent = make_keypair();
         let scope = make_scope(vec![make_grant("caller-context", "work")]);
         set_capability_trust_root_for_scope(&kernel, &scope);
-        let snapshot = kernel.authority_snapshot();
         let cap = make_capability(&kernel, &agent, scope, 300);
         let request = make_request_with_arguments(
             "context-call",
@@ -107,13 +106,7 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
             }),
         );
         assert_eq!(request.agent_id, agent.public_key().id().to_hex());
-        let original = OriginalEvaluationAuthority::for_test_evaluation(
-            &kernel,
-            &snapshot,
-            &request,
-            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
-        )?;
-        let response = kernel.evaluate_tool_call(original, &request).await?;
+        let response = kernel.evaluate_tool_call(&request).await?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
         let expected_hash = chio_core_types::crypto::sha256_hex(
             &chio_core_types::crypto::canonical_json_bytes(&cap)?,

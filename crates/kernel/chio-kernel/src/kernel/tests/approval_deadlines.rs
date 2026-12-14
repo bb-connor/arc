@@ -3,14 +3,15 @@ use super::*;
 #[test]
 fn inverted_signed_window_has_one_refusal_independent_of_verifier_time() {
     let store = InMemoryApprovalStore::new();
-    let request = hitl_make_request();
+    let subject = CoreKeypair::generate();
+    let request = hitl_request_for(&subject);
     let approver = CoreKeypair::generate();
     let pending = ApprovalRequest {
         approval_id: "inverted".into(),
         policy_id: "policy-hitl".into(),
         subject_id: request.agent_id.clone(),
         capability_id: request.capability.id.clone(),
-        subject_public_key: Some(request.capability.subject.clone()),
+        subject_public_key: Some(subject.public_key()),
         tool_server: request.server_id.clone(),
         tool_name: request.tool_name.clone(),
         action: "invoke".into(),
@@ -35,7 +36,7 @@ fn inverted_signed_window_has_one_refusal_independent_of_verifier_time() {
         governed_token: GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "inverted-token".into(),
-                approver: approver.public_key(),
+                approver: approver.public_key().id(),
                 subject: request.capability.subject.clone(),
                 governed_intent_hash: pending.parameter_hash.clone(),
                 request_id: pending.approval_id.clone(),
@@ -44,7 +45,7 @@ fn inverted_signed_window_has_one_refusal_independent_of_verifier_time() {
                 expires_at: 100,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &voter(&approver),
         )
         .unwrap(),
     };

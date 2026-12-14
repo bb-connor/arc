@@ -20,6 +20,7 @@ path = "src/main.rs"
 
 [dependencies]
 chio-tee-frame = { workspace = true }
+chio-keyring = { workspace = true }
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
 chio-data-guards-redactors-default = { workspace = true }
 chio-store-sqlite = { workspace = true }
@@ -27,7 +28,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 arc-swap = { workspace = true }
-base64 = { workspace = true }
 rand_core = { workspace = true }
 chrono = { workspace = true }
 toml = "0.8"

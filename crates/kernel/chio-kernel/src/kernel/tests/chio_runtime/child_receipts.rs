@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 
 #[test]
@@ -42,7 +43,9 @@ fn nested_flow_drop_post_dispatch_records_cancellation_receipt(
         .build()?;
     rt.block_on(async {
         let mut client = NoopNestedFlowClient;
+        let snapshot = kernel.authority_snapshot();
         let eval = kernel.evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&snapshot),
             &context,
             &request,
             &mut client,
@@ -127,7 +130,13 @@ fn nested_flow_normal_path_records_child_receipt_exactly_once(
     let _response = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     })?;
 
@@ -203,7 +212,13 @@ fn nested_flow_unknown_child_append_retains_the_parent_obligation(
     let result = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
 
@@ -280,7 +295,13 @@ fn nested_flow_transient_child_append_timeout_preserves_child_receipt(
     let result = rt.block_on(async {
         let mut client = NoopNestedFlowClient;
         kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
 
@@ -367,7 +388,9 @@ fn nested_flow_drop_path_preserves_child_receipts_after_a_first_append_failure(
         .build()?;
     rt.block_on(async {
         let mut client = NoopNestedFlowClient;
+        let snapshot = kernel.authority_snapshot();
         let eval = kernel.evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&snapshot),
             &context,
             &request,
             &mut client,
@@ -446,7 +469,9 @@ fn nested_flow_drop_post_dispatch_flushes_buffered_child_receipt(
         .build()?;
     rt.block_on(async {
         let mut client = NoopNestedFlowClient;
+        let snapshot = kernel.authority_snapshot();
         let eval = kernel.evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&snapshot),
             &context,
             &request,
             &mut client,

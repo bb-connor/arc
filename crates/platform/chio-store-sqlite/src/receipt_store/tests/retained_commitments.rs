@@ -4,6 +4,8 @@ use chio_kernel::{ReceiptStore, ReceiptStoreError};
 
 use crate::SqliteReceiptStore;
 
+use super::support::*;
+
 use chio_test_support::temp_sqlite_path;
 
 #[test]
@@ -14,8 +16,8 @@ fn retained_receipt_lookup_reads_only_from_a_trusted_archive(
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
     let keypair = super::support::receipt_test_keypair();
 
-    let store = SqliteReceiptStore::open(&path)?;
-    store.enable_background_checkpoints(super::support::signer(&keypair, 2))?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
     let mut archived_id = String::new();
     for i in 0..4u64 {
         let receipt = super::support::sample_receipt_with_keypair_and_timestamp(
@@ -45,7 +47,7 @@ fn retained_receipt_lookup_reads_only_from_a_trusted_archive(
         commitment.receipt_sha256,
         chio_core::crypto::sha256_hex(&canonical)
     );
-    assert_eq!(commitment.kernel_key, retained.kernel_key);
+    assert_eq!(commitment.kernel_key.id(), retained.signer);
 
     drop(store);
     let _ = std::fs::remove_file(&path);
@@ -58,8 +60,8 @@ fn retained_receipt_commitment_rejects_an_uncheckpointed_live_tail(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("retained-receipt-uncheckpointed-tail");
     let keypair = super::support::receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
-    store.enable_background_checkpoints(super::support::signer(&keypair, 2))?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
 
     let mut checkpointed_id = String::new();
     let mut tail_id = String::new();

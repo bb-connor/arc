@@ -6,13 +6,30 @@ use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantClaimHistoryV1, RuntimeParticipantClaimReferenceV1,
     RuntimeParticipantDisposition,
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
 
-fn kernel(fixture: &Fixture) -> TestResult<ChioKernel> {
+/// `origins` is the test's one host custody. The claims here are written
+/// through the store port, so custody holds no original for them.
+fn kernel(fixture: &Fixture, origins: &Arc<RetainedTestOrigins>) -> TestResult<ChioKernel> {
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(super::super::super::retained_request::original_signer()?)),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: super::super::super::retained_request::original_signer()?,
-            ca_public_keys: vec![],
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: super::super::super::retained_request::original_policy_hash(),
             allow_sampling: false,
@@ -29,11 +46,13 @@ fn kernel(fixture: &Fixture) -> TestResult<ChioKernel> {
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         Arc::new(fixture.store.clone()),
         Arc::new(fixture.authority.tool_outcome_store()),
         fixture.fence.clone(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     // Deliberately no hook, artifact lookup, tool server or legacy replay store.
@@ -141,6 +160,7 @@ fn history(
 fn kernel_restart_releases_preflight_and_dispatch_claims_without_artifact_preparation() -> TestResult
 {
     for preflight in [false, true] {
+        let origins = RetainedTestOrigins::new();
         let fixture = fixture();
         let source = installed(&fixture)?;
         let (operation, lease) = if preflight {
@@ -158,7 +178,7 @@ fn kernel_restart_releases_preflight_and_dispatch_claims_without_artifact_prepar
         assert_eq!(before[1].reference, successor);
 
         let fixture = reopen(fixture)?;
-        let kernel = kernel(&fixture)?;
+        let kernel = kernel(&fixture, &origins)?;
         assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
         assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
         let current = fixture
@@ -182,6 +202,7 @@ fn kernel_restart_releases_preflight_and_dispatch_claims_without_artifact_prepar
 
 #[test]
 fn kernel_restart_retains_committed_runtime_claims_without_redispatch() -> TestResult {
+    let origins = RetainedTestOrigins::new();
     let fixture = fixture();
     let source = installed(&fixture)?;
     let (operation, lease) = setup(&fixture, "kernel-committed-recovery")?;
@@ -204,7 +225,7 @@ fn kernel_restart_retains_committed_runtime_claims_without_redispatch() -> TestR
         .into_operation();
     let before = history(&fixture, &operation)?;
     let fixture = reopen(fixture)?;
-    let kernel = kernel(&fixture)?;
+    let kernel = kernel(&fixture, &origins)?;
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
     let current = fixture
         .store
@@ -230,6 +251,7 @@ fn kernel_recovery_release_and_terminal_cutpoints_preserve_retryable_custody() -
         ("runtime_replay_claim_releases", false),
         ("admission_operation_terminal_projections", true),
     ] {
+        let origins = RetainedTestOrigins::new();
         let fixture = fixture();
         let source = installed(&fixture)?;
         let (operation, lease) = setup(&fixture, "kernel-release-cutpoint")?;
@@ -239,7 +261,7 @@ fn kernel_recovery_release_and_terminal_cutpoints_preserve_retryable_custody() -
             "CREATE TEMP TRIGGER inject_kernel_runtime_recovery BEFORE INSERT ON {table}
              BEGIN SELECT RAISE(ABORT, 'injected kernel runtime recovery'); END"
         ))?;
-        let recovery_kernel = kernel(&fixture)?;
+        let recovery_kernel = kernel(&fixture, &origins)?;
         let error = recovery_kernel
             .reconcile_durable_admission_startup()
             .expect_err("recovery must reach the injected cutpoint");
@@ -270,7 +292,7 @@ fn kernel_recovery_release_and_terminal_cutpoints_preserve_retryable_custody() -
         // A new serving owner retries from physical history. A completed release
         // is acknowledged, not repeated, even if terminalization was interrupted.
         let fixture = reopen(fixture)?;
-        let recovery_kernel = kernel(&fixture)?;
+        let recovery_kernel = kernel(&fixture, &origins)?;
         assert_eq!(recovery_kernel.reconcile_durable_admission_startup()?, 1);
         let retained = history(&fixture, &operation)?;
         assert_eq!(retained[0].reference, reference);

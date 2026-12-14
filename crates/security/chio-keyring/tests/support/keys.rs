@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use chio_core_types::{AuthorityRole, Keypair, RoleSigner, SealPublicKey};
+use chio_keyring::test_support::{test_cold_root, TestSealKey};
 use chio_test_support::prelude::*;
 
 /// The authority role every test key log serves.
@@ -25,9 +26,14 @@ pub fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
     RoleSigner::new(role, keypair(seed))
 }
 
-/// A pinned cold root. No test signs with it: every seal is refused until
-/// seal delegations exist (w2a B1), so only its bytes matter.
+/// The pinned cold root: a real SLH-DSA-SHA2-256s test key, made once.
+#[allow(dead_code)]
+pub fn cold_root_key() -> &'static TestSealKey {
+    test_cold_root().test_unwrap()
+}
+
+/// The pinned cold root's public key.
 #[allow(dead_code)]
 pub fn cold_root() -> SealPublicKey {
-    SealPublicKey::from_bytes(&[0x5a; 64]).test_unwrap()
+    cold_root_key().public_key().clone()
 }

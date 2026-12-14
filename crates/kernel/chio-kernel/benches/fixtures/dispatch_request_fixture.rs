@@ -9,7 +9,7 @@ use chio_core::capability::{
 };
 use std::sync::Arc;
 
-use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::GuardEvidence,
@@ -23,6 +23,7 @@ use chio_kernel::{
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_test_support::prelude::*;
 use tokio::runtime::{Builder, Runtime};
 
@@ -66,11 +67,11 @@ impl DispatchAllowFixture {
         let capability_key = match kernel
             .authority_snapshot()
             .authorities()
-            .slot_keys()
-            .find(|(role, _)| *role == AuthorityRole::Capability)
+            .capability()
+            .public_key()
         {
-            Some((_, key)) => key.clone(),
-            None => panic!("dispatch_allow benchmark kernel has no Capability slot"),
+            Ok(key) => key,
+            Err(error) => panic!("dispatch_allow benchmark Capability slot has no key: {error}"),
         };
         let subject = Keypair::generate();
         let capability = issue_capability(&kernel, &subject);
@@ -312,6 +313,20 @@ impl DispatchAllowFixture {
         let mut body = self.receipt_body.clone();
         body.id = id;
         sign_receipt(&body, &self.receipt_signer)
+    }
+
+    /// Receipt trust pinned to exactly this fixture's receipt signing key.
+    pub fn receipt_trust(&self) -> ReceiptTrustSource {
+        let pins =
+            match DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, self.receipt_key.clone())])
+            {
+                Ok(pins) => pins,
+                Err(error) => panic!("failed to pin benchmark receipt key: {error}"),
+            };
+        match TrustedKernelKeys::new([self.receipt_key.clone()], &pins) {
+            Ok(keys) => ReceiptTrustSource::fixed(keys),
+            Err(error) => panic!("failed to trust benchmark receipt key: {error}"),
+        }
     }
 
     pub fn receipt_append_once(&self) -> usize {

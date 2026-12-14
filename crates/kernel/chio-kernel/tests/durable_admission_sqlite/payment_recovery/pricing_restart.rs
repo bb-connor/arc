@@ -56,6 +56,8 @@ fn restart_pricing(
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
     let (_temp, database, locks) = provision()?;
     let keypair = Keypair::generate();
+    let receipt_key = keypair.public_key();
+    let origins = RetainedTestOrigins::new();
     let invocations = Arc::new(AtomicU64::new(0));
     let facts = Arc::new(PricingFacts::default());
     facts.calls.fail_next_capture.store(true, Ordering::SeqCst);
@@ -71,11 +73,13 @@ fn restart_pricing(
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),
             fence.clone(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_payment_adapter(Box::new(TracedCapture(facts.clone())));
@@ -130,11 +134,13 @@ fn restart_pricing(
     let fence = authority.mutation_fence();
     let operations = Arc::new(authority.admission_operation_store());
     let mut kernel =
-        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock())?;
     kernel.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),
         fence.clone(),
+        origins.clone(),
+        origins,
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_payment_adapter(Box::new(TracedCapture(facts.clone())));
@@ -163,7 +169,7 @@ fn restart_pricing(
             serde_json::json!({"original_paid_output": true}),
         ))
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&receipt_key)?);
     let financial = response
         .receipt
         .metadata

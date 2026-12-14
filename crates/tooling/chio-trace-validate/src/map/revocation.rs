@@ -147,8 +147,8 @@ pub fn project_revocation_trace(
         .ok_or_else(|| TraceError::InvalidInput("observation trace is empty".to_string()))?;
 
     for observation in observations {
-        observer_keys.insert(observation.observer_key.to_hex());
-        let authority_hex = observation.body.authority_key.to_hex();
+        observer_keys.insert(observation.observer_key.id().to_hex());
+        let authority_hex = observation.body.authority_key.id().to_hex();
         let authority = authorities.intern(&authority_hex, "authority")?;
         let (capability_id, action) = match &observation.body.event {
             ObservationEvent::Revoke {
@@ -176,13 +176,13 @@ pub fn project_revocation_trace(
                 delegation_depth,
                 ..
             } => {
-                if receipt.kernel_key != observation.body.authority_key {
+                if receipt.signer != observation.body.authority_key.id() {
                     return Err(TraceError::InvalidInput(format!(
                         "evaluation event {} authority does not match its receipt kernel key",
                         observation.body.sequence
                     )));
                 }
-                if !receipt.verify_integrity_embedded_key()? {
+                if !receipt.verify_signature(&observation.body.authority_key)? {
                     return Err(TraceError::InvalidInput(format!(
                         "evaluation event {} has an invalid receipt signature",
                         observation.body.sequence

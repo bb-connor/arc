@@ -68,7 +68,7 @@ fn completed_projection_requires_exact_signed_admission_receipt_metadata() {
     let operation = finalizing_active_operation();
     let mut context = projection_context(&operation);
     context.trusted_time_unix_ms = 1_999;
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(71);
     let completed = |receipt: VerifiedAdmissionReceipt| {
         AdmissionTerminalProjection::Completed(Box::new(AdmissionCompletedProjection {
             context: context.clone(),
@@ -147,7 +147,12 @@ fn completed_projection_requires_exact_signed_admission_receipt_metadata() {
         .expect("exact signed admission receipt must qualify");
     let exact = completed(exact);
     let terminal = operation
-        .apply_terminal_projection(&exact, &full_projection_capabilities())
+        .apply_terminal_projection(
+            &exact,
+            &full_projection_capabilities(),
+            &original_authority(&operation, &kernel),
+            AdmissionAuthorityUse::Fresh,
+        )
         .expect("exact signed admission metadata must terminalize");
     assert_eq!(terminal.state, AdmissionOperationState::Completed);
     assert_eq!(terminal.version, operation.version + 1);
@@ -157,7 +162,7 @@ fn completed_projection_requires_exact_signed_admission_receipt_metadata() {
 fn admission_receipt_qualification_pins_kernel_and_exact_signed_body() {
     let operation = finalizing_active_operation();
     let context = projection_context(&operation);
-    let kernel = Keypair::generate();
+    let kernel = test_kernel(72);
     let metadata = receipt_metadata(
         &operation,
         &context,
@@ -169,7 +174,7 @@ fn admission_receipt_qualification_pins_kernel_and_exact_signed_body() {
         |candidate| verify_completed_receipt(&operation, &context, candidate, &kernel, None);
     qualify(receipt.clone()).expect("exact kernel receipt must qualify");
 
-    let rogue = Keypair::generate();
+    let rogue = test_kernel(73);
     let rogue_receipt = signed_projection_receipt(
         &operation,
         receipt
@@ -195,7 +200,7 @@ fn admission_receipt_qualification_pins_kernel_and_exact_signed_body() {
     let resign = |mutate: fn(&mut ChioReceiptBody)| {
         let mut body = receipt.body();
         mutate(&mut body);
-        ChioReceipt::sign(body, &kernel).expect("substituted test receipt must sign")
+        ChioReceipt::sign(body, kernel.receipt_key()).expect("substituted test receipt must sign")
     };
     for substituted in [
         resign(|body| body.tool_server = "other-server".to_string()),
@@ -227,7 +232,7 @@ fn admission_receipt_qualification_pins_kernel_and_exact_signed_body() {
     assert!(matches!(
         VerifiedAdmissionReceipt::from_kernel_verified_for_test(
             invalid_parameter_hash,
-            &kernel.public_key(),
+            &original_authority(&operation, &kernel),
             &Decision::Allow,
             TOOL_SERVER,
             TOOL_NAME,
@@ -251,7 +256,7 @@ fn admission_receipt_qualification_pins_kernel_and_exact_signed_body() {
     assert!(matches!(
         VerifiedAdmissionReceipt::from_kernel_verified_for_test(
             denied,
-            &kernel.public_key(),
+            &original_authority(&operation, &kernel),
             &Decision::Deny {
                 reason: "denied".to_string(),
                 guard: "test".to_string(),

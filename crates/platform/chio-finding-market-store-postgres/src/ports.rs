@@ -147,7 +147,6 @@ fn map_error(error: HostedMarketStoreError) -> HostedMarketPortError {
         HostedMarketStoreError::DigestMismatch | HostedMarketStoreError::Decode(_) => {
             HostedMarketPortError::Integrity
         }
-        HostedMarketStoreError::RetentionHeld => HostedMarketPortError::RetentionHeld,
     }
 }
 

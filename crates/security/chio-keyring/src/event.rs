@@ -166,7 +166,11 @@ impl<'de> Deserialize<'de> for EventReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyLogOperation {
-    Genesis,
+    /// The first event. It names the log's authority role, so the derived
+    /// log id binds the role (f1-key-log).
+    Genesis {
+        role: AuthorityRole,
+    },
     Rotate {
         previous_key_id: KeyId,
         witness_roster_id: WitnessRosterId,
@@ -200,7 +204,7 @@ impl KeyLogOperation {
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Genesis => "genesis",
+            Self::Genesis { .. } => "genesis",
             Self::Rotate { .. } => "rotate",
             Self::AbortRotation { .. } => "abort_rotation",
             Self::Retire => "retire",
@@ -211,25 +215,173 @@ impl KeyLogOperation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// An unsigned key-log event body.
+///
+/// On the wire a `Genesis` body omits `log_id` and `previous_event_hash`
+/// (f1-key-log K7): its `log_id` is derived from the rest of the body, and
+/// decoding fills it in. Every other body carries both. Here `log_id` is
+/// always the log's id, and serialization omits it for `Genesis`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyLogEventBody {
     pub schema: String,
     pub log_id: LogId,
     pub sequence: u64,
     pub event_id: EventId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_event_hash: Option<Hash>,
     pub authority_id: AuthorityId,
     pub key_id: KeyId,
     pub public_key: PublicKey,
     pub operation: KeyLogOperation,
     pub effective_at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_until: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<EventReason>,
     pub issued_at: u64,
+}
+
+#[derive(Serialize)]
+struct KeyLogEventBodyRef<'a> {
+    schema: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_id: Option<&'a LogId>,
+    sequence: u64,
+    event_id: &'a EventId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_event_hash: Option<&'a Hash>,
+    authority_id: &'a AuthorityId,
+    key_id: &'a KeyId,
+    public_key: &'a PublicKey,
+    operation: &'a KeyLogOperation,
+    effective_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verify_until: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a EventReason>,
+    issued_at: u64,
+}
+
+impl Serialize for KeyLogEventBody {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let genesis = matches!(self.operation, KeyLogOperation::Genesis { .. });
+        KeyLogEventBodyRef {
+            schema: &self.schema,
+            log_id: (!genesis).then_some(&self.log_id),
+            sequence: self.sequence,
+            event_id: &self.event_id,
+            previous_event_hash: self.previous_event_hash.as_ref(),
+            authority_id: &self.authority_id,
+            key_id: &self.key_id,
+            public_key: &self.public_key,
+            operation: &self.operation,
+            effective_at: self.effective_at,
+            verify_until: self.verify_until,
+            reason: self.reason.as_ref(),
+            issued_at: self.issued_at,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// An optional member is absent or a value, never `null`.
+fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyLogEventBodyWire {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    log_id: Option<LogId>,
+    sequence: u64,
+    event_id: EventId,
+    #[serde(default, deserialize_with = "present")]
+    previous_event_hash: Option<Hash>,
+    authority_id: AuthorityId,
+    key_id: KeyId,
+    public_key: PublicKey,
+    operation: KeyLogOperation,
+    effective_at: u64,
+    #[serde(default, deserialize_with = "present")]
+    verify_until: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    reason: Option<EventReason>,
+    issued_at: u64,
+}
+
+impl<'de> Deserialize<'de> for KeyLogEventBody {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+        let wire = KeyLogEventBodyWire::deserialize(deserializer)?;
+        let genesis = matches!(wire.operation, KeyLogOperation::Genesis { .. });
+        let log_id = match (genesis, wire.log_id, &wire.previous_event_hash) {
+            (true, None, None) => None,
+            (false, Some(log_id), Some(_)) => Some(log_id),
+            (true, _, _) => {
+                return Err(D::Error::custom(
+                    "a Genesis body carries no log_id or previous_event_hash",
+                ))
+            }
+            (false, _, _) => {
+                return Err(D::Error::custom(
+                    "a successor body carries log_id and previous_event_hash",
+                ))
+            }
+        };
+        let mut body = Self {
+            schema: wire.schema,
+            log_id: match log_id {
+                Some(log_id) => log_id,
+                None => LogId::new(GENESIS_LOG_ID_PLACEHOLDER).map_err(D::Error::custom)?,
+            },
+            sequence: wire.sequence,
+            event_id: wire.event_id,
+            previous_event_hash: wire.previous_event_hash,
+            authority_id: wire.authority_id,
+            key_id: wire.key_id,
+            public_key: wire.public_key,
+            operation: wire.operation,
+            effective_at: wire.effective_at,
+            verify_until: wire.verify_until,
+            reason: wire.reason,
+            issued_at: wire.issued_at,
+        };
+        if genesis {
+            body.log_id = genesis_derived_log_id(&body).map_err(D::Error::custom)?;
+        }
+        Ok(body)
+    }
+}
+
+/// Domain of the derived key-log id (f1-key-log, K7).
+const LOG_ID_DOMAIN: &[u8] = b"chio.key-log.log-id.v1\0";
+/// Stands in for a decoded Genesis body's id until it is derived. It is
+/// never serialized: a Genesis body omits `log_id`.
+const GENESIS_LOG_ID_PLACEHOLDER: &str =
+    "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+/// The f1-key-log derived id of a Genesis body: `0x` and lowercase hex
+/// SHA-256(`chio.key-log.log-id.v1\0` || canonical body), where the
+/// canonical Genesis body omits `log_id` and `previous_event_hash`.
+pub fn genesis_derived_log_id(body: &KeyLogEventBody) -> Result<LogId> {
+    if !matches!(body.operation, KeyLogOperation::Genesis { .. })
+        || body.sequence != 0
+        || body.previous_event_hash.is_some()
+    {
+        return Err(KeyringError::StateInvariant(
+            "only a first Genesis body derives a log id",
+        ));
+    }
+    LogId::new(domain_hash(LOG_ID_DOMAIN, body.signing_body()?.as_bytes())?.to_string())
 }
 
 impl KeyLogEventBody {
@@ -631,7 +783,7 @@ impl SignedKeyLogEvent {
     /// Check the bootstrap signature and the event's own Genesis invariants.
     /// Replay separately checks the log and authority against trusted policy.
     pub fn verify_genesis(&self, bootstrap_key: &PublicKey) -> Result<()> {
-        if !matches!(self.body.operation, KeyLogOperation::Genesis)
+        if !matches!(self.body.operation, KeyLogOperation::Genesis { .. })
             || !self.authorizations.is_bootstrap_only()
         {
             return Err(KeyringError::InvalidAuthorizationSet);
@@ -761,7 +913,7 @@ impl SignedKeyLogEvent {
     }
 }
 
-fn domain_hash(domain: &[u8], bytes: &[u8]) -> Result<Hash> {
+pub(crate) fn domain_hash(domain: &[u8], bytes: &[u8]) -> Result<Hash> {
     let capacity = domain
         .len()
         .checked_add(bytes.len())

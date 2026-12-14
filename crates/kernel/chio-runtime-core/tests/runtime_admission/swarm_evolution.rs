@@ -80,7 +80,10 @@ pub(super) fn capability(task: &str) -> TestResult<CapabilityToken> {
             delegation_chain: old.delegation_chain,
             aggregate_invocation_budget: None,
         },
-        &swarm_witness_keypair(),
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(swarm_witness_keypair()),
+        ),
     )?)
 }
 

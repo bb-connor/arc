@@ -8,7 +8,7 @@ use crate::{
     RuntimeTreatyAuthorizationRequest, RuntimeTrustFloorEntry, RuntimeTrustFloorUpdate,
     TreatyScope,
 };
-use chio_core_types::crypto::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantClaimIntentInput, RuntimeParticipantClaimIntentV1,
     RuntimeParticipantClaimReferenceV1, RuntimeParticipantPhase,
@@ -30,7 +30,7 @@ fn digest(value: char) -> TestResult<AdmissionDigest> {
 struct Fixture {
     _directory: tempfile::TempDir,
     store: SqliteRuntimeOrchestrationStore,
-    backend: Ed25519Backend,
+    backend: RoleSigner,
     update: VerifiedTreatyEpochUpdate,
     request: RuntimeAdmissionAuthorityCommit,
 }
@@ -54,7 +54,10 @@ impl Fixture {
             chio_test_support::clock::clock(),
         )?;
         let qualification = store.qualify(&id("source")?, &id("runtime")?, &id("destination")?)?;
-        let backend = Ed25519Backend::generate();
+        let backend = RoleSigner::new(
+            AuthorityRole::OperatorConfig,
+            std::sync::Arc::new(Keypair::generate()),
+        );
         let body = TreatyEpochRecordV1 {
             schema: CHIO_TREATY_EPOCH_SCHEMA.into(),
             verifier_id: id("verifier")?,

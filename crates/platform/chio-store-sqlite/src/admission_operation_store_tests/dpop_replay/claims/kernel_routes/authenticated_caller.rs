@@ -87,11 +87,16 @@ fn authenticated_caller_start_retains_physical_dpop_and_reports_after_proof_expi
         executor.clone(),
         4,
     )?;
+    let original = route.kernel.authority_snapshot();
+    let executor_signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(key.clone()),
+    );
     let report = ledger.execute_once(
         &authorization,
-        &route.signer.public_key(),
+        &original,
         &authorization.authorization.invocation,
-        &key,
+        &executor_signer,
         || {
             Ok(CallerExecutionReport {
                 output: serde_json::json!({"external": true}),
@@ -99,7 +104,7 @@ fn authenticated_caller_start_retains_physical_dpop_and_reports_after_proof_expi
             })
         },
     )?;
-    let mut reopened = kernel(&route.fixture, route.signer.clone())?;
+    let mut reopened = kernel(&route.fixture, route.signer.clone(), &route.origins)?;
     reopened.set_caller_executor(executor)?;
     reopened.set_operation_owned_dpop_authority(route.domain.clone())?;
     reopened.set_execution_nonce_store(
