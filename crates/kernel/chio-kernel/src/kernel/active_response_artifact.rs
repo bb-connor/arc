@@ -1,6 +1,6 @@
 use chio_core::capability::governance::{GovernedApprovalToken, GovernedTransactionIntent};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::{canonical_json_bytes, sha256, PublicKey};
+use chio_core::{canonical_json_bytes, sha256};
 use chio_security_types::ports::{AdmissionArtifactRef, Digest32};
 use chio_security_types::ResponsePlanAuthorizationBody;
 use serde::Serialize;
@@ -9,7 +9,7 @@ use crate::threshold_approval::ThresholdApprovalProposal;
 
 use super::active_response_admission::ActiveResponseSubmissionProof;
 use super::active_response_simulation::ActiveResponseApprovalInputs;
-use super::{ChioKernel, KernelError};
+use super::KernelError;
 
 pub const ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA: &str =
     "chio.attested-finding-admission-artifact-payload.v1";
@@ -99,76 +99,11 @@ pub(super) fn active_response_admission_artifact_fingerprint(
     Ok(Digest32::new(*sha256(&bytes).as_bytes()))
 }
 
-impl ChioKernel {
-    pub fn set_active_response_submission_authority(
-        &mut self,
-        authority: PublicKey,
-    ) -> Result<(), KernelError> {
-        self.require_no_atomic_security_runtime_publication()?;
-        self.require_active_response_deactivated_for_authority_change()?;
-        validate_submission_authority_key(&authority)?;
-        if self
-            .active_response_submission_authority
-            .as_ref()
-            .is_some_and(|installed| installed != &authority)
-        {
-            return Err(KernelError::Internal(
-                "active-response submission authority cannot change after installation".to_string(),
-            ));
-        }
-        self.active_response_submission_authority = Some(authority);
-        Ok(())
-    }
-
-    pub(super) fn ensure_active_response_submission_authority_configured(
-        &self,
-    ) -> Result<(), KernelError> {
-        self.active_response_submission_authority
-            .as_ref()
-            .map(|_| ())
-            .ok_or_else(|| {
-                KernelError::Internal(
-                    "active-response submission authority is not installed".to_string(),
-                )
-            })
-    }
-
-    pub fn ensure_active_response_submission_authority_matches(
-        &self,
-        expected: &PublicKey,
-    ) -> Result<(), KernelError> {
-        match self.active_response_submission_authority.as_ref() {
-            Some(installed) if installed == expected => Ok(()),
-            Some(_) => Err(KernelError::Internal(
-                "active-response submission authority does not match production configuration"
-                    .to_string(),
-            )),
-            None => Err(KernelError::Internal(
-                "active-response submission authority is not installed".to_string(),
-            )),
-        }
-    }
-}
-
 fn domain_digest(domain: &[u8], canonical: &[u8]) -> Digest32 {
     let mut bytes = Vec::with_capacity(domain.len() + canonical.len());
     bytes.extend_from_slice(domain);
     bytes.extend_from_slice(canonical);
     Digest32::new(*sha256(&bytes).as_bytes())
-}
-
-fn validate_submission_authority_key(authority: &PublicKey) -> Result<(), KernelError> {
-    let reparsed = PublicKey::from_text(&authority.to_text()).map_err(|error| {
-        KernelError::Internal(format!(
-            "active-response submission authority key is malformed: {error}"
-        ))
-    })?;
-    if &reparsed != authority || authority.as_bytes().iter().all(|byte| *byte == 0) {
-        return Err(KernelError::Internal(
-            "active-response submission authority key is malformed or a zero sentinel".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 fn denied(message: &str) -> KernelError {
