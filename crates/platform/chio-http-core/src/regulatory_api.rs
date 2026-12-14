@@ -1,62 +1,20 @@
 //! Read-only regulatory API over the receipt store.
 //!
 //! This module exposes a substrate-agnostic handler that accepts a
-//! filter description, pulls receipts from a pluggable store, and
-//! wraps the result in a signed envelope. Every response is a
-//! [`SignedExportEnvelope`] signed by a [`RoleSigner`] of the role the
-//! schema table gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`]. Regulators
-//! verify every export under a key they pin for that role.
+//! filter description and pulls receipts from a pluggable store. The
+//! response is unsigned; each receipt carries its own kernel signature.
 //!
 //! `chio-http-core` does not embed an HTTP server; substrate adapters
 //! wire [`handle_regulatory_receipts`] into their framework-native
 //! routing layer and forward query-string fields through
 //! [`RegulatoryReceiptsQuery`].
 
-use chio_core_types::crypto::{RoleKeyResolver, RoleSigner};
-use chio_core_types::receipt::{
-    body::ChioReceipt,
-    lineage::{SignedExportEnvelope, SignedExportPayload, VerifiedExport},
-};
+use chio_core_types::receipt::body::ChioReceipt;
 use chio_kernel::ReceiptReadContext;
 use serde::{Deserialize, Serialize};
 
-/// Stable schema identifier for regulatory receipt exports.
-pub const REGULATORY_RECEIPT_EXPORT_SCHEMA: &str = "chio.regulatory.receipt-export.v1";
-
-/// Maximum number of receipts returned by one regulatory export.
+/// Maximum number of receipts returned by one regulatory query.
 pub const MAX_REGULATORY_EXPORT_LIMIT: usize = 200;
-
-/// Body of a regulatory receipt export. Wrapped in a
-/// `SignedExportEnvelope` so the signature covers every field of the
-/// body.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegulatoryReceiptExport {
-    /// Stable schema identifier.
-    pub schema: String,
-    /// Agent subject that was queried. `None` means "all agents".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<String>,
-    /// Unix timestamp (seconds) the client used as the lower bound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<u64>,
-    /// Upper timestamp bound, if the caller supplied one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<u64>,
-    /// Total receipts that matched the query (pre-limit).
-    pub matching_receipts: u64,
-    /// Unix timestamp the export was generated at.
-    pub generated_at: u64,
-    /// The receipts themselves, ordered by seq ascending.
-    pub receipts: Vec<ChioReceipt>,
-}
-
-/// Signed envelope alias for regulatory receipt exports.
-pub type SignedRegulatoryReceiptExport = SignedExportEnvelope<RegulatoryReceiptExport>;
-
-impl SignedExportPayload for RegulatoryReceiptExport {
-    const SCHEMA_ID: &'static str = REGULATORY_RECEIPT_EXPORT_SCHEMA;
-}
 
 /// Query parameters for `GET /regulatory/receipts`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,10 +53,6 @@ pub enum RegulatoryApiError {
     Unauthorized,
     /// The handler could not access the backing receipt store.
     StoreUnavailable(String),
-    /// Canonical-JSON signing failed (unexpected).
-    Signing(String),
-    /// The export did not verify under the pinned key for its schema role.
-    Unverified(String),
 }
 
 impl RegulatoryApiError {
@@ -109,8 +63,6 @@ impl RegulatoryApiError {
             Self::BadRequest(_) => 400,
             Self::Unauthorized => 401,
             Self::StoreUnavailable(_) => 503,
-            Self::Signing(_) => 500,
-            Self::Unverified(_) => 422,
         }
     }
 
@@ -121,8 +73,6 @@ impl RegulatoryApiError {
             Self::BadRequest(_) => "bad_request",
             Self::Unauthorized => "unauthorized",
             Self::StoreUnavailable(_) => "store_unavailable",
-            Self::Signing(_) => "signing_error",
-            Self::Unverified(_) => "export_unverified",
         }
     }
 
@@ -133,8 +83,6 @@ impl RegulatoryApiError {
             Self::BadRequest(reason) => reason.clone(),
             Self::Unauthorized => "regulatory API access denied".to_string(),
             Self::StoreUnavailable(reason) => reason.clone(),
-            Self::Signing(reason) => reason.clone(),
-            Self::Unverified(reason) => reason.clone(),
         }
     }
 
@@ -166,8 +114,9 @@ pub trait RegulatoryReceiptSource: Send + Sync {
     ) -> Result<RegulatoryReceiptQueryResult, RegulatoryApiError>;
 }
 
-/// Raw query result handed back to the handler.
-#[derive(Debug, Clone, Default)]
+/// Query result: the source's rows and the handler's response body.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RegulatoryReceiptQueryResult {
     /// Total receipts matching the filter (pre-limit).
     pub matching_receipts: u64,
@@ -188,27 +137,19 @@ pub struct RegulatorIdentity {
     pub id: String,
 }
 
-/// Build, sign, and return a regulatory receipt export envelope.
-///
-/// The operator plumbs in a [`RoleSigner`] of the role the schema table
-/// gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`]; signing refuses a signer of
-/// any other role. Regulators verify the envelope with
-/// [`verify_regulatory_export`] under a key they pin for that role.
+/// Authorize the caller, validate the window and return the matching
+/// receipts.
 ///
 /// # Parameters
 ///
 /// * `source` -- pluggable receipt feed implementation.
 /// * `identity` -- caller identity (None = unauthenticated = 401).
 /// * `query` -- filter the caller sent on the URL.
-/// * `signer` -- role signer for the export schema.
-/// * `now` -- unix timestamp for the `generated_at` field.
-pub fn handle_regulatory_receipts_signed(
+pub fn handle_regulatory_receipts(
     source: &dyn RegulatoryReceiptSource,
     identity: Option<&RegulatorIdentity>,
     query: &RegulatoryReceiptsQuery,
-    signer: &RoleSigner,
-    now: u64,
-) -> Result<SignedRegulatoryReceiptExport, RegulatoryApiError> {
+) -> Result<RegulatoryReceiptQueryResult, RegulatoryApiError> {
     let _identity = identity.ok_or(RegulatoryApiError::Unauthorized)?;
 
     if let (Some(after), Some(before)) = (query.after, query.before) {
@@ -220,71 +161,13 @@ pub fn handle_regulatory_receipts_signed(
     }
 
     let read_context = ReceiptReadContext::admin_service();
-    let raw = source.query_receipts(query, &read_context)?;
-
-    let body = RegulatoryReceiptExport {
-        schema: REGULATORY_RECEIPT_EXPORT_SCHEMA.to_string(),
-        agent_id: query.agent.clone(),
-        after: query.after,
-        before: query.before,
-        matching_receipts: raw.matching_receipts,
-        generated_at: now,
-        receipts: raw.receipts,
-    };
-
-    sign_regulatory_export(body, signer)
-}
-
-/// Sign a prebuilt export body with a role signer. Exposed so
-/// callers that have already materialized the body elsewhere (e.g. a
-/// batch job) can produce a verifiable envelope without re-running
-/// the query pipeline.
-pub fn sign_regulatory_export(
-    body: RegulatoryReceiptExport,
-    signer: &RoleSigner,
-) -> Result<SignedRegulatoryReceiptExport, RegulatoryApiError> {
-    SignedExportEnvelope::sign(body, signer)
-        .map_err(|e| RegulatoryApiError::Signing(e.to_string()))
-}
-
-/// Verify a regulatory export envelope under the key `keys` pins for the
-/// role the schema table gives [`REGULATORY_RECEIPT_EXPORT_SCHEMA`].
-///
-/// The verifying key comes from the caller's pins, never from the
-/// envelope. Refuses a body schema other than the export schema, a signer
-/// the caller does not pin for that role, and a signature that does not
-/// verify.
-pub fn verify_regulatory_export(
-    envelope: SignedRegulatoryReceiptExport,
-    keys: &dyn RoleKeyResolver,
-) -> Result<VerifiedExport<RegulatoryReceiptExport>, RegulatoryApiError> {
-    if envelope.body.schema != REGULATORY_RECEIPT_EXPORT_SCHEMA {
-        return Err(RegulatoryApiError::BadRequest(format!(
-            "unexpected schema {:?}",
-            envelope.body.schema
-        )));
-    }
-    envelope
-        .verify(keys)
-        .map_err(|e| RegulatoryApiError::Unverified(e.to_string()))
+    source.query_receipts(query, &read_context)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
-    use chio_core_types::registered_wrapper_schema_role;
-    use std::sync::Arc;
-
-    fn export_role() -> AuthorityRole {
-        registered_wrapper_schema_role(REGULATORY_RECEIPT_EXPORT_SCHEMA)
-            .expect("regulatory export schema has a role row")
-    }
-
-    fn export_signer(keypair: &Keypair) -> RoleSigner {
-        RoleSigner::new(export_role(), Arc::new(keypair.clone()))
-    }
 
     struct FixedSource {
         result: RegulatoryReceiptQueryResult,
@@ -300,56 +183,47 @@ mod tests {
         }
     }
 
+    // The signed regulatory export and its verification test are deleted
+    // with the export itself (role table D1, #2054).
     #[test]
-    fn signed_export_verifies_under_pinned_key() {
-        let keypair = Keypair::generate();
+    fn authorized_query_returns_source_rows() {
         let source = FixedSource {
-            result: RegulatoryReceiptQueryResult::default(),
+            result: RegulatoryReceiptQueryResult {
+                matching_receipts: 7,
+                receipts: Vec::new(),
+            },
         };
         let identity = RegulatorIdentity {
             id: "regulator".to_string(),
         };
-        let envelope = handle_regulatory_receipts_signed(
+        let result = handle_regulatory_receipts(
             &source,
             Some(&identity),
             &RegulatoryReceiptsQuery::default(),
-            &export_signer(&keypair),
-            42,
         )
         .unwrap();
-
-        let pins = DisjointRoleKeys::from_pins([(export_role(), keypair.public_key())]).unwrap();
-        let verified = verify_regulatory_export(envelope, &pins).unwrap();
-        assert_eq!(verified.signer(), &keypair.public_key().id());
+        assert_eq!(result.matching_receipts, 7);
     }
 
     #[test]
     fn unauthorized_caller_is_rejected() {
-        let keypair = Keypair::generate();
         let source = FixedSource {
             result: RegulatoryReceiptQueryResult::default(),
         };
-        let err = handle_regulatory_receipts_signed(
-            &source,
-            None,
-            &RegulatoryReceiptsQuery::default(),
-            &export_signer(&keypair),
-            0,
-        )
-        .expect_err("unauthorized must reject");
+        let err = handle_regulatory_receipts(&source, None, &RegulatoryReceiptsQuery::default())
+            .expect_err("unauthorized must reject");
         assert_eq!(err.status(), 401);
     }
 
     #[test]
     fn stale_time_window_is_rejected() {
-        let keypair = Keypair::generate();
         let source = FixedSource {
             result: RegulatoryReceiptQueryResult::default(),
         };
         let identity = RegulatorIdentity {
             id: "regulator".to_string(),
         };
-        let err = handle_regulatory_receipts_signed(
+        let err = handle_regulatory_receipts(
             &source,
             Some(&identity),
             &RegulatoryReceiptsQuery {
@@ -357,8 +231,6 @@ mod tests {
                 before: Some(50),
                 ..Default::default()
             },
-            &export_signer(&keypair),
-            0,
         )
         .expect_err("after>before must reject");
         assert_eq!(err.status(), 400);
