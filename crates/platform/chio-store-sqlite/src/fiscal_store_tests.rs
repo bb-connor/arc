@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_fiscal::{
     FiscalActivationBuilder, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalApprovalBuilder, FiscalAuthorityState,
     FiscalBootstrapState, FiscalCharterBuilder, FiscalCharterRegistry, FiscalContinuityChange,
-    FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalDomainState, FiscalGenesisPolicy,
+    FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalEnrollment, FiscalDomainState, FiscalGenesisPolicy,
     FiscalParams, FiscalProposalAdmissionBuilder, FiscalProposalAdmissionState,
     FiscalProposalBuilder, FiscalProposalTarget, FiscalRuntimeAdapter,
     FiscalRuntimeAdapterRegistry, FiscalRuntimeReadinessBuilder, FiscalScheduleBuilder,
@@ -18,13 +19,76 @@ use chio_fiscal::{
 };
 use tempfile::TempDir;
 
+use chio_core::receipt::lineage::SignedBodyRef;
+
 use super::*;
 use crate::SqliteAuthorityStore;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn key(seed: u8) -> Keypair {
-    Keypair::from_seed(&[seed; 32])
+fn key(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
+}
+
+fn id(seed: u8) -> KeyId {
+    Keypair::from_seed(&[seed; 32]).public_key().id()
+}
+
+fn keys() -> TestResult<Arc<DisjointRoleKeys>> {
+    Ok(Arc::new(DisjointRoleKeys::from_pins((1..=10).map(
+        |seed| {
+            (
+                AuthorityRole::Subject,
+                Keypair::from_seed(&[seed; 32]).public_key(),
+            )
+        },
+    ))?))
+}
+
+fn genesis_charter_builder() -> FiscalCharterBuilder {
+    FiscalCharterBuilder {
+        governing_operator_id: "operator.example".to_owned(),
+        governed_domains: vec![
+            FiscalDomain::TierLimits,
+            FiscalDomain::MarketplaceDiscountPerHundred,
+            FiscalDomain::DecisionPremiumBasisPoints,
+            FiscalDomain::InsurancePremiumSchedule,
+            FiscalDomain::OpenMarketFeeAndBondSchedule,
+        ],
+        signer_keys: vec![id(1), id(2)],
+        approval_threshold: 2,
+        timelock_seconds: 10,
+        proposal_ttl_seconds: 100,
+        approval_ttl_seconds: 50,
+        issued_at: 10,
+        expires_at: 1_000,
+        issued_by: "operator.example".to_owned(),
+        issuer_key_id: id(9),
+        sequence: 1,
+        predecessor_charter_ref: None,
+    }
+}
+
+fn successor_charter_builder(predecessor: SignedBodyRef) -> FiscalCharterBuilder {
+    let mut builder = genesis_charter_builder();
+    builder.signer_keys = vec![id(3), id(4)];
+    builder.issued_at = 60;
+    builder.expires_at = 950;
+    builder.sequence = 2;
+    builder.predecessor_charter_ref = Some(predecessor);
+    builder
+}
+
+/// Local enrollment pinning the genesis charter and its rotation successor.
+fn enrollment(keys: &Arc<DisjointRoleKeys>) -> TestResult<FiscalEnrollment> {
+    let genesis = genesis_charter_builder().sign(&key(9))?.body_ref()?;
+    let successor = successor_charter_builder(genesis)
+        .sign(&key(9))?
+        .body_ref()?;
+    Ok(FiscalEnrollment::new(keys.clone(), [genesis, successor]))
 }
 
 fn domains() -> Vec<FiscalDomainState> {
@@ -53,6 +117,8 @@ fn registry(version: &str) -> TestResult<FiscalRuntimeAdapterRegistry> {
 }
 
 struct FiscalFixture {
+    keys: Arc<DisjointRoleKeys>,
+    enrollment: FiscalEnrollment,
     policy: FiscalGenesisPolicy,
     charter: VerifiedFiscalCharter,
     readiness: VerifiedFiscalRuntimeReadiness,
@@ -65,40 +131,21 @@ struct FiscalFixture {
 }
 
 fn fiscal_fixture() -> TestResult<FiscalFixture> {
-    let charter = VerifiedFiscalCharter::verify(
-        FiscalCharterBuilder {
-            governing_operator_id: "operator.example".to_owned(),
-            governed_domains: vec![
-                FiscalDomain::TierLimits,
-                FiscalDomain::MarketplaceDiscountPerHundred,
-                FiscalDomain::DecisionPremiumBasisPoints,
-                FiscalDomain::InsurancePremiumSchedule,
-                FiscalDomain::OpenMarketFeeAndBondSchedule,
-            ],
-            signer_keys: vec![key(1).public_key(), key(2).public_key()],
-            approval_threshold: 2,
-            timelock_seconds: 10,
-            proposal_ttl_seconds: 100,
-            approval_ttl_seconds: 50,
-            issued_at: 10,
-            expires_at: 1_000,
-            issued_by: "operator.example".to_owned(),
-            sequence: 1,
-            predecessor_charter_digest: None,
-        }
-        .sign(&key(9))?,
-    )?;
+    let keys = keys()?;
+    let enrollment = enrollment(&keys)?;
+    let charter =
+        VerifiedFiscalCharter::verify(genesis_charter_builder().sign(&key(9))?, &enrollment)?;
     let anchor_key = key(8);
     let mut bootstrap = BTreeMap::new();
     bootstrap.insert("USD".to_owned(), [100, 200, 300, 400]);
     let policy = FiscalGenesisPolicy::new(
         "operator.example".to_owned(),
         &charter,
-        key(9).public_key(),
+        id(9),
         "fiscal-anchor".to_owned(),
         "fiscal-main".to_owned(),
         1,
-        anchor_key.public_key(),
+        id(8),
         bootstrap,
     )?;
     let readiness_registry = registry("1")?;
@@ -111,16 +158,17 @@ fn fiscal_fixture() -> TestResult<FiscalFixture> {
         .sign(&policy, &anchor_key)?,
         &policy,
         readiness_registry,
+        keys.as_ref(),
     )?;
-    let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])?;
+    let charters = FiscalCharterRegistry::new(vec![charter.clone()])?;
     let genesis = VerifiedFiscalContinuityCheckpoint::verify(
         FiscalContinuityCheckpointBuilder {
             continuity_sequence: 0,
-            previous_checkpoint_digest: None,
+            previous_checkpoint_ref: None,
             pinned_charter_id: charter.body().charter_id.clone(),
-            pinned_charter_digest: charter.digest().to_owned(),
+            pinned_charter_ref: charter.body_ref(),
             pinned_charter_sequence: 1,
-            runtime_readiness_digest: readiness.digest().to_owned(),
+            runtime_readiness_ref: readiness.body_ref(),
             domains: domains(),
             trusted_clock_high_water: 50,
             staged_transition: None,
@@ -144,14 +192,15 @@ fn fiscal_fixture() -> TestResult<FiscalFixture> {
         .sign(&policy, &anchor_key)?,
         &policy,
         next_registry,
+        keys.as_ref(),
     )?;
     let next_signed = FiscalContinuityCheckpointBuilder {
         continuity_sequence: 1,
-        previous_checkpoint_digest: Some(genesis.digest().to_owned()),
+        previous_checkpoint_ref: Some(genesis.body_ref()),
         pinned_charter_id: charter.body().charter_id.clone(),
-        pinned_charter_digest: charter.digest().to_owned(),
+        pinned_charter_ref: charter.body_ref(),
         pinned_charter_sequence: 1,
-        runtime_readiness_digest: next_readiness.digest().to_owned(),
+        runtime_readiness_ref: next_readiness.body_ref(),
         domains: domains(),
         trusted_clock_high_water: 60,
         staged_transition: None,
@@ -175,6 +224,8 @@ fn fiscal_fixture() -> TestResult<FiscalFixture> {
         FiscalBootstrapState::CharterPinned,
     )?;
     Ok(FiscalFixture {
+        keys,
+        enrollment,
         policy,
         charter,
         readiness,
@@ -247,7 +298,7 @@ fn fiscal_activation_fixture(fixture: &FiscalFixture) -> TestResult<FiscalActiva
         "operator.example".to_owned(),
         "local-admission".to_owned(),
         1,
-        admission_key.public_key(),
+        id(7),
     )?])?;
     let admission = VerifiedFiscalProposalAdmission::verify(
         FiscalProposalAdmissionBuilder {
@@ -294,7 +345,7 @@ fn fiscal_activation_fixture(fixture: &FiscalFixture) -> TestResult<FiscalActiva
         &[],
         70,
     )?;
-    let activated = admitted.activate(staged_activation.digest().to_owned(), 1)?;
+    let activated = admitted.activate(staged_activation.body_ref(), 1)?;
     let activation = VerifiedFiscalActivation::verify(
         signed_activation,
         &proposal,
@@ -311,20 +362,20 @@ fn fiscal_activation_fixture(fixture: &FiscalFixture) -> TestResult<FiscalActiva
     next_domains[0] = FiscalDomainState::activated(FiscalDomain::TierLimits, head.clone(), head)?;
     let next_signed = FiscalContinuityCheckpointBuilder {
         continuity_sequence: 1,
-        previous_checkpoint_digest: Some(fixture.genesis.digest().to_owned()),
+        previous_checkpoint_ref: Some(fixture.genesis.body_ref()),
         pinned_charter_id: fixture.charter.body().charter_id.clone(),
-        pinned_charter_digest: fixture.charter.digest().to_owned(),
+        pinned_charter_ref: fixture.charter.body_ref(),
         pinned_charter_sequence: fixture.charter.body().sequence,
-        runtime_readiness_digest: fixture.readiness.digest().to_owned(),
+        runtime_readiness_ref: fixture.readiness.body_ref(),
         domains: next_domains,
         trusted_clock_high_water: 70,
         staged_transition: Some(FiscalStagedTransition::new(
             activation.body().activation_id.clone(),
-            activation.digest().to_owned(),
+            activation.body_ref(),
         )?),
     }
     .sign(&fixture.policy, &key(8))?;
-    let charters = FiscalCharterRegistry::new(vec![fixture.charter.signed().clone()])?;
+    let charters = FiscalCharterRegistry::new(vec![fixture.charter.clone()])?;
     let advance = VerifiedFiscalContinuityAdvance::verify(
         &fixture.genesis,
         next_signed,
@@ -360,21 +411,8 @@ fn fiscal_rotation_fixture(
     current: &FiscalActivationFixture,
 ) -> TestResult<FiscalRotationFixture> {
     let successor_charter = VerifiedFiscalCharter::verify(
-        FiscalCharterBuilder {
-            governing_operator_id: "operator.example".to_owned(),
-            governed_domains: fixture.charter.body().governed_domains.clone(),
-            signer_keys: vec![key(3).public_key(), key(4).public_key()],
-            approval_threshold: 2,
-            timelock_seconds: 10,
-            proposal_ttl_seconds: 100,
-            approval_ttl_seconds: 50,
-            issued_at: 60,
-            expires_at: 950,
-            issued_by: "operator.example".to_owned(),
-            sequence: 2,
-            predecessor_charter_digest: Some(fixture.charter.digest().to_owned()),
-        }
-        .sign(&key(9))?,
+        successor_charter_builder(fixture.charter.body_ref()).sign(&key(9))?,
+        &fixture.enrollment,
     )?;
     let successor_schedule = VerifiedFiscalSchedule::verify_rotation_replacement(
         FiscalScheduleBuilder {
@@ -408,7 +446,7 @@ fn fiscal_rotation_fixture(
         "operator.example".to_owned(),
         "local-admission".to_owned(),
         1,
-        admission_key.public_key(),
+        id(7),
     )?])?;
     let admission = VerifiedFiscalProposalAdmission::verify(
         FiscalProposalAdmissionBuilder {
@@ -437,8 +475,8 @@ fn fiscal_rotation_fixture(
         .collect::<Result<Vec<_>, _>>()?;
     let signed_activation = FiscalActivationBuilder {
         target: FiscalActivationTarget::CharterRotation {
-            successor_charter_digest: successor_charter.digest().to_owned(),
-            predecessor_charter_digest: fixture.charter.digest().to_owned(),
+            successor_charter_ref: successor_charter.body_ref(),
+            predecessor_charter_ref: fixture.charter.body_ref(),
             successor_schedules: vec![successor_schedule.signed().clone()],
         },
         approvals,
@@ -457,7 +495,7 @@ fn fiscal_rotation_fixture(
         83,
     )
     .map_err(|error| std::io::Error::other(format!("verify staged rotation: {error}")))?;
-    let activated = admitted.activate(staged_activation.digest().to_owned(), 2)?;
+    let activated = admitted.activate(staged_activation.body_ref(), 2)?;
     let activation = VerifiedFiscalActivation::verify(
         signed_activation,
         &proposal,
@@ -479,22 +517,22 @@ fn fiscal_rotation_fixture(
     )?;
     let next_signed = FiscalContinuityCheckpointBuilder {
         continuity_sequence: 2,
-        previous_checkpoint_digest: Some(current.next_checkpoint.digest().to_owned()),
+        previous_checkpoint_ref: Some(current.next_checkpoint.body_ref()),
         pinned_charter_id: successor_charter.body().charter_id.clone(),
-        pinned_charter_digest: successor_charter.digest().to_owned(),
+        pinned_charter_ref: successor_charter.body_ref(),
         pinned_charter_sequence: successor_charter.body().sequence,
-        runtime_readiness_digest: fixture.readiness.digest().to_owned(),
+        runtime_readiness_ref: fixture.readiness.body_ref(),
         domains: replacement_domains.clone(),
         trusted_clock_high_water: 83,
         staged_transition: Some(FiscalStagedTransition::new(
             activation.body().activation_id.clone(),
-            activation.digest().to_owned(),
+            activation.body_ref(),
         )?),
     }
     .sign(&fixture.policy, &key(8))?;
     let charters = FiscalCharterRegistry::new(vec![
-        fixture.charter.signed().clone(),
-        successor_charter.signed().clone(),
+        fixture.charter.clone(),
+        successor_charter.clone(),
     ])?;
     let advance = VerifiedFiscalContinuityAdvance::verify(
         &current.next_checkpoint,
@@ -649,17 +687,20 @@ fn fiscal_genesis_is_exact_idempotent_and_survives_restart() -> TestResult {
     assert_eq!(reopened_store.load_genesis_policy()?, fixture.policy);
     assert_eq!(
         reopened_store
-            .load_charter_registry()?
+            .load_charter_registry(&fixture.enrollment)?
             .resolve(
                 fixture.charter.body().charter_id.as_str(),
-                fixture.charter.digest()
+                &fixture.charter.body_ref()
             )?
             .signed(),
         fixture.charter.signed()
     );
-    let readiness =
-        reopened_store.load_runtime_readiness(fixture.readiness.digest(), &fixture.policy)?;
-    assert_eq!(readiness.digest(), fixture.readiness.digest());
+    let readiness = reopened_store.load_runtime_readiness(
+        &fixture.readiness.body_ref().to_hex(),
+        &fixture.policy,
+        fixture.keys.as_ref(),
+    )?;
+    assert_eq!(readiness.body_ref(), fixture.readiness.body_ref());
     assert_eq!(
         readiness.runtime_registry(),
         fixture.readiness.runtime_registry()
@@ -785,8 +826,8 @@ fn staged_fiscal_advance_is_invisible_until_anchor_ack_and_finalize() -> TestRes
     assert_eq!(finalized.status, FiscalStageStatus::DbFinalized);
     assert_eq!(store.load_authority_state()?, fixture.next_authority);
     assert_eq!(
-        fixture.next_checkpoint.body().runtime_readiness_digest,
-        fixture.next_readiness.digest()
+        fixture.next_checkpoint.body().runtime_readiness_ref,
+        fixture.next_readiness.body_ref()
     );
     Ok(())
 }
@@ -847,7 +888,7 @@ fn activation_finalize_atomically_consumes_admission_and_flips_schedule() -> Tes
         store
             .load_verified_schedule(
                 &activation.schedule.body().schedule_id,
-                &FiscalCharterRegistry::new(vec![fixture.charter.signed().clone()])?,
+                &FiscalCharterRegistry::new(vec![fixture.charter.clone()])?,
             )?
             .signed(),
         activation.schedule.signed()
@@ -983,10 +1024,10 @@ fn charter_rotation_finalize_atomically_flips_charter_and_all_schedules() -> Tes
             .charters
             .resolve(
                 &rotation.next_checkpoint.body().pinned_charter_id,
-                &rotation.next_checkpoint.body().pinned_charter_digest,
+                &rotation.next_checkpoint.body().pinned_charter_ref,
             )?
-            .digest(),
-        rotation.successor_charter.digest()
+            .body_ref(),
+        rotation.successor_charter.body_ref()
     );
     assert_eq!(
         store

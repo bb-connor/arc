@@ -7,7 +7,6 @@ The example generates a deterministic set of attestation fixtures for a
 three-vendor scenario: a buyer, two providers, and an auditor. It exercises:
 
 - `fresh_proof_package` and `verify_package` from `chio-attest-loopback`
-- A selective-disclosure proof over the buyer-auditor package
 - A verifier trust bundle and verification context
 - A runtime-spine bundle covering runtime trust, evidence, and
   proof-regeneration inputs
@@ -46,7 +45,7 @@ loopback library or the fixture schemas to keep the committed files in sync.
 ```text
 fixtures/
   buyer-auditor-proof-package.json   - proof package for the buyer/auditor pair
-  selective-disclosure-proof.json    - selective-disclosure proof over the package
+  selective-disclosure-proof.json    - legacy BBS proof, removed at fixture regeneration
   verifier-trust-bundle.json         - verifier trust bundle document
   verification-context.json          - verification context
   verifier-report.json               - output of verify_package

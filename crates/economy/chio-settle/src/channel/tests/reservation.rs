@@ -893,6 +893,7 @@ fn channel_transition_replay_round_trips_all_transition_kinds() -> Result<(), Ch
         pre_anchor.reservation_authority.clone(),
         Some(pre_anchor.trusted_kernel_key.clone()),
         &channel_anchor_pins(),
+        &channel_keys(),
     )?;
     let open_artifacts = ChannelTransitionReplayOpenArtifactsV1 {
         funding_evidence: pre_anchor.funding.clone(),
@@ -1053,6 +1054,7 @@ fn channel_reservation_replay_context_is_constructible_before_anchor_commit(
         fixture.reservation_authority.clone(),
         Some(fixture.trusted_kernel_key.clone()),
         &channel_anchor_pins(),
+        &channel_keys(),
     )?;
     let open_artifacts = ChannelTransitionReplayOpenArtifactsV1 {
         funding_evidence: fixture.funding.clone(),
@@ -1126,6 +1128,7 @@ fn channel_terminal_replay_allows_completion_after_reservation_expiry() -> Resul
         fixture.reservation_authority.clone(),
         Some(fixture.trusted_kernel_key.clone()),
         &channel_anchor_pins(),
+        &channel_keys(),
     )?;
     let open_artifacts = ChannelTransitionReplayOpenArtifactsV1 {
         funding_evidence: fixture.funding.clone(),
@@ -1436,6 +1439,7 @@ fn channel_cancellation_replay_uses_retained_ready_view_after_expiry() -> Result
         fixture.reservation_authority.clone(),
         Some(fixture.trusted_kernel_key.clone()),
         &channel_anchor_pins(),
+        &channel_keys(),
     )?;
     let open_artifacts = ChannelTransitionReplayOpenArtifactsV1 {
         funding_evidence: fixture.funding.clone(),

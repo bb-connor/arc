@@ -1523,13 +1523,13 @@ fn cognition_market_pool_rejects_authority_purchaser_digest_and_pool_substitutio
         Err(FindingPoolDebitError::Allocation(_))
     ));
 
-    // A full legacy public key cannot occupy either field in an ID-only body.
-    let legacy = "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
-    assert!(PublicKey::from_text(legacy).is_err());
+    // A full public key cannot occupy either field in an ID-only body.
+    let full_key = fixture.authority.public_key().to_text();
+    assert!(PublicKey::from_text(&full_key).is_ok());
     for field in ["authority", "purchaser_key"] {
         let mut body =
             serde_json::to_value(&fixture.allocation.body).test_expect("encode allocation");
-        *body.get_mut(field).test_expect("allocation identity field") = serde_json::json!(legacy);
+        *body.get_mut(field).test_expect("allocation identity field") = serde_json::json!(full_key);
         assert!(serde_json::from_value::<FindingPoolAllocation>(body).is_err());
     }
     let wrong_role =

@@ -1,94 +1,108 @@
-use super::*;
+//! Managed issuer lifecycle for recovery operators. The kernel no longer
+//! accepts a managed CapabilityAuthority, so these checks run at the store
+//! boundary a managed profile consults before admitting an operator.
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
+use chio_kernel::{CapabilityAuthority, KernelError};
+use chio_security_types::clock::{Clock, ClockError, ClockReading, FixedClock};
+
+use crate::authority::test_support::TestAuthorityHost;
 use crate::SqliteCapabilityAuthority;
-use chio_kernel::CapabilityAuthority;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct IssuerClock(AtomicU64);
 
 impl Clock for IssuerClock {
     fn read(&self) -> Result<ClockReading, ClockError> {
-        let millis = self.0.load(Ordering::SeqCst);
-        if millis == u64::MAX {
+        let seconds = self.0.load(Ordering::SeqCst);
+        if seconds == u64::MAX {
             return Err(ClockError::Unavailable);
         }
-        Ok(ClockReading::new(
-            UnixMillis::new(millis),
-            MonotonicInstant::from_nanos(0),
-        ))
+        FixedClock::new(seconds).read()
     }
 }
 
-fn managed_authority(
-    harness: &mut Harness,
-) -> TestResult<(SqliteCapabilityAuthority, Arc<IssuerClock>)> {
-    let clock = Arc::new(IssuerClock(AtomicU64::new(now_ms()?)));
-    let path = harness.fixture.temp.path().join("capability-authority.db");
-    let authority = SqliteCapabilityAuthority::open_with_clock(&path, clock.clone())?;
-    authority.initialize_replication("recovery-operator-issuers")?;
-    harness
-        .kernel
-        .set_capability_authority(Box::new(SqliteCapabilityAuthority::open_with_clock(
-            &path,
-            clock.clone(),
-        )?));
-    Ok((authority, clock))
+struct Managed {
+    _directory: tempfile::TempDir,
+    clock: Arc<IssuerClock>,
+    host: TestAuthorityHost,
+    authority: SqliteCapabilityAuthority,
+}
+
+fn managed_authority() -> Result<Managed, Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let clock = Arc::new(IssuerClock(AtomicU64::new(100)));
+    let host = TestAuthorityHost::new(61, 100)?;
+    let authority = SqliteCapabilityAuthority::provision(
+        directory.path().join("capability-authority.db"),
+        clock.clone(),
+        AuthorityEnvelopeClockPolicy::default(),
+        host.enrollment(),
+        Some(host.signers()),
+    )?;
+    authority.initialize_replication(&host.enrollment().anchor().stream_id)?;
+    Ok(Managed {
+        _directory: directory,
+        clock,
+        host,
+        authority,
+    })
 }
 
 #[test]
-fn managed_issuer_lifecycle_denies_authentication_and_revalidation() -> TestResult {
+fn managed_issuer_lifecycle_denies_retired_revoked_and_expired_operators() -> TestResult {
     for terminal in ["retired", "revoked", "verification-deadline"] {
-        let mut harness = harness()?;
-        let (authority, clock) = managed_authority(&mut harness)?;
-        let old = authority.authority_public_key()?;
-        let capability = issued(&harness, SUBJECT_SEED, vec![recovery_grant("inspect")])?;
-        let actor = authenticate(&harness, &capability, RecoveryPermission::Inspect)?;
-        let before = writes(&harness.fixture)?;
-        authority.rotate_with_verification_deadline(now_secs()? + 2)?;
-        match terminal {
+        let managed = managed_authority()?;
+        let (authority, host) = (&managed.authority, &managed.host);
+        let old = authority.status()?.public_key;
+        authority.check_issuer_lifecycle(&old, 100, 100)?;
+        managed.clock.0.store(101, Ordering::SeqCst);
+        let rotated =
+            authority.rotate_with_verification_deadline(103, host.successor_with_deadline(103)?)?;
+        host.activate_successor(&rotated)?;
+        let now = match terminal {
             "retired" => {
-                authority.retire_issuer(&old)?;
+                let status =
+                    authority.retire_issuer(&old.id(), host.retirement_successor(&old.id())?)?;
+                host.activate_successor(&status)?;
+                101
             }
             "revoked" => {
-                authority.revoke_issuer(&old)?;
+                let status =
+                    authority.revoke_issuer(&old.id(), host.revocation_successor(&old.id())?)?;
+                host.activate_successor(&status)?;
+                101
             }
             "verification-deadline" => {
-                clock.0.store(now_ms()? + 2_000, Ordering::SeqCst);
+                managed.clock.0.store(103, Ordering::SeqCst);
+                103
             }
             _ => return Err("unknown issuer lifecycle control".into()),
-        }
-        denied(authenticate(
-            &harness,
-            &capability,
-            RecoveryPermission::Inspect,
-        ))?;
-        denied(harness.kernel.revalidate_recovery_actor(&actor))?;
-        assert_eq!(writes(&harness.fixture)?, before);
-        assert_eq!(harness.invocations.load(Ordering::SeqCst), 0);
+        };
+        assert!(
+            matches!(
+                authority.check_issuer_lifecycle(&old, 100, now),
+                Err(KernelError::UntrustedIssuer)
+            ),
+            "{terminal}"
+        );
+        authority.check_issuer_lifecycle(&rotated.public_key, 101, now)?;
     }
     Ok(())
 }
 
 #[test]
 fn issuer_backend_failure_remains_an_operational_refusal() -> TestResult {
-    let mut harness = harness()?;
-    let (_authority, clock) = managed_authority(&mut harness)?;
-    let capability = issued(&harness, SUBJECT_SEED, vec![recovery_grant("inspect")])?;
-    let actor = authenticate(&harness, &capability, RecoveryPermission::Inspect)?;
-    let before = writes(&harness.fixture)?;
-    clock.0.store(u64::MAX, Ordering::SeqCst);
-    for result in [
-        authenticate(&harness, &capability, RecoveryPermission::Inspect).map(|_| ()),
-        harness.kernel.revalidate_recovery_actor(&actor),
-    ] {
-        assert!(
-            matches!(
-                &result,
-                Err(KernelError::Internal(reason))
-                    if reason == "recovery capability authentication unavailable"
-            ),
-            "{result:?}"
-        );
-    }
-    assert_eq!(writes(&harness.fixture)?, before);
-    assert_eq!(harness.invocations.load(Ordering::SeqCst), 0);
+    let managed = managed_authority()?;
+    let issuer = managed.authority.status()?.public_key;
+    managed.clock.0.store(u64::MAX, Ordering::SeqCst);
+    let result = managed.authority.check_issuer_lifecycle(&issuer, 100, 100);
+    assert!(
+        matches!(&result, Err(KernelError::CapabilityIssuanceFailed(_))),
+        "{result:?}"
+    );
     Ok(())
 }

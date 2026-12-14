@@ -1,9 +1,7 @@
-use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ChioPackageError;
-use crate::validation::{canonical_sha256, lowercase_hex, validate_context_field};
+use crate::validation::{canonical_sha256, validate_context_field};
 
 pub const VERIFICATION_CONTEXT_SCHEMA: &str = "chio.federation.verification-context.v1";
 
@@ -16,17 +14,6 @@ pub struct ChioVerificationContext {
     pub proof_purpose: String,
     pub issued_at_unix_ms: u64,
     pub expires_at_unix_ms: u64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VerificationContextNoncePreimage<'a> {
-    schema: &'a str,
-    audience: &'a str,
-    challenge: &'a str,
-    proof_purpose: &'a str,
-    issued_at_unix_ms: u64,
-    expires_at_unix_ms: u64,
 }
 
 impl ChioVerificationContext {
@@ -46,28 +33,6 @@ impl ChioVerificationContext {
             ));
         }
         Ok(())
-    }
-
-    fn nonce_preimage(&self) -> VerificationContextNoncePreimage<'_> {
-        VerificationContextNoncePreimage {
-            schema: &self.schema,
-            audience: &self.audience,
-            challenge: &self.challenge,
-            proof_purpose: &self.proof_purpose,
-            issued_at_unix_ms: self.issued_at_unix_ms,
-            expires_at_unix_ms: self.expires_at_unix_ms,
-        }
-    }
-
-    pub fn expected_bbs_proof_nonce(&self) -> Result<Vec<u8>, ChioPackageError> {
-        self.validate()?;
-        let bytes = canonical_json_bytes(&self.nonce_preimage())
-            .map_err(|error| ChioPackageError::Canonical(error.to_string()))?;
-        Ok(sha256_hex(&bytes).into_bytes())
-    }
-
-    pub fn expected_bbs_proof_nonce_hex(&self) -> Result<String, ChioPackageError> {
-        Ok(lowercase_hex(&self.expected_bbs_proof_nonce()?))
     }
 }
 

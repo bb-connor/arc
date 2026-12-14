@@ -646,6 +646,7 @@ impl SqliteReceiptStore {
             )?;
 
             receipt_trust.require_current(&enrollment)?;
+            let checkpoint_signer_keys = CheckpointKeySlot::default();
             return Ok(Self {
                 receipt_trust: receipt_trust.clone(),
                 clock: clock.clone(),
@@ -656,6 +657,7 @@ impl SqliteReceiptStore {
                     rollback_anchor.clone(),
                     receipt_sink_qualification.clone(),
                     receipt_trust.clone(),
+                    checkpoint_signer_keys.clone(),
                 ),
                 rollback_anchor,
                 pool: reader_pool,
@@ -663,6 +665,8 @@ impl SqliteReceiptStore {
                 durable_sink_id,
                 receipt_sink_qualification,
                 incremental_verification: options.incremental_verification,
+                export_signer_keys: None,
+                checkpoint_signer_keys,
             });
         }
 
@@ -682,7 +686,10 @@ impl SqliteReceiptStore {
         super::super::openings::validate_receipt_store_identity(schema.connection())?;
         validate_receipt_catalog(schema.connection(), namespaces.len() == 2)?;
         super::support::validate_claim_receipt_log_entries_in_transaction(schema.connection())?;
-        super::support::validate_checkpoint_transparency_projections(schema.connection())?;
+        // Checkpoint signatures verify only under the `Checkpoint` keys pinned
+        // after open by `with_checkpoint_signer_keys`. The writer seed and
+        // every checkpoint read re-verify the chain and its projections under
+        // those keys, and refuse while none are pinned.
         crate::capability_lineage::reject_unsigned_projection_lineage(schema.connection(), "main")?;
         verify_receipt_cost_projection(schema.connection())?;
         let internal_sink_id = load_receipt_sink_identity(schema.connection())?;
@@ -718,6 +725,7 @@ impl SqliteReceiptStore {
         )?;
 
         receipt_trust.require_current(&enrollment)?;
+        let checkpoint_signer_keys = CheckpointKeySlot::default();
         Ok(Self {
             receipt_trust: receipt_trust.clone(),
             clock: clock.clone(),
@@ -728,6 +736,7 @@ impl SqliteReceiptStore {
                 rollback_anchor.clone(),
                 receipt_sink_qualification.clone(),
                 receipt_trust.clone(),
+                checkpoint_signer_keys.clone(),
             ),
             rollback_anchor,
             pool: reader_pool,
@@ -735,6 +744,8 @@ impl SqliteReceiptStore {
             durable_sink_id,
             receipt_sink_qualification,
             incremental_verification: options.incremental_verification,
+            export_signer_keys: None,
+            checkpoint_signer_keys,
         })
     }
 
@@ -1120,8 +1131,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 superseded_by_decision_id TEXT REFERENCES underwriting_decisions(decision_id),
                 premium_units INTEGER,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_underwriting_decisions_issued_at
                 ON underwriting_decisions(issued_at);
@@ -1168,8 +1188,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 supersedes_facility_id TEXT REFERENCES credit_facilities(facility_id),
                 superseded_by_facility_id TEXT REFERENCES credit_facilities(facility_id),
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_credit_facilities_issued_at
                 ON credit_facilities(issued_at);
@@ -1200,8 +1229,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 supersedes_bond_id TEXT REFERENCES credit_bonds(bond_id),
                 superseded_by_bond_id TEXT REFERENCES credit_bonds(bond_id),
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_credit_bonds_issued_at
                 ON credit_bonds(issued_at);
@@ -1228,8 +1266,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 supersedes_provider_record_id TEXT REFERENCES liability_providers(provider_record_id),
                 superseded_by_provider_record_id TEXT REFERENCES liability_providers(provider_record_id),
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_providers_issued_at
                 ON liability_providers(issued_at);
@@ -1247,8 +1294,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 currency TEXT NOT NULL,
                 subject_key TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_quote_requests_issued_at
                 ON liability_quote_requests(issued_at);
@@ -1267,8 +1323,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 supersedes_quote_response_id TEXT REFERENCES liability_quote_responses(quote_response_id),
                 superseded_by_quote_response_id TEXT REFERENCES liability_quote_responses(quote_response_id),
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_quote_responses_issued_at
                 ON liability_quote_responses(issued_at);
@@ -1286,8 +1351,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 underwriting_decision_id TEXT NOT NULL,
                 expires_at INTEGER NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_liability_pricing_authorities_request
                 ON liability_pricing_authorities(quote_request_id);
@@ -1303,8 +1377,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 quote_response_id TEXT NOT NULL REFERENCES liability_quote_responses(quote_response_id),
                 provider_id TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_liability_placements_request
                 ON liability_placements(quote_request_id);
@@ -1321,8 +1404,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 placement_id TEXT NOT NULL REFERENCES liability_placements(placement_id),
                 provider_id TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_liability_bound_coverages_request
                 ON liability_bound_coverages(quote_request_id);
@@ -1342,8 +1434,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 provider_id TEXT NOT NULL,
                 disposition TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_liability_auto_bind_decisions_response
                 ON liability_auto_bind_decisions(quote_response_id);
@@ -1361,8 +1462,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 subject_key TEXT NOT NULL,
                 claim_event_at INTEGER NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_packages_issued_at
                 ON liability_claim_packages(issued_at);
@@ -1380,8 +1490,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 provider_id TEXT NOT NULL,
                 disposition TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_responses_issued_at
                 ON liability_claim_responses(issued_at);
@@ -1395,8 +1514,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 claim_response_id TEXT NOT NULL UNIQUE REFERENCES liability_claim_responses(claim_response_id),
                 provider_id TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_disputes_issued_at
                 ON liability_claim_disputes(issued_at);
@@ -1410,8 +1538,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 dispute_id TEXT NOT NULL UNIQUE REFERENCES liability_claim_disputes(dispute_id),
                 outcome TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_adjudications_issued_at
                 ON liability_claim_adjudications(issued_at);
@@ -1424,8 +1561,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 payout_amount_units INTEGER NOT NULL,
                 payout_amount_currency TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_payout_instructions_issued_at
                 ON liability_claim_payout_instructions(issued_at);
@@ -1437,8 +1583,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 payout_instruction_id TEXT NOT NULL UNIQUE REFERENCES liability_claim_payout_instructions(payout_instruction_id),
                 reconciliation_state TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_payout_receipts_issued_at
                 ON liability_claim_payout_receipts(issued_at);
@@ -1456,8 +1611,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 settlement_amount_units INTEGER NOT NULL,
                 settlement_amount_currency TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_settlement_instructions_issued_at
                 ON liability_claim_settlement_instructions(issued_at);
@@ -1469,8 +1633,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 settlement_instruction_id TEXT NOT NULL UNIQUE REFERENCES liability_claim_settlement_instructions(settlement_instruction_id),
                 reconciliation_state TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_liability_claim_settlement_receipts_issued_at
                 ON liability_claim_settlement_receipts(issued_at);
@@ -1487,8 +1660,17 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 event_kind TEXT NOT NULL,
                 projected_bond_lifecycle_state TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
-                signer_key TEXT NOT NULL,
-                signature TEXT NOT NULL
+                signer_key_id TEXT NOT NULL CHECK (
+                    typeof(signer_key_id) = 'text' AND length(signer_key_id) = 64
+                    AND instr(signer_key_id, char(0)) = 0 AND octet_length(signer_key_id) = 64
+                    AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                signature TEXT NOT NULL CHECK (
+                    typeof(signature) = 'text' AND length(signature) = 6175
+                    AND instr(signature, char(0)) = 0 AND octet_length(signature) = 6175
+                    AND substr(signature, 1, 5) = 'sig1.'
+                    AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                )
             );
             CREATE INDEX IF NOT EXISTS idx_credit_loss_lifecycle_issued_at
                 ON credit_loss_lifecycle(issued_at);
@@ -1828,7 +2010,10 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
     super::support::ensure_receipt_retention_tombstones(transaction)?;
     super::support::drop_transparency_projection_guards(transaction)?;
     super::support::validate_claim_receipt_log_entries_in_transaction(transaction)?;
-    super::support::validate_checkpoint_transparency_projections(transaction)?;
+    super::support::validate_checkpoint_transparency_projections(
+        transaction,
+        &super::support::CheckpointKeys::unconfigured(),
+    )?;
     super::support::ensure_transparency_projection_guards(transaction)?;
     verify_receipt_cost_projection(transaction)?;
     initialize_receipt_rollback_generation(transaction)?;

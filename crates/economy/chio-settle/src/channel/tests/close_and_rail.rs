@@ -140,7 +140,7 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
         open.intent().body.bound_token_base_units
     );
     let close = SignedChannelCloseV1 {
-        payee_signature: ChannelSignatureV1::sign(
+        payee_signature: sign_as(
             &close_body,
             trust.payee_id.clone(),
             trust.payee_key_epoch,
@@ -151,7 +151,7 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
     };
     let mut shortened_window = close.clone();
     shortened_window.body.dispute_deadline_unix_ms = shortened_window.body.proposed_at_unix_ms + 1;
-    shortened_window.payee_signature = ChannelSignatureV1::sign(
+    shortened_window.payee_signature = sign_as(
         &shortened_window.body,
         trust.payee_id.clone(),
         trust.payee_key_epoch,
@@ -204,6 +204,7 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
             final_state,
             &shortened_snapshot,
             &trust,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -247,7 +248,7 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
         &trust.settlement_authority_scope_id,
         &post_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, final_state, &post_snapshot, &trust)?;
+    let close = verify_channel_close(&close, &open, final_state, &post_snapshot, &trust, &channel_keys())?;
     let mut substituted_close_trust = trust.clone();
     substituted_close_trust.original_web3_dispatch_digest = digest("other-close-dispatch");
     assert_eq!(
@@ -257,6 +258,7 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
             final_state,
             &post_snapshot,
             &substituted_close_trust,
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -306,14 +308,14 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
 
     let mut cooperative = close.artifact().clone();
     cooperative.body.close_kind = ChannelCloseKindV1::Cooperative;
-    cooperative.payee_signature = ChannelSignatureV1::sign(
+    cooperative.payee_signature = sign_as(
         &cooperative.body,
         trust.payee_id.clone(),
         trust.payee_key_epoch,
         &fixture.payee_key,
     )?;
     assert_eq!(
-        verify_channel_close(&cooperative, &open, final_state, &post_snapshot, &trust,).err(),
+        verify_channel_close(&cooperative, &open, final_state, &post_snapshot, &trust, &channel_keys()).err(),
         Some(ChannelError::AuthorityVerification)
     );
     Ok(())
@@ -637,7 +639,7 @@ fn verified_signed_release_authorization() -> Result<
     )?;
     let publisher_key = Keypair::from_seed(&[19; 32]);
     let signed = SignedChannelReleaseAuthorizationV1 {
-        publisher_signature: ChannelSignatureV1::sign(
+        publisher_signature: sign_as(
             &body,
             "channel-release-publisher".to_owned(),
             8,
@@ -648,10 +650,10 @@ fn verified_signed_release_authorization() -> Result<
     let trust = ChannelReleasePublisherTrustV1 {
         publisher_id: "channel-release-publisher".to_owned(),
         publisher_key_epoch: 8,
-        publisher_key: publisher_key.public_key(),
+        publisher_key_id: publisher_key.public_key().id(),
     };
     Ok((
-        verify_signed_channel_release_authorization(&signed, &authority, &trust, trusted_time)?,
+        verify_signed_channel_release_authorization(&signed, &authority, &trust, trusted_time, &channel_keys())?,
         release,
     ))
 }
@@ -816,9 +818,10 @@ fn signed_channel_release_authorization_binds_root_release_and_publisher_epoch(
             &ChannelReleasePublisherTrustV1 {
                 publisher_id: "channel-release-publisher".to_owned(),
                 publisher_key_epoch: 8,
-                publisher_key: Keypair::from_seed(&[19; 32]).public_key(),
+                publisher_key_id: Keypair::from_seed(&[19; 32]).public_key().id(),
             },
             authority.binding().authorized_at_unix_ms(),
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)
@@ -827,7 +830,7 @@ fn signed_channel_release_authorization_binds_root_release_and_publisher_epoch(
     let wrong_epoch = ChannelReleasePublisherTrustV1 {
         publisher_id: "channel-release-publisher".to_owned(),
         publisher_key_epoch: 9,
-        publisher_key: Keypair::from_seed(&[19; 32]).public_key(),
+        publisher_key_id: Keypair::from_seed(&[19; 32]).public_key().id(),
     };
     assert_eq!(
         verify_signed_channel_release_authorization(
@@ -835,6 +838,7 @@ fn signed_channel_release_authorization_binds_root_release_and_publisher_epoch(
             authority,
             &wrong_epoch,
             authority.binding().authorized_at_unix_ms(),
+            &channel_keys(),
         )
         .err(),
         Some(ChannelError::AuthorityVerification)

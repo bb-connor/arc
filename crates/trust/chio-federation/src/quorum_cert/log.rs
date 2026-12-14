@@ -259,3 +259,74 @@ impl sealed::Reader for SealedQuorumLog {
             .ok_or(QuorumLogError::MissingHistory)
     }
 }
+
+/// A sealed quorum log that may move to a newer sealed view of the same key
+/// log, as a host's log does when a later head is sealed. Each read uses one
+/// whole view. [`Self::advance`] accepts only a view of the same log whose
+/// sealed prefix extends the current one, so every earlier inclusion and
+/// roster position still holds. Test support only.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct AdvancingSealedQuorumLog {
+    current: std::sync::RwLock<std::sync::Arc<SealedQuorumLog>>,
+}
+
+#[cfg(feature = "test-support")]
+impl AdvancingSealedQuorumLog {
+    pub fn new(log: SealedQuorumLog) -> Self {
+        Self {
+            current: std::sync::RwLock::new(std::sync::Arc::new(log)),
+        }
+    }
+
+    fn view(&self) -> Result<std::sync::Arc<SealedQuorumLog>, QuorumLogError> {
+        self.current
+            .read()
+            .map(|view| std::sync::Arc::clone(&view))
+            .map_err(|_| QuorumLogError::Unsealed)
+    }
+
+    /// Move to `next`, a sealed view of the same log that extends this one.
+    pub fn advance(&self, next: SealedQuorumLog) -> Result<(), QuorumLogError> {
+        let mut current = self
+            .current
+            .write()
+            .map_err(|_| QuorumLogError::Unsealed)?;
+        let size = current.log.leaf_count();
+        if next.log.log_id() != current.log.log_id()
+            || next.log.leaf_count() < size
+            || next.log.prefix_root(size).ok() != current.log.prefix_root(size).ok()
+        {
+            return Err(QuorumLogError::ContextMismatch);
+        }
+        *current = std::sync::Arc::new(next);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl sealed::Reader for AdvancingSealedQuorumLog {
+    fn sealed_snapshot(&self) -> Result<Digest32, QuorumLogError> {
+        self.view()?.sealed_snapshot()
+    }
+
+    fn sealed_leaf(
+        &self,
+        index: usize,
+        size: usize,
+    ) -> Result<(KeyLogLeafKind, Hash), QuorumLogError> {
+        self.view()?.sealed_leaf(index, size)
+    }
+
+    fn preceding_roster(
+        &self,
+        scope: &str,
+        position: LogPosition,
+    ) -> Result<(Digest32, usize), QuorumLogError> {
+        self.view()?.preceding_roster(scope, position)
+    }
+
+    fn first_roster_index(&self, scope: &str, digest: Digest32) -> Result<usize, QuorumLogError> {
+        self.view()?.first_roster_index(scope, digest)
+    }
+}

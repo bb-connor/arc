@@ -100,7 +100,7 @@ fn head() -> TestResult<EconomicResourceHeadV1> {
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 100,
         predecessor_digest: None,

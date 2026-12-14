@@ -1,5 +1,5 @@
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{KeyId, PublicKey};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view, EconomicRequestBindingV1,
     EconomicResourceHeadV1, EconomicResourceKeyV1, EconomicStateAnchorError,
@@ -105,6 +105,10 @@ pub struct ChannelTransitionReplayAuthorityPinsV1 {
     bindings: ChannelTransitionReplayAuthorityBindingsV1,
     #[serde(skip)]
     anchor: EconomicStateAnchorPins,
+    /// Party and authority keys resolved from the host's role resolver when
+    /// the pins were built, never from a replayed artifact.
+    #[serde(skip)]
+    role_keys: Vec<(AuthorityRole, PublicKey)>,
 }
 
 impl ChannelTransitionReplayAuthorityPinsV1 {
@@ -114,7 +118,27 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
         reservation_authority: ChannelReservationAuthorityV1,
         trusted_kernel_key: Option<PublicKey>,
         anchor: &EconomicStateAnchorPins,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Self, ChannelError> {
+        let role_keys = [
+            (AuthorityRole::Subject, open_trust.payer_key_id),
+            (AuthorityRole::Subject, open_trust.payee_key_id),
+            (
+                AuthorityRole::ChannelFunding,
+                funding_authority.authority_key_id,
+            ),
+            (
+                AuthorityRole::ChannelReservation,
+                reservation_authority.authority_key_id,
+            ),
+        ]
+        .into_iter()
+        .map(|(role, id)| {
+            keys.resolve(role, &id)
+                .map(|key| (role, key))
+                .ok_or(ChannelError::UnresolvedSigner { role })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
         let pins = Self {
             bindings: ChannelTransitionReplayAuthorityBindingsV1 {
                 open_trust,
@@ -124,13 +148,21 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
                 anchor: ChannelTransitionReplayAnchorPinsV1::from_runtime(anchor),
             },
             anchor: anchor.clone(),
+            role_keys,
         };
         pins.validate()?;
+        pins.role_resolver()?;
         Ok(pins)
     }
 
     fn validate(&self) -> Result<(), ChannelError> {
         self.bindings.validate(&self.anchor)
+    }
+
+    /// The disjoint resolver over the keys pinned at construction.
+    fn role_resolver(&self) -> Result<DisjointRoleKeys, ChannelError> {
+        DisjointRoleKeys::from_pins(self.role_keys.iter().cloned())
+            .map_err(|_| ChannelError::AuthorityVerification)
     }
 
     pub fn digest(&self) -> Result<String, ChannelError> {
@@ -564,12 +596,14 @@ impl ChannelTransitionReplayWireV1 {
         let prepared_current =
             verify_replay_view(&context.prepared_base_view, expected_authority_pins)?;
         let current = verify_replay_view(&self.body.current_view, expected_authority_pins)?;
+        let keys = expected_authority_pins.role_resolver()?;
         let verified_intent = verify_channel_open_intent(
             &context.prepared.signed_open_intent,
             &self.body.open_artifacts.funding_evidence,
             &expected_authority_pins.bindings.funding_authority,
             &self.body.open_artifacts.dispute_policy,
             &expected_authority_pins.bindings.open_trust,
+            &keys,
         )?;
         let open = verify_channel_open_consent(
             &context.prepared.signed_open,
@@ -577,12 +611,14 @@ impl ChannelTransitionReplayWireV1 {
             &self.body.open_artifacts.funding_acknowledgement,
             &expected_authority_pins.bindings.funding_authority,
             &expected_authority_pins.bindings.open_trust,
+            &keys,
         )?;
         let admitted_open = verify_admitted_channel_open(&open, &prepared_current)?;
         let prior = replay_prior_state(
             &context.prepared.prior_state,
             &open,
             &expected_authority_pins.bindings.open_trust,
+            &keys,
         )?;
         let proposal = verify_channel_reservation_proposal(
             &context.signed_reservation,
@@ -590,6 +626,7 @@ impl ChannelTransitionReplayWireV1 {
             &prior,
             &expected_authority_pins.bindings.reservation_authority,
             &expected_authority_pins.bindings.open_trust,
+            &keys,
         )?;
         let prepared = verify_channel_prepared_reservation(
             &context.prepared,
@@ -682,6 +719,7 @@ impl ChannelTransitionReplayWireV1 {
                     &receipt,
                     open,
                     &authority_pins.bindings.open_trust,
+                    &authority_pins.role_resolver()?,
                 )?;
                 compose_channel_terminal_transition(
                     open,
@@ -920,6 +958,7 @@ fn replay_prior_state(
     retained: &RetainedChannelStateV1,
     open: &VerifiedChannelOpenConsentV1,
     trust: &ChannelOpenTrustV1,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedChannelStateV1, ChannelError> {
     match retained {
         RetainedChannelStateV1::Initial { body } => {
@@ -929,7 +968,7 @@ fn replay_prior_state(
             Ok(open.initial_state().clone())
         }
         RetainedChannelStateV1::Signed { state } => {
-            verify_retained_signed_channel_state(state, open, trust)
+            verify_retained_signed_channel_state(state, open, trust, keys)
         }
     }
 }
@@ -1011,10 +1050,10 @@ mod tests {
         let policy = ChannelTransitionReplayAuthorityPinsV1::new(
             ChannelOpenTrustV1 {
                 payer_id: "payer".into(),
-                payer_key: Keypair::from_seed(&[31; 32]).public_key(),
+                payer_key_id: Keypair::from_seed(&[31; 32]).public_key().id(),
                 payer_key_epoch: 1,
                 payee_id: "payee".into(),
-                payee_key: Keypair::from_seed(&[32; 32]).public_key(),
+                payee_key_id: Keypair::from_seed(&[32; 32]).public_key().id(),
                 payee_key_epoch: 2,
                 settlement_authority_scope_id: "settlement".into(),
                 original_web3_dispatch_digest: "a".repeat(64),
@@ -1024,7 +1063,7 @@ mod tests {
             ChannelFundingAuthorityV1 {
                 authority_id: "funding".into(),
                 authority_key_epoch: 3,
-                authority_key: Keypair::from_seed(&[33; 32]).public_key(),
+                authority_key_id: Keypair::from_seed(&[33; 32]).public_key().id(),
                 trusted_time_unix_ms: 1500,
                 chain_id: "eip155:1".into(),
                 escrow_contract: format!("0x{}", "1".repeat(40)),
@@ -1041,11 +1080,23 @@ mod tests {
             ChannelReservationAuthorityV1 {
                 authority_id: "reservation".into(),
                 authority_key_epoch: 4,
-                authority_key: Keypair::from_seed(&[34; 32]).public_key(),
+                authority_key_id: Keypair::from_seed(&[34; 32]).public_key().id(),
                 trusted_time_unix_ms: 1500,
             },
             Some(Keypair::from_seed(&[35; 32]).public_key()),
             &anchor,
+            &DisjointRoleKeys::from_pins([
+                (AuthorityRole::Subject, Keypair::from_seed(&[31; 32]).public_key()),
+                (AuthorityRole::Subject, Keypair::from_seed(&[32; 32]).public_key()),
+                (
+                    AuthorityRole::ChannelFunding,
+                    Keypair::from_seed(&[33; 32]).public_key(),
+                ),
+                (
+                    AuthorityRole::ChannelReservation,
+                    Keypair::from_seed(&[34; 32]).public_key(),
+                ),
+            ])?,
         )?;
         Ok((policy, signer))
     }

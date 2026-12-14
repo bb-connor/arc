@@ -5,11 +5,11 @@ fn cognition_market_qualified_profile_rejects_self_pinned_governance() -> TestRe
     let mut bundle = build_bundle()?;
     let unauthorized_governance = Keypair::from_seed(&[88_u8; 32]);
     let mut profile = bundle.trust.trusted_verifier_profile.body.clone();
-    profile.governance_authority = unauthorized_governance.public_key();
+    profile.governance_authority = unauthorized_governance.public_key().id();
     profile.required_facets.clear();
     profile.profile_id = compute_profile_id(&profile)?;
-    let signed = SignedExportEnvelope::sign(profile, &unauthorized_governance)?;
-    bundle.trust.trusted_verifier_profile_envelope_sha256 = signed_envelope_sha256(&signed)?;
+    let signed = sign_export(profile, &unauthorized_governance)?;
+    bundle.trust.trusted_verifier_profile_ref = signed.body_ref()?;
     bundle.trust.trusted_verifier_profile = signed;
 
     let error = verify(&bundle)
@@ -101,7 +101,7 @@ fn cognition_market_qualified_profile_rejects_backdated_profile_after_governance
     bundle
         .trust
         .profile_governance_authority_status
-        .signed_status = SignedExportEnvelope::sign(status, &Keypair::from_seed(&[10_u8; 32]))?;
+        .signed_status = sign_export(status, &Keypair::from_seed(&[10_u8; 32]))?;
 
     let error = verify(&bundle)
         .err()

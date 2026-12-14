@@ -19,28 +19,29 @@ use chio_core_types::canonical_json_bytes;
 use chio_core_types::canonical_json_bytes_from_str;
 use chio_core_types::capability::runtime_attestation::RuntimeAttestationEvidence;
 use chio_core_types::capability::trust_policy::AttestationTrustPolicy;
-use chio_core_types::crypto::{sha256_hex, Keypair, PublicKey};
+use chio_core_types::crypto::{
+    sha256_hex, AuthorityRole, KeyId, RoleKeyResolver, RoleSigner, Signer,
+};
 use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
 use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt};
 use chio_core_types::receipt::checkpoint::{
     CheckpointTransparencySummary, KernelCheckpoint, ReceiptInclusionProof,
 };
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core_types::receipt::metadata::{
     DeliveryResult, FindingDelivery, FindingMediaTypeCheck, FINDING_DELIVERY_METADATA_KEY,
 };
 use chio_core_types::receipt::MEDIATED_SPEND_PROFILE;
 use chio_finding::{
-    compute_report_id, required_finding_facets, signed_envelope_sha256, verify_finding,
-    verify_pinned_envelope, verify_signed_authority_status, verify_signed_bond_backing,
-    verify_signed_profile, verify_status_proof_input, Finding, FindingAuthorityKeyPolicy,
-    FindingChallengeVerifierProfile, FindingEvidenceClass, FindingFacetKind, FindingFacetOutcome,
-    FindingFacetResult, FindingGuaranteeClass, FindingPredicate, FindingReceiptRole,
-    FindingReplayRecipeInput, FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization,
-    FindingStatusProofInput, FindingVerifierReport, SignedFindingAuthorityStatus,
-    SignedFindingBondBacking, SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
-    SignedFindingVerifierReport, FINDING_PREDICATE_ENGINE_CHIO_REPLAY_V1,
-    FINDING_VERIFIER_REPORT_SCHEMA_V1,
+    compute_report_id, required_finding_facets, verify_finding, verify_pinned_envelope,
+    verify_signed_authority_status, verify_signed_bond_backing, verify_signed_profile,
+    verify_status_proof_input, Finding, FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile,
+    FindingEvidenceClass, FindingFacetKind, FindingFacetOutcome, FindingFacetResult,
+    FindingGuaranteeClass, FindingPredicate, FindingReceiptRole, FindingReplayRecipeInput,
+    FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization, FindingStatusProofInput,
+    FindingVerifierReport, SignedFindingAuthorityStatus, SignedFindingBondBacking,
+    SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms, SignedFindingVerifierReport,
+    FINDING_PREDICATE_ENGINE_CHIO_REPLAY_V1, FINDING_VERIFIER_REPORT_SCHEMA_V1,
 };
 
 use crate::checkpoints::{
@@ -79,20 +80,25 @@ pub use crate::error::FindingVerifierError;
 /// Externally pinned trust inputs. Every list is a positive allowlist:
 /// empty means nothing is trusted, never everything.
 pub struct FindingVerifierTrustRoots {
+    /// Role key enrollments from deployment configuration. Every signer
+    /// below resolves here under the role its schema requires; nothing is
+    /// ever taken from the evidence under verification.
+    pub keys: std::sync::Arc<dyn RoleKeyResolver + Send + Sync>,
     /// Governance root that must have signed the profile envelope.
-    pub governance_authority: PublicKey,
+    pub governance_authority: KeyId,
     /// Full lifecycle policy for the profile governance signer. The bare key
     /// above remains the external root pin, while this policy and fresh status
     /// prevent a retired key from minting a backdated profile.
     pub governance_authority_policy: FindingAuthorityKeyPolicy,
     /// The admitted reusable verifier profile.
     pub profile: SignedFindingChallengeVerifierProfile,
-    /// Kernel keys admitted for authoritative-spend accounting.
-    pub admitted_kernel_keys: Vec<PublicKey>,
+    /// Dispatch authority selected for execution nonces in authoritative
+    /// spend accounting. It must resolve under the Dispatch role.
+    pub dispatch_authority: KeyId,
     /// Collateral signer and lifecycle policy required for allocation evidence.
     pub collateral_authority: FindingAuthorityKeyPolicy,
     /// Fee-schedule authorities independently pinned by deployment policy.
-    pub fee_schedule_authorities: Vec<PublicKey>,
+    pub fee_schedule_authorities: Vec<KeyId>,
     /// Runtime-attestation statement signer and lifecycle pinned by
     /// deployment governance. The profile cannot self-authorize this role.
     pub runtime_attestation_authority: Option<FindingAuthorityKeyPolicy>,
@@ -151,7 +157,8 @@ pub struct FindingBondStoreSnapshot {
     pub finding_id: String,
     pub bond_ref: String,
     pub allocation_id: String,
-    pub backing_envelope_sha256: String,
+    /// Body reference of the exact collateral-signed backing statement.
+    pub backing_ref: SignedBodyRef,
     pub live: bool,
     pub accepted_at: u64,
     /// Venue trusted time at which this store state was observed.
@@ -214,6 +221,9 @@ pub struct FindingEvidenceBundle<'a> {
 pub struct FindingVerifierDraft {
     finding: Finding,
     finding_artifact_sha256: String,
+    /// Body reference of the Finding, present only when its issuer
+    /// signature verified. A report cannot be signed without it.
+    finding_artifact_ref: Option<SignedBodyRef>,
     facets: Vec<FindingFacetResult>,
     resolved_evidence_bundle_sha256: String,
     /// Exact raw attachment digests copied into the signed report.
@@ -226,7 +236,7 @@ pub struct FindingVerifierDraft {
     /// Exact governance-signed verifier profile used for facet evaluation.
     /// Kept private so callers cannot relabel an evaluated draft before
     /// report signing.
-    verifier_profile_envelope_sha256: String,
+    verifier_profile_ref: SignedBodyRef,
     trust_root_snapshot_sha256: String,
     resolver_policy_sha256: String,
     trusted_time_input_sha256: String,
@@ -304,7 +314,7 @@ pub fn validate_supported_finding_verifier_profile(
 fn verify_required_receipt_semantics(
     receipt: &ChioReceipt,
     required_semantics: &str,
-    admitted_kernel_keys: &[PublicKey],
+    trust: &FindingVerifierTrustRoots,
     nonce_resolver: &dyn FindingNonceResolver,
 ) -> Result<(), String> {
     if required_semantics != MEDIATED_SPEND_PROFILE {
@@ -313,7 +323,7 @@ fn verify_required_receipt_semantics(
     let nonce = nonce_resolver
         .nonce_for(receipt)
         .ok_or_else(|| "execution nonce evidence not supplied".to_string())?;
-    is_authoritative_spend_receipt(receipt, admitted_kernel_keys, nonce)
+    is_authoritative_spend_receipt(receipt, &*trust.keys, &trust.dispatch_authority, nonce)
         .map_err(|reason| format!("receipt is not authoritative mediated spend: {reason:?}"))?;
     let issued_at = u64::try_from(nonce.nonce.issued_at)
         .map_err(|_| "execution nonce validity interval is invalid".to_string())?;
@@ -326,6 +336,7 @@ fn verify_required_receipt_semantics(
 }
 
 fn verify_authority_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     acted_at: u64,
     evaluated_at: u64,
@@ -376,7 +387,7 @@ fn verify_authority_status(
     if matching.next().is_some() {
         return Err(format!("duplicate {subject} status evidence"));
     }
-    verify_signed_authority_status(signed_status, &trust.status_authority.key)
+    verify_signed_authority_status(signed_status, &trust.status_authority.key, keys)
         .map_err(|_| format!("{subject} status signature is invalid"))?;
     let status = &signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
@@ -414,8 +425,10 @@ pub fn verify_status_operator_standing(
     proof_checked_at: u64,
     evaluated_at: u64,
     trust: Option<&FindingCheckpointSignerStatusTrust>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), String> {
     verify_authority_status(
+        keys,
         policy,
         proof_checked_at,
         evaluated_at,
@@ -425,26 +438,32 @@ pub fn verify_status_operator_standing(
 }
 
 fn verify_receipt_signer_status(
+    keys: &dyn RoleKeyResolver,
     policy: &FindingAuthorityKeyPolicy,
     acted_at: u64,
     evaluated_at: u64,
     trust: Option<&FindingCheckpointSignerStatusTrust>,
 ) -> Result<(), String> {
-    verify_authority_status(policy, acted_at, evaluated_at, trust, "receipt signer")
+    verify_authority_status(
+        keys,
+        policy,
+        acted_at,
+        evaluated_at,
+        trust,
+        "receipt signer",
+    )
 }
 
 fn verify_finding_delivery_receipt(
     finding: &Finding,
     profile: &FindingChallengeVerifierProfile,
     evidence: &ResolvedReceiptEvidence,
-    admitted_kernel_keys: &[PublicKey],
+    trust: &FindingVerifierTrustRoots,
     nonce_resolver: &dyn FindingNonceResolver,
-    signer_status: Option<&FindingCheckpointSignerStatusTrust>,
-    evaluation_time: u64,
 ) -> Result<(String, FindingDelivery), String> {
     let receipt = &evidence.receipt;
-    verify_receipt_strict(receipt)
-        .map_err(|error| format!("delivery receipt {}: {error}", receipt.id))?;
+    let signer_status = trust.checkpoint_signer_status.as_ref();
+    let evaluation_time = trust.trusted_time;
     let canonical = canonical_json_bytes(receipt).map_err(|_| {
         format!(
             "delivery receipt {} failed canonical serialization",
@@ -471,12 +490,12 @@ fn verify_finding_delivery_receipt(
     }
     let delivery_policy = profile.receipt_signers.iter().find(|signer| {
         signer.role == FindingReceiptRole::Delivery
-            && signer.policy.key == receipt.kernel_key
+            && signer.policy.key == receipt.signer
             && policy_covers(&signer.policy, receipt.timestamp)
     });
     let has_other_role = profile.receipt_signers.iter().any(|signer| {
         signer.role != FindingReceiptRole::Delivery
-            && signer.policy.key == receipt.kernel_key
+            && signer.policy.key == receipt.signer
             && policy_covers(&signer.policy, receipt.timestamp)
     });
     let Some(delivery_policy) = delivery_policy else {
@@ -491,7 +510,10 @@ fn verify_finding_delivery_receipt(
             receipt.id
         ));
     }
+    verify_receipt_strict(receipt, &delivery_policy.policy, &*trust.keys)
+        .map_err(|error| format!("delivery receipt {}: {error}", receipt.id))?;
     verify_receipt_signer_status(
+        &*trust.keys,
         &delivery_policy.policy,
         receipt.timestamp,
         evaluation_time,
@@ -501,7 +523,7 @@ fn verify_finding_delivery_receipt(
     verify_required_receipt_semantics(
         receipt,
         &profile.required_receipt_semantics,
-        admitted_kernel_keys,
+        trust,
         nonce_resolver,
     )
     .map_err(|error| {
@@ -612,8 +634,10 @@ pub fn verify_finding_evidence(
 
     // Pinned profile and kernel keys are preconditions, not facets: with
     // an unverified profile no facet below is meaningful.
+    let keys: &dyn RoleKeyResolver = &*trust.keys;
     if trust.governance_authority_policy.key != trust.governance_authority
         || verify_authority_status(
+            keys,
             &trust.governance_authority_policy,
             trust.profile.body.issued_at,
             trust.trusted_time,
@@ -624,7 +648,7 @@ pub fn verify_finding_evidence(
     {
         return Err(FindingVerifierError::ProfileInvalid);
     }
-    verify_signed_profile(&trust.profile, &trust.governance_authority)
+    verify_signed_profile(&trust.profile, &trust.governance_authority, keys)
         .map_err(|_| FindingVerifierError::ProfileInvalid)?;
     validate_supported_finding_verifier_profile(&trust.profile.body)?;
     if trust.trusted_time < trust.profile.body.issued_at
@@ -632,8 +656,11 @@ pub fn verify_finding_evidence(
     {
         return Err(FindingVerifierError::ProfileInvalid);
     }
-    if trust.admitted_kernel_keys.is_empty() {
-        return Err(FindingVerifierError::NoAdmittedKernelKeys);
+    if keys
+        .resolve(AuthorityRole::Dispatch, &trust.dispatch_authority)
+        .is_none()
+    {
+        return Err(FindingVerifierError::DispatchAuthorityUnresolved);
     }
     if matches!(
         (
@@ -666,25 +693,34 @@ pub fn verify_finding_evidence(
         return Err(FindingVerifierError::FindingInactive);
     }
     let profile = &trust.profile.body;
-    let profile_envelope_bytes =
-        canonical_json_bytes(&trust.profile).map_err(FindingVerifierError::canonicalization)?;
-    let profile_envelope_sha256 = sha256_hex(&profile_envelope_bytes);
+    let profile_ref = trust
+        .profile
+        .body_ref()
+        .map_err(FindingVerifierError::canonicalization)?;
 
     let mut facets = Vec::with_capacity(FindingFacetKind::ALL.len());
 
-    // Facet 1: artifact integrity (verify_finding over the parsed view).
-    let artifact_integrity = match verify_finding(&finding) {
-        Ok(()) => facet(
-            FindingFacetKind::ArtifactIntegrity,
-            FindingFacetOutcome::Verified,
-            "structure, content address, and issuer signature verified",
-        ),
-        Err(error) => facet(
-            FindingFacetKind::ArtifactIntegrity,
-            FindingFacetOutcome::Failed,
-            format!("artifact verification failed: {error}"),
-        ),
-    };
+    // Facet 1: artifact integrity (verify_finding over the parsed view). The
+    // issuer must be enrolled for its role in the configured resolver.
+    let (artifact_integrity, finding_artifact_ref) =
+        match verify_finding(&finding, &finding.issuer, keys) {
+            Ok(artifact_ref) => (
+                facet(
+                    FindingFacetKind::ArtifactIntegrity,
+                    FindingFacetOutcome::Verified,
+                    "structure, content address, and issuer signature verified",
+                ),
+                Some(artifact_ref),
+            ),
+            Err(error) => (
+                facet(
+                    FindingFacetKind::ArtifactIntegrity,
+                    FindingFacetOutcome::Failed,
+                    format!("artifact verification failed: {error}"),
+                ),
+                None,
+            ),
+        };
     let artifact_ok = artifact_integrity.outcome == FindingFacetOutcome::Verified;
     facets.push(artifact_integrity);
 
@@ -702,14 +738,25 @@ pub fn verify_finding_evidence(
         .map(|signer| &signer.policy)
         .collect();
     for (index, evidence) in bundle.receipts.iter().enumerate() {
-        if let Err(error) = verify_receipt_strict(&evidence.receipt) {
+        let production_signer = production_signers.iter().find(|policy| {
+            policy.key == evidence.receipt.signer
+                && policy_covers(policy, evidence.receipt.timestamp)
+        });
+        let Some(production_signer) = production_signer else {
+            failure = Some(format!(
+                "receipt {} signer is not a profile-pinned production key active at the receipt timestamp",
+                evidence.receipt.id
+            ));
+            break;
+        };
+        if let Err(error) = verify_receipt_strict(&evidence.receipt, production_signer, keys) {
             failure = Some(format!("receipt {}: {error}", evidence.receipt.id));
             break;
         }
         if let Err(error) = verify_required_receipt_semantics(
             &evidence.receipt,
             &profile.required_receipt_semantics,
-            &trust.admitted_kernel_keys,
+            trust,
             bundle.nonce_resolver,
         ) {
             failure = Some(format!(
@@ -742,18 +789,8 @@ pub fn verify_finding_evidence(
             ));
             break;
         }
-        let production_signer = production_signers.iter().find(|policy| {
-            policy.key == evidence.receipt.kernel_key
-                && policy_covers(policy, evidence.receipt.timestamp)
-        });
-        let Some(production_signer) = production_signer else {
-            failure = Some(format!(
-                "receipt {} signer is not a profile-pinned production key active at the receipt timestamp",
-                evidence.receipt.id
-            ));
-            break;
-        };
         if let Err(error) = verify_receipt_signer_status(
+            keys,
             production_signer,
             evidence.receipt.timestamp,
             trust.trusted_time,
@@ -792,10 +829,8 @@ pub fn verify_finding_evidence(
                 &finding,
                 profile,
                 &delivery.receipt,
-                &trust.admitted_kernel_keys,
+                trust,
                 bundle.nonce_resolver,
-                trust.checkpoint_signer_status.as_ref(),
-                trust.trusted_time,
             ) {
                 Ok(delivery) => authenticated_delivery = Some(delivery),
                 Err(reason) => failure = Some(reason),
@@ -849,6 +884,7 @@ pub fn verify_finding_evidence(
                 profile,
                 trust.trusted_time,
                 trust.checkpoint_signer_status.as_ref(),
+                keys,
             ) {
                 Ok(()) => {
                     delivery_membership_ok = true;
@@ -879,6 +915,7 @@ pub fn verify_finding_evidence(
             &finding.evidence_checkpoint_ref,
             finding.issued_at,
             (trust.trusted_time, trust.checkpoint_signer_status.as_ref()),
+            keys,
         ) {
             Ok(()) => match bundle.finding_delivery.as_ref() {
                 Some(delivery) => match verify_post_finding_checkpoint_membership(
@@ -888,6 +925,7 @@ pub fn verify_finding_evidence(
                     profile,
                     trust.trusted_time,
                     trust.checkpoint_signer_status.as_ref(),
+                    keys,
                 ) {
                     Ok(()) => {
                         delivery_membership_ok = true;
@@ -957,7 +995,7 @@ pub fn verify_finding_evidence(
             "replay recipe preimage not supplied",
         ),
         (Some(committed), Some(raw)) => {
-            evaluate_recipe_binding(&finding, profile, &profile_envelope_sha256, committed, raw)
+            evaluate_recipe_binding(&finding, profile, profile_ref, committed, raw)
         }
     };
     facets.push(recipe_binding);
@@ -978,7 +1016,8 @@ pub fn verify_finding_evidence(
     let metered = if receipts_ok {
         evaluate_metered_exposure(
             &receipts,
-            &trust.admitted_kernel_keys,
+            keys,
+            &trust.dispatch_authority,
             bundle.nonce_resolver,
             &finding.evidence_cost,
         )
@@ -1006,7 +1045,7 @@ pub fn verify_finding_evidence(
 
     // Step 7 / facet 11: bond backing against the fresh store snapshot.
     let (bond_backing, backing_allocation_id) =
-        evaluate_bond_backing(&finding, trust, bundle, &profile_envelope_sha256);
+        evaluate_bond_backing(&finding, finding_artifact_ref, trust, bundle, profile_ref);
     facets.push(bond_backing);
 
     // Facet 12: status liveness. Only a fresh, governance-authorized portable
@@ -1027,13 +1066,14 @@ pub fn verify_finding_evidence(
     Ok(FindingVerifierDraft {
         finding,
         finding_artifact_sha256,
+        finding_artifact_ref,
         facets,
         resolved_evidence_bundle_sha256,
         replay_recipe_input_sha256: bundle.recipe_preimage.map(sha256_hex),
         status_proof_input_sha256: bundle.status_proof_input.map(sha256_hex),
         finding_delivery_receipt_id,
         finding_delivery,
-        verifier_profile_envelope_sha256: profile_envelope_sha256,
+        verifier_profile_ref: profile_ref,
         trust_root_snapshot_sha256: trust.trust_root_snapshot_sha256.clone(),
         resolver_policy_sha256: trust.resolver_policy_sha256.clone(),
         trusted_time_input_sha256: trust.trusted_time_input_sha256.clone(),
@@ -1112,6 +1152,7 @@ fn evaluate_status_liveness(
         proof_checked_at,
         freshness.now,
         trust.checkpoint_signer_status.as_ref(),
+        &*trust.keys,
     ) {
         return facet(
             FindingFacetKind::StatusLiveness,
@@ -1126,7 +1167,7 @@ fn evaluate_status_liveness(
             "status proof authenticates a retracted Finding",
         );
     }
-    match verify_status_proof_input(&proof, authorization, freshness) {
+    match verify_status_proof_input(&proof, authorization, freshness, &*trust.keys) {
         Ok(_) => facet(
             FindingFacetKind::StatusLiveness,
             FindingFacetOutcome::Verified,
@@ -1159,7 +1200,7 @@ fn cost_facet(kind: FindingFacetKind, outcome: &CostFacetOutcome) -> FindingFace
 fn evaluate_recipe_binding(
     finding: &Finding,
     profile: &FindingChallengeVerifierProfile,
-    profile_envelope_sha256: &str,
+    profile_ref: SignedBodyRef,
     committed_sha256: &str,
     raw_preimage: &[u8],
 ) -> FindingFacetResult {
@@ -1232,7 +1273,7 @@ fn evaluate_recipe_binding(
             "recipe payload commitment does not match the finding",
         );
     }
-    if recipe.verifier_profile_envelope_sha256 != profile_envelope_sha256 {
+    if recipe.verifier_profile_ref != profile_ref {
         return facet(
             FindingFacetKind::RecipeBinding,
             FindingFacetOutcome::Failed,
@@ -1288,9 +1329,10 @@ fn evaluate_recipe_binding(
 
 fn evaluate_bond_backing(
     finding: &Finding,
+    finding_artifact_ref: Option<SignedBodyRef>,
     trust: &FindingVerifierTrustRoots,
     bundle: &FindingEvidenceBundle<'_>,
-    profile_envelope_sha256: &str,
+    profile_ref: SignedBodyRef,
 ) -> (FindingFacetResult, Option<String>) {
     let Some(snapshot) = &bundle.bond_snapshot else {
         return (
@@ -1307,9 +1349,11 @@ fn evaluate_bond_backing(
     }
     // The allocation is evidence only under the externally pinned
     // collateral authority; an unsigned body is a seller claim.
-    if let Err(error) =
-        verify_signed_bond_backing(&snapshot.backing, &trust.collateral_authority.key)
-    {
+    if let Err(error) = verify_signed_bond_backing(
+        &snapshot.backing,
+        &trust.collateral_authority.key,
+        &*trust.keys,
+    ) {
         return (
             facet(
                 FindingFacetKind::BondBacking,
@@ -1320,7 +1364,7 @@ fn evaluate_bond_backing(
         );
     }
     let backing = &snapshot.backing.body;
-    if backing.profile_envelope_sha256 != profile_envelope_sha256 {
+    if backing.profile_ref != profile_ref {
         return (
             facet(
                 FindingFacetKind::BondBacking,
@@ -1334,6 +1378,7 @@ fn evaluate_bond_backing(
         &snapshot.store_snapshot,
         &trust.collateral_authority.key,
         "bond_store_snapshot",
+        &*trust.keys,
     ) {
         return (
             facet(
@@ -1355,20 +1400,20 @@ fn evaluate_bond_backing(
             None,
         );
     }
-    let backing_envelope_sha256 = match signed_envelope_sha256(&snapshot.backing) {
-        Ok(digest) => digest,
+    let backing_ref = match snapshot.backing.body_ref() {
+        Ok(reference) => reference,
         Err(error) => {
             return (
                 facet(
                     FindingFacetKind::BondBacking,
                     FindingFacetOutcome::Failed,
-                    format!("backing envelope digest rejected: {error}"),
+                    format!("backing reference rejected: {error}"),
                 ),
                 None,
             );
         }
     };
-    if store_snapshot.backing_envelope_sha256 != backing_envelope_sha256
+    if store_snapshot.backing_ref != backing_ref
         || store_snapshot.allocation_id != backing.allocation_id
     {
         return (
@@ -1390,7 +1435,17 @@ fn evaluate_bond_backing(
             None,
         );
     }
-    if let Err(reason) = verify_bond_requirement(finding, snapshot, trust) {
+    let Some(finding_artifact_ref) = finding_artifact_ref else {
+        return (
+            facet(
+                FindingFacetKind::BondBacking,
+                FindingFacetOutcome::Failed,
+                "Finding artifact did not verify, so market terms cannot bind it",
+            ),
+            None,
+        );
+    };
+    if let Err(reason) = verify_bond_requirement(finding, finding_artifact_ref, snapshot, trust) {
         return (
             facet(
                 FindingFacetKind::BondBacking,
@@ -1538,6 +1593,7 @@ fn evaluate_runtime_assurance(
         );
     }
     if let Err(error) = verify_authority_status(
+        &*trust.keys,
         attestation_authority,
         attestation.body.issued_at,
         trust.trusted_time,
@@ -1551,6 +1607,7 @@ fn evaluate_runtime_assurance(
         );
     }
     if let Err(error) = verify_authority_status(
+        &*trust.keys,
         appraisal_authority,
         appraisal.body.generated_at,
         trust.trusted_time,
@@ -1567,6 +1624,7 @@ fn evaluate_runtime_assurance(
         attestation,
         &attestation_authority.key,
         "runtime_attestation",
+        &*trust.keys,
     ) {
         return facet(
             FindingFacetKind::RuntimeAssuranceBacking,
@@ -1574,9 +1632,12 @@ fn evaluate_runtime_assurance(
             format!("runtime-attestation envelope rejected: {error}"),
         );
     }
-    if let Err(error) =
-        verify_pinned_envelope(appraisal, &appraisal_authority.key, "runtime_appraisal")
-    {
+    if let Err(error) = verify_pinned_envelope(
+        appraisal,
+        &appraisal_authority.key,
+        "runtime_appraisal",
+        &*trust.keys,
+    ) {
         return facet(
             FindingFacetKind::RuntimeAssuranceBacking,
             FindingFacetOutcome::Failed,
@@ -1603,6 +1664,7 @@ fn evaluate_runtime_assurance(
     let verified = match verify_signed_runtime_attestation_record(
         attestation,
         &attestation_authority.key,
+        &*trust.keys,
         Some(policy),
         trust.trusted_time,
     ) {
@@ -1698,11 +1760,11 @@ fn evaluate_runtime_assurance(
         FindingFacetOutcome::Verified,
         "signed attestation and appraisal match every producing receipt",
     );
-    if let Ok(digest) = signed_envelope_sha256(attestation) {
-        result.evidence_refs.push(digest);
+    if let Ok(reference) = attestation.body_ref() {
+        result.evidence_refs.push(reference.to_hex());
     }
-    if let Ok(digest) = signed_envelope_sha256(appraisal) {
-        result.evidence_refs.push(digest);
+    if let Ok(reference) = appraisal.body_ref() {
+        result.evidence_refs.push(reference.to_hex());
     }
     result
 }
@@ -1867,7 +1929,7 @@ fn bundle_digest(
             status_trust
                 .signed_statuses
                 .iter()
-                .map(signed_envelope_sha256)
+                .map(canonical_sha256)
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()
@@ -1917,13 +1979,13 @@ fn bundle_digest(
     let backing_store_snapshot_envelope_sha256 = bundle
         .bond_snapshot
         .as_ref()
-        .map(|snapshot| signed_envelope_sha256(&snapshot.store_snapshot))
+        .map(|snapshot| canonical_sha256(&snapshot.store_snapshot))
         .transpose()
         .map_err(FindingVerifierError::canonicalization)?;
     let fee_schedule_envelope_sha256 = bundle
         .bond_snapshot
         .as_ref()
-        .map(|snapshot| signed_envelope_sha256(&snapshot.fee_schedule))
+        .map(|snapshot| canonical_sha256(&snapshot.fee_schedule))
         .transpose()
         .map_err(FindingVerifierError::canonicalization)?;
     let status_operator_authorization_sha256 = trust
@@ -1978,13 +2040,13 @@ fn bundle_digest(
         runtime_attestation_sha256: bundle
             .runtime_attestation
             .as_ref()
-            .map(signed_envelope_sha256)
+            .map(canonical_sha256)
             .transpose()
             .map_err(FindingVerifierError::canonicalization)?,
         runtime_appraisal_sha256: bundle
             .runtime_appraisal
             .as_ref()
-            .map(signed_envelope_sha256)
+            .map(canonical_sha256)
             .transpose()
             .map_err(FindingVerifierError::canonicalization)?,
         runtime_attestation_authority_policy_sha256: trust
@@ -2024,36 +2086,50 @@ fn bundle_digest(
     Ok(sha256_hex(&bytes))
 }
 
+/// Exact byte commitment for a resolved input: SHA-256 of its canonical
+/// JSON. Used only inside the evidence bundle digest, never as identity.
+fn canonical_sha256<T: serde::Serialize>(value: &T) -> Result<String, chio_core_types::Error> {
+    canonical_json_bytes(value).map(|bytes| sha256_hex(&bytes))
+}
+
 /// Build and sign the `chio.finding.verifier-report.v1` envelope from a
-/// draft. The signing keypair must BE the profile-authorized verifier
-/// authority; the body names it and the envelope signer must equal it.
+/// draft. The signer must BE the profile-authorized verifier authority; the
+/// body names it and the envelope signer must equal it. The signer's role
+/// refuses every schema outside its registered row.
 pub fn sign_finding_verifier_report(
     draft: &FindingVerifierDraft,
     trust: &FindingVerifierTrustRoots,
     verifier_implementation_id: &str,
-    verifier_keypair: &Keypair,
+    verifier_signer: &RoleSigner,
 ) -> Result<SignedFindingVerifierReport, FindingVerifierError> {
     let profile = &trust.profile.body;
     validate_supported_finding_verifier_profile(profile)?;
-    let profile_envelope_bytes =
-        canonical_json_bytes(&trust.profile).map_err(FindingVerifierError::canonicalization)?;
-    let profile_envelope_sha256 = sha256_hex(&profile_envelope_bytes);
-    if profile_envelope_sha256 != draft.verifier_profile_envelope_sha256 {
+    let profile_ref = trust
+        .profile
+        .body_ref()
+        .map_err(FindingVerifierError::canonicalization)?;
+    if profile_ref != draft.verifier_profile_ref {
         return Err(FindingVerifierError::ReportProfileMismatch);
     }
-    if verifier_keypair.public_key() != profile.verifier_report_signer.key {
+    let signer_key = verifier_signer
+        .public_key()
+        .map_err(|_| FindingVerifierError::ReportSigning)?;
+    if signer_key.id() != profile.verifier_report_signer.key {
         return Err(FindingVerifierError::ReportSignerMismatch);
     }
     if !policy_covers(&profile.verifier_report_signer, draft.evaluation_time) {
         return Err(FindingVerifierError::ReportSignerInactive);
     }
+    let finding_artifact_ref = draft
+        .finding_artifact_ref
+        .ok_or(FindingVerifierError::ReportSigning)?;
     let mut report = FindingVerifierReport {
         schema: FINDING_VERIFIER_REPORT_SCHEMA_V1.to_string(),
         report_id: String::new(),
         finding_id: draft.finding.finding_id.clone(),
-        finding_artifact_sha256: draft.finding_artifact_sha256.clone(),
+        finding_artifact_ref,
         verifier_profile_id: profile.profile_id.clone(),
-        verifier_profile_envelope_sha256: profile_envelope_sha256,
+        verifier_profile_ref: profile_ref,
         verifier_implementation_id: verifier_implementation_id.to_string(),
         resolved_evidence_bundle_sha256: draft.resolved_evidence_bundle_sha256.clone(),
         replay_recipe_input_sha256: draft.replay_recipe_input_sha256.clone(),
@@ -2065,7 +2141,7 @@ pub fn sign_finding_verifier_report(
         trusted_time_input_sha256: draft.trusted_time_input_sha256.clone(),
         facets: draft.facets.clone(),
         backing_allocation_id: draft.backing_allocation_id.clone(),
-        verifier_authority: profile.verifier_report_signer.key.clone(),
+        verifier_authority: profile.verifier_report_signer.key,
         verifier_key_epoch: profile.verifier_report_signer.key_epoch,
         evaluation_time: draft.evaluation_time,
     };
@@ -2074,6 +2150,6 @@ pub fn sign_finding_verifier_report(
     report
         .validate()
         .map_err(|_| FindingVerifierError::ReportSigning)?;
-    SignedExportEnvelope::sign(report, verifier_keypair)
+    SignedExportEnvelope::sign(report, verifier_signer)
         .map_err(|_| FindingVerifierError::ReportSigning)
 }

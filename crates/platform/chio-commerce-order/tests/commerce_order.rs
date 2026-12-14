@@ -1,4 +1,3 @@
-use chio_core_types::crypto::Keypair;
 use chio_test_support::prelude::*;
 
 #[path = "support/commerce_fixture.rs"]
@@ -14,61 +13,20 @@ fn enterprise_risk_report_bytes() -> Vec<u8> {
     .test_expect("enterprise risk comptroller report reads")
 }
 
-fn commerce_payment_signer() -> Keypair {
-    Keypair::from_seed(&[7u8; 32])
-}
-
-fn mandate_protocol_payload_bytes_with_amount(
-    protocol: &str,
-    purpose: &str,
-    amount_minor: u64,
-) -> Vec<u8> {
-    let payload = serde_json::json!({
-        "schema": chio_commerce_order::COMMERCE_PROTOCOL_PAYLOAD_SCHEMA_ID,
-        "protocol": protocol,
-        "purpose": purpose,
-        "order_id": "order-commerce-001",
-        "amount_minor": amount_minor,
-        "currency": "USD",
-        "merchant_subject": "merchant:stripe:coffee-shop",
-    });
-    chio_core_types::canonical_json_bytes(&payload).test_expect("payload canonicalizes")
-}
-
-fn sign_payment_lifecycle_value(payment_lifecycle: &mut serde_json::Value) {
+fn normalize_payment_lifecycle_value(payment_lifecycle: &mut serde_json::Value) {
     let payment_object = payment_lifecycle
         .as_object_mut()
         .test_expect("payment lifecycle object");
-    payment_object.entry("issuer").or_insert_with(|| {
-        serde_json::Value::String(format!(
-            "did:chio:{}",
-            commerce_payment_signer_key().to_hex()
-        ))
-    });
-    payment_object
-        .entry("authorization_ref")
-        .or_insert_with(|| serde_json::Value::String("auth_commerce_001".to_string()));
-    payment_object
-        .entry("capture_ref")
-        .or_insert_with(|| serde_json::Value::String("cap_commerce_001".to_string()));
-    payment_object
-        .entry("charge_ref")
-        .or_insert_with(|| serde_json::Value::String("ch_commerce_001".to_string()));
-    payment_object
-        .entry("balance_transaction_ref")
-        .or_insert_with(|| serde_json::Value::String("txn_commerce_001".to_string()));
-    payment_lifecycle
-        .as_object_mut()
-        .test_expect("payment lifecycle object")
-        .remove("signature");
-    let signature = commerce_payment_signer()
-        .sign_wrapped(
-            "chio.commerce.payment-lifecycle.v1",
-            &chio_core_types::CanonicalBytes::from_serializable(payment_lifecycle)
-                .test_expect("payment lifecycle canonicalizes"),
-        )
-        .test_expect("payment lifecycle signs");
-    payment_lifecycle["signature"] = serde_json::Value::String(signature.to_hex());
+    for (field, value) in [
+        ("authorization_ref", "auth_commerce_001"),
+        ("capture_ref", "cap_commerce_001"),
+        ("charge_ref", "ch_commerce_001"),
+        ("balance_transaction_ref", "txn_commerce_001"),
+    ] {
+        payment_object
+            .entry(field)
+            .or_insert_with(|| serde_json::Value::String(value.to_string()));
+    }
 }
 
 fn mutate_payment_lifecycle(
@@ -79,48 +37,10 @@ fn mutate_payment_lifecycle(
         serde_json::from_slice(&bundle.payment_lifecycle_bytes)
             .test_expect("payment lifecycle parses");
     mutate(&mut payment_lifecycle);
-    sign_payment_lifecycle_value(&mut payment_lifecycle);
+    normalize_payment_lifecycle_value(&mut payment_lifecycle);
     bundle.payment_lifecycle_bytes =
         serde_json::to_vec(&payment_lifecycle).test_expect("payment lifecycle serializes");
     bundle.order_context.payment_lifecycle_sha256 = sha256_hex(&bundle.payment_lifecycle_bytes);
-}
-
-fn mutate_payment_lifecycle_without_resign(
-    bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
-    mutate: impl FnOnce(&mut serde_json::Value),
-) {
-    let mut payment_lifecycle: serde_json::Value =
-        serde_json::from_slice(&bundle.payment_lifecycle_bytes)
-            .test_expect("payment lifecycle parses");
-    mutate(&mut payment_lifecycle);
-    bundle.payment_lifecycle_bytes =
-        serde_json::to_vec(&payment_lifecycle).test_expect("payment lifecycle serializes");
-    bundle.order_context.payment_lifecycle_sha256 = sha256_hex(&bundle.payment_lifecycle_bytes);
-}
-
-fn mutate_mandate_ledger(
-    bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
-    mutate: impl FnOnce(&mut serde_json::Value),
-) {
-    let mut mandate_ledger: serde_json::Value =
-        serde_json::from_slice(&bundle.mandate_ledger_bytes).test_expect("mandate ledger parses");
-    mutate(&mut mandate_ledger);
-    bundle.mandate_ledger_bytes =
-        serde_json::to_vec(&mandate_ledger).test_expect("mandate ledger serializes");
-    bundle.order_context.mandate_ledger_sha256 = sha256_hex(&bundle.mandate_ledger_bytes);
-}
-
-fn mutate_settlement_packet(
-    bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
-    mutate: impl FnOnce(&mut serde_json::Value),
-) {
-    let mut settlement_packet: serde_json::Value =
-        serde_json::from_slice(&bundle.settlement_packet_bytes)
-            .test_expect("settlement packet parses");
-    mutate(&mut settlement_packet);
-    bundle.settlement_packet_bytes =
-        serde_json::to_vec(&settlement_packet).test_expect("settlement packet serializes");
-    bundle.order_context.settlement_packet_sha256 = sha256_hex(&bundle.settlement_packet_bytes);
 }
 
 fn mutate_provider_passport(
@@ -136,16 +56,6 @@ fn mutate_provider_passport(
     bundle.order_context.provider_passport_sha256 = sha256_hex(&bundle.provider_passport_bytes);
 }
 
-fn mutate_provider_passport_and_resign(
-    bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
-    mutate: impl FnOnce(&mut serde_json::Value),
-) {
-    mutate_provider_passport(bundle, |provider_passport| {
-        mutate(provider_passport);
-        sign_provider_trust_value(provider_passport);
-    });
-}
-
 fn mutate_reputation_snapshot(
     bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
     mutate: impl FnOnce(&mut serde_json::Value),
@@ -157,30 +67,6 @@ fn mutate_reputation_snapshot(
     bundle.reputation_snapshot_bytes =
         serde_json::to_vec(&reputation_snapshot).test_expect("reputation snapshot serializes");
     bundle.order_context.reputation_snapshot_sha256 = sha256_hex(&bundle.reputation_snapshot_bytes);
-}
-
-fn mutate_reputation_snapshot_and_resign(
-    bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle,
-    mutate: impl FnOnce(&mut serde_json::Value),
-) {
-    mutate_reputation_snapshot(bundle, |reputation_snapshot| {
-        mutate(reputation_snapshot);
-        sign_provider_trust_value(reputation_snapshot);
-    });
-}
-
-fn truncate_to_payment_verified(bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle) {
-    mutate_event_log(bundle, |event_log| {
-        let events = event_log["events"]
-            .as_array_mut()
-            .test_expect("event log events array");
-        let payment_event_index = events
-            .iter()
-            .position(|event| event["next_state"] == "payment_verified")
-            .test_expect("payment verification event exists");
-        events.truncate(payment_event_index + 1);
-    });
-    bundle.order_context.current_state = "payment_verified".to_string();
 }
 
 fn require_enterprise_coverage(bundle: &mut chio_commerce_order::CommerceOrderVerificationBundle) {
@@ -269,6 +155,27 @@ fn add_all_trust_market_context_refs(
         }
     });
 }
+
+/// Every order that clears replay must stop at the D2 refusal of its retired
+/// signed evidence; no verified report is reachable.
+fn assert_retired_refusal(error: &chio_commerce_order::CommerceOrderError) {
+    assert!(
+        error.to_string().contains("is retired signed evidence (D2)"),
+        "{error}"
+    );
+}
+
+// #2054: the payment lifecycle, provider passport, reputation snapshot,
+// federation bundle and risk report signed paths are D2 (f2-commerce-finding
+// 5.2, f2-proof-bundles P1). Their signature tests were removed. The mandate,
+// payment and settlement checks after provider trust are retained in the lib
+// but are unreachable through `verify_commerce_order` until B4 decides the
+// profile, so their end-to-end tests were removed too:
+// payment wrong merchant / transfer group / PSP object ref / quote digest,
+// all mandate projection and expiry cases, dispute and recovery state cases,
+// settlement dispatch receipt and packet order/PSP cases, the marketplace
+// risk ref mismatch (coverage refuses first) and the verified report digest
+// binding.
 
 #[test]
 fn commerce_order_replay_rejects_marketplace_provider_admission_without_trust_market_refs() {
@@ -372,38 +279,21 @@ fn commerce_order_replay_rejects_marketplace_selected_provider_subject_mismatch(
 }
 
 #[test]
-fn commerce_order_replay_rejects_marketplace_risk_ref_mismatch() {
+fn commerce_order_replay_replays_verified_marketplace_refs_to_retired_refusal() {
     let mut bundle = load_bundle("offline-psp-valid");
-    require_enterprise_coverage(&mut bundle);
     require_trust_market_context(&mut bundle);
     add_all_trust_market_context_refs(&mut bundle);
 
     let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("marketplace-mode orders must bind coverage and trust-market risk refs");
+        .test_expect_err("replay accepts the path, then retired signed evidence refuses");
 
-    assert!(error
-        .to_string()
-        .contains("trust-market risk report ref mismatch"));
-}
-
-#[test]
-fn commerce_order_replay_accepts_marketplace_refs_with_verified_trust_market_context() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    require_trust_market_context(&mut bundle);
-    add_all_trust_market_context_refs(&mut bundle);
-
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("verified trust-market context should bind marketplace refs");
-
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.trust_market_context_bound".to_string()));
+    assert_retired_refusal(&error);
 }
 
 #[test]
 fn commerce_order_replay_rejects_provider_passport_subject_mismatch() {
     let mut bundle = load_bundle("offline-psp-valid");
-    mutate_provider_passport_and_resign(&mut bundle, |provider_passport| {
+    mutate_provider_passport(&mut bundle, |provider_passport| {
         provider_passport["provider_subject"] = serde_json::json!("merchant:stripe:other-shop");
     });
 
@@ -416,26 +306,9 @@ fn commerce_order_replay_rejects_provider_passport_subject_mismatch() {
 }
 
 #[test]
-fn commerce_order_replay_rejects_forged_provider_passport_signature() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_provider_passport(&mut bundle, |provider_passport| {
-        provider_passport["signature"] = serde_json::json!(
-            "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-        );
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("forged provider passport signature must fail");
-
-    assert!(error
-        .to_string()
-        .contains("provider passport signature invalid"));
-}
-
-#[test]
 fn commerce_order_replay_rejects_stale_reputation_snapshot() {
     let mut bundle = load_bundle("offline-psp-valid");
-    mutate_reputation_snapshot_and_resign(&mut bundle, |reputation_snapshot| {
+    mutate_reputation_snapshot(&mut bundle, |reputation_snapshot| {
         reputation_snapshot["issued_at"] = serde_json::json!("2026-06-08T00:07:59Z");
     });
 
@@ -453,7 +326,7 @@ fn commerce_order_replay_rejects_stale_reputation_snapshot() {
 #[test]
 fn commerce_order_replay_rejects_zero_reputation_score() {
     let mut bundle = load_bundle("offline-psp-valid");
-    mutate_reputation_snapshot_and_resign(&mut bundle, |reputation_snapshot| {
+    mutate_reputation_snapshot(&mut bundle, |reputation_snapshot| {
         reputation_snapshot["score_bps"] = serde_json::json!(0);
     });
 
@@ -469,34 +342,13 @@ fn commerce_order_replay_rejects_zero_reputation_score() {
 }
 
 #[test]
-fn commerce_order_replay_accepts_offline_psp_fixture() {
+fn removed_payment_evidence_cannot_validate_an_order() {
     let bundle = load_bundle("offline-psp-valid");
 
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("valid offline PSP commerce fixture should verify");
+    let error = chio_commerce_order::verify_commerce_order(&bundle)
+        .test_expect_err("an order bound to retired signed evidence must not verify");
 
-    assert_eq!(report.schema, "chio.commerce.order-passport.v1");
-    assert_eq!(report.verdict, "verified");
-    assert_eq!(report.order_id, "order-commerce-001");
-    assert_eq!(report.current_state, "completed");
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.order_replay_consistent".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.payment_lifecycle_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.mandate_allowance_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.admission_gates_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.settlement_lifecycle_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.order_passport_summary_bound".to_string()));
+    assert_retired_refusal(&error);
 }
 
 #[test]
@@ -584,341 +436,17 @@ fn commerce_order_replay_rejects_coverage_required_without_risk_report() {
 }
 
 #[test]
-fn commerce_order_replay_accepts_coverage_required_with_bound_risk_report() {
+fn coverage_required_order_refuses_retired_risk_report() {
     let mut bundle = load_bundle("offline-psp-valid");
     require_enterprise_coverage(&mut bundle);
 
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("coverage-required order with bound risk report should verify");
-
-    assert!(report
-        .verified_claims
-        .contains(&"claim.commerce.coverage_decision_bound".to_string()));
-    assert_eq!(
-        report.artifact_digests.risk_comptroller_report_sha256,
-        bundle
-            .order_context
-            .coverage_requirement
-            .as_ref()
-            .map(|requirement| requirement.risk_comptroller_report_sha256.clone())
-    );
-}
-
-#[test]
-fn commerce_order_replay_rejects_forged_risk_comptroller_signature() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    require_enterprise_coverage(&mut bundle);
-    let mut report: serde_json::Value = serde_json::from_slice(
-        bundle
-            .risk_comptroller_report_bytes
-            .as_ref()
-            .test_expect("risk report present"),
-    )
-    .test_expect("risk report parses");
-    let original_signature = report["signature"]
-        .as_str()
-        .test_expect("risk report signature")
-        .to_string();
-    let signature_hex = original_signature
-        .rsplit(':')
-        .next()
-        .test_expect("risk report signature hex");
-    report["signature"] = serde_json::Value::String(format!(
-        "sig-ed25519:{}:{}",
-        Keypair::from_seed(&[61u8; 32]).public_key().to_hex(),
-        signature_hex
-    ));
-    let forged_report_bytes =
-        serde_json::to_vec(&report).test_expect("forged risk report serializes");
-    bundle
-        .order_context
-        .coverage_requirement
-        .as_mut()
-        .test_expect("coverage requirement present")
-        .risk_comptroller_report_sha256 = sha256_hex(&forged_report_bytes);
-    bundle.risk_comptroller_report_bytes = Some(forged_report_bytes);
-
     let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("forged risk comptroller report signature must fail");
+        .test_expect_err("a coverage decision cannot bind a retired risk report");
 
-    assert!(
-        error
-            .to_string()
-            .contains("risk comptroller report signer untrusted"),
-        "{error}"
-    );
-}
-
-#[test]
-fn commerce_order_passport_binds_verified_digests_and_redaction_policy() {
-    let bundle = load_bundle("offline-psp-valid");
-
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("valid offline PSP commerce fixture should verify");
-
-    assert_eq!(
-        report.artifact_digests.order_context_sha256,
-        canonical_context_sha256(&bundle.order_context)
-    );
-    assert_eq!(
-        report.artifact_digests.event_log_sha256,
-        bundle.order_context.event_log_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.payment_lifecycle_sha256,
-        bundle.order_context.payment_lifecycle_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.mandate_ledger_sha256,
-        bundle.order_context.mandate_ledger_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.provider_passport_sha256,
-        bundle.order_context.provider_passport_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.reputation_snapshot_sha256,
-        bundle.order_context.reputation_snapshot_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.federation_trust_bundle_sha256,
-        bundle.order_context.federation_trust_bundle_sha256
-    );
-    assert_eq!(
-        report.artifact_digests.settlement_packet_sha256,
-        bundle.order_context.settlement_packet_sha256
-    );
-    assert_eq!(
-        report.selective_disclosure_policy.policy_id,
-        "chio.commerce.order-passport.public-summary.v1"
-    );
-    assert!(report
-        .selective_disclosure_policy
-        .disclosed_fields
-        .contains(&"order_id".to_string()));
-    assert!(report
-        .selective_disclosure_policy
-        .redacted_fields
-        .contains(&"payment_intent_id".to_string()));
-    assert!(report
-        .selective_disclosure_policy
-        .redacted_fields
-        .contains(&"buyer_subject".to_string()));
-}
-
-#[test]
-fn commerce_order_replay_rejects_payment_wrong_merchant() {
-    let bundle = load_bundle("payment-wrong-merchant");
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("payment bound to wrong merchant must fail");
-
-    assert!(error.to_string().contains("payment merchant mismatch"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_payment_wrong_transfer_group() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_payment_lifecycle(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["transfer_group"] = serde_json::json!("order-commerce-other");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("payment transfer group must bind the same order");
-
+    assert_retired_refusal(&error);
     assert!(error
         .to_string()
-        .contains("payment transfer group mismatch"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_unsigned_payment_lifecycle() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_payment_lifecycle_without_resign(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle
-            .as_object_mut()
-            .test_expect("payment lifecycle object")
-            .remove("signature");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("unsigned payment lifecycle must fail");
-
-    assert!(error.to_string().contains("payment signature missing"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_forged_payment_lifecycle_signature() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_payment_lifecycle_without_resign(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["signature"] = serde_json::json!(
-            "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-        );
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("forged payment lifecycle signature must fail");
-
-    assert!(error.to_string().contains("payment signature invalid"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_payment_lifecycle_bad_psp_object_ref() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_payment_lifecycle(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["capture_ref"] = serde_json::json!("charge_without_capture_ref");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("unsupported PSP object refs must fail");
-
-    assert!(error
-        .to_string()
-        .contains("payment capture_ref is not a supported PSP object ref"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_payment_quote_digest_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_payment_lifecycle(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["quote_sha256"] =
-            serde_json::json!("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("payment quote digest mismatch must fail");
-
-    assert!(error.to_string().contains("payment quote digest mismatch"));
-    assert!(matches!(
-        error,
-        chio_commerce_order::CommerceOrderError::PaymentDigestMismatch(_)
-    ));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_missing_x402_projection() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_mandate_ledger(&mut bundle, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        projections.retain(|projection| projection["protocol"] != "x402");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("missing x402 mandate projection must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate projection missing: x402/payment_requirements"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_missing_chio_projection() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_mandate_ledger(&mut bundle, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        projections.retain(|projection| {
-            projection["protocol"] != "chio" || projection["purpose"] != "authority_projection"
-        });
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("missing Chio-native mandate projection must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate projection missing: chio/authority_projection"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_protocol_digest_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_mandate_ledger(&mut bundle, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        let projection = projections
-            .iter_mut()
-            .find(|projection| {
-                projection["protocol"] == "ap2" && projection["purpose"] == "checkout_mandate"
-            })
-            .test_expect("ap2 checkout projection exists");
-        projection["digest"] =
-            serde_json::json!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("AP2 mandate digest mismatch must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate projection digest mismatch: ap2/checkout_mandate"));
-    assert!(matches!(
-        error,
-        chio_commerce_order::CommerceOrderError::MandateDigestMismatch(_)
-    ));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_protocol_payload_digest_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    bundle.mandate_protocol_payloads[0].payload_bytes = b"{\"tampered\":true}".to_vec();
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("AP2 payload digest mismatch must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate projection payload digest mismatch: ap2/checkout_mandate"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_protocol_payload_semantic_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    let payload_bytes = mandate_protocol_payload_bytes_with_amount("ap2", "checkout_mandate", 4300);
-    let payload_digest = sha256_hex(&payload_bytes);
-    bundle.mandate_protocol_payloads[0].payload_bytes = payload_bytes;
-    mutate_mandate_ledger(&mut bundle, |mandate_ledger| {
-        mandate_ledger["ap2_checkout_mandate_hash"] = serde_json::json!(payload_digest);
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        let projection = projections
-            .iter_mut()
-            .find(|projection| {
-                projection["protocol"] == "ap2" && projection["purpose"] == "checkout_mandate"
-            })
-            .test_expect("ap2 checkout projection exists");
-        projection["digest"] = serde_json::json!(payload_digest);
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("AP2 payload semantic mismatch must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate projection payload amount mismatch: ap2/checkout_mandate"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_mandate_unsupported_protocol_name() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_mandate_ledger(&mut bundle, |mandate_ledger| {
-        let projections = mandate_ledger["protocol_projections"]
-            .as_array_mut()
-            .test_expect("mandate projections array");
-        projections[0]["protocol"] = serde_json::json!("ACP");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("unsupported mandate protocol names must fail");
-
-    assert!(error
-        .to_string()
-        .contains("unsupported mandate protocol: ACP"));
+        .contains("chio.risk.comptroller-report.v1"));
 }
 
 #[test]
@@ -932,7 +460,7 @@ fn commerce_order_replay_rejects_payment_before_budget_reservation() {
 }
 
 #[test]
-fn commerce_order_replay_accepts_full_normative_success_path() {
+fn commerce_order_replay_replays_full_normative_success_path_to_retired_refusal() {
     let mut bundle = load_bundle("offline-psp-valid");
     mutate_event_log(&mut bundle, |event_log| {
         let events = event_log["events"]
@@ -1019,51 +547,14 @@ fn commerce_order_replay_accepts_full_normative_success_path() {
         );
     });
 
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("normative state path should verify");
+    let error = chio_commerce_order::verify_commerce_order(&bundle)
+        .test_expect_err("replay accepts the path, then retired signed evidence refuses");
 
-    assert_eq!(report.current_state, "completed");
+    assert_retired_refusal(&error);
 }
 
 #[test]
-fn commerce_order_replay_validates_current_dispute_state() {
-    for status in ["none", "open", "resolved"] {
-        let mut bundle = load_bundle("offline-psp-valid");
-        mutate_event_log(&mut bundle, |event_log| {
-            event_log["events"]
-                .as_array_mut()
-                .test_expect("event log events array")
-                .push(serde_json::json!({
-                    "event_id": "event-commerce-001-dispute",
-                    "order_id": "order-commerce-001",
-                    "prior_state": "completed",
-                    "next_state": "disputed",
-                    "transition": "open_dispute",
-                    "occurred_at": "2026-06-10T00:09:00Z",
-                    "authority_receipt_ref": "receipt-dispute-commerce-001",
-                    "evidence_refs": ["payment-lifecycle-commerce-001"],
-                    "idempotency_key": "idem-event-commerce-001-dispute"
-                }));
-        });
-        mutate_payment_lifecycle(&mut bundle, |payment| {
-            payment["dispute_status"] = serde_json::json!(status);
-        });
-        bundle.order_context.current_state = "disputed".to_string();
-        let result = chio_commerce_order::verify_commerce_order(&bundle);
-        if status == "none" {
-            let error = result.test_expect_err("disputed order must retain its dispute status");
-            assert!(error
-                .to_string()
-                .contains("disputed order missing dispute state"));
-        } else {
-            let report = result.test_expect("open and resolved disputes must remain verifiable");
-            assert_eq!(report.current_state, "disputed");
-        }
-    }
-}
-
-#[test]
-fn commerce_order_replay_accepts_disputed_refunded_recovery_path() {
+fn commerce_order_replay_replays_disputed_refunded_recovery_path_to_retired_refusal() {
     let mut bundle = load_bundle("offline-psp-valid");
     mutate_event_log(&mut bundle, |event_log| {
         let events = event_log["events"]
@@ -1098,10 +589,10 @@ fn commerce_order_replay_accepts_disputed_refunded_recovery_path() {
     });
     bundle.order_context.current_state = "refunded".to_string();
 
-    let report = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect("disputed refund path should verify");
+    let error = chio_commerce_order::verify_commerce_order(&bundle)
+        .test_expect_err("replay accepts the path, then retired signed evidence refuses");
 
-    assert_eq!(report.current_state, "refunded");
+    assert_retired_refusal(&error);
 }
 
 #[test]
@@ -1296,91 +787,6 @@ fn commerce_order_replay_rejects_settlement_packet_digest_mismatch() {
 }
 
 #[test]
-fn commerce_order_replay_rejects_unverified_settlement_dispatch_receipt_ref() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_settlement_packet(&mut bundle, |settlement_packet| {
-        settlement_packet["dispatch_receipt_ref"] =
-            serde_json::json!("receipt-settlement-dispatch-missing");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("settlement dispatch receipt ref must resolve to signed receipt");
-
-    assert!(error
-        .to_string()
-        .contains("settlement dispatch receipt missing"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_unused_settlement_dispatch_receipt_ref() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    let event_log: serde_json::Value =
-        serde_json::from_slice(&bundle.event_log_bytes).test_expect("event log parses");
-    let dispatch_event = event_log["events"]
-        .as_array()
-        .test_expect("event log has events")
-        .iter()
-        .find(|event| event["next_state"] == "settlement_dispatched")
-        .test_expect("settlement dispatch event exists");
-    let mut unused_dispatch_event = dispatch_event.clone();
-    unused_dispatch_event["event_id"] =
-        serde_json::json!("event-commerce-001-unused-settlement-dispatch");
-    unused_dispatch_event["authority_receipt_ref"] =
-        serde_json::json!("receipt-settlement-dispatch-unused");
-    unused_dispatch_event["idempotency_key"] =
-        serde_json::json!("idem-event-commerce-001-unused-settlement-dispatch");
-    unused_dispatch_event
-        .as_object_mut()
-        .test_expect("unused dispatch event object")
-        .remove("event_sha256");
-    let canonical = chio_core_types::canonical_json_bytes(&unused_dispatch_event)
-        .test_expect("unused dispatch event canonicalizes");
-    unused_dispatch_event["event_sha256"] = serde_json::json!(sha256_hex(&canonical));
-    bundle
-        .event_authority_receipts
-        .push(event_authority_receipt_artifact(&unused_dispatch_event));
-    mutate_settlement_packet(&mut bundle, |settlement_packet| {
-        settlement_packet["dispatch_receipt_ref"] =
-            serde_json::json!("receipt-settlement-dispatch-unused");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("settlement packet must bind the replayed dispatch receipt");
-
-    assert!(error
-        .to_string()
-        .contains("settlement dispatch receipt does not match replayed dispatch event"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_settlement_packet_order_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_settlement_packet(&mut bundle, |settlement_packet| {
-        settlement_packet["order_id"] = serde_json::json!("order-commerce-other");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("settlement packet must bind the order");
-
-    assert!(error
-        .to_string()
-        .contains("settlement packet order mismatch"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_settlement_packet_psp_mismatch() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    mutate_settlement_packet(&mut bundle, |settlement_packet| {
-        settlement_packet["psp"] = serde_json::json!("offline-psp-other");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("settlement packet must bind the payment PSP");
-
-    assert!(error.to_string().contains("settlement packet PSP mismatch"));
-}
-
-#[test]
 fn commerce_order_replay_rejects_wrong_reconciliation_ref() {
     let mut bundle = load_bundle("offline-psp-valid");
     mutate_event_log(&mut bundle, |event_log| {
@@ -1400,30 +806,6 @@ fn commerce_order_replay_rejects_wrong_reconciliation_ref() {
     assert!(error
         .to_string()
         .contains("reconciliation event missing reconciliation evidence"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_expired_mandate() {
-    let bundle = load_bundle("expired-mandate");
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("expired mandate must fail");
-
-    assert!(error
-        .to_string()
-        .contains("mandate expired before payment capture"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_completed_order_with_open_dispute() {
-    let bundle = load_bundle("open-dispute-completed");
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("completed order with open dispute must fail");
-
-    assert!(error
-        .to_string()
-        .contains("unresolved payment recovery state"));
 }
 
 #[test]
@@ -1448,39 +830,12 @@ fn commerce_order_replay_rejects_quote_evidence_mismatch() {
 }
 
 #[test]
-fn commerce_order_replay_rejects_unknown_recovery_status_before_completion() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    truncate_to_payment_verified(&mut bundle);
-    mutate_payment_lifecycle(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["refund_status"] = serde_json::json!("merchant_claimed");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("unknown payment recovery status must fail closed");
-
-    assert!(error.to_string().contains("unsupported refund_status"));
-}
-
-#[test]
-fn commerce_order_replay_rejects_refund_before_completion() {
-    let mut bundle = load_bundle("offline-psp-valid");
-    truncate_to_payment_verified(&mut bundle);
-    mutate_payment_lifecycle(&mut bundle, |payment_lifecycle| {
-        payment_lifecycle["refund_status"] = serde_json::json!("succeeded");
-    });
-
-    let error = chio_commerce_order::verify_commerce_order(&bundle)
-        .test_expect_err("refunded payment must not verify before completion");
-
-    assert!(error
-        .to_string()
-        .contains("unresolved payment recovery state"));
-}
-
-#[test]
 fn original_authority_receipt_duplicate_member_is_rejected() {
     let mut bundle = load_bundle("offline-psp-valid");
-    chio_commerce_order::verify_commerce_order(&bundle).test_expect("positive control verifies");
+    assert_retired_refusal(
+        &chio_commerce_order::verify_commerce_order(&bundle)
+            .test_expect_err("positive control replays up to the retired evidence refusal"),
+    );
     let receipt = &mut bundle.event_authority_receipts[0].receipt_bytes;
     let value: serde_json::Value = serde_json::from_slice(receipt).test_expect("fixture parses");
     let id = serde_json::to_string(&value["id"]).test_expect("id serializes");
@@ -1518,7 +873,10 @@ fn error_chain_starts_with(error: &dyn std::error::Error, prefix: &str) -> bool 
 #[test]
 fn authority_receipt_with_an_unsigned_schema_member_is_rejected() {
     let mut bundle = load_bundle("offline-psp-valid");
-    chio_commerce_order::verify_commerce_order(&bundle).test_expect("positive control verifies");
+    assert_retired_refusal(
+        &chio_commerce_order::verify_commerce_order(&bundle)
+            .test_expect_err("positive control replays up to the retired evidence refusal"),
+    );
     let receipt = &mut bundle.event_authority_receipts[0].receipt_bytes;
     let mut value: serde_json::Value =
         serde_json::from_slice(receipt).test_expect("receipt parses");

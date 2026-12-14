@@ -33,16 +33,7 @@ pub(crate) fn regenerate_three_vendor_fixtures(check: bool) -> Result<(), XtaskE
     let three_vendor = root.join(THREE_VENDOR_FIXTURE_DIR);
 
     let proof = scratch.join("proof");
-    let committed_disclosure = three_vendor.join("selective-disclosure-proof.json");
-    generate_three_vendor(
-        &root,
-        &[
-            "--out-dir",
-            &display(&proof),
-            "--keep-disclosure",
-            &display(&committed_disclosure),
-        ],
-    )?;
+    generate_three_vendor(&root, &["--out-dir", &display(&proof)])?;
 
     let mut outputs = Vec::new();
     for name in PROOF_PACKAGE_OUTPUTS {
