@@ -30,13 +30,6 @@
       "title": "Chio active response submission signed body"
     },
     {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json",
-      "title": "Chio ag ui receipt signed body"
-    },
-    {
       "schema": "chio.agent-passport-presentation-response.v1",
       "artifactKind": "agent_passport_presentation_response",
       "introducedBy": "signing-wrapper-v1",
@@ -3193,13 +3186,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json"
     },
     {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json",
-      "title": "Chio provenance stamp signed body"
-    },
-    {
       "schema": "chio.public-discovery-transparency.v1",
       "artifactKind": "public_discovery_transparency",
       "introducedBy": "signing-wrapper-v1",
@@ -3807,22 +3793,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json",
       "title": "Chio wasm module signed body"
-    },
-    {
-      "schema": "chio.web3-settlement-proof-bundle.v1",
-      "artifactKind": "web3_settlement_proof_bundle",
-      "introducedBy": "public-settlement-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/web3/web3-settlement-proof-bundle-body.schema.json",
-      "title": "chio.web3-settlement-proof-bundle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json",
-      "overrides": {
-        "/settlement_receipt/reconciled_anchor_proof/receipt_inclusion/proof/audit_path": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      }
     },
     {
       "schema": "chio.work-dispatch-permit.v1",

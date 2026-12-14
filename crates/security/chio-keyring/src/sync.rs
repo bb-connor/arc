@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::{
-    KeyLogPolicy, KeyLogState, KeyringError, Result, SignedKeyActivationCommit,
+    KeyLogPolicy, KeyLogState, KeyringError, LogPosition, Result, SignedKeyActivationCommit,
     SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessedActivationSet,
 };
 
@@ -157,6 +157,7 @@ struct SyncVerification<'a> {
     now: u64,
     require_witness_quorum: bool,
     enforce_response_bounds: bool,
+    sealed_through: Option<LogPosition>,
 }
 
 pub(crate) fn verify_sync_update(
@@ -167,6 +168,7 @@ pub(crate) fn verify_sync_update(
     policy: &KeyLogPolicy,
     now: u64,
     require_witness_quorum: bool,
+    sealed_through: Option<LogPosition>,
 ) -> Result<VerifiedKeyLog> {
     verify_sync_update_inner(SyncVerification {
         retained: RetainedKeyLog {
@@ -179,6 +181,7 @@ pub(crate) fn verify_sync_update(
         now,
         require_witness_quorum,
         enforce_response_bounds: true,
+        sealed_through,
     })
 }
 
@@ -189,6 +192,7 @@ pub(crate) fn verify_retained_history(
     policy: &KeyLogPolicy,
     now: u64,
     require_witness_quorum: bool,
+    sealed_through: Option<LogPosition>,
 ) -> Result<VerifiedKeyLog> {
     verify_sync_update_inner(SyncVerification {
         retained: RetainedKeyLog {
@@ -207,6 +211,7 @@ pub(crate) fn verify_retained_history(
         now,
         require_witness_quorum,
         enforce_response_bounds: false,
+        sealed_through,
     })
 }
 
@@ -223,6 +228,7 @@ fn verify_sync_update_inner(verification: SyncVerification<'_>) -> Result<Verifi
         now,
         require_witness_quorum,
         enforce_response_bounds,
+        sealed_through,
     } = verification;
     if enforce_response_bounds {
         response.validate_bounds()?;
@@ -305,7 +311,7 @@ fn verify_sync_update_inner(verification: SyncVerification<'_>) -> Result<Verifi
         &activation_commits,
         policy,
     )?;
-    let state = KeyLogState::replay(events.iter(), &history, policy)?;
+    let state = KeyLogState::replay_sealed(events.iter(), &history, policy, sealed_through)?;
     let candidate = checkpoints.last().ok_or(KeyringError::InvalidCheckpoint(
         "synchronization candidate is absent",
     ))?;

@@ -28,18 +28,37 @@ fn two_heads(
     (store, older, newer)
 }
 
+/// A rotation head and a later suspend head over it. The derived log id
+/// fixes the genesis, so a rewritten history differs from the rotation on.
+fn rotated_heads(
+    fixture: &LogFixture,
+    path: &std::path::Path,
+) -> (
+    Arc<SqliteKeyLogStore>,
+    SignedKeyLogCheckpoint,
+    SignedKeyLogCheckpoint,
+) {
+    let store = fixture.store_with_genesis(path, 3_000);
+    let genesis = store.load_events().test_unwrap().remove(0);
+    let rotation = fixture.rotation(&genesis, 2_000);
+    let retained = fixture.append_witnessed(&store, &rotation);
+    let suspend = fixture.suspend(&rotation, &fixture.old.public_key(), 3_000);
+    let newer = fixture.append_witnessed(&store, &suspend);
+    (store, retained, newer)
+}
+
 #[test]
 fn newer_key_log_head_that_rewrites_history_fails_verify_extends() {
     let directory = private_tempdir().test_unwrap();
     let original = LogFixture::new();
     let mut rewritten = LogFixture::new();
-    // Same log, operator, bootstrap and witnesses. Only the genesis subject
-    // changes, followed by a legitimate rotation on each branch.
-    rewritten.old = support::keypair(47);
+    // Same log, genesis, operator, bootstrap and witnesses. Only the rotated
+    // subject changes, so each branch holds a legitimate rotation.
+    rewritten.new = support::keypair(47);
     let (first, retained, next) =
-        two_heads(&original, &trusted_temp_path(&directory, "first.sqlite"));
+        rotated_heads(&original, &trusted_temp_path(&directory, "first.sqlite"));
     let (second, fork, candidate) =
-        two_heads(&rewritten, &trusted_temp_path(&directory, "second.sqlite"));
+        rotated_heads(&rewritten, &trusted_temp_path(&directory, "second.sqlite"));
     assert_eq!(
         first.configuration_binding().test_unwrap(),
         second.configuration_binding().test_unwrap()

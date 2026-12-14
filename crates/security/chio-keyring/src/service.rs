@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::Path;
 
+use chio_core_types::crypto::SignedOperatorEnrolment;
 use chio_core_types::{AuthorityRole, PublicKey, RoleSigner, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,14 @@ pub struct KeyLogPolicyDocument {
     pub artifact_time_public_keys: BTreeMap<String, String>,
     pub auditor_public_keys: BTreeMap<String, String>,
     pub max_checkpoint_future_skew_millis: u64,
+    /// The cold root's out-of-log enrolment of the bootstrap key for
+    /// `log_id` (w2a B2), and every known revocation of it. Required before
+    /// a Genesis is authorized or replayed; outside the configuration
+    /// binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap_enrolment: Option<SignedOperatorEnrolment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bootstrap_enrolment_revocations: Vec<SignedOperatorEnrolment>,
 }
 
 impl KeyLogPolicyDocument {
@@ -58,7 +67,7 @@ impl KeyLogPolicyDocument {
             .into_iter()
             .map(|(identifier, key)| Ok((identifier, PublicKey::from_text(&key)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
-        KeyLogPolicy::new(KeyLogPolicyConfig {
+        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
             role: self.role,
             cold_root: SealPublicKey::from_text(&self.cold_root_public_key)?,
             log_id: LogId::new(self.log_id)?,
@@ -73,7 +82,16 @@ impl KeyLogPolicyDocument {
             max_checkpoint_future_skew: self.max_checkpoint_future_skew_millis,
         })?
         .with_artifact_time_roots(artifact_time)?
-        .with_auditor_roots(auditors)
+        .with_auditor_roots(auditors)?;
+        match self.bootstrap_enrolment {
+            Some(enrolment) => {
+                policy.with_bootstrap_enrolment(enrolment, self.bootstrap_enrolment_revocations)
+            }
+            None if self.bootstrap_enrolment_revocations.is_empty() => Ok(policy),
+            None => Err(KeyringError::SealRejected(
+                "enrolment revocations without an enrolment",
+            )),
+        }
     }
 }
 

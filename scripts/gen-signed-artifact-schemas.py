@@ -488,10 +488,6 @@ PLACEHOLDER_ARRAY_ITEMS: tuple[tuple[str, str], ...] = (
         "chio.trust.scorecard-snapshot.v1",
         "/negative_event_refs",
     ),
-    (
-        "chio.web3-settlement-proof-bundle.v1",
-        "/settlement_receipt/reconciled_anchor_proof/receipt_inclusion/proof/audit_path",
-    ),
 )
 UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.agent-web.external-projection-manifest.v1",
