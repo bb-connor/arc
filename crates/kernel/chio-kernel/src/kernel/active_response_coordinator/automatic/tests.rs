@@ -181,13 +181,12 @@ fn original_use_blocks_rotation_then_refuses_the_retired_snapshot() -> TestResul
 #[test]
 fn every_authenticated_deadline_can_close_the_window() -> TestResult {
     use super::super::verification::automatic_deadline;
-    assert_eq!(automatic_deadline(10, 11, 10_999, 10_550, 10_550)?, 10_000);
-    assert_eq!(automatic_deadline(11, 10, 10_999, 10_550, 10_550)?, 10_000);
-    assert_eq!(automatic_deadline(11, 11, 10_201, 10_550, 10_550)?, 10_201);
-    assert_eq!(automatic_deadline(11, 11, 10_999, 10_202, 10_550)?, 10_202);
-    assert_eq!(automatic_deadline(11, 11, 10_999, 10_550, 10_203)?, 10_203);
+    assert_eq!(automatic_deadline(10, 11, 10_999, 10_550)?, 10_000);
+    assert_eq!(automatic_deadline(11, 10, 10_999, 10_550)?, 10_000);
+    assert_eq!(automatic_deadline(11, 11, 10_201, 10_550)?, 10_201);
+    assert_eq!(automatic_deadline(11, 11, 10_999, 10_202)?, 10_202);
     assert!(matches!(
-        automatic_deadline(u64::MAX, u64::MAX, 1, 1, 1),
+        automatic_deadline(u64::MAX, u64::MAX, 1, 1),
         Err(KernelError::GovernedTransactionDenied(reason))
             if reason.ends_with("invalid automatic deadline")
     ));
@@ -241,7 +240,7 @@ fn lease_cannot_hide_malformed_input_or_outlive_any_signed_deadline() -> TestRes
     use chio_security_types::DispatchRejection;
 
     let plan = 14_999;
-    let deadline = automatic_deadline(14, 15, plan, 12_401, 12_400)?;
+    let deadline = automatic_deadline(14, 15, plan, 12_400)?;
     let mut window = AutomaticDispatchWindow::new(10_000, plan, deadline)?;
     window.confirm(11_000, deadline)?;
     assert_eq!(window.bound_lease(11_000, 11_500)?, 11_500);

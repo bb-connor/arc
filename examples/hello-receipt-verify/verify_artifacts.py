@@ -104,9 +104,9 @@ def validate_manifest_files(package_dir: Path, manifest: dict[str, Any]) -> int:
 
 def pinned_kernel_keys() -> list[str]:
     trust = load_json(Path(__file__).resolve().parent / "verifier-trust.json")
-    keys = trust.get("kernel_keys")
-    require(isinstance(keys, list) and bool(keys), "verifier-trust.json must pin kernel_keys")
-    return keys
+    kernels = trust.get("kernels")
+    require(isinstance(kernels, list) and bool(kernels), "verifier-trust.json must pin kernels")
+    return [kernel.get("receipt") for kernel in kernels]
 
 
 def validate_record_count(manifest: dict[str, Any], key: str, actual: int) -> None:

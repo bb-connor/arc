@@ -74,6 +74,11 @@ dependency.
 - `verify_seal` checks an SLH-DSA-SHA2-256s seal (`rpk1.` key, `rsig1.`
   signature, empty context) over a signing wrapper. The crate verifies seals
   and never makes them.
+- `SignedSealDelegation` is the cold root's `chio.seal.key-delegation.v1`
+  statement (card f1-seal): it delegates or revokes one seal key for exactly
+  its class's scope set. `verify` checks the shape and the pinned cold
+  root's seal and returns a `VerifiedSealDelegation`. The id is in
+  `COLD_ROOT_SEAL_SCHEMAS` and has no role.
 
 ## Status
 

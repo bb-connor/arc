@@ -374,7 +374,11 @@ impl ChioKernel {
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "caller execution reservation could not be confirmed");
                 return self.build_deny_response_with_metadata_and_payee_binding(
-                    ResponseAuthority::authenticated(authority.snapshot.as_ref(), verified),
+                    ResponseAuthority::authenticated(
+                        authority.snapshot.as_ref(),
+                        authority.tenant,
+                        verified,
+                    ),
                     request,
                     &denial,
                     now,
@@ -392,6 +396,7 @@ impl ChioKernel {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
                     original_signing: (authority.snapshot.as_ref(), verified),
+                    tenant: authority.tenant,
                     durable_admission: durable_admission.as_deref(),
                     validated_governed_admission,
                     request,

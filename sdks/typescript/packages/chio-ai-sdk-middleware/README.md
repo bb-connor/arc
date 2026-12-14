@@ -68,6 +68,7 @@ authorize a call locally, and it does not load `@chio-protocol/edge`. Hosts
 that cannot reach a sidecar (Vercel Edge, Workers) must point `sidecarUrl` at
 a reachable one or supply `evaluate`. A custom `evaluate` callback replaces the
 sidecar call and is the recommended seam for unit tests.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 ## Receipt verification
 

@@ -45,6 +45,7 @@ verdict the worker raises `PermissionError`; Ray propagates that
 through `ray.get(...)` so the driver sees a `RayTaskError` whose
 underlying exception is a `PermissionError`. The caller can
 `except PermissionError` without depending on any Chio-specific type.
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
 
 Every keyword argument supported by `ray.remote` (`num_cpus`,
 `num_gpus`, `resources`, `runtime_env`, `max_calls`, `max_retries`, ...)

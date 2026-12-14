@@ -1,11 +1,13 @@
 use crate::transport_failure::contract_refusal;
 use crate::{HttpEgressContract, HttpEgressError, PreparedHttpEgressContract, RequestFailure};
+use chio_tls::rustls;
 use reqwest::header::{
     HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST,
     LOCATION, PROXY_AUTHORIZATION,
 };
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
@@ -56,7 +58,10 @@ impl ContractResponse {
 }
 
 /// HTTP client whose only constructor is [`ContractClientBuilder::build`].
-/// It never follows redirects, never retries and ignores proxies. Each port
+/// It speaks TLS 1.3 with the `External` profile of `chio-tls` (hybrid key
+/// exchange only, the Mozilla roots plus the operator roots named by
+/// `CHIO_TLS_EXTRA_ROOTS`) and HTTP/1.1 only; there is no caller-supplied TLS
+/// option. It never follows redirects, never retries and ignores proxies. Each port
 /// the contract admits has its own dispatcher whose resolver checks every
 /// answer against that port, so an allowance pinning one `host:port` applies
 /// to exactly that port. It exposes request construction but no dispatch;
@@ -83,7 +88,7 @@ impl ContractResponse {
 ///
 /// ```compile_fail,E0308
 /// # async fn demo(contract: chio_egress_contract::HttpEgressContract, request: reqwest::Request) {
-/// let client = reqwest::Client::new();
+/// let client = reqwest::Client::default();
 /// let _ = chio_egress_contract::send_with_contract(&contract, &client, request).await;
 /// # }
 /// ```
@@ -293,6 +298,9 @@ impl ContractClientBuilder {
         self
     }
 
+    /// Build the client. A TLS configuration that cannot be built (for
+    /// example an unreadable `CHIO_TLS_EXTRA_ROOTS` file) fails here with a
+    /// builder error; no client falls back to reqwest's default TLS.
     pub fn build(self) -> Result<ContractClient, reqwest::Error> {
         self.build_tuned(|builder| builder)
     }
@@ -301,7 +309,15 @@ impl ContractClientBuilder {
         self,
         tune: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
     ) -> Result<ContractClient, reqwest::Error> {
-        let inner = tune(base_client_builder(self.timeout))
+        self.build_with_tls(&external_tls(), tune)
+    }
+
+    fn build_with_tls(
+        self,
+        tls: &ExternalTls,
+        tune: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Result<ContractClient, reqwest::Error> {
+        let inner = tune(base_client_builder(self.timeout, tls))
             .dns_resolver(Arc::new(RequestOnlyResolver))
             .build()?;
         let mut dispatchers = BTreeMap::new();
@@ -310,7 +326,7 @@ impl ContractClientBuilder {
                 contract: self.contract.clone(),
                 port,
             };
-            let dispatcher = tune(base_client_builder(self.timeout))
+            let dispatcher = tune(base_client_builder(self.timeout, tls))
                 .dns_resolver(Arc::new(resolver))
                 .build()?;
             dispatchers.insert(port, dispatcher);
@@ -322,12 +338,61 @@ impl ContractClientBuilder {
     }
 }
 
-fn base_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .retry(reqwest::retry::never())
+fn base_client_builder(timeout: Duration, tls: &ExternalTls) -> reqwest::ClientBuilder {
+    with_tls(
+        reqwest::Client::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .retry(reqwest::retry::never()),
+        tls,
+    )
+}
+
+/// The ALPN list of every client this crate builds. reqwest sets no ALPN on
+/// a preconfigured TLS config, so these clients speak HTTP/1.1 only.
+const HTTP_1_1: &[&[u8]] = &[b"http/1.1"];
+
+/// A client TLS configuration, or the reason it could not be built.
+pub(crate) type ExternalTls = Result<rustls::ClientConfig, chio_tls::TlsError>;
+
+/// The TLS configuration of every reqwest client in this crate: the
+/// `External` profile, trusting the Mozilla roots and the operator roots
+/// named by `CHIO_TLS_EXTRA_ROOTS`. This is the one place the profile of
+/// these clients is chosen.
+pub(crate) fn external_tls() -> ExternalTls {
+    external_tls_with(&chio_tls::ExternalTrust::from_environment()?)
+}
+
+fn external_tls_with(trust: &chio_tls::ExternalTrust) -> ExternalTls {
+    chio_tls::external_client(trust, None, HTTP_1_1)
+}
+
+/// Handed to reqwest in place of a TLS configuration that could not be
+/// built. reqwest does not recognise it as a TLS backend, so `.build()` fails
+/// with a builder error.
+pub(crate) struct TlsUnavailable;
+
+/// `builder` with the External configuration in `tls`, or with
+/// [`TlsUnavailable`] when it could not be built. The builders in this crate
+/// return `reqwest::Error`, which cannot carry a `TlsError`, so reqwest's own
+/// builder error at `.build()` is how the failure reaches the caller. A
+/// client never falls back to reqwest's default TLS.
+fn with_tls(builder: reqwest::ClientBuilder, tls: &ExternalTls) -> reqwest::ClientBuilder {
+    match tls {
+        Ok(config) => preconfigured(builder, config.clone()),
+        Err(_) => refuse_tls(builder),
+    }
+}
+
+/// `builder` set up to fail at `.build()` because no TLS configuration is
+/// available.
+pub(crate) fn refuse_tls(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    preconfigured(builder, TlsUnavailable)
+}
+
+fn preconfigured<T: Any>(builder: reqwest::ClientBuilder, tls: T) -> reqwest::ClientBuilder {
+    builder.tls_backend_preconfigured(tls)
 }
 
 /// Every port a URL admitted by `contract` can name: an authority's explicit
@@ -543,7 +608,10 @@ async fn collect_capped_response(
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> HttpEgressError {
-    contract_refusal(&error).unwrap_or_else(|| RequestFailure::new(error.without_url()).into())
+    contract_refusal(&error).unwrap_or_else(|| {
+        let hint = chio_tls::unknown_root_hint(&error);
+        RequestFailure::with_hint(error.without_url(), hint).into()
+    })
 }
 
 #[cfg(test)]
@@ -587,3 +655,7 @@ mod resolver_refusal_tests;
 #[cfg(test)]
 #[path = "tests/port_bound_resolver.rs"]
 mod port_bound_resolver_tests;
+
+#[cfg(test)]
+#[path = "tests/external_tls.rs"]
+mod external_tls_tests;

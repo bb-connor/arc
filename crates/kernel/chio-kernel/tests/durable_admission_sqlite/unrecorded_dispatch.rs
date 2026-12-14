@@ -25,7 +25,7 @@ fn sqlite_restart_terminalizes_an_unrecorded_dispatch_without_moving_funds(
         let outcomes = authority.tool_outcome_store();
         let budget = Arc::new(authority.budget_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(kernel_keypair.clone()),
+            kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
         );
         kernel.set_durable_admission_store(
@@ -107,7 +107,7 @@ fn sqlite_restart_terminalizes_an_unrecorded_dispatch_without_moving_funds(
     let outcomes = Arc::new(authority.tool_outcome_store());
     let budget = Arc::new(authority.budget_store());
     let mut recovered_kernel = ChioKernel::new_with_clock(
-        kernel_config(kernel_keypair),
+        kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
     );
     recovered_kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;

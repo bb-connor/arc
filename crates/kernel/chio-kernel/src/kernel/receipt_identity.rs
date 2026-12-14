@@ -2,7 +2,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::admission_operation::{AuthenticatedRequestNamespace, RequestNamespaceDigest};
+use crate::admission_operation::{
+    AuthenticatedRequestNamespace, RequestNamespaceDigest, LOCAL_SYSTEM_TENANT_ID,
+};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::receipt_support::merge_metadata_objects;
 
@@ -90,6 +92,18 @@ pub(crate) enum ReceiptTenant<'a> {
     Authenticated(&'a str),
     /// An explicitly local operation without an authenticated tenant.
     LocalSystem,
+}
+
+impl<'a> ReceiptTenant<'a> {
+    /// Read the tenant of a fully corroborated original binding. Only its
+    /// local-system sentinel represents an absent tenant.
+    pub(crate) fn from_bound(tenant: &'a str) -> Self {
+        if tenant == LOCAL_SYSTEM_TENANT_ID {
+            Self::LocalSystem
+        } else {
+            Self::Authenticated(tenant)
+        }
+    }
 }
 
 impl ChioKernel {

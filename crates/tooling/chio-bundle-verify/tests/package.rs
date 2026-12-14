@@ -14,9 +14,9 @@ use chio_bundle_verify::verify::{
     verify_inclusion_proofs, verify_manifest_counts, verify_package, verify_query_scope,
     verify_tool_receipts, verify_transparency, verify_transparency_claim_boundary,
 };
-use chio_bundle_verify::{BundleVerifyErrorKind, ExitClass};
+use chio_bundle_verify::{BundleVerifyErrorKind, ExitClass, PinnedKernels};
 use chio_core_types::canonical::canonical_json_bytes;
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::body::ChioReceipt;
 use chio_core_types::receipt::checkpoint::{
     CheckpointPublicationIdentity, CheckpointPublicationIdentityKind,
@@ -33,6 +33,7 @@ use chio_core_types::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, ToolOrigin, TrustLevel,
 };
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::root_authority::PinnedKernel;
 use chio_kernel_core::evidence_verify::{
     build_evidence_transparency_claims, build_trust_anchored_checkpoint_publication,
     checkpoint_chain_leaf_hash, checkpoint_log_id, validate_checkpoint,
@@ -42,7 +43,7 @@ use support::*;
 
 fn fixture() -> (tempfile::TempDir, EvidenceImportPackage) {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     let package = verify_package(directory.path(), &package_trust(), None)
         .test_unwrap()
         .package;
@@ -55,7 +56,7 @@ fn resign(package: &mut EvidenceImportPackage) {
         &package.bundle,
         package.transparency.as_ref(),
         None,
-        &package_keypair(),
+        &package_signer(),
     )
     .test_unwrap();
 }
@@ -87,20 +88,22 @@ fn package_round_trips_under_its_pinned_kernel_key() {
 fn package_rejects_receipt_checkpoint_signer_substitution() {
     let mut bundle = sample_bundle();
     let bytes = canonical_json_bytes(&bundle.tool_receipts[0].receipt).test_unwrap();
-    let foreign = Keypair::generate();
-    bundle.checkpoints[0] = build_checkpoint(1, 1, 1, &[bytes], &foreign).test_unwrap();
-    let receipts = verify_tool_receipts(&bundle.tool_receipts, None).test_unwrap();
-    let trust = trust_for(vec![package_keypair().public_key(), foreign.public_key()]);
-    let checkpoints = verify_checkpoints(&bundle.checkpoints, &trust).test_unwrap();
-    let error = verify_inclusion_proofs(&receipts, &checkpoints, &bundle.inclusion_proofs, 0)
-        .test_unwrap_err();
-    assert!(error.message().contains("signer"), "{error}");
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
+    verify_tool_receipts(&bundle.tool_receipts, &keys, None).test_unwrap();
+    // A trusted Receipt key cannot sign a checkpoint, nor can a fresh key.
+    for substitute in [package_keypair(), Keypair::generate()] {
+        bundle.checkpoints[0] =
+            build_checkpoint(1, 1, 1, std::slice::from_ref(&bytes), &substitute).test_unwrap();
+        let error = verify_checkpoints(&bundle.checkpoints, &keys).test_unwrap_err();
+        assert!(error.message().contains("signer"), "{error}");
+        assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+    }
 }
 
 #[test]
 fn package_rejects_unsigned_manifest() {
     let directory = tempfile::tempdir().test_unwrap();
-    write(directory.path(), &sample_bundle(), &package_keypair());
+    write(directory.path(), &sample_bundle(), &package_signer());
     fs::remove_file(directory.path().join("export-envelope.json")).test_unwrap();
     let error = verify_package(directory.path(), &package_trust(), None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::EnvelopeInvalid);
@@ -178,7 +181,7 @@ fn package_accepts_explicit_rotation_keys_and_preserves_uncheckpointed_observati
         seq: 1,
         receipt_id: bundle.tool_receipts[0].receipt.id.clone(),
     }];
-    write(directory.path(), &bundle, &signer);
+    write(directory.path(), &bundle, &receipt_signer(&signer));
     let trust = trust_for(vec![signer.public_key(), package_keypair().public_key()]);
     let verified = verify_package(directory.path(), &trust, None).test_unwrap();
     assert_eq!(verified.package.bundle.uncheckpointed_receipts.len(), 1);
@@ -203,7 +206,7 @@ fn package_envelope_wire_shape_and_domain_are_pinned() {
         .keys()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
-    assert_eq!(fields, BTreeSet::from(["body", "signature", "signerKey"]));
+    assert_eq!(fields, BTreeSet::from(["body", "signature", "signer"]));
     let mut body = wire["body"].clone();
     let fields = body
         .as_object()
@@ -218,7 +221,7 @@ fn package_envelope_wire_shape_and_domain_are_pinned() {
     body["schema"] = "chio.other_commitment.v1".into();
     package.envelope = SignedExportEnvelope::sign(
         serde_json::from_value::<ExportCommitment>(body).test_unwrap(),
-        &package_keypair(),
+        &package_signer(),
     )
     .test_unwrap();
     let error = verify_decoded_package(&package, &package_trust(), None).test_unwrap_err();
@@ -231,10 +234,12 @@ fn package_refuses_an_unwrapped_envelope_signature() {
     let canonical =
         chio_core_types::canonical::CanonicalBytes::from_serializable(&package.envelope.body)
             .test_unwrap();
-    package.envelope.signature = package_keypair().sign_exempt(
-        chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-        canonical.as_bytes(),
-    );
+    package.envelope.signature = package_keypair()
+        .sign_exempt(
+            chio_core_types::crypto::ExemptFormat::JwsSigningInput,
+            canonical.as_bytes(),
+        )
+        .test_unwrap();
     let error = verify_decoded_package(&package, &package_trust(), None).test_unwrap_err();
     assert!(error.message().contains("signature"), "{error}");
 }
@@ -396,7 +401,7 @@ fn import_package_requires_explicit_read_boundary() {
     let mut bundle = sample_bundle();
     bundle.query = EvidenceExportQuery::default();
     let manifest = manifest_for_bundle(&bundle);
-    let envelope = sign_envelope(&manifest, &bundle, None, None, &package_keypair()).test_unwrap();
+    let envelope = sign_envelope(&manifest, &bundle, None, None, &package_signer()).test_unwrap();
     let package = EvidenceImportPackage {
         manifest,
         bundle,
@@ -420,11 +425,7 @@ fn two_checkpoints(
         &[b"three".to_vec(), b"four".to_vec()],
         keypair,
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(
-                &first,
-                std::slice::from_ref(&first.body.kernel_key),
-            )
-            .test_unwrap(),
+            &validate_checkpoint(&first, &carried_keys(std::slice::from_ref(&first))).test_unwrap(),
         ),
         &[checkpoint_chain_leaf_hash(&first.body).test_unwrap()],
     )
@@ -450,13 +451,7 @@ fn checkpoint_transparency_verification_fails_closed_on_duplicate_checkpoint_for
         4,
         &[b"five".to_vec(), b"six".to_vec()],
         &keypair,
-        Some(
-            &validate_checkpoint(
-                &checkpoints[0],
-                std::slice::from_ref(&checkpoints[0].body.kernel_key),
-            )
-            .test_unwrap(),
-        ),
+        Some(&validate_checkpoint(&checkpoints[0], &carried_keys(&checkpoints[..1])).test_unwrap()),
         &[checkpoint_chain_leaf_hash(&checkpoints[0].body).test_unwrap()],
     )
     .test_unwrap();
@@ -550,7 +545,7 @@ fn bound_transparency(
     transparency.publications = vec![build_trust_anchored_checkpoint_publication(
         &checkpoint,
         binding.clone(),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
+        &carried_keys(std::slice::from_ref(&checkpoint)),
     )
     .test_unwrap()];
     (transparency, binding)
@@ -613,7 +608,7 @@ fn trust_file_anchor_qualifies_only_an_exactly_bound_publication_set() {
     let bundle = sample_bundle();
     let (transparency, binding) = bound_transparency(&bundle);
     let directory = tempfile::tempdir().test_unwrap();
-    write_with_transparency(directory.path(), &bundle, &transparency, &package_keypair());
+    write_with_transparency(directory.path(), &bundle, &transparency, &package_signer());
 
     let unanchored = verify_package(directory.path(), &package_trust(), None).test_unwrap();
     assert_eq!(
@@ -644,7 +639,7 @@ fn trust_file_anchor_qualifies_only_an_exactly_bound_publication_set() {
 fn trust_file_anchor_refuses_an_unbound_publication_set() {
     let directory = tempfile::tempdir().test_unwrap();
     let bundle = sample_bundle();
-    write(directory.path(), &bundle, &package_keypair());
+    write(directory.path(), &bundle, &package_signer());
     let mut trust = package_trust();
     trust.checkpoint_trust_anchor = Some(anchor_binding(checkpoint_log_id(
         bundle.checkpoints.first().test_unwrap(),
@@ -739,13 +734,86 @@ fn tenant_scoped_disclosure_notice_names_the_shared_batch_fields() {
 }
 
 #[test]
+fn receipt_from_one_kernel_in_another_kernels_checkpoint_is_refused() {
+    let kernel_b = Keypair::from_seed(&[91; 32]);
+    let kernels = PinnedKernels::from_trust(&trust_for(vec![
+        package_keypair().public_key(),
+        kernel_b.public_key(),
+    ]))
+    .test_unwrap();
+    let mut bundle = sample_bundle();
+    let bytes = canonical_json_bytes(&bundle.tool_receipts[0].receipt).test_unwrap();
+    let receipts = verify_tool_receipts(&bundle.tool_receipts, &kernels, None).test_unwrap();
+
+    // Kernel A's own checkpoint proves its receipt.
+    let checkpoints = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap();
+    verify_inclusion_proofs(
+        &receipts,
+        &checkpoints,
+        &bundle.inclusion_proofs,
+        &kernels,
+        0,
+    )
+    .test_unwrap();
+
+    // Kernel B's checkpoint over the same receipt is pinned and valid, but it
+    // belongs to another kernel.
+    bundle.checkpoints[0] = build_checkpoint(
+        1,
+        1,
+        1,
+        std::slice::from_ref(&bytes),
+        &kernel_checkpoint_keypair(1),
+    )
+    .test_unwrap();
+    let checkpoints = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap();
+    let error = verify_inclusion_proofs(
+        &receipts,
+        &checkpoints,
+        &bundle.inclusion_proofs,
+        &kernels,
+        0,
+    )
+    .test_unwrap_err();
+    assert!(error.message().contains("signer"), "{error}");
+    assert_eq!(error.kind(), BundleVerifyErrorKind::SignatureInvalid);
+}
+
+#[test]
+fn duplicate_kernel_is_refused_before_any_read() {
+    let mut trust = trust_for(vec![package_keypair().public_key()]);
+    let mut duplicate = trust.kernels[0].clone();
+    duplicate.checkpoint = Some(kernel_checkpoint_keypair(1).public_key());
+    trust.kernels.push(duplicate);
+    let directory = tempfile::tempdir().test_unwrap();
+    let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
+    assert!(error.message().contains("kernels"), "{error}");
+    assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
+    assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+}
+
+#[test]
+fn kernel_without_a_checkpoint_key_trusts_no_checkpoint() {
+    let kernels = PinnedKernels::from_trust(&trust_with(vec![PinnedKernel {
+        receipt: package_keypair().public_key(),
+        checkpoint: None,
+    }]))
+    .test_unwrap();
+    let bundle = sample_bundle();
+    verify_tool_receipts(&bundle.tool_receipts, &kernels, None).test_unwrap();
+    let error = verify_checkpoints(&bundle.checkpoints, &kernels).test_unwrap_err();
+    assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+}
+
+#[test]
 fn receipt_embedding_an_http_receipt_needs_an_embedded_verifier() {
     let keypair = package_keypair();
     let mut body = sample_receipt_with_key(&keypair).body();
     body.metadata = Some(serde_json::json!({"chio_http_receipt_v1": {"id": "http-1"}}));
     let receipt = ChioReceipt::sign(body, &keypair).test_unwrap();
     let records = vec![EvidenceToolReceiptRecord { seq: 1, receipt }];
-    let error = verify_tool_receipts(&records, None).test_unwrap_err();
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
+    let error = verify_tool_receipts(&records, &keys, None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::FeatureUnsupported);
     assert_eq!(error.exit_class(), ExitClass::VerifierContext);
 }
@@ -758,7 +826,8 @@ fn http_tool_server_receipt_without_embedded_evidence_is_refused() {
     let receipt = ChioReceipt::sign(body, &keypair).test_unwrap();
     let id = receipt.id.clone();
     let records = vec![EvidenceToolReceiptRecord { seq: 1, receipt }];
-    let error = verify_tool_receipts(&records, None).test_unwrap_err();
+    let keys = PinnedKernels::from_trust(&package_trust()).test_unwrap();
+    let error = verify_tool_receipts(&records, &keys, None).test_unwrap_err();
     assert_eq!(
         error.message(),
         format!("HTTP receipt evidence missing: {id}")
@@ -766,18 +835,16 @@ fn http_tool_server_receipt_without_embedded_evidence_is_refused() {
 }
 
 #[test]
-fn weak_or_absent_kernel_keys_are_refused_before_any_read() {
+fn cross_role_or_absent_kernel_keys_are_refused_before_any_read() {
     let mut trust = package_trust();
-    trust.kernel_keys = vec![PublicKey::from_hex(
-        "0100000000000000000000000000000000000000000000000000000000000000",
-    )
-    .test_unwrap()];
+    trust.kernels[0].checkpoint = Some(trust.kernels[0].receipt.clone());
     let directory = tempfile::tempdir().test_unwrap();
     let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
-    assert!(error.message().contains("weak Ed25519"), "{error}");
+    assert!(error.message().contains("two roles"), "{error}");
+    assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
     assert_eq!(error.exit_class(), ExitClass::VerifierContext);
 
-    trust.kernel_keys = Vec::new();
+    trust.kernels = Vec::new();
     let error = verify_package(&directory.path().join("missing"), &trust, None).test_unwrap_err();
     assert_eq!(error.kind(), BundleVerifyErrorKind::TrustInvalid);
 }

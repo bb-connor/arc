@@ -1,14 +1,12 @@
-use chio_core_types::{sha256_hex, Keypair};
+use chio_core_types::sha256_hex;
 use chio_selective_disclosure::{
-    compute_signed_lineage_subgraph_digest, sign_crypto_context_report, sign_lineage_subgraph,
-    verify_disclosure_lineage_bundle_with_trust, DisclosureCapsule, DisclosureContextVerdict,
-    DisclosureCryptoContextReport, DisclosureHiddenPredicate, DisclosureLeakageLedger,
-    DisclosureLeakageLedgerEntry, DisclosureLineageBundle, DisclosureLineageError,
-    DisclosureLineageVerifierReport, DisclosureLineageVerifierTrust,
-    DisclosureProfileLeakageBudget, DisclosureSensitivityClass, DisclosureSignedLineageEdge,
-    DisclosureSignedLineageNode, DisclosureSignedLineageRedaction,
-    DisclosureVerifierPrivacyProfile, SignedLineageSubgraph, TransparencyState,
-    DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
+    compute_signed_lineage_subgraph_digest, verify_disclosure_lineage_bundle, DisclosureCapsule,
+    DisclosureContextVerdict, DisclosureCryptoContextReport, DisclosureHiddenPredicate,
+    DisclosureLeakageLedger, DisclosureLeakageLedgerEntry, DisclosureLineageBundle,
+    DisclosureLineageError, DisclosureLineageVerifierReport, DisclosureProfileLeakageBudget,
+    DisclosureSensitivityClass, DisclosureSignedLineageEdge, DisclosureSignedLineageNode,
+    DisclosureSignedLineageRedaction, DisclosureVerifierPrivacyProfile, SignedLineageSubgraph,
+    TransparencyState, DISCLOSURE_CAPSULE_SCHEMA_V1, DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
     DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1,
     DISCLOSURE_VERIFIER_PRIVACY_PROFILE_SCHEMA_V1, LINEAGE_SIGNED_SUBGRAPH_SCHEMA_V1,
 };
@@ -144,10 +142,8 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
             reason: "privacy_profile".to_string(),
         }],
         subgraph_sha256: String::new(),
-        signature: String::new(),
     };
     lineage.subgraph_sha256 = compute_signed_lineage_subgraph_digest(&lineage)?;
-    lineage.signature = sign_lineage_subgraph(&lineage, &lineage_signer())?;
     let leakage_ledger = DisclosureLeakageLedger {
         schema: DISCLOSURE_LEAKAGE_LEDGER_SCHEMA_V1.to_string(),
         id: "leakage-ledger-valid".to_string(),
@@ -212,7 +208,7 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
             ),
         ],
     };
-    let mut crypto_context_report = DisclosureCryptoContextReport {
+    let crypto_context_report = DisclosureCryptoContextReport {
         schema: DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1.to_string(),
         id: "crypto-context-report-valid".to_string(),
         context_id: "crypto-context-valid".to_string(),
@@ -227,12 +223,7 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
         ],
         rejected_checks: Vec::new(),
         disclosed_fields: vec!["capability_id".to_string(), "tool_name".to_string()],
-        signature: None,
     };
-    crypto_context_report.signature = Some(sign_crypto_context_report(
-        &crypto_context_report,
-        &lineage_signer(),
-    )?);
     Ok(DisclosureLineageBundle {
         capsule,
         privacy_profile,
@@ -242,21 +233,10 @@ fn valid_bundle() -> Result<DisclosureLineageBundle, Box<dyn std::error::Error>>
     })
 }
 
-fn lineage_signer() -> Keypair {
-    Keypair::from_seed(&[29u8; 32])
-}
-
-fn disclosure_lineage_trust() -> DisclosureLineageVerifierTrust {
-    let signer = lineage_signer().public_key();
-    DisclosureLineageVerifierTrust::new()
-        .with_trusted_lineage_signer_keys(vec![signer.clone()])
-        .with_trusted_crypto_context_report_signer_keys(vec![signer])
-}
-
 fn verify_bundle(
     bundle: &DisclosureLineageBundle,
 ) -> Result<DisclosureLineageVerifierReport, DisclosureLineageError> {
-    verify_disclosure_lineage_bundle_with_trust(bundle, &disclosure_lineage_trust())
+    verify_disclosure_lineage_bundle(bundle)
 }
 
 fn digest(value: &str) -> String {
@@ -317,15 +297,15 @@ fn disclosure_lineage_verifies_valid_bundle() -> Result<(), Box<dyn std::error::
     assert_eq!(report.schema, DISCLOSURE_LINEAGE_VERIFIER_REPORT_SCHEMA_V1);
     assert_eq!(report.verdict, "verified");
     assert_eq!(report.capsule_id, "disclosure-capsule-valid");
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.lineage_subgraph_bound".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.leakage_ledger_complete".to_string()));
-    assert!(report
-        .verified_claims
-        .contains(&"claim.disclosure.crypto_context_bound".to_string()));
+    // The lineage and crypto context report are unsigned, so the verifier
+    // claims only the structural bindings and never a crypto context bound.
+    assert_eq!(
+        report.verified_claims,
+        vec![
+            "claim.disclosure.lineage_subgraph_bound".to_string(),
+            "claim.disclosure.leakage_ledger_complete".to_string(),
+        ]
+    );
     Ok(())
 }
 

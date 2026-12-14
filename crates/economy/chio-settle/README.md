@@ -69,11 +69,13 @@ and CCIP helpers share the `web3` gate.
 ## Guarantees
 
 - `SettlementChainConfig::validate` checks required configuration, evidence
-  flags, amount policy, a nonempty trusted kernel key set, and the
+  flags, amount policy, nonempty trusted issuer `KeyId` sets, an operator
+  `KeyId` distinct from every issuer, the release key store location, and the
   dispatchable pinned-DNS RPC egress contract.
-- `prepare_dual_sign_release` and `prepare_merkle_release` only prepare a
-  release for a receipt whose `kernel_key` is a member of
-  `kernel_authority.trusted_keys`, then verify it.
+- `prepare_escrow_release` and `prepare_bond_settlement` only wrap a one-time
+  authorization that verifies against an operator offer for the configured
+  operator `KeyId`, after the live escrow or bond matches that offer.
+  Chio holds no chain account key; the RPC node or wallet signs.
   Evidence flags declare integration prerequisites; they do not inspect a store.
 - `SettlementHook` requires bounded local acceptance, concurrent-call safety,
   receipt-id deduplication across lease versions, and ordered batching by

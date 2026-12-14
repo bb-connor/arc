@@ -550,7 +550,6 @@ pub struct ChioKernel {
         Option<Arc<dyn super::active_response_policy::ActiveResponseRequirementResolver>>,
     pub(super) active_response_finding_authority:
         Option<Arc<dyn super::active_response_admission::ActiveResponseFindingAuthority>>,
-    pub(super) active_response_submission_authority: Option<chio_core::PublicKey>,
     pub(super) active_response_executor:
         Option<super::active_response_executor::InstalledActiveResponseExecutor>,
     pub(super) active_response_executor_generation_floor: u64,

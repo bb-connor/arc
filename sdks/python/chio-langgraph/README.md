@@ -200,6 +200,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 At runtime:
 
 * Each node dispatch is evaluated by the Chio sidecar with the node's

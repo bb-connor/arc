@@ -1,8 +1,11 @@
 use super::*;
+use crate::admission_operation::test_signing::TestOriginalReceipt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 struct InjectedChannelTerminalAuthority {
+    original: TestOriginalReceipt,
+    binding: AdmissionOperationBindingV1,
     reservation: VerifiedAdmittedChannelReservationV1,
     advance: VerifiedChannelTerminalAdvanceV1,
     signed_outcome: Mutex<Option<SignedChannelTerminalOutcomeCommitmentV1>>,
@@ -10,8 +13,10 @@ struct InjectedChannelTerminalAuthority {
 }
 
 impl InjectedChannelTerminalAuthority {
-    fn new(fixture: &ChannelAdvanceFixture) -> Self {
+    fn new(fixture: &ChannelAdvanceFixture, original: TestOriginalReceipt) -> Self {
         Self {
+            original,
+            binding: fixture.operation.binding().clone(),
             reservation: fixture.reservation.clone(),
             advance: fixture.advance.clone(),
             signed_outcome: Mutex::new(None),
@@ -64,9 +69,9 @@ impl QualifiedChannelTerminalAuthority for InjectedChannelTerminalAuthority {
         {
             return Err(ChannelTerminalAuthorityError::BindingMismatch);
         }
-        let verified = request
-            .envelope()
-            .verify_integrity_embedded_key()
+        let verified = self
+            .original
+            .verify(&self.binding, request.envelope())
             .map_err(|_| ChannelTerminalAuthorityError::BindingMismatch)?;
         let operation = verified.terminal_operation();
         let replay = operation
@@ -106,15 +111,22 @@ fn projection_recovery_lease(
 #[test]
 fn injected_authority_signs_and_commits_the_exact_channel_projection() -> TestResult<()> {
     let fixture = build_fixture(7, "injected-terminal-authority")?;
-    let authority = InjectedChannelTerminalAuthority::new(&fixture.base);
-    let kernel = Keypair::from_seed(&[36; 32]);
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let signer = kernel.receipt_signer()?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    let authority =
+        InjectedChannelTerminalAuthority::new(&fixture.base, TestOriginalReceipt::from_seed(36)?);
     let prepared = prepare_channel_terminal_projection(
         Some(&authority),
         &fixture.base.operation,
         &fixture.base.context,
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
-        &kernel,
+        &signer,
+        &original,
     )?;
     assert_eq!(prepared.channel(), &fixture.channel);
     assert_eq!(prepared.obligation(), fixture.obligation.as_ref());
@@ -124,7 +136,7 @@ fn injected_authority_signs_and_commits_the_exact_channel_projection() -> TestRe
         .map_err(|_| "signed outcome lock poisoned")?
         .clone()
         .ok_or("authority did not receive the signed terminal outcome")?;
-    assert_eq!(signed.kernel_key, kernel.public_key());
+    assert_eq!(&signed.kernel_key, &kernel.receipt_key().public_key());
     assert_eq!(
         signed.body.reservation_digest,
         fixture.base.reservation.artifact().digest()?
@@ -139,7 +151,8 @@ fn injected_authority_signs_and_commits_the_exact_channel_projection() -> TestRe
         &projection,
         &capabilities(),
         &prepared,
-        &kernel,
+        &signer,
+        &original,
         &fixture.base.context.store_fence,
         fixture.base.context.trusted_time_unix_ms,
     )?;
@@ -151,13 +164,19 @@ fn injected_authority_signs_and_commits_the_exact_channel_projection() -> TestRe
 #[test]
 fn channel_terminal_projection_fails_closed_without_an_injected_authority() -> TestResult<()> {
     let fixture = build_fixture(7, "absent-terminal-authority")?;
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
     let error = prepare_channel_terminal_projection(
         None,
         &fixture.base.operation,
         &fixture.base.context,
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
-        &Keypair::from_seed(&[36; 32]),
+        &kernel.receipt_signer()?,
+        &original,
     )
     .expect_err("a channel-bound operation must require its terminal authority");
     assert!(matches!(
@@ -171,7 +190,14 @@ fn channel_terminal_projection_fails_closed_without_an_injected_authority() -> T
 fn channel_terminal_projection_rejects_an_authority_advance_substitution() -> TestResult<()> {
     let fixture = build_fixture(7, "terminal-authority-substitution")?;
     let alternate = build_fixture(7, "terminal-authority-alternate")?;
+    let kernel = TestOriginalReceipt::from_seed(36)?;
+    let original = kernel.authority(
+        fixture.base.operation.binding(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
     let authority = InjectedChannelTerminalAuthority {
+        original: TestOriginalReceipt::from_seed(36)?,
+        binding: fixture.base.operation.binding().clone(),
         reservation: fixture.base.reservation.clone(),
         advance: alternate.base.advance,
         signed_outcome: Mutex::new(None),
@@ -183,7 +209,8 @@ fn channel_terminal_projection_rejects_an_authority_advance_substitution() -> Te
         &fixture.base.context,
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
-        &Keypair::from_seed(&[36; 32]),
+        &kernel.receipt_signer()?,
+        &original,
     )
     .expect_err("an authority must not substitute another terminal advance");
     assert!(matches!(
