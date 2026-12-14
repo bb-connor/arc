@@ -73,6 +73,10 @@ pub struct SealEvidence {
     pub head: SealedKeyLogHead,
     pub delegation: SignedSealDelegation,
     pub revocations: Vec<SignedSealDelegation>,
+    /// The sealed checkpoint, carried for a receiver that may not retain
+    /// it: a position past its head, or a branch other than its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<SignedKeyLogCheckpoint>,
 }
 
 impl SealEvidence {
@@ -103,7 +107,8 @@ impl SealEvidence {
 
     /// Verify `evidence` over the retained `checkpoints` and return the
     /// highest sealed position. Any seal that no longer verifies refuses the
-    /// whole set: stored evidence is never skipped.
+    /// whole set: stored evidence is never skipped. A seal past the retained
+    /// head verifies over the checkpoint it carries and covers nothing yet.
     pub(crate) fn sealed_through(
         policy: &KeyLogPolicy,
         checkpoints: &[SignedKeyLogCheckpoint],
@@ -111,6 +116,10 @@ impl SealEvidence {
     ) -> Result<Option<LogPosition>> {
         let mut sealed = None;
         for seal in evidence {
+            if seal.is_past(checkpoints)? {
+                seal.verify_over(policy, seal.carried_checkpoint()?)?;
+                continue;
+            }
             let checkpoint = seal.retained_checkpoint(checkpoints)?;
             let (position, _) = seal.verify_over(policy, checkpoint)?;
             sealed = sealed.max(Some(position));
@@ -118,18 +127,44 @@ impl SealEvidence {
         Ok(sealed)
     }
 
-    /// The retained checkpoint the head names by sequence.
+    /// Whether the head names a sequence past the retained `checkpoints`.
+    pub(crate) fn is_past(&self, checkpoints: &[SignedKeyLogCheckpoint]) -> Result<bool> {
+        let retained =
+            u64::try_from(checkpoints.len()).map_err(|_| KeyringError::NumericRange)?;
+        Ok(self.head.checkpoint_sequence >= retained)
+    }
+
+    /// The checkpoint this evidence carries at the head's sequence.
+    pub(crate) fn carried_checkpoint(&self) -> Result<&SignedKeyLogCheckpoint> {
+        self.checkpoint
+            .as_ref()
+            .filter(|carried| carried.body.checkpoint_sequence == self.head.checkpoint_sequence)
+            .ok_or(KeyringError::SealRejected(
+                "seal names a checkpoint outside this history",
+            ))
+    }
+
+    /// The retained checkpoint the head names by sequence. A carried
+    /// checkpoint must be that same checkpoint.
     pub(crate) fn retained_checkpoint<'a>(
         &self,
         checkpoints: &'a [SignedKeyLogCheckpoint],
     ) -> Result<&'a SignedKeyLogCheckpoint> {
-        usize::try_from(self.head.checkpoint_sequence)
+        let retained = usize::try_from(self.head.checkpoint_sequence)
             .ok()
             .and_then(|index| checkpoints.get(index))
             .filter(|checkpoint| checkpoint.body.checkpoint_sequence == self.head.checkpoint_sequence)
             .ok_or(KeyringError::SealRejected(
                 "seal names a checkpoint outside this history",
-            ))
+            ))?;
+        if let Some(carried) = &self.checkpoint {
+            if carried.checkpoint_hash()? != retained.checkpoint_hash()? {
+                return Err(KeyringError::SealRejected(
+                    "carried checkpoint differs from the retained one",
+                ));
+            }
+        }
+        Ok(retained)
     }
 }
 
@@ -249,6 +284,7 @@ impl SealedKeyLog {
             head: head.clone(),
             delegation: delegation.clone(),
             revocations: revocations.to_vec(),
+            checkpoint: None,
         };
         let checkpoint = evidence.retained_checkpoint(checkpoints)?;
         let (position, grant) = evidence.verify_over(policy, checkpoint)?;
@@ -380,6 +416,14 @@ fn snapshot_id(
     Ok(chio_core_types::sha256(&input))
 }
 
+/// Equal evidence apart from the carried checkpoint, which only locates
+/// the checkpoint the head already names by hash.
+fn same_seal(stored: &SealEvidence, seal: &SealEvidence) -> bool {
+    stored.head == seal.head
+        && stored.delegation == seal.delegation
+        && stored.revocations == seal.revocations
+}
+
 /// The retained tables that hold seal evidence, one row per sealed
 /// checkpoint. The table name comes only from this closed set.
 #[derive(Clone, Copy)]
@@ -428,8 +472,9 @@ impl SealTable {
         Ok(seals)
     }
 
-    /// Store verified `seal`. The same evidence again is a no-op; other
-    /// evidence for an already sealed checkpoint is refused.
+    /// Store verified `seal`. The same evidence again, with or without its
+    /// carried checkpoint, is a no-op; other evidence for an already sealed
+    /// sequence is refused.
     pub(crate) fn store(self, connection: &rusqlite::Connection, seal: &SealEvidence) -> Result<()> {
         let bytes = chio_core_types::canonical_json_bytes(seal)?;
         if bytes.len() > crate::MAX_CANONICAL_RECORD_BYTES {
@@ -452,7 +497,7 @@ impl SealTable {
                 other => Err(other),
             })?;
         match existing {
-            Some(stored) if stored == bytes => Ok(()),
+            Some(stored) if same_seal(&crate::from_bounded_json(&stored)?, seal) => Ok(()),
             Some(_) => Err(KeyringError::SealRejected(
                 "another seal is stored for this checkpoint",
             )),

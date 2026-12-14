@@ -82,7 +82,7 @@ impl SealedLog {
     fn assert_refused(&self, seal: &SealEvidence, reason: &str) {
         for result in [
             self.store.attach_seal(seal.clone()),
-            self.verifier.import_seal(seal),
+            self.verifier.import_seal(seal).map(|_| ()),
         ] {
             match result {
                 Err(KeyringError::SealRejected(got)) => assert_eq!(got, reason),
@@ -396,7 +396,7 @@ fn other_evidence_for_a_sealed_checkpoint_is_refused() {
     };
     for result in [
         log.store.attach_seal(second.clone()),
-        log.verifier.import_seal(&second),
+        log.verifier.import_seal(&second).map(|_| ()),
     ] {
         assert!(matches!(
             result,
