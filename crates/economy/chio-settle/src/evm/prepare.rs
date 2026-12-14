@@ -213,7 +213,7 @@ pub async fn prepare_web3_escrow_dispatch(
         chain_id: config.chain_id.clone(),
         capital_instruction: request.capital_instruction.clone(),
         bond: None,
-        settlement_path: request.settlement_path,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         settlement_amount: settlement_amount.clone(),
         escrow_id: expected_escrow_id.clone(),
         escrow_contract: config.escrow_contract.clone(),
@@ -224,7 +224,7 @@ pub async fn prepare_web3_escrow_dispatch(
         operator_key_hash: format_b256(operator_key_id),
         support_boundary: Web3SettlementSupportBoundary {
             real_dispatch_supported: true,
-            anchor_proof_required: request.settlement_path == Web3SettlementPath::MerkleProof,
+            anchor_proof_required: request.anchor_proof_required,
             oracle_evidence_required_for_fx: request.oracle_evidence_required_for_fx,
             custody_boundary_explicit: true,
             reversal_supported: true,

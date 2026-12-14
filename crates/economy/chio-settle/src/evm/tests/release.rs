@@ -27,7 +27,7 @@ fn escrow_request(config: &SettlementChainConfig) -> EscrowDispatchRequest {
         depositor_address: DEPOSITOR.to_string(),
         beneficiary_address: BENEFICIARY.to_string(),
         capital_instruction: sample_capital_instruction(config, BENEFICIARY, "cei-release", 150),
-        settlement_path: Web3SettlementPath::MerkleProof,
+        anchor_proof_required: true,
         oracle_evidence_required_for_fx: false,
         note: None,
     }

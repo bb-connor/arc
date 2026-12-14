@@ -203,7 +203,6 @@ fn hex_dispatch() -> Web3SettlementDispatchArtifact {
     let mut dispatch = sample_dispatch();
     dispatch.escrow_id =
         "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
-    dispatch.settlement_path = Web3SettlementPath::DualSignature;
     dispatch.support_boundary.anchor_proof_required = false;
     dispatch.support_boundary.oracle_evidence_required_for_fx = false;
     dispatch
@@ -1210,7 +1209,7 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
             "cei-unit-1",
             150,
         ),
-        settlement_path: Web3SettlementPath::MerkleProof,
+        anchor_proof_required: true,
         oracle_evidence_required_for_fx: false,
         note: Some("unit escrow dispatch".to_string()),
     };
@@ -1285,7 +1284,7 @@ async fn prepare_web3_escrow_dispatch_rejects_binding_and_instruction_mismatches
             "cei-unit-2",
             150,
         ),
-        settlement_path: Web3SettlementPath::MerkleProof,
+        anchor_proof_required: true,
         oracle_evidence_required_for_fx: false,
         note: None,
     };

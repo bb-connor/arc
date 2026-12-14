@@ -132,7 +132,7 @@ pub fn fixture() -> Web3SettlementDispatchArtifact {
         chain_id: "eip155:8453".to_owned(),
         capital_instruction: sign_instruction(instruction_body(None)),
         bond: None,
-        settlement_path: Web3SettlementPath::MerkleProof,
+        settlement_path: Web3SettlementPath::ReleaseAuthorization,
         settlement_amount: MonetaryAmount {
             units: 150,
             currency: "USD".to_owned(),
