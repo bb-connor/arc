@@ -1,4 +1,5 @@
-//! EVM settlement rail: call preparation, finalization, signing, and decoding.
+//! EVM settlement rail: call preparation, finalization and decoding. Chain
+//! account signatures stay with the RPC node or wallet.
 
 use std::str::FromStr;
 use std::time::Duration;
@@ -16,9 +17,6 @@ use chio_core::credit::{
 };
 use chio_core::crypto::sha256_hex;
 use chio_core::hashing::Hash;
-use chio_core::merkle::leaf_hash;
-use chio_core::receipt::body::ChioReceipt;
-use chio_core::web3::anchors::{verify_anchor_inclusion_proof, AnchorInclusionProof};
 use chio_core::web3::identity::{
     verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3KeyBindingPurpose,
 };
@@ -31,11 +29,7 @@ use chio_core::web3::settlement::{
 };
 use chio_core::web3::trust_profile::Web3SettlementPath;
 use chio_egress_contract::{client_builder_with_contract, send_with_contract};
-use chio_web3_bindings::{
-    ChioMerkleProof, IChioBondVault, IChioEscrow, IChioIdentityRegistry, IChioRootRegistry,
-};
-use secp256k1::ecdsa::RecoverableSignature;
-use secp256k1::{Message, PublicKey as SecpPublicKey, Secp256k1, SecretKey};
+use chio_web3_bindings::{IChioBondVault, IChioEscrow};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

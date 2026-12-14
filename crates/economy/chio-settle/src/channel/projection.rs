@@ -208,7 +208,7 @@ pub fn compose_channel_terminal_transition(
         || dispatch_effect.idempotency_key != expected_idempotency_key
         || dispatch_effect.state != EconomicEffectStateV1::DispatchCommitted
         || dispatch_effect.terminal.is_some()
-        || dispatch_effect.frost.is_some()
+        || dispatch_effect.quorum.is_some()
         || dispatch_effect.resource_head_key() != effect_key
         || current_effect_head.resource_key != effect_key
         || current_effect_head.head_version != 2
@@ -218,7 +218,7 @@ pub fn compose_channel_terminal_transition(
         || current_effect_head.operation_id.as_deref() != Some(body.operation_id.as_str())
         || current_effect_head.effect_idempotency_key.as_deref()
             != Some(expected_idempotency_key.as_str())
-        || current_effect_head.frost.is_some()
+        || current_effect_head.quorum.is_some()
         || current_effect_head.terminal_result.is_some()
         || current_effect_head.predecessor_digest.as_deref()
             != Some(reservation.ready_effect_head_digest())
@@ -501,7 +501,7 @@ fn successor_head<T: Serialize>(
         state,
         operation_id: binding.operation_id,
         effect_idempotency_key: binding.effect_idempotency_key,
-        frost: None,
+        quorum: None,
         terminal_result: binding.terminal_result,
         trusted_clock_high_water: issued_at,
         predecessor_digest: Some(head_digest(current)?),

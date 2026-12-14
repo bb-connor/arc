@@ -1,5 +1,7 @@
 //! EVM settlement wire and snapshot data types.
 
+use chio_core::crypto::KeyId;
+
 use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -19,12 +21,6 @@ pub struct PreparedErc20Approval {
     pub token_address: String,
     pub spender_address: String,
     pub amount_minor_units: u128,
-    pub(super) call: PreparedEvmCall,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedRootPublication {
     pub(super) call: PreparedEvmCall,
 }
 
@@ -72,53 +68,31 @@ impl PreparedEscrowCreate {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum EscrowExecutionAmount {
-    Full,
-    Partial(MonetaryAmount),
-}
-
+/// A release that carries a one-time LM-OTS authorization from
+/// `chio-web3-release`. Any account may submit it; settling moves no tokens.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct PreparedMerkleRelease {
+pub struct PreparedEscrowRelease {
     pub escrow_id: String,
     pub chain_id: String,
     pub receipt_hash: String,
-    pub receipt_leaf_hash: String,
-    pub merkle_root: String,
-    pub partial: bool,
     pub settlement_amount_minor_units: u128,
-    pub observed_amount: MonetaryAmount,
     pub(super) call: PreparedEvmCall,
 }
 
-impl PreparedMerkleRelease {
-    #[must_use]
-    pub fn commitment(
-        &self,
-        capability_commitment: String,
-        operator_identity: String,
-    ) -> SettlementCommitment {
-        SettlementCommitment {
-            chain_id: self.chain_id.clone(),
-            lane_kind: "evm_merkle_proof".to_string(),
-            capability_commitment,
-            receipt_reference: self.receipt_hash.clone(),
-            operator_identity,
-            settlement_amount: self.observed_amount.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
-pub struct PreparedAuthorizedChannelMerkleReleaseV1 {
-    pub(super) release: PreparedMerkleRelease,
+pub struct PreparedAuthorizedChannelEscrowReleaseV1 {
+    pub(super) release: PreparedEscrowRelease,
     pub(super) authorization: crate::channel::ChannelReleaseAuthorizationBindingV1,
     pub(super) authorization_digest: String,
 }
 
-impl PreparedAuthorizedChannelMerkleReleaseV1 {
+impl PreparedAuthorizedChannelEscrowReleaseV1 {
+    #[must_use]
+    pub const fn release(&self) -> &PreparedEscrowRelease {
+        &self.release
+    }
+
     #[must_use]
     pub const fn authorization(&self) -> &crate::channel::ChannelReleaseAuthorizationBindingV1 {
         &self.authorization
@@ -129,161 +103,19 @@ impl PreparedAuthorizedChannelMerkleReleaseV1 {
         &self.authorization_digest
     }
 
-    #[must_use]
-    pub fn publication_root(&self) -> &str {
-        &self.release.merkle_root
-    }
-
     pub fn canonical_call(&self) -> Result<Vec<u8>, SettlementError> {
         canonical_json_bytes(&self.release.call)
             .map_err(|error| SettlementError::Serialization(error.to_string()))
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct EvmSignature {
-    pub v: u8,
-    pub r: String,
-    pub s: String,
-}
-
-pub struct DualSignReleaseInput {
-    pub(super) operator_private_key_hex: secrecy::SecretString,
-    pub observed_amount: MonetaryAmount,
-}
-
-impl DualSignReleaseInput {
-    #[must_use]
-    pub fn new(
-        operator_private_key_hex: impl Into<String>,
-        observed_amount: MonetaryAmount,
-    ) -> Self {
-        Self {
-            operator_private_key_hex: secrecy::SecretString::from(operator_private_key_hex.into()),
-            observed_amount,
-        }
-    }
-}
-
-impl std::fmt::Debug for DualSignReleaseInput {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("DualSignReleaseInput")
-            .field("operator_private_key_hex", &"[REDACTED]")
-            .field("observed_amount", &self.observed_amount)
-            .finish()
-    }
-}
-
-#[cfg(test)]
-mod dual_sign_release_input_tests {
-    use super::*;
-
-    #[test]
-    fn debug_redacts_operator_private_key() {
-        let input = DualSignReleaseInput::new(
-            "private-key-material",
-            MonetaryAmount {
-                units: 1,
-                currency: "USD".to_string(),
-            },
-        );
-
-        let debug = format!("{input:?}");
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("private-key-material"));
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct DualSignRegistryEvidence {
-    pub chain_id: String,
-    pub identity_registry_contract: String,
-    pub operator_address: String,
-    pub block_number: u64,
-    pub block_hash: String,
-    pub observed_at: u64,
-    pub operator_key_hash: String,
-    pub settlement_key: String,
-    pub registered_at: u64,
-    pub operator_epoch: u64,
-    pub active: bool,
-}
-
-impl From<DualSignRegistryEvidence>
-    for chio_core::web3::settlement::Web3SettlementIdentityRegistryEvidence
-{
-    fn from(evidence: DualSignRegistryEvidence) -> Self {
-        Self {
-            chain_id: evidence.chain_id,
-            identity_registry_contract: evidence.identity_registry_contract,
-            operator_address: evidence.operator_address,
-            block_number: evidence.block_number,
-            block_hash: evidence.block_hash,
-            observed_at: evidence.observed_at,
-            operator_key_hash: evidence.operator_key_hash,
-            settlement_key: evidence.settlement_key,
-            registered_at: evidence.registered_at,
-            operator_epoch: evidence.operator_epoch,
-            active: evidence.active,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct DualSignRegistryEvidenceBinding {
-    pub identity_registry_contract: String,
-    pub operator_address: String,
-    pub settlement_key: String,
-}
-
-impl From<DualSignRegistryEvidenceBinding>
-    for chio_core::web3::settlement::Web3SettlementIdentityRegistryEvidenceBinding
-{
-    fn from(binding: DualSignRegistryEvidenceBinding) -> Self {
-        Self {
-            identity_registry_contract: binding.identity_registry_contract,
-            operator_address: binding.operator_address,
-            settlement_key: binding.settlement_key,
-        }
-    }
-}
-
+/// Pays a settled escrow to its beneficiary. It needs no authorization.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct PreparedDualSignRelease {
+pub struct PreparedEscrowClaim {
     pub escrow_id: String,
     pub chain_id: String,
-    pub receipt_hash: String,
-    pub digest: String,
-    pub operator_epoch: u64,
-    pub identity_registry_evidence: DualSignRegistryEvidence,
-    pub identity_registry_evidence_binding: DualSignRegistryEvidenceBinding,
-    pub settlement_amount_minor_units: u128,
-    pub observed_amount: MonetaryAmount,
-    pub signature: EvmSignature,
     pub(super) call: PreparedEvmCall,
-}
-
-impl PreparedDualSignRelease {
-    #[must_use]
-    pub fn commitment(
-        &self,
-        capability_commitment: String,
-        operator_identity: String,
-    ) -> SettlementCommitment {
-        SettlementCommitment {
-            chain_id: self.chain_id.clone(),
-            lane_kind: "evm_dual_signature".to_string(),
-            capability_commitment,
-            receipt_reference: self.receipt_hash.clone(),
-            operator_identity,
-            settlement_amount: self.observed_amount.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -307,40 +139,40 @@ pub struct PreparedBondLock {
     pub vault_id: String,
     pub bond_id_hash: String,
     pub facility_id_hash: String,
-    pub operator_key_hash: String,
+    pub operator_key_id: KeyId,
     pub collateral_minor_units: u128,
     pub reserve_requirement_minor_units: u128,
     pub(super) call: PreparedEvmCall,
 }
 
+/// The single settlement of a bond, carrying a one-time LM-OTS authorization
+/// over the complete slash distribution.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct PreparedBondRelease {
+pub struct PreparedBondSettlement {
     pub vault_id: String,
     pub chain_id: String,
-    pub operator_key_hash: String,
     pub evidence_hash: String,
-    pub merkle_root: String,
-    pub(super) call: PreparedEvmCall,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedBondImpair {
-    pub vault_id: String,
-    pub chain_id: String,
-    pub operator_key_hash: String,
-    pub evidence_hash: String,
-    pub merkle_root: String,
     pub slash_amount_minor_units: u128,
     pub(super) call: PreparedEvmCall,
 }
 
+/// Returns the unslashed collateral after settlement or expiry.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct PreparedBondExpiry {
+pub struct PreparedBondWithdraw {
     pub vault_id: String,
     pub chain_id: String,
+    pub(super) call: PreparedEvmCall,
+}
+
+/// Pays one beneficiary's credited share. It needs no authorization.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedBondClaim {
+    pub vault_id: String,
+    pub chain_id: String,
+    pub beneficiary_address: String,
     pub(super) call: PreparedEvmCall,
 }
 
@@ -391,21 +223,24 @@ macro_rules! prepared_evm_submission {
 
 prepared_evm_call_access!(
     PreparedErc20Approval,
-    PreparedRootPublication,
     PreparedEscrowCreate,
-    PreparedMerkleRelease,
-    PreparedDualSignRelease,
+    PreparedEscrowRelease,
+    PreparedEscrowClaim,
     PreparedEscrowRefund,
     PreparedBondLock,
-    PreparedBondRelease,
-    PreparedBondImpair,
-    PreparedBondExpiry,
+    PreparedBondSettlement,
+    PreparedBondWithdraw,
+    PreparedBondClaim,
 );
 
+// Release, settlement, refund and withdraw leave only through a durable
+// publisher. Claims pay a fixed recipient and anyone may send them.
 prepared_evm_submission!(
     PreparedErc20Approval,
     PreparedEscrowCreate,
+    PreparedEscrowClaim,
     PreparedBondLock,
+    PreparedBondClaim,
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -442,6 +277,8 @@ pub struct EscrowSnapshot {
     pub deadline: u64,
     pub deposited_minor_units: u128,
     pub released_minor_units: u128,
+    pub settled: bool,
+    pub claimed: bool,
     pub refunded: bool,
     pub remaining_minor_units: u128,
 }
@@ -451,15 +288,15 @@ pub struct EscrowSnapshot {
 pub struct EvmBondSnapshot {
     pub vault_id: String,
     pub principal_address: String,
-    pub operator_key_hash: String,
+    pub operator_key_id: KeyId,
     pub expires_at: u64,
     pub observed_at: u64,
     pub locked_minor_units: u128,
     pub reserve_requirement_minor_units: u128,
     pub reserve_requirement_ratio_bps: u16,
     pub slashed_minor_units: u128,
-    pub released: bool,
-    pub expired: bool,
+    pub settled: bool,
+    pub withdrawn: bool,
 }
 
 #[derive(Debug, Deserialize)]

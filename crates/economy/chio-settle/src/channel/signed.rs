@@ -1,6 +1,6 @@
 use chio_core::canonical::CanonicalBytes;
 use chio_core::crypto::{verify_wrapped, Keypair, PublicKey, Signature};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use super::validation::{validate_positive, validate_text};
 use super::ChannelError;
@@ -25,38 +25,8 @@ struct ChannelSignaturePayloadV1<'a, T> {
 pub struct ChannelSignatureV1 {
     pub signer_id: String,
     pub key_epoch: u64,
-    #[serde(deserialize_with = "deserialize_canonical_public_key")]
     pub signer_key: PublicKey,
-    #[serde(deserialize_with = "deserialize_canonical_signature")]
     pub signature: Signature,
-}
-
-pub(super) fn deserialize_canonical_public_key<'de, D>(
-    deserializer: D,
-) -> Result<PublicKey, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let encoded = String::deserialize(deserializer)?;
-    let key = PublicKey::from_hex(&encoded).map_err(serde::de::Error::custom)?;
-    if key.to_hex() != encoded {
-        return Err(serde::de::Error::custom("noncanonical public key"));
-    }
-    Ok(key)
-}
-
-pub(super) fn deserialize_canonical_signature<'de, D>(
-    deserializer: D,
-) -> Result<Signature, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let encoded = String::deserialize(deserializer)?;
-    let signature = Signature::from_hex(&encoded).map_err(serde::de::Error::custom)?;
-    if signature.to_hex() != encoded {
-        return Err(serde::de::Error::custom("noncanonical signature"));
-    }
-    Ok(signature)
 }
 
 impl ChannelSignatureV1 {

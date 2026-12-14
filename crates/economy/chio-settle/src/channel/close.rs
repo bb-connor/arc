@@ -1,6 +1,6 @@
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::federation::frost::{
-    FrostActionPreimageV1, FrostChannelCloseActionV1, CHIO_FROST_CHANNEL_CLOSE_ACTION_SCHEMA,
+use chio_federation::quorum_cert::{
+    QuorumActionPreimageV1, QuorumChannelCloseActionV1, CHIO_QUORUM_CHANNEL_CLOSE_ACTION_SCHEMA,
 };
 use serde::{Deserialize, Serialize};
 
@@ -579,17 +579,17 @@ fn effective_close_from_authority(
     })
 }
 
-pub fn channel_close_frost_action(
+pub fn channel_close_quorum_action(
     close: &VerifiedEffectiveChannelCloseV1,
     publisher_fence: u64,
-) -> Result<FrostActionPreimageV1, ChannelError> {
+) -> Result<QuorumActionPreimageV1, ChannelError> {
     validate_positive("close_publisher_fence", publisher_fence)?;
     let body = &close.close().artifact().body;
     let state = close.effective_state().body();
     let lifecycle = close.snapshot().lifecycle();
     let escrow = close.snapshot().escrow();
-    let action = FrostActionPreimageV1::ChannelClose(FrostChannelCloseActionV1 {
-        schema: CHIO_FROST_CHANNEL_CLOSE_ACTION_SCHEMA.to_owned(),
+    let action = QuorumActionPreimageV1::ChannelClose(QuorumChannelCloseActionV1 {
+        schema: CHIO_QUORUM_CHANNEL_CLOSE_ACTION_SCHEMA.to_owned(),
         close_body_digest: body.digest()?,
         effective_close_digest: close.effective_close_digest().to_owned(),
         channel_id: body.channel_id.clone(),

@@ -24,9 +24,9 @@ web3 = [
     "dep:chio-open-market",
     "dep:chio-web3",
     "dep:chio-web3-bindings",
+    "dep:chio-web3-release",
     "dep:hex",
     "dep:reqwest",
-    "dep:secp256k1",
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
@@ -36,7 +36,6 @@ web3 = [
 ]
 [dependencies]
 chio-security-types = { workspace = true }
-secrecy = { workspace = true }
 chio-core = { workspace = true, optional = true }
 chio-finding = { workspace = true, optional = true }
 chio-open-market = { workspace = true, optional = true }
@@ -45,11 +44,11 @@ chio-federation = { workspace = true, optional = true }
 chio-egress-contract = { workspace = true, features = ["reqwest-egress", "ureq-egress"], optional = true }
 chio-web3 = { workspace = true, optional = true }
 chio-web3-bindings = { version = "=0.1.0", path = "../chio-web3-bindings", default-features = false, features = ["web3"], optional = true }
+chio-web3-release = { workspace = true, optional = true }
 alloy-primitives = { version = "1.5.7", default-features = false, features = ["std"], optional = true }
 alloy-sol-types = { version = "1.5.7", default-features = false, features = ["std"], optional = true }
 hex = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["blocking", "form", "json", "query", "rustls"], optional = true }
-secp256k1 = { version = "0.31", features = ["recovery", "global-context"], optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

@@ -263,3 +263,8 @@ pub(super) fn u256_to_u128(value: U256, field: &str) -> Result<u128, SettlementE
     }
     Ok((u128::from(limbs[1]) << 64) | u128::from(limbs[0]))
 }
+
+pub(super) fn u256_to_u64(value: U256, field: &str) -> Result<u64, SettlementError> {
+    u64::try_from(value)
+        .map_err(|_| SettlementError::InvalidInput(format!("{field} does not fit u64")))
+}

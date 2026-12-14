@@ -149,7 +149,6 @@ impl VerifiedChannelReservationProposalV1 {
 pub struct ChannelReservationAuthorityV1 {
     pub authority_id: String,
     pub authority_key_epoch: u64,
-    #[serde(deserialize_with = "super::signed::deserialize_canonical_public_key")]
     pub authority_key: PublicKey,
     pub trusted_time_unix_ms: u64,
 }
@@ -445,7 +444,7 @@ pub fn verify_admitted_channel_reservation(
             != EconomicAdmissionHandoffStateV1::DispatchCommitted
         || ready_effect.parameters_digest != reservation_digest
         || ready_effect.idempotency_key != expected_idempotency_key
-        || ready_effect.frost.is_some()
+        || ready_effect.quorum.is_some()
         || ready_effect.state != EconomicEffectStateV1::Ready
         || ready_effect.terminal.is_some()
         || ready_effect_head.resource_key != ready_effect.resource_head_key()
@@ -456,7 +455,7 @@ pub fn verify_admitted_channel_reservation(
         || ready_effect_head.operation_id.as_deref() != Some(body.operation_id.as_str())
         || ready_effect_head.effect_idempotency_key.as_deref()
             != Some(expected_idempotency_key.as_str())
-        || ready_effect_head.frost.is_some()
+        || ready_effect_head.quorum.is_some()
         || ready_effect_head.terminal_result.is_some()
         || ready_effect_head.predecessor_digest.is_some()
         || retained_replay != &expected_replay

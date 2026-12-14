@@ -323,7 +323,7 @@ fn effect_head(
         state,
         operation_id: Some(effect.operation_id.clone()),
         effect_idempotency_key: Some(effect.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest,
@@ -383,7 +383,7 @@ fn ready_channel_effect(
         action_digest: service.action_digest,
         parameters_digest: proposal.artifact().digest()?,
         resource_head_digest: channel_head_digest.to_owned(),
-        frost: None,
+        quorum: None,
         idempotency_key: derive_channel_service_dispatch_idempotency_key(
             &body.operation_id,
             &body.reservation_id,
@@ -449,7 +449,7 @@ fn state_head_successor<T: serde::Serialize>(
         state: content,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: observed_at_unix_ms,
         predecessor_digest: Some(
@@ -1035,7 +1035,7 @@ fn terminal_advance_fixture_with_charge(
         resource_head_digest: reserved_channel_head
             .digest()
             .map_err(|_| ChannelError::AuthorityVerification)?,
-        frost: None,
+        quorum: None,
         idempotency_key: derive_channel_service_dispatch_idempotency_key(
             &proposal.artifact().body.operation_id,
             &proposal.artifact().body.reservation_id,

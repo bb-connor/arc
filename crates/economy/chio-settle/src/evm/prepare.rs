@@ -3,8 +3,12 @@
 use chio_core::credit::{
     TrustedCapitalAuthority, CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA,
 };
-use chio_core::crypto::{ensure_schema_role, AuthorityRole, PublicKey, RoleKeyResolver};
-use secrecy::ExposeSecret;
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, RoleKeyResolver};
+use chio_web3_release::{
+    verify_bond_settlement_authorization, verify_escrow_release_authorization,
+    BondSettlementAuthorization, EscrowReleaseAuthorization, VerifiedBondOffer,
+    VerifiedEscrowOffer,
+};
 
 use super::*;
 
@@ -40,39 +44,14 @@ pub fn scale_chio_amount_to_token_minor_units(
     }
 }
 
-const ESCROW_PROOF_LEAF_TYPE: &str = "ChioEscrowProof(uint256 chainId,address escrow,bytes32 escrowId,address token,address beneficiary,bytes32 operatorKeyHash,bytes32 receiptHash,uint256 amount,bool partial)";
-const BOND_PROOF_LEAF_TYPE: &str = "ChioBondProof(uint256 chainId,address vault,bytes32 vaultId,bytes32 operatorKeyHash,bytes32 evidenceHash,uint8 action,uint256 slashAmount,bytes32 distributionHash)";
-const BOND_ACTION_RELEASE: u8 = 0;
-const BOND_ACTION_IMPAIR: u8 = 1;
-const MAX_IMPAIR_BENEFICIARIES: usize = 16;
-pub(super) const GUARDED_MONEY_EXIT_SELECTORS: [[u8; 4]; 11] = [
-    IChioRootRegistry::publishRootCall::SELECTOR,
-    IChioRootRegistry::publishRootBatchCall::SELECTOR,
-    IChioEscrow::releaseWithProofCall::SELECTOR,
-    IChioEscrow::releaseWithProofDetailedCall::SELECTOR,
-    IChioEscrow::partialReleaseWithProofCall::SELECTOR,
-    IChioEscrow::partialReleaseWithProofDetailedCall::SELECTOR,
-    IChioEscrow::releaseWithSignatureCall::SELECTOR,
+/// Calls that move or return escrowed funds. They leave only through a durable
+/// publisher that records the one-time authorization before broadcast.
+pub(super) const GUARDED_MONEY_EXIT_SELECTORS: [[u8; 4]; 4] = [
+    IChioEscrow::releaseCall::SELECTOR,
     IChioEscrow::refundCall::SELECTOR,
-    IChioBondVault::releaseBondDetailedCall::SELECTOR,
-    IChioBondVault::impairBondDetailedCall::SELECTOR,
-    IChioBondVault::expireReleaseCall::SELECTOR,
+    IChioBondVault::settleBondCall::SELECTOR,
+    IChioBondVault::withdrawCall::SELECTOR,
 ];
-
-#[derive(Debug, Clone, Copy)]
-pub enum PreparedBondProofRoot<'a> {
-    Release(&'a PreparedBondRelease),
-    Impair(&'a PreparedBondImpair),
-}
-
-impl PreparedBondProofRoot<'_> {
-    fn chain_id(self) -> String {
-        match self {
-            Self::Release(prepared) => prepared.chain_id.clone(),
-            Self::Impair(prepared) => prepared.chain_id.clone(),
-        }
-    }
-}
 
 pub fn scale_token_minor_units_to_chio_amount(
     units: u128,
@@ -122,12 +101,6 @@ pub fn scale_token_minor_units_to_chio_amount(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettlementAnchorContentBinding {
-    pub execution_receipt_id: String,
-    pub settlement_reference: String,
-}
-
 pub fn prepare_erc20_approval(
     token_address: &str,
     owner_address: &str,
@@ -151,18 +124,19 @@ pub fn prepare_erc20_approval(
     })
 }
 
-/// Select `operator_subject` from authenticated enrollment for this chain and
-/// operator address, independently of the request, binding and capital principals.
+/// Build the escrow from an operator offer verified under the configured
+/// operator `KeyId`. The terms come from the offer, so an unverified offer
+/// cannot reach the chain.
 pub async fn prepare_web3_escrow_dispatch(
     config: &SettlementChainConfig,
     request: &EscrowDispatchRequest,
     binding: &SignedWeb3IdentityBinding,
     keys: &(dyn RoleKeyResolver + Sync),
     authority: &TrustedCapitalAuthority,
-    operator_subject: &PublicKey,
+    offer: &VerifiedEscrowOffer,
 ) -> Result<PreparedEscrowCreate, SettlementError> {
     config.validate()?;
-    let pinned = pin_settlement_binding(config, binding, operator_subject, keys)?;
+    let pinned = pin_settlement_binding(config, binding, keys)?;
     let instruction = ensure_instruction_ready(
         config,
         &request.capital_instruction,
@@ -187,18 +161,22 @@ pub async fn prepare_web3_escrow_dispatch(
         SettlementError::InvalidDispatch("capital instruction amount is required".to_string())
     })?;
     let amount_minor_units = scale_chio_amount_to_token_minor_units(settlement_amount, config)?;
-    // The retained operator_key_hash field carries the raw Subject KeyId.
-    let operator_key_hash = B256::from(*operator_id.as_bytes());
-    let terms = IChioEscrow::EscrowTerms {
-        capabilityId: hash_string_id(&request.capability_id),
-        depositor: parse_address(&request.depositor_address, "depositor_address")?,
-        beneficiary: parse_address(&request.beneficiary_address, "beneficiary_address")?,
-        token: parse_address(&config.settlement_token_address, "settlement_token_address")?,
-        maxAmount: U256::from(amount_minor_units),
-        deadline: U256::from(instruction.body().execution_window.not_after),
-        operator: parse_address(&config.operator_address, "operator_address")?,
-        operatorKeyHash: operator_key_hash,
-    };
+    let operator_key_id = key_id_to_b256(&operator_id);
+    let terms = offer.terms();
+    if terms.capabilityId != hash_string_id(&request.capability_id)
+        || terms.depositor != parse_address(&request.depositor_address, "depositor_address")?
+        || terms.beneficiary
+            != parse_address(&request.beneficiary_address, "beneficiary_address")?
+        || terms.token
+            != parse_address(&config.settlement_token_address, "settlement_token_address")?
+        || terms.maxAmount != U256::from(amount_minor_units)
+        || terms.deadline != U256::from(instruction.body().execution_window.not_after)
+        || terms.operatorKeyId != operator_key_id
+    {
+        return Err(SettlementError::InvalidDispatch(
+            "escrow offer does not match the dispatch request and configured operator".to_string(),
+        ));
+    }
 
     let derive_call = IChioEscrow::deriveEscrowIdCall {
         terms: terms.clone(),
@@ -214,11 +192,17 @@ pub async fn prepare_web3_escrow_dispatch(
     )
     .await?;
     let result_bytes = decode_hex_bytes(&static_result)?;
-    let expected_escrow_id = IChioEscrow::deriveEscrowIdCall::abi_decode_returns(&result_bytes)
+    let derived_escrow_id = IChioEscrow::deriveEscrowIdCall::abi_decode_returns(&result_bytes)
         .map_err(|error| {
             SettlementError::Serialization(format!("deriveEscrowId decode failed: {error}"))
         })?;
-    let expected_escrow_id = format_b256(expected_escrow_id);
+    // The offer's escrow id commits to its chain and contract.
+    if derived_escrow_id != offer.escrow_id() {
+        return Err(SettlementError::InvalidDispatch(
+            "escrow offer is not for the configured chain and escrow contract".to_string(),
+        ));
+    }
+    let expected_escrow_id = format_b256(derived_escrow_id);
     let create_call_data = encode_call(IChioEscrow::createEscrowCall { terms });
 
     let dispatch = Web3SettlementDispatchArtifact {
@@ -237,7 +221,8 @@ pub async fn prepare_web3_escrow_dispatch(
         bond_vault_contract: config.bond_vault_contract.clone(),
         settlement_token_address: config.settlement_token_address.clone(),
         beneficiary_address: request.beneficiary_address.clone(),
-        operator_key_hash: format_b256(operator_key_hash),
+        // The retained Web3 field carries the raw operator Subject KeyId.
+        operator_key_hash: format_b256(operator_key_id),
         support_boundary: Web3SettlementSupportBoundary {
             real_dispatch_supported: true,
             anchor_proof_required: request.settlement_path == Web3SettlementPath::MerkleProof,
@@ -264,100 +249,110 @@ pub async fn prepare_web3_escrow_dispatch(
     })
 }
 
-pub fn prepare_merkle_release(
+fn key_id_to_b256(id: &KeyId) -> B256 {
+    B256::from(*id.as_bytes())
+}
+
+fn ensure_configured_operator(
     config: &SettlementChainConfig,
-    dispatch: &Web3SettlementDispatchArtifact,
-    anchor_proof: &AnchorInclusionProof,
-    anchor_content: &SettlementAnchorContentBinding,
-    amount: EscrowExecutionAmount,
-) -> Result<PreparedMerkleRelease, SettlementError> {
-    config.validate()?;
-    validate_web3_settlement_dispatch(dispatch)
-        .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    validate_merkle_dispatch_config(config, dispatch)?;
-    if !config
-        .kernel_authority
-        .trusts(&anchor_proof.receipt.kernel_key)
-    {
+    operator_key_id: B256,
+) -> Result<(), SettlementError> {
+    if operator_key_id != key_id_to_b256(&config.operator_key_id) {
         return Err(SettlementError::Verification(
-            "receipt kernel_key is not a trusted settlement kernel key".to_string(),
+            "release offer was not issued by the configured operator".to_string(),
         ));
     }
-    verify_anchor_inclusion_proof(anchor_proof)
+    Ok(())
+}
+
+fn ensure_dispatch_matches_config(
+    config: &SettlementChainConfig,
+    dispatch: &Web3SettlementDispatchArtifact,
+) -> Result<(), SettlementError> {
+    if dispatch.chain_id != config.chain_id
+        || parse_address(&dispatch.escrow_contract, "dispatch.escrow_contract")?
+            != parse_address(&config.escrow_contract, "config.escrow_contract")?
+        || parse_address(
+            &dispatch.settlement_token_address,
+            "dispatch.settlement_token_address",
+        )? != parse_address(
+            &config.settlement_token_address,
+            "config.settlement_token_address",
+        )?
+    {
+        return Err(SettlementError::InvalidDispatch(
+            "dispatch does not match the configured chain, escrow and token".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Read the live escrow and compare its complete terms and exact funding with
+/// the verified offer. Fails closed for an unfunded, settled or refunded escrow.
+pub async fn confirm_escrow_funding(
+    config: &SettlementChainConfig,
+    offer: &VerifiedEscrowOffer,
+) -> Result<EscrowSnapshot, SettlementError> {
+    config.validate()?;
+    ensure_configured_operator(config, offer.terms().operatorKeyId)?;
+    let escrow_id = format_b256(offer.escrow_id());
+    let state = read_escrow_state(config, &escrow_id).await?;
+    offer
+        .ensure_matches_chain(&state.terms, state.deposited)
         .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    ensure_escrow_anchor_matches_config(config, dispatch, anchor_proof, anchor_content)?;
+    let snapshot = escrow_snapshot(escrow_id, &state)?;
+    if snapshot.settled || snapshot.refunded {
+        return Err(SettlementError::InvalidInput(
+            "escrow is already settled or refunded".to_string(),
+        ));
+    }
+    Ok(snapshot)
+}
 
-    let receipt_bytes = canonical_json_bytes(&anchor_proof.receipt.body())
-        .map_err(|error| SettlementError::Serialization(error.to_string()))?;
-    let leaf = leaf_hash(&receipt_bytes);
-    let receipt_hash = keccak256(&receipt_bytes);
-    let observed_amount = match amount {
-        EscrowExecutionAmount::Full => dispatch.settlement_amount.clone(),
-        EscrowExecutionAmount::Partial(amount) => amount,
-    };
-    let amount_minor_units = scale_chio_amount_to_token_minor_units(&observed_amount, config)?;
-    let escrow_id = parse_b256_hex(&dispatch.escrow_id, "dispatch.escrow_id")?;
-    let typed_root = escrow_proof_leaf(
-        dispatch,
-        escrow_id,
-        receipt_hash,
-        amount_minor_units,
-        observed_amount != dispatch.settlement_amount,
-    )?;
-    let proof = ChioMerkleProof {
-        audit_path: Vec::new(),
-        leaf_index: U256::from(0_u8),
-        tree_size: U256::from(1_u8),
-    };
-    let call = if observed_amount == dispatch.settlement_amount {
-        IChioEscrow::releaseWithProofDetailedCall {
-            escrowId: escrow_id,
-            proof: (&proof).into(),
-            root: typed_root,
-            receiptHash: receipt_hash,
-            settledAmount: U256::from(amount_minor_units),
-        }
-        .abi_encode()
-    } else {
-        IChioEscrow::partialReleaseWithProofDetailedCall {
-            escrowId: escrow_id,
-            proof: (&proof).into(),
-            root: typed_root,
-            receiptHash: receipt_hash,
-            amount: U256::from(amount_minor_units),
-        }
-        .abi_encode()
-    };
-
-    Ok(PreparedMerkleRelease {
+/// Wrap a release authorization from `chio-web3-release`. It takes no signer
+/// or secret. The escrow is read after verification and before calldata.
+pub async fn prepare_escrow_release(
+    config: &SettlementChainConfig,
+    dispatch: &Web3SettlementDispatchArtifact,
+    offer: &VerifiedEscrowOffer,
+    authorization: &EscrowReleaseAuthorization,
+) -> Result<PreparedEscrowRelease, SettlementError> {
+    config.validate()?;
+    ensure_dispatch_matches_config(config, dispatch)?;
+    ensure_configured_operator(config, offer.terms().operatorKeyId)?;
+    verify_escrow_release_authorization(offer, authorization)
+        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    if parse_b256_hex(&dispatch.escrow_id, "dispatch.escrow_id")? != offer.escrow_id() {
+        return Err(SettlementError::InvalidDispatch(
+            "release offer does not match the dispatch escrow".to_string(),
+        ));
+    }
+    confirm_escrow_funding(config, offer).await?;
+    Ok(PreparedEscrowRelease {
         escrow_id: dispatch.escrow_id.clone(),
         chain_id: dispatch.chain_id.clone(),
-        receipt_hash: format_b256(receipt_hash),
-        receipt_leaf_hash: leaf.to_hex_prefixed(),
-        merkle_root: format_b256(typed_root),
-        partial: observed_amount != dispatch.settlement_amount,
-        settlement_amount_minor_units: amount_minor_units,
-        observed_amount,
+        receipt_hash: format_b256(authorization.receipt_hash),
+        settlement_amount_minor_units: u256_to_u128(authorization.amount, "release amount")?,
         call: PreparedEvmCall {
-            from_address: dispatch.beneficiary_address.clone(),
+            from_address: config.operator_address.clone(),
             to_address: config.escrow_contract.clone(),
-            data: format!("0x{}", hex::encode(call)),
+            data: format!("0x{}", hex::encode(&authorization.calldata)),
             gas_limit: None,
         },
     })
 }
 
-pub fn prepare_authorized_channel_merkle_release(
+/// A channel releases once, for the final amount, at close. A zero release
+/// needs no transaction: the depositor refunds the whole escrow.
+pub async fn prepare_authorized_channel_escrow_release(
     config: &SettlementChainConfig,
     dispatch: &Web3SettlementDispatchArtifact,
-    anchor_proof: &AnchorInclusionProof,
-    anchor_content: &SettlementAnchorContentBinding,
     authorization: &VerifiedChannelReleaseAuthorizationV1,
-) -> Result<Option<PreparedAuthorizedChannelMerkleReleaseV1>, SettlementError> {
+    offer: &VerifiedEscrowOffer,
+    release: &EscrowReleaseAuthorization,
+) -> Result<Option<PreparedAuthorizedChannelEscrowReleaseV1>, SettlementError> {
     config.validate()?;
-    validate_web3_settlement_dispatch(dispatch)
-        .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    validate_merkle_dispatch_config(config, dispatch)?;
+    ensure_dispatch_matches_config(config, dispatch)?;
     let dispatch_digest = sha256_hex(
         &canonical_json_bytes(dispatch)
             .map_err(|error| SettlementError::Serialization(error.to_string()))?,
@@ -368,6 +363,10 @@ pub fn prepare_authorized_channel_merkle_release(
         .body()
         .cumulative_owed
         .clone();
+    let release_token_base_units = authorization
+        .binding()
+        .expected_release_token_base_units()
+        .to_owned();
     let facts = ChannelReleasePreparationFacts {
         dispatch_digest,
         chain_id: config.chain_id.clone(),
@@ -382,10 +381,7 @@ pub fn prepare_authorized_channel_merkle_release(
         token_decimals: config.policy.token_minor_unit_decimals,
         escrow_bound: dispatch.settlement_amount.clone(),
         release_amount: release_amount.clone(),
-        release_token_base_units: authorization
-            .binding()
-            .expected_release_token_base_units()
-            .to_owned(),
+        release_token_base_units: release_token_base_units.clone(),
     };
     verify_channel_release_preparation_parts(authorization, &facts).map_err(|_| {
         SettlementError::Verification("channel release authority mismatch".to_owned())
@@ -393,891 +389,42 @@ pub fn prepare_authorized_channel_merkle_release(
     if release_amount.units == 0 {
         return Ok(None);
     }
-    let amount = if release_amount == dispatch.settlement_amount {
-        EscrowExecutionAmount::Full
-    } else {
-        EscrowExecutionAmount::Partial(release_amount.clone())
-    };
-    let release = prepare_merkle_release(config, dispatch, anchor_proof, anchor_content, amount)?;
-    if release.observed_amount != release_amount
-        || release.settlement_amount_minor_units.to_string()
-            != authorization.binding().expected_release_token_base_units()
+    if release.amount.to_string() != release_token_base_units
+        || U256::from(scale_chio_amount_to_token_minor_units(&release_amount, config)?)
+            != release.amount
     {
         return Err(SettlementError::Verification(
-            "prepared release does not match channel release authority".to_owned(),
+            "release authorization does not match channel release authority".to_owned(),
         ));
     }
-    Ok(Some(PreparedAuthorizedChannelMerkleReleaseV1 {
+    let release = prepare_escrow_release(config, dispatch, offer, release).await?;
+    Ok(Some(PreparedAuthorizedChannelEscrowReleaseV1 {
         release,
         authorization: authorization.binding().clone(),
         authorization_digest: authorization.authorization_digest().to_owned(),
     }))
 }
 
-fn ensure_escrow_anchor_matches_config(
+/// Pay a settled escrow to its beneficiary. Anyone may send it.
+pub fn prepare_escrow_claim(
     config: &SettlementChainConfig,
     dispatch: &Web3SettlementDispatchArtifact,
-    anchor_proof: &AnchorInclusionProof,
-    anchor_content: &SettlementAnchorContentBinding,
-) -> Result<(), SettlementError> {
-    ensure_anchor_receipt_binds_dispatch(dispatch, anchor_proof, anchor_content)?;
-    let chain_anchor = anchor_proof.chain_anchor.as_ref().ok_or_else(|| {
-        SettlementError::InvalidDispatch(
-            "escrow release anchor proof requires an on-chain chain_anchor".to_string(),
-        )
-    })?;
-    if chain_anchor.chain_id != config.chain_id || chain_anchor.chain_id != dispatch.chain_id {
-        return Err(SettlementError::InvalidDispatch(format!(
-            "escrow release chain_anchor.chain_id {} does not match config {} and dispatch {}",
-            chain_anchor.chain_id, config.chain_id, dispatch.chain_id
-        )));
-    }
-    let anchor_registry = parse_address(
-        &chain_anchor.contract_address,
-        "anchor_proof.chain_anchor.contract_address",
-    )?;
-    let config_registry = parse_address(
-        &config.root_registry_contract,
-        "config.root_registry_contract",
-    )?;
-    if anchor_registry != config_registry {
-        return Err(SettlementError::InvalidDispatch(
-            "escrow release chain_anchor.contract_address does not match config root_registry_contract"
-                .to_string(),
-        ));
-    }
-    let anchor_operator = parse_address(
-        &chain_anchor.operator_address,
-        "anchor_proof.chain_anchor.operator_address",
-    )?;
-    let config_operator = parse_address(&config.operator_address, "config.operator_address")?;
-    if anchor_operator != config_operator {
-        return Err(SettlementError::InvalidDispatch(
-            "escrow release operator address does not match config operator_address".to_string(),
-        ));
-    }
-    let operator_key_hash = parse_b256_hex(
-        &chain_anchor.operator_key_hash,
-        "anchor_proof.chain_anchor.operator_key_hash",
-    )?;
-    if operator_key_hash == B256::ZERO {
-        return Err(SettlementError::InvalidDispatch(
-            "escrow release operator key hash must not be zero".to_string(),
-        ));
-    }
-    let dispatch_operator_key_hash =
-        parse_b256_hex(&dispatch.operator_key_hash, "dispatch.operator_key_hash")?;
-    if operator_key_hash != dispatch_operator_key_hash {
-        return Err(SettlementError::InvalidDispatch(
-            "escrow release operator_key_hash does not match dispatch operator_key_hash"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_anchor_receipt_binds_dispatch(
-    dispatch: &Web3SettlementDispatchArtifact,
-    anchor_proof: &AnchorInclusionProof,
-    anchor_content: &SettlementAnchorContentBinding,
-) -> Result<(), SettlementError> {
-    let governed_receipt_id = dispatch
-        .capital_instruction
-        .body
-        .governed_receipt_id
-        .as_deref()
-        .ok_or_else(|| {
-            SettlementError::InvalidDispatch(
-                "dispatch capital_instruction governed_receipt_id is required".to_string(),
-            )
-        })?;
-    let receipt_nonce = anchor_proof
-        .receipt
-        .metadata
-        .as_ref()
-        .and_then(|metadata| {
-            metadata.get(chio_core::receipt::signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY)
-        })
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SettlementError::InvalidDispatch(
-                "anchor proof receipt must carry signing nonce".to_string(),
-            )
-        })?;
-    if receipt_nonce != governed_receipt_id {
-        return Err(SettlementError::InvalidDispatch(
-            "anchor proof receipt must match dispatch governed_receipt_id".to_string(),
-        ));
-    }
-    let expected_content_hash = settlement_anchor_receipt_content_hash_parts(
-        &anchor_content.execution_receipt_id,
-        &anchor_content.settlement_reference,
-        &dispatch.dispatch_id,
-        governed_receipt_id,
-    )
-    .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    if anchor_proof.receipt.content_hash != expected_content_hash {
-        return Err(SettlementError::InvalidDispatch(
-            "anchor proof receipt content hash must bind settlement execution".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_merkle_dispatch_config(
-    config: &SettlementChainConfig,
-    dispatch: &Web3SettlementDispatchArtifact,
-) -> Result<(), SettlementError> {
-    if dispatch.chain_id != config.chain_id {
-        return Err(SettlementError::InvalidDispatch(format!(
-            "dispatch chain_id {} does not match config {}",
-            dispatch.chain_id, config.chain_id
-        )));
-    }
-    let dispatch_escrow = parse_address(&dispatch.escrow_contract, "dispatch.escrow_contract")?;
-    let config_escrow = parse_address(&config.escrow_contract, "config.escrow_contract")?;
-    if dispatch_escrow != config_escrow {
-        return Err(SettlementError::InvalidDispatch(
-            "dispatch escrow_contract does not match config escrow_contract".to_string(),
-        ));
-    }
-    let dispatch_token = parse_address(
-        &dispatch.settlement_token_address,
-        "dispatch.settlement_token_address",
-    )?;
-    let config_token = parse_address(
-        &config.settlement_token_address,
-        "config.settlement_token_address",
-    )?;
-    if dispatch_token != config_token {
-        return Err(SettlementError::InvalidDispatch(
-            "dispatch settlement_token_address does not match config settlement_token_address"
-                .to_string(),
-        ));
-    }
-    if dispatch.settlement_path != Web3SettlementPath::MerkleProof {
-        return Err(SettlementError::Unsupported(
-            "dispatch is not configured for the Merkle settlement path".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_merkle_release_matches_dispatch(
-    config: &SettlementChainConfig,
-    dispatch: &Web3SettlementDispatchArtifact,
-    release: &PreparedMerkleRelease,
-) -> Result<B256, SettlementError> {
-    if release.chain_id != dispatch.chain_id || release.escrow_id != dispatch.escrow_id {
-        return Err(SettlementError::InvalidDispatch(
-            "settlement root publication release does not match dispatch".to_string(),
-        ));
-    }
-    let scaled_amount = scale_chio_amount_to_token_minor_units(&release.observed_amount, config)?;
-    if scaled_amount != release.settlement_amount_minor_units {
-        return Err(SettlementError::InvalidDispatch(
-            "release settlement_amount_minor_units does not match observed_amount".to_string(),
-        ));
-    }
-    let partial = release.observed_amount != dispatch.settlement_amount;
-    if release.partial != partial {
-        return Err(SettlementError::InvalidDispatch(
-            "release partial flag does not match observed_amount".to_string(),
-        ));
-    }
-
-    let escrow_id = parse_b256_hex(&release.escrow_id, "release.escrow_id")?;
-    let receipt_hash = parse_b256_hex(&release.receipt_hash, "release.receipt_hash")?;
-    parse_b256_hex(&release.receipt_leaf_hash, "release.receipt_leaf_hash")?;
-    let expected_root = escrow_proof_leaf(
-        dispatch,
-        escrow_id,
-        receipt_hash,
-        release.settlement_amount_minor_units,
-        release.partial,
-    )?;
-    if parse_b256_hex(&release.merkle_root, "release.merkle_root")? != expected_root {
-        return Err(SettlementError::InvalidDispatch(
-            "release merkle_root does not match dispatch commitment".to_string(),
-        ));
-    }
-
-    if parse_address(&release.call.from_address, "release.call.from_address")?
-        != parse_address(
-            &dispatch.beneficiary_address,
-            "dispatch.beneficiary_address",
-        )?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "release call from_address does not match dispatch beneficiary".to_string(),
-        ));
-    }
-    if parse_address(&release.call.to_address, "release.call.to_address")?
-        != parse_address(&config.escrow_contract, "config.escrow_contract")?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "release call to_address does not match config escrow_contract".to_string(),
-        ));
-    }
-
-    let call_data = decode_hex_bytes(&release.call.data)?;
-    if release.partial {
-        let call = IChioEscrow::partialReleaseWithProofDetailedCall::abi_decode(&call_data)
-            .map_err(|error| {
-                SettlementError::InvalidDispatch(format!(
-                    "partial release call data does not decode: {error}"
-                ))
-            })?;
-        if call.escrowId != escrow_id
-            || call.root != expected_root
-            || call.receiptHash != receipt_hash
-            || call.amount != U256::from(release.settlement_amount_minor_units)
-            || call.proof.treeSize != U256::from(1_u8)
-            || call.proof.leafIndex != U256::from(0_u8)
-            || !call.proof.auditPath.is_empty()
-        {
-            return Err(SettlementError::InvalidDispatch(
-                "partial release call data does not match release commitment".to_string(),
-            ));
-        }
-    } else {
-        let call =
-            IChioEscrow::releaseWithProofDetailedCall::abi_decode(&call_data).map_err(|error| {
-                SettlementError::InvalidDispatch(format!(
-                    "release call data does not decode: {error}"
-                ))
-            })?;
-        if call.escrowId != escrow_id
-            || call.root != expected_root
-            || call.receiptHash != receipt_hash
-            || call.settledAmount != U256::from(release.settlement_amount_minor_units)
-            || call.proof.treeSize != U256::from(1_u8)
-            || call.proof.leafIndex != U256::from(0_u8)
-            || !call.proof.auditPath.is_empty()
-        {
-            return Err(SettlementError::InvalidDispatch(
-                "release call data does not match release commitment".to_string(),
-            ));
-        }
-    }
-
-    Ok(expected_root)
-}
-
-pub fn prepare_merkle_release_root_publication(
-    config: &SettlementChainConfig,
-    dispatch: &Web3SettlementDispatchArtifact,
-    release: &PreparedMerkleRelease,
-    checkpoint_seq: u64,
-    batch_seq: u64,
-) -> Result<PreparedRootPublication, SettlementError> {
+    caller_address: &str,
+) -> Result<PreparedEscrowClaim, SettlementError> {
     config.validate()?;
-    validate_web3_settlement_dispatch(dispatch)
-        .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    validate_merkle_dispatch_config(config, dispatch)?;
-    if checkpoint_seq == 0 || batch_seq == 0 {
-        return Err(SettlementError::InvalidInput(
-            "settlement root publication sequence values must be non-zero".to_string(),
-        ));
-    }
-    let merkle_root = validate_merkle_release_matches_dispatch(config, dispatch, release)?;
-    let call = IChioRootRegistry::publishRootCall {
-        operator: parse_address(&config.operator_address, "operator_address")?,
-        merkleRoot: merkle_root,
-        checkpointSeq: checkpoint_seq,
-        batchStartSeq: batch_seq,
-        batchEndSeq: batch_seq,
-        treeSize: 1,
-        operatorKeyHash: parse_b256_hex(&dispatch.operator_key_hash, "dispatch.operator_key_hash")?,
+    ensure_dispatch_matches_config(config, dispatch)?;
+    let call = IChioEscrow::claimCall {
+        escrowId: parse_b256_hex(&dispatch.escrow_id, "dispatch.escrow_id")?,
     };
-    Ok(PreparedRootPublication {
-        call: PreparedEvmCall {
-            from_address: config.operator_address.clone(),
-            to_address: config.root_registry_contract.clone(),
-            data: encode_call(call),
-            gas_limit: None,
-        },
-    })
-}
-
-fn escrow_proof_leaf(
-    dispatch: &Web3SettlementDispatchArtifact,
-    escrow_id: B256,
-    receipt_hash: B256,
-    amount_minor_units: u128,
-    partial: bool,
-) -> Result<B256, SettlementError> {
-    let chain_id = parse_eip155_chain_id(&dispatch.chain_id)?;
-    let encoded = (
-        keccak256(ESCROW_PROOF_LEAF_TYPE.as_bytes()),
-        U256::from(chain_id),
-        parse_address(&dispatch.escrow_contract, "dispatch.escrow_contract")?,
-        escrow_id,
-        parse_address(
-            &dispatch.settlement_token_address,
-            "dispatch.settlement_token_address",
-        )?,
-        parse_address(
-            &dispatch.beneficiary_address,
-            "dispatch.beneficiary_address",
-        )?,
-        parse_b256_hex(&dispatch.operator_key_hash, "dispatch.operator_key_hash")?,
-        receipt_hash,
-        U256::from(amount_minor_units),
-        partial,
-    )
-        .abi_encode();
-    Ok(keccak256(encoded))
-}
-
-fn singleton_typed_proof() -> ChioMerkleProof {
-    ChioMerkleProof {
-        audit_path: Vec::new(),
-        leaf_index: U256::from(0_u8),
-        tree_size: U256::from(1_u8),
-    }
-}
-
-fn ensure_bond_anchor_matches_config(
-    config: &SettlementChainConfig,
-    operator_address: &str,
-    bond_snapshot: &EvmBondSnapshot,
-    anchor_proof: &AnchorInclusionProof,
-) -> Result<B256, SettlementError> {
-    let chain_anchor = anchor_proof.chain_anchor.as_ref().ok_or_else(|| {
-        SettlementError::InvalidDispatch(
-            "bond evidence anchor proof requires an on-chain chain_anchor".to_string(),
-        )
-    })?;
-    if chain_anchor.chain_id != config.chain_id {
-        return Err(SettlementError::InvalidDispatch(format!(
-            "bond evidence chain_anchor.chain_id {} does not match config {}",
-            chain_anchor.chain_id, config.chain_id
-        )));
-    }
-    let anchor_registry = parse_address(
-        &chain_anchor.contract_address,
-        "anchor_proof.chain_anchor.contract_address",
-    )?;
-    let config_registry = parse_address(
-        &config.root_registry_contract,
-        "config.root_registry_contract",
-    )?;
-    if anchor_registry != config_registry {
-        return Err(SettlementError::InvalidDispatch(
-            "bond evidence chain_anchor.contract_address does not match config root_registry_contract"
-                .to_string(),
-        ));
-    }
-    let anchor_operator = parse_address(
-        &chain_anchor.operator_address,
-        "anchor_proof.chain_anchor.operator_address",
-    )?;
-    let config_operator = parse_address(&config.operator_address, "config.operator_address")?;
-    let caller_operator = parse_address(operator_address, "operator_address")?;
-    if anchor_operator != config_operator || caller_operator != config_operator {
-        return Err(SettlementError::InvalidDispatch(
-            "bond evidence operator address does not match config operator_address".to_string(),
-        ));
-    }
-    let operator_key_hash = parse_b256_hex(
-        &chain_anchor.operator_key_hash,
-        "anchor_proof.chain_anchor.operator_key_hash",
-    )?;
-    if operator_key_hash == B256::ZERO {
-        return Err(SettlementError::InvalidDispatch(
-            "bond evidence operator key hash must not be zero".to_string(),
-        ));
-    }
-    let expected_operator_key_hash = parse_b256_hex(
-        &bond_snapshot.operator_key_hash,
-        "bond_snapshot.operator_key_hash",
-    )?;
-    if operator_key_hash != expected_operator_key_hash {
-        return Err(SettlementError::InvalidDispatch(
-            "bond evidence operator_key_hash does not match bond operator_key_hash".to_string(),
-        ));
-    }
-    Ok(operator_key_hash)
-}
-
-fn ensure_bond_snapshot_live(
-    bond_snapshot: &EvmBondSnapshot,
-    action: &'static str,
-) -> Result<(), SettlementError> {
-    if bond_snapshot.released || bond_snapshot.expired {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond snapshot is already closed for {action}"
-        )));
-    }
-    if bond_snapshot.observed_at == 0 {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond snapshot has no observed_at timestamp for {action}"
-        )));
-    }
-    if bond_snapshot.observed_at > bond_snapshot.expires_at {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond snapshot is past expires_at for {action}"
-        )));
-    }
-    if bond_snapshot.locked_minor_units == 0 {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond snapshot has no locked collateral for {action}"
-        )));
-    }
-    if bond_snapshot.slashed_minor_units > bond_snapshot.locked_minor_units {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond snapshot slashed amount exceeds locked collateral for {action}"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_bond_release_matches_call(
-    config: &SettlementChainConfig,
-    release: &PreparedBondRelease,
-) -> Result<(B256, B256), SettlementError> {
-    if release.chain_id != config.chain_id {
-        return Err(SettlementError::InvalidDispatch(
-            "bond release chain_id does not match settlement config".to_string(),
-        ));
-    }
-    if parse_address(&release.call.from_address, "bond release.call.from_address")?
-        != parse_address(&config.operator_address, "config.operator_address")?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond release call from_address does not match config operator_address".to_string(),
-        ));
-    }
-    if parse_address(&release.call.to_address, "bond release.call.to_address")?
-        != parse_address(&config.bond_vault_contract, "config.bond_vault_contract")?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond release call to_address does not match config bond_vault_contract".to_string(),
-        ));
-    }
-
-    let vault_id = parse_b256_hex(&release.vault_id, "bond release.vault_id")?;
-    let operator_key_hash =
-        parse_b256_hex(&release.operator_key_hash, "bond release.operator_key_hash")?;
-    let evidence_hash = parse_b256_hex(&release.evidence_hash, "bond release.evidence_hash")?;
-    let expected_root = bond_proof_leaf(
-        config,
-        vault_id,
-        operator_key_hash,
-        evidence_hash,
-        BOND_ACTION_RELEASE,
-        0,
-        B256::ZERO,
-    )?;
-    if parse_b256_hex(&release.merkle_root, "bond release.merkle_root")? != expected_root {
-        return Err(SettlementError::InvalidDispatch(
-            "bond release merkle_root does not match release commitment".to_string(),
-        ));
-    }
-
-    let call_data = decode_hex_bytes(&release.call.data)?;
-    let call =
-        IChioBondVault::releaseBondDetailedCall::abi_decode(&call_data).map_err(|error| {
-            SettlementError::InvalidDispatch(format!(
-                "bond release call data does not decode: {error}"
-            ))
-        })?;
-    if call.vaultId != vault_id
-        || call.root != expected_root
-        || call.evidenceHash != evidence_hash
-        || call.proof.treeSize != U256::from(1_u8)
-        || call.proof.leafIndex != U256::from(0_u8)
-        || !call.proof.auditPath.is_empty()
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond release call data does not match release commitment".to_string(),
-        ));
-    }
-    Ok((expected_root, operator_key_hash))
-}
-
-fn validate_bond_impair_matches_call(
-    config: &SettlementChainConfig,
-    impair: &PreparedBondImpair,
-) -> Result<(B256, B256), SettlementError> {
-    if impair.chain_id != config.chain_id {
-        return Err(SettlementError::InvalidDispatch(
-            "bond impair chain_id does not match settlement config".to_string(),
-        ));
-    }
-    if parse_address(&impair.call.from_address, "bond impair.call.from_address")?
-        != parse_address(&config.operator_address, "config.operator_address")?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond impair call from_address does not match config operator_address".to_string(),
-        ));
-    }
-    if parse_address(&impair.call.to_address, "bond impair.call.to_address")?
-        != parse_address(&config.bond_vault_contract, "config.bond_vault_contract")?
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond impair call to_address does not match config bond_vault_contract".to_string(),
-        ));
-    }
-
-    let vault_id = parse_b256_hex(&impair.vault_id, "bond impair.vault_id")?;
-    let operator_key_hash =
-        parse_b256_hex(&impair.operator_key_hash, "bond impair.operator_key_hash")?;
-    let evidence_hash = parse_b256_hex(&impair.evidence_hash, "bond impair.evidence_hash")?;
-    let call_data = decode_hex_bytes(&impair.call.data)?;
-    let call = IChioBondVault::impairBondDetailedCall::abi_decode(&call_data).map_err(|error| {
-        SettlementError::InvalidDispatch(format!("bond impair call data does not decode: {error}"))
-    })?;
-    if call.vaultId != vault_id
-        || call.evidenceHash != evidence_hash
-        || call.slashAmount != U256::from(impair.slash_amount_minor_units)
-        || call.proof.treeSize != U256::from(1_u8)
-        || call.proof.leafIndex != U256::from(0_u8)
-        || !call.proof.auditPath.is_empty()
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond impair call data does not match impair commitment".to_string(),
-        ));
-    }
-
-    validate_bond_impair_distribution(
-        &call.beneficiaries,
-        &call.shares,
-        impair.slash_amount_minor_units,
-    )?;
-    let distribution_hash = bond_distribution_hash(&call.beneficiaries, &call.shares);
-    let expected_root = bond_proof_leaf(
-        config,
-        vault_id,
-        operator_key_hash,
-        evidence_hash,
-        BOND_ACTION_IMPAIR,
-        impair.slash_amount_minor_units,
-        distribution_hash,
-    )?;
-    if parse_b256_hex(&impair.merkle_root, "bond impair.merkle_root")? != expected_root
-        || call.root != expected_root
-    {
-        return Err(SettlementError::InvalidDispatch(
-            "bond impair merkle_root does not match impair commitment".to_string(),
-        ));
-    }
-    Ok((expected_root, operator_key_hash))
-}
-
-fn validate_bond_prepared_root(
-    config: &SettlementChainConfig,
-    prepared_root: PreparedBondProofRoot<'_>,
-) -> Result<(B256, B256), SettlementError> {
-    match prepared_root {
-        PreparedBondProofRoot::Release(release) => {
-            validate_bond_release_matches_call(config, release)
-        }
-        PreparedBondProofRoot::Impair(impair) => validate_bond_impair_matches_call(config, impair),
-    }
-}
-
-fn validate_bond_snapshot_matches_prepared_root(
-    bond_snapshot: &EvmBondSnapshot,
-    prepared_root: PreparedBondProofRoot<'_>,
-) -> Result<(), SettlementError> {
-    ensure_bond_snapshot_live(bond_snapshot, "root publication")?;
-    match prepared_root {
-        PreparedBondProofRoot::Release(release) => {
-            if parse_b256_hex(&release.vault_id, "bond release.vault_id")?
-                != parse_b256_hex(&bond_snapshot.vault_id, "bond_snapshot.vault_id")?
-            {
-                return Err(SettlementError::InvalidDispatch(
-                    "bond release vault_id does not match bond snapshot".to_string(),
-                ));
-            }
-            if parse_b256_hex(&release.operator_key_hash, "bond release.operator_key_hash")?
-                != parse_b256_hex(
-                    &bond_snapshot.operator_key_hash,
-                    "bond_snapshot.operator_key_hash",
-                )?
-            {
-                return Err(SettlementError::InvalidDispatch(
-                    "bond release operator_key_hash does not match bond snapshot".to_string(),
-                ));
-            }
-        }
-        PreparedBondProofRoot::Impair(impair) => {
-            if parse_b256_hex(&impair.vault_id, "bond impair.vault_id")?
-                != parse_b256_hex(&bond_snapshot.vault_id, "bond_snapshot.vault_id")?
-            {
-                return Err(SettlementError::InvalidDispatch(
-                    "bond impair vault_id does not match bond snapshot".to_string(),
-                ));
-            }
-            if parse_b256_hex(&impair.operator_key_hash, "bond impair.operator_key_hash")?
-                != parse_b256_hex(
-                    &bond_snapshot.operator_key_hash,
-                    "bond_snapshot.operator_key_hash",
-                )?
-            {
-                return Err(SettlementError::InvalidDispatch(
-                    "bond impair operator_key_hash does not match bond snapshot".to_string(),
-                ));
-            }
-            let remaining_collateral = bond_snapshot
-                .locked_minor_units
-                .checked_sub(bond_snapshot.slashed_minor_units)
-                .ok_or_else(|| {
-                    SettlementError::InvalidInput(
-                        "bond snapshot slashed amount exceeds locked collateral".to_string(),
-                    )
-                })?;
-            if impair.slash_amount_minor_units > remaining_collateral {
-                return Err(SettlementError::InvalidInput(
-                    "slash_amount exceeds remaining bond collateral".to_string(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn bond_proof_leaf(
-    config: &SettlementChainConfig,
-    vault_id: B256,
-    operator_key_hash: B256,
-    evidence_hash: B256,
-    action: u8,
-    slash_amount_minor_units: u128,
-    distribution_hash: B256,
-) -> Result<B256, SettlementError> {
-    let chain_id = parse_eip155_chain_id(&config.chain_id)?;
-    let encoded = (
-        keccak256(BOND_PROOF_LEAF_TYPE.as_bytes()),
-        U256::from(chain_id),
-        parse_address(&config.bond_vault_contract, "bond_vault_contract")?,
-        vault_id,
-        operator_key_hash,
-        evidence_hash,
-        U256::from(action),
-        U256::from(slash_amount_minor_units),
-        distribution_hash,
-    )
-        .abi_encode();
-    Ok(keccak256(encoded))
-}
-
-pub(super) fn bond_distribution_hash(beneficiaries: &[Address], shares: &[U256]) -> B256 {
-    let beneficiaries_tail_len = 32 + beneficiaries.len() * 32;
-    let shares_offset = 64 + beneficiaries_tail_len;
-    let mut encoded = Vec::with_capacity(shares_offset + 32 + shares.len() * 32);
-    push_abi_u256(&mut encoded, U256::from(64_u64));
-    push_abi_u256(&mut encoded, U256::from(shares_offset as u64));
-    push_abi_u256(&mut encoded, U256::from(beneficiaries.len() as u64));
-    for beneficiary in beneficiaries {
-        encoded.extend_from_slice(&[0_u8; 12]);
-        encoded.extend_from_slice(beneficiary.as_slice());
-    }
-    push_abi_u256(&mut encoded, U256::from(shares.len() as u64));
-    for share in shares {
-        push_abi_u256(&mut encoded, *share);
-    }
-    keccak256(encoded)
-}
-
-fn validate_bond_impair_distribution(
-    beneficiaries: &[Address],
-    shares: &[U256],
-    slash_amount_minor_units: u128,
-) -> Result<(), SettlementError> {
-    if beneficiaries.is_empty()
-        || beneficiaries.len() > MAX_IMPAIR_BENEFICIARIES
-        || beneficiaries.len() != shares.len()
-        || slash_amount_minor_units == 0
-    {
-        return Err(SettlementError::InvalidInput(
-            "InvalidSlashDistribution".to_string(),
-        ));
-    }
-
-    let mut total = U256::ZERO;
-    for (beneficiary, share) in beneficiaries.iter().zip(shares) {
-        if *beneficiary == Address::ZERO {
-            return Err(SettlementError::InvalidInput(
-                "InvalidSlashDistribution".to_string(),
-            ));
-        }
-        total = total
-            .checked_add(*share)
-            .ok_or_else(|| SettlementError::InvalidInput("InvalidSlashDistribution".to_string()))?;
-    }
-    if total != U256::from(slash_amount_minor_units) {
-        return Err(SettlementError::InvalidInput(
-            "InvalidSlashDistribution".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn push_abi_u256(encoded: &mut Vec<u8>, value: U256) {
-    encoded.extend_from_slice(&value.to_be_bytes::<32>());
-}
-
-pub async fn prepare_dual_sign_release(
-    config: &SettlementChainConfig,
-    dispatch: &Web3SettlementDispatchArtifact,
-    receipt: &ChioReceipt,
-    input: &DualSignReleaseInput,
-) -> Result<PreparedDualSignRelease, SettlementError> {
-    config.validate()?;
-    validate_web3_settlement_dispatch(dispatch)
-        .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    if dispatch.settlement_path != Web3SettlementPath::DualSignature {
-        return Err(SettlementError::Unsupported(
-            "dispatch is not configured for the dual-signature path".to_string(),
-        ));
-    }
-    if !config.kernel_authority.trusts(&receipt.kernel_key) {
-        return Err(SettlementError::Verification(
-            "receipt kernel_key is not a trusted settlement kernel key".to_string(),
-        ));
-    }
-    let verified = receipt
-        .verify_integrity_embedded_key()
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    if !verified {
-        return Err(SettlementError::Verification(
-            "receipt signature verification failed".to_string(),
-        ));
-    }
-    if input.observed_amount != dispatch.settlement_amount {
-        return Err(SettlementError::Unsupported(
-            "dual-signature release is bounded to full settlement on the official stack"
-                .to_string(),
-        ));
-    }
-    let registry_evidence = read_identity_operator_record_at_block(config).await?;
-    let operator_key_hash = parse_b256_hex(
-        &registry_evidence.operator_key_hash,
-        "identity_registry_evidence.operator_key_hash",
-    )?;
-    let settlement_key = parse_address(
-        &registry_evidence.settlement_key,
-        "identity_registry_evidence.settlement_key",
-    )?;
-    if !registry_evidence.active {
-        return Err(SettlementError::InvalidInput(
-            "identity registry operator is not active".to_string(),
-        ));
-    }
-    if registry_evidence.operator_epoch == 0 {
-        return Err(SettlementError::InvalidInput(
-            "operator_epoch must be nonzero".to_string(),
-        ));
-    }
-    let expected_key_hash =
-        parse_b256_hex(&dispatch.operator_key_hash, "dispatch.operator_key_hash")?;
-    if operator_key_hash != expected_key_hash {
-        return Err(SettlementError::InvalidDispatch(
-            "identity registry operator key hash does not match dispatch operator_key_hash"
-                .to_string(),
-        ));
-    }
-    let signer_address =
-        signer_address_from_private_key(input.operator_private_key_hex.expose_secret())?;
-    if settlement_key != signer_address {
-        return Err(SettlementError::InvalidInput(
-            "operator signing key does not match identity registry settlement key".to_string(),
-        ));
-    }
-    let amount_minor_units =
-        scale_chio_amount_to_token_minor_units(&input.observed_amount, config)?;
-    let receipt_hash = keccak256(
-        canonical_json_bytes(&receipt.body())
-            .map_err(|error| SettlementError::Serialization(error.to_string()))?,
-    );
-    let escrow_id = parse_b256_hex(&dispatch.escrow_id, "dispatch.escrow_id")?;
-    let digest = dual_sign_digest(
-        config,
-        &config.escrow_contract,
-        &escrow_id,
-        &receipt_hash,
-        amount_minor_units,
-        registry_evidence.operator_epoch,
-    )?;
-    let signature = sign_digest(input.operator_private_key_hex.expose_secret(), &digest)?;
-
-    let call = IChioEscrow::releaseWithSignatureCall {
-        escrowId: escrow_id,
-        receiptHash: receipt_hash,
-        settledAmount: U256::from(amount_minor_units),
-        operatorEpoch: registry_evidence.operator_epoch,
-        v: signature.v,
-        r: parse_b256_hex(&signature.r, "signature.r")?,
-        s: parse_b256_hex(&signature.s, "signature.s")?,
-    };
-
-    Ok(PreparedDualSignRelease {
+    Ok(PreparedEscrowClaim {
         escrow_id: dispatch.escrow_id.clone(),
-        chain_id: dispatch.chain_id.clone(),
-        receipt_hash: format_b256(receipt_hash),
-        digest: format_b256(digest),
-        operator_epoch: registry_evidence.operator_epoch,
-        identity_registry_evidence_binding: DualSignRegistryEvidenceBinding {
-            identity_registry_contract: config.identity_registry_contract.clone(),
-            operator_address: config.operator_address.clone(),
-            settlement_key: format!("{signer_address:?}"),
-        },
-        identity_registry_evidence: registry_evidence,
-        settlement_amount_minor_units: amount_minor_units,
-        observed_amount: input.observed_amount.clone(),
-        signature,
+        chain_id: config.chain_id.clone(),
         call: PreparedEvmCall {
-            from_address: dispatch.beneficiary_address.clone(),
+            from_address: caller_address.to_string(),
             to_address: config.escrow_contract.clone(),
             data: encode_call(call),
             gas_limit: None,
         },
-    })
-}
-
-async fn read_identity_operator_record_at_block(
-    config: &SettlementChainConfig,
-) -> Result<DualSignRegistryEvidence, SettlementError> {
-    let block = latest_block_header(config).await?;
-    let block_tag = format!("0x{:x}", block.number);
-    let call = IChioIdentityRegistry::getOperatorCall {
-        operator: parse_address(&config.operator_address, "config.operator_address")?,
-    };
-    let raw = eth_call_raw_at_block(
-        config,
-        &PreparedEvmCall {
-            from_address: config.operator_address.clone(),
-            to_address: config.identity_registry_contract.clone(),
-            data: encode_call(call),
-            gas_limit: None,
-        },
-        &block_tag,
-    )
-    .await?;
-    let checked_block = block_header_by_number(config, block.number).await?;
-    if checked_block.hash != block.hash {
-        return Err(SettlementError::Rpc(
-            "identity registry block hash changed before signing".to_string(),
-        ));
-    }
-    let bytes = decode_hex_bytes(&raw)?;
-    let decoded = IChioIdentityRegistry::getOperatorCall::abi_decode_returns(&bytes)
-        .map_err(|error| SettlementError::Rpc(format!("decode getOperator: {error}")))?;
-    Ok(DualSignRegistryEvidence {
-        chain_id: config.chain_id.clone(),
-        identity_registry_contract: config.identity_registry_contract.clone(),
-        operator_address: config.operator_address.clone(),
-        block_number: block.number,
-        block_hash: block.hash,
-        observed_at: block.timestamp,
-        operator_key_hash: format_b256(decoded.edKeyHash),
-        settlement_key: format!("{:?}", decoded.settlementKey),
-        registered_at: decoded.registeredAt,
-        operator_epoch: decoded.operatorEpoch,
-        active: decoded.active,
     })
 }
 
@@ -1302,17 +449,17 @@ pub fn prepare_escrow_refund(
     })
 }
 
-/// Select `operator_subject` from authenticated enrollment for this chain and
-/// operator address, independently of the request, binding and bond issuer.
+/// Lock a bond on the terms of an operator offer verified under the
+/// configured operator `KeyId`, after the bond issuer is verified.
 pub async fn prepare_bond_lock(
     config: &SettlementChainConfig,
     request: &BondLockRequest,
     binding: &SignedWeb3IdentityBinding,
     keys: &(dyn RoleKeyResolver + Sync),
-    operator_subject: &PublicKey,
+    offer: &VerifiedBondOffer,
 ) -> Result<PreparedBondLock, SettlementError> {
     config.validate()?;
-    let pinned = pin_settlement_binding(config, binding, operator_subject, keys)?;
+    let pinned = pin_settlement_binding(config, binding, keys)?;
     if !config.trusted_bond_issuers.contains(&request.bond.signer) {
         return Err(SettlementError::Verification(
             "credit bond issuer is not trusted for this chain".to_string(),
@@ -1332,7 +479,6 @@ pub async fn prepare_bond_lock(
         ));
     }
     let operator_id = ensure_settlement_binding(pinned, Web3KeyBindingPurpose::Settle)?;
-    let operator_key_hash = B256::from(*operator_id.as_bytes());
     if bond.lifecycle_state != CreditBondLifecycleState::Active {
         return Err(SettlementError::InvalidDispatch(
             "bond lifecycle must be active before on-chain lock".to_string(),
@@ -1345,18 +491,23 @@ pub async fn prepare_bond_lock(
         scale_chio_amount_to_token_minor_units(&terms.collateral_amount, config)?;
     let reserve_requirement_minor_units =
         scale_chio_amount_to_token_minor_units(&terms.reserve_requirement_amount, config)?;
-    let bond_terms = IChioBondVault::BondTerms {
-        bondId: hash_string_id(&bond.bond_id),
-        facilityId: hash_string_id(&terms.facility_id),
-        principal: parse_address(&request.principal_address, "principal_address")?,
-        token: parse_address(&config.settlement_token_address, "settlement_token_address")?,
-        collateralAmount: U256::from(collateral_minor_units),
-        reserveRequirementAmount: U256::from(reserve_requirement_minor_units),
-        expiresAt: U256::from(bond.expires_at),
-        reserveRequirementRatioBps: terms.reserve_ratio_bps,
-        operator: parse_address(&config.operator_address, "operator_address")?,
-        operatorKeyHash: operator_key_hash,
-    };
+    let bond_terms = offer.terms();
+    if bond_terms.bondId != hash_string_id(&bond.bond_id)
+        || bond_terms.facilityId != hash_string_id(&terms.facility_id)
+        || bond_terms.principal != parse_address(&request.principal_address, "principal_address")?
+        || bond_terms.token
+            != parse_address(&config.settlement_token_address, "settlement_token_address")?
+        || bond_terms.collateralAmount != U256::from(collateral_minor_units)
+        || bond_terms.reserveRequirementAmount != U256::from(reserve_requirement_minor_units)
+        || bond_terms.expiresAt != U256::from(bond.expires_at)
+        || bond_terms.reserveRequirementRatioBps != terms.reserve_ratio_bps
+        || bond_terms.operatorKeyId != key_id_to_b256(&operator_id)
+    {
+        return Err(SettlementError::InvalidDispatch(
+            "bond offer does not match the verified credit bond and configured operator"
+                .to_string(),
+        ));
+    }
     let derive_call = IChioBondVault::deriveVaultIdCall {
         terms: bond_terms.clone(),
     };
@@ -1375,13 +526,19 @@ pub async fn prepare_bond_lock(
         IChioBondVault::deriveVaultIdCall::abi_decode_returns(&result_bytes).map_err(|error| {
             SettlementError::Serialization(format!("deriveVaultId decode failed: {error}"))
         })?;
+    // The offer's vault id commits to its chain and vault contract.
+    if vault_id != offer.vault_id() {
+        return Err(SettlementError::InvalidDispatch(
+            "bond offer is not for the configured chain and vault contract".to_string(),
+        ));
+    }
     let call_data = encode_call(IChioBondVault::lockBondCall { terms: bond_terms });
 
     Ok(PreparedBondLock {
         vault_id: format_b256(vault_id),
         bond_id_hash: format_b256(hash_string_id(&bond.bond_id)),
         facility_id_hash: format_b256(hash_string_id(&terms.facility_id)),
-        operator_key_hash: format_b256(operator_key_hash),
+        operator_key_id: operator_id,
         collateral_minor_units,
         reserve_requirement_minor_units,
         call: PreparedEvmCall {
@@ -1393,212 +550,98 @@ pub async fn prepare_bond_lock(
     })
 }
 
-pub fn prepare_bond_release(
+
+/// Read the live bond and compare its complete terms and locked collateral
+/// with the verified offer. Fails closed for a settled or withdrawn bond.
+pub async fn confirm_bond_lock(
     config: &SettlementChainConfig,
-    operator_address: &str,
-    bond_snapshot: &EvmBondSnapshot,
-    anchor_proof: &AnchorInclusionProof,
-) -> Result<PreparedBondRelease, SettlementError> {
+    offer: &VerifiedBondOffer,
+) -> Result<EvmBondSnapshot, SettlementError> {
     config.validate()?;
-    ensure_bond_snapshot_live(bond_snapshot, "release")?;
-    verify_anchor_inclusion_proof(anchor_proof)
+    ensure_configured_operator(config, offer.terms().operatorKeyId)?;
+    let vault_id = format_b256(offer.vault_id());
+    let snapshot = read_bond_state(config, &vault_id).await?;
+    offer
+        .ensure_matches_chain(&snapshot.state.terms, snapshot.state.lockedAmount)
         .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    let operator_key_hash =
-        ensure_bond_anchor_matches_config(config, operator_address, bond_snapshot, anchor_proof)?;
-    let (_anchor_proof, _anchor_root, evidence_hash) = proof_components(anchor_proof)?;
-    let proof = singleton_typed_proof();
-    let vault_id = parse_b256_hex(&bond_snapshot.vault_id, "bond_snapshot.vault_id")?;
-    let root = bond_proof_leaf(
-        config,
-        vault_id,
-        operator_key_hash,
-        evidence_hash,
-        BOND_ACTION_RELEASE,
-        0,
-        B256::ZERO,
-    )?;
-    let call = IChioBondVault::releaseBondDetailedCall {
-        vaultId: vault_id,
-        proof: proof.into(),
-        root,
-        evidenceHash: evidence_hash,
-    };
-    Ok(PreparedBondRelease {
-        vault_id: format_b256(vault_id),
-        chain_id: config.chain_id.clone(),
-        operator_key_hash: format_b256(operator_key_hash),
-        evidence_hash: format_b256(evidence_hash),
-        merkle_root: format_b256(root),
-        call: PreparedEvmCall {
-            from_address: operator_address.to_string(),
-            to_address: config.bond_vault_contract.clone(),
-            data: encode_call(call),
-            gas_limit: None,
-        },
-    })
+    let snapshot = bond_snapshot(vault_id, snapshot.observed_at, &snapshot.state)?;
+    if snapshot.settled || snapshot.withdrawn {
+        return Err(SettlementError::InvalidInput(
+            "bond is already settled or withdrawn".to_string(),
+        ));
+    }
+    Ok(snapshot)
 }
 
-pub fn prepare_bond_impair(
+/// Wrap the single settlement authorization of a bond. The whole slash
+/// distribution is fixed before the one authorization is requested.
+pub async fn prepare_bond_settlement(
     config: &SettlementChainConfig,
-    operator_address: &str,
-    bond_snapshot: &EvmBondSnapshot,
-    slash_amount: &MonetaryAmount,
-    beneficiaries: &[String],
-    shares: &[MonetaryAmount],
-    anchor_proof: &AnchorInclusionProof,
-) -> Result<PreparedBondImpair, SettlementError> {
+    offer: &VerifiedBondOffer,
+    authorization: &BondSettlementAuthorization,
+) -> Result<PreparedBondSettlement, SettlementError> {
     config.validate()?;
-    ensure_bond_snapshot_live(bond_snapshot, "impair")?;
-    if beneficiaries.is_empty() || beneficiaries.len() != shares.len() {
-        return Err(SettlementError::InvalidInput(
-            "beneficiaries and shares must be non-empty and aligned".to_string(),
-        ));
-    }
-    if beneficiaries.len() > MAX_IMPAIR_BENEFICIARIES {
-        return Err(SettlementError::InvalidInput(format!(
-            "bond impair beneficiary count must not exceed {MAX_IMPAIR_BENEFICIARIES}"
-        )));
-    }
-    verify_anchor_inclusion_proof(anchor_proof)
+    ensure_configured_operator(config, offer.terms().operatorKeyId)?;
+    verify_bond_settlement_authorization(offer, authorization)
         .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    let operator_key_hash =
-        ensure_bond_anchor_matches_config(config, operator_address, bond_snapshot, anchor_proof)?;
-    let slash_amount_minor_units = scale_chio_amount_to_token_minor_units(slash_amount, config)?;
-    if slash_amount_minor_units == 0 {
+    let snapshot = confirm_bond_lock(config, offer).await?;
+    if snapshot.observed_at > snapshot.expires_at {
         return Err(SettlementError::InvalidInput(
-            "slash_amount must be greater than zero".to_string(),
+            "bond is past expires_at for settlement".to_string(),
         ));
     }
-    let remaining_collateral = bond_snapshot
-        .locked_minor_units
-        .checked_sub(bond_snapshot.slashed_minor_units)
-        .ok_or_else(|| {
-            SettlementError::InvalidInput(
-                "bond snapshot slashed amount exceeds locked collateral".to_string(),
-            )
-        })?;
-    if slash_amount_minor_units > remaining_collateral {
-        return Err(SettlementError::InvalidInput(
-            "slash_amount exceeds remaining bond collateral".to_string(),
-        ));
-    }
-    let mut share_units = Vec::with_capacity(shares.len());
-    let mut total = 0_u128;
-    for share in shares {
-        let scaled = scale_chio_amount_to_token_minor_units(share, config)?;
-        total = total
-            .checked_add(scaled)
-            .ok_or_else(|| SettlementError::InvalidInput("slash shares overflowed".to_string()))?;
-        share_units.push(U256::from(scaled));
-    }
-    if total != slash_amount_minor_units {
-        return Err(SettlementError::InvalidInput(
-            "slash shares must sum to slash_amount".to_string(),
-        ));
-    }
-    let beneficiary_addresses = beneficiaries
-        .iter()
-        .map(|value| parse_address(value, "beneficiary"))
-        .collect::<Result<Vec<_>, _>>()?;
-    validate_bond_impair_distribution(
-        &beneficiary_addresses,
-        &share_units,
-        slash_amount_minor_units,
-    )?;
-    let (_anchor_proof, _anchor_root, evidence_hash) = proof_components(anchor_proof)?;
-    let proof = singleton_typed_proof();
-    let vault_id = parse_b256_hex(&bond_snapshot.vault_id, "bond_snapshot.vault_id")?;
-    let distribution_hash = bond_distribution_hash(&beneficiary_addresses, &share_units);
-    let root = bond_proof_leaf(
-        config,
-        vault_id,
-        operator_key_hash,
-        evidence_hash,
-        BOND_ACTION_IMPAIR,
-        slash_amount_minor_units,
-        distribution_hash,
-    )?;
-    let call = IChioBondVault::impairBondDetailedCall {
-        vaultId: vault_id,
-        slashAmount: U256::from(slash_amount_minor_units),
-        beneficiaries: beneficiary_addresses,
-        shares: share_units,
-        proof: proof.into(),
-        root,
-        evidenceHash: evidence_hash,
-    };
-    Ok(PreparedBondImpair {
-        vault_id: format_b256(vault_id),
+    Ok(PreparedBondSettlement {
+        vault_id: format_b256(authorization.vault_id),
         chain_id: config.chain_id.clone(),
-        operator_key_hash: format_b256(operator_key_hash),
-        evidence_hash: format_b256(evidence_hash),
-        merkle_root: format_b256(root),
-        slash_amount_minor_units,
-        call: PreparedEvmCall {
-            from_address: operator_address.to_string(),
-            to_address: config.bond_vault_contract.clone(),
-            data: encode_call(call),
-            gas_limit: None,
-        },
-    })
-}
-
-pub fn prepare_bond_proof_root_publication(
-    config: &SettlementChainConfig,
-    bond_snapshot: &EvmBondSnapshot,
-    prepared_root: PreparedBondProofRoot<'_>,
-    checkpoint_seq: u64,
-    batch_seq: u64,
-) -> Result<PreparedRootPublication, SettlementError> {
-    config.validate()?;
-    if prepared_root.chain_id() != config.chain_id {
-        return Err(SettlementError::InvalidInput(
-            "prepared bond proof chain_id does not match settlement config".to_string(),
-        ));
-    }
-    if checkpoint_seq == 0 || batch_seq == 0 {
-        return Err(SettlementError::InvalidInput(
-            "bond root publication sequence values must be non-zero".to_string(),
-        ));
-    }
-    validate_bond_snapshot_matches_prepared_root(bond_snapshot, prepared_root)?;
-    let (merkle_root, operator_key_hash) = validate_bond_prepared_root(config, prepared_root)?;
-    if operator_key_hash == B256::ZERO {
-        return Err(SettlementError::InvalidInput(
-            "operator_key_hash must not be zero".to_string(),
-        ));
-    }
-    let call = IChioRootRegistry::publishRootCall {
-        operator: parse_address(&config.operator_address, "operator_address")?,
-        merkleRoot: merkle_root,
-        checkpointSeq: checkpoint_seq,
-        batchStartSeq: batch_seq,
-        batchEndSeq: batch_seq,
-        treeSize: 1,
-        operatorKeyHash: operator_key_hash,
-    };
-    Ok(PreparedRootPublication {
+        evidence_hash: format_b256(authorization.evidence_hash),
+        slash_amount_minor_units: u256_to_u128(authorization.slash_amount, "slash amount")?,
         call: PreparedEvmCall {
             from_address: config.operator_address.clone(),
-            to_address: config.root_registry_contract.clone(),
-            data: encode_call(call),
+            to_address: config.bond_vault_contract.clone(),
+            data: format!("0x{}", hex::encode(&authorization.calldata)),
             gas_limit: None,
         },
     })
 }
 
-pub fn prepare_bond_expiry(
+/// Return the unslashed collateral to the principal after settlement or expiry.
+pub fn prepare_bond_withdraw(
     config: &SettlementChainConfig,
     vault_id: &str,
     caller_address: &str,
-) -> Result<PreparedBondExpiry, SettlementError> {
+) -> Result<PreparedBondWithdraw, SettlementError> {
     config.validate()?;
-    let call = IChioBondVault::expireReleaseCall {
+    let call = IChioBondVault::withdrawCall {
         vaultId: parse_b256_hex(vault_id, "vault_id")?,
     };
-    Ok(PreparedBondExpiry {
+    Ok(PreparedBondWithdraw {
         vault_id: vault_id.to_string(),
         chain_id: config.chain_id.clone(),
+        call: PreparedEvmCall {
+            from_address: caller_address.to_string(),
+            to_address: config.bond_vault_contract.clone(),
+            data: encode_call(call),
+            gas_limit: None,
+        },
+    })
+}
+
+/// Pay one beneficiary's credited share of a settled bond. Anyone may send it.
+pub fn prepare_bond_claim(
+    config: &SettlementChainConfig,
+    vault_id: &str,
+    beneficiary_address: &str,
+    caller_address: &str,
+) -> Result<PreparedBondClaim, SettlementError> {
+    config.validate()?;
+    let call = IChioBondVault::claimCall {
+        vaultId: parse_b256_hex(vault_id, "vault_id")?,
+        beneficiary: parse_address(beneficiary_address, "beneficiary_address")?,
+    };
+    Ok(PreparedBondClaim {
+        vault_id: vault_id.to_string(),
+        chain_id: config.chain_id.clone(),
+        beneficiary_address: beneficiary_address.to_string(),
         call: PreparedEvmCall {
             from_address: caller_address.to_string(),
             to_address: config.bond_vault_contract.clone(),
@@ -1644,7 +687,7 @@ fn reject_guarded_money_exit_selector(call: &PreparedEvmCall) -> Result<(), Sett
             .any(|guarded| selector == guarded)
     }) {
         return Err(SettlementError::Unsupported(
-            "root publication, escrow release, escrow refund, and bond exits require a durable publisher"
+            "escrow release, escrow refund, bond settlement and bond withdraw require a durable publisher"
                 .to_owned(),
         ));
     }
@@ -1757,13 +800,6 @@ async fn latest_block_header(
     block_header_by_tag(config, "latest").await
 }
 
-async fn block_header_by_number(
-    config: &SettlementChainConfig,
-    block_number: u64,
-) -> Result<EvmBlockHeader, SettlementError> {
-    block_header_by_tag(config, &format!("0x{block_number:x}")).await
-}
-
 async fn block_header_by_tag(
     config: &SettlementChainConfig,
     block_tag: &str,
@@ -1794,10 +830,11 @@ async fn block_header_by_tag(
     })
 }
 
-pub async fn read_escrow_snapshot(
+
+async fn read_escrow_state(
     config: &SettlementChainConfig,
     escrow_id: &str,
-) -> Result<EscrowSnapshot, SettlementError> {
+) -> Result<IChioEscrow::getEscrowReturn, SettlementError> {
     let call = IChioEscrow::getEscrowCall {
         escrowId: parse_b256_hex(escrow_id, "escrow_id")?,
     };
@@ -1812,31 +849,53 @@ pub async fn read_escrow_snapshot(
     )
     .await?;
     let bytes = decode_hex_bytes(&raw)?;
-    let decoded = IChioEscrow::getEscrowCall::abi_decode_returns(&bytes).map_err(|error| {
+    IChioEscrow::getEscrowCall::abi_decode_returns(&bytes).map_err(|error| {
         SettlementError::Serialization(format!("getEscrow decode failed: {error}"))
-    })?;
-    let deposited_minor_units = u256_to_u128(decoded.deposited, "escrow.deposited")?;
-    let released_minor_units = u256_to_u128(decoded.released, "escrow.released")?;
-    Ok(EscrowSnapshot {
-        escrow_id: escrow_id.to_string(),
-        depositor_address: format!("{:?}", decoded.terms.depositor),
-        beneficiary_address: format!("{:?}", decoded.terms.beneficiary),
-        deadline: decoded.terms.deadline.to::<u64>(),
-        deposited_minor_units,
-        released_minor_units,
-        refunded: decoded.refunded,
-        remaining_minor_units: deposited_minor_units.saturating_sub(released_minor_units),
     })
 }
 
-pub async fn read_bond_snapshot(
+fn escrow_snapshot(
+    escrow_id: String,
+    state: &IChioEscrow::getEscrowReturn,
+) -> Result<EscrowSnapshot, SettlementError> {
+    let deposited_minor_units = u256_to_u128(state.deposited, "escrow.deposited")?;
+    let released_minor_units = u256_to_u128(state.released, "escrow.released")?;
+    let remaining_minor_units = deposited_minor_units
+        .checked_sub(released_minor_units)
+        .ok_or_else(|| SettlementError::Rpc("escrow released exceeds deposited".to_string()))?;
+    Ok(EscrowSnapshot {
+        escrow_id,
+        depositor_address: format!("{:?}", state.terms.depositor),
+        beneficiary_address: format!("{:?}", state.terms.beneficiary),
+        deadline: u256_to_u64(state.terms.deadline, "escrow.terms.deadline")?,
+        deposited_minor_units,
+        released_minor_units,
+        settled: state.settled,
+        claimed: state.claimed,
+        refunded: state.refunded,
+        remaining_minor_units,
+    })
+}
+
+pub async fn read_escrow_snapshot(
+    config: &SettlementChainConfig,
+    escrow_id: &str,
+) -> Result<EscrowSnapshot, SettlementError> {
+    let state = read_escrow_state(config, escrow_id).await?;
+    escrow_snapshot(escrow_id.to_string(), &state)
+}
+
+struct BondState {
+    observed_at: u64,
+    state: IChioBondVault::getBondReturn,
+}
+
+async fn read_bond_state(
     config: &SettlementChainConfig,
     vault_id: &str,
-) -> Result<EvmBondSnapshot, SettlementError> {
+) -> Result<BondState, SettlementError> {
     let block = latest_block_header(config).await?;
-    let block_number = block.number;
-    let observed_at = block.timestamp;
-    let block_tag = format!("0x{block_number:x}");
+    let block_tag = format!("0x{:x}", block.number);
     let call = IChioBondVault::getBondCall {
         vaultId: parse_b256_hex(vault_id, "vault_id")?,
     };
@@ -1852,23 +911,42 @@ pub async fn read_bond_snapshot(
     )
     .await?;
     let bytes = decode_hex_bytes(&raw)?;
-    let decoded = IChioBondVault::getBondCall::abi_decode_returns(&bytes).map_err(|error| {
+    let state = IChioBondVault::getBondCall::abi_decode_returns(&bytes).map_err(|error| {
         SettlementError::Serialization(format!("getBond decode failed: {error}"))
     })?;
+    Ok(BondState {
+        observed_at: block.timestamp,
+        state,
+    })
+}
+
+fn bond_snapshot(
+    vault_id: String,
+    observed_at: u64,
+    state: &IChioBondVault::getBondReturn,
+) -> Result<EvmBondSnapshot, SettlementError> {
     Ok(EvmBondSnapshot {
-        vault_id: vault_id.to_string(),
-        principal_address: format!("{:?}", decoded.terms.principal),
-        operator_key_hash: format_b256(decoded.terms.operatorKeyHash),
-        expires_at: decoded.terms.expiresAt.to::<u64>(),
+        vault_id,
+        principal_address: format!("{:?}", state.terms.principal),
+        operator_key_id: KeyId::from_bytes(state.terms.operatorKeyId.0),
+        expires_at: u256_to_u64(state.terms.expiresAt, "bond.terms.expiresAt")?,
         observed_at,
-        locked_minor_units: u256_to_u128(decoded.lockedAmount, "bond.lockedAmount")?,
+        locked_minor_units: u256_to_u128(state.lockedAmount, "bond.lockedAmount")?,
         reserve_requirement_minor_units: u256_to_u128(
-            decoded.terms.reserveRequirementAmount,
+            state.terms.reserveRequirementAmount,
             "bond.terms.reserveRequirementAmount",
         )?,
-        reserve_requirement_ratio_bps: decoded.terms.reserveRequirementRatioBps,
-        slashed_minor_units: u256_to_u128(decoded.slashedAmount, "bond.slashedAmount")?,
-        released: decoded.released,
-        expired: decoded.expired,
+        reserve_requirement_ratio_bps: state.terms.reserveRequirementRatioBps,
+        slashed_minor_units: u256_to_u128(state.slashedAmount, "bond.slashedAmount")?,
+        settled: state.settled,
+        withdrawn: state.withdrawn,
     })
+}
+
+pub async fn read_bond_snapshot(
+    config: &SettlementChainConfig,
+    vault_id: &str,
+) -> Result<EvmBondSnapshot, SettlementError> {
+    let bond = read_bond_state(config, vault_id).await?;
+    bond_snapshot(vault_id.to_string(), bond.observed_at, &bond.state)
 }

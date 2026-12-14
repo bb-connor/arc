@@ -1,9 +1,7 @@
 use chio_core::web3::anchors::{AnchorInclusionProof, OracleConversionEvidence};
 use chio_core::web3::settlement::{
-    validate_web3_settlement_execution_receipt, Web3SettlementDispatchArtifact,
-    Web3SettlementExecutionReceiptArtifact, Web3SettlementIdentityRegistryEvidence,
-    Web3SettlementIdentityRegistryEvidenceBinding, Web3SettlementLifecycleState,
-    CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
+    Web3SettlementDispatchArtifact, Web3SettlementExecutionReceiptArtifact,
+    Web3SettlementLifecycleState, CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
 };
 use chio_egress_contract::{client_builder_with_contract, send_with_contract};
 use serde::{Deserialize, Serialize};
@@ -12,6 +10,7 @@ use serde_json::{json, Value};
 use crate::evm::{
     confirm_transaction, read_bond_snapshot, read_escrow_snapshot,
     scale_token_minor_units_to_chio_amount, EscrowSnapshot, EvmBondSnapshot, EvmTransactionReceipt,
+    SettlementReceiptTrust,
 };
 use crate::{SettlementChainConfig, SettlementError};
 
@@ -51,7 +50,7 @@ pub enum SettlementRecoveryAction {
     ResubmitAfterReorg,
     ExecuteRefund,
     ManualReview,
-    ExpireBond,
+    WithdrawBond,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,8 +94,6 @@ pub struct ExecutionProjectionInput<'a> {
     pub observed_at: Option<u64>,
     pub observed_amount: chio_core::capability::scope::MonetaryAmount,
     pub anchor_proof: Option<&'a AnchorInclusionProof>,
-    pub identity_registry_evidence: Option<Web3SettlementIdentityRegistryEvidence>,
-    pub identity_registry_evidence_binding: Option<Web3SettlementIdentityRegistryEvidenceBinding>,
     pub oracle_evidence: Option<&'a OracleConversionEvidence>,
     pub failure_reason: Option<String>,
     pub reversal_of: Option<String>,
@@ -152,6 +149,7 @@ pub async fn inspect_finality_for_receipt(
 
 pub async fn project_escrow_execution_receipt(
     config: &SettlementChainConfig,
+    trust: SettlementReceiptTrust<'_>,
     input: ExecutionProjectionInput<'_>,
 ) -> Result<EscrowExecutionProjection, SettlementError> {
     let escrow_snapshot = read_escrow_snapshot(config, &input.dispatch.escrow_id).await?;
@@ -219,16 +217,15 @@ pub async fn project_escrow_execution_receipt(
         lifecycle_state,
         settlement_reference: input.settlement_reference,
         reconciled_anchor_proof: input.anchor_proof.cloned(),
-        identity_registry_evidence: input.identity_registry_evidence,
-        identity_registry_evidence_binding: input.identity_registry_evidence_binding,
+        identity_registry_evidence: None,
+        identity_registry_evidence_binding: None,
         oracle_evidence: input.oracle_evidence.cloned(),
         settled_amount,
         reversal_of: input.reversal_of.clone(),
         failure_reason,
         note: input.note.clone(),
     };
-    validate_web3_settlement_execution_receipt(&receipt)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    trust.validate(&receipt)?;
 
     let recovery_action = recovery_action_for_projection(finality.status, lifecycle_state);
 
@@ -246,24 +243,20 @@ pub async fn observe_bond(
 ) -> Result<BondLifecycleObservation, SettlementError> {
     let snapshot = read_bond_snapshot(config, vault_id).await?;
     let time_expired = snapshot.observed_at > snapshot.expires_at;
-    let status = if snapshot.expired || time_expired {
-        BondLifecycleStatus::Expired
-    } else if snapshot.released {
-        BondLifecycleStatus::Released
-    } else if snapshot.slashed_minor_units > 0 {
+    // A bond settles once. Withdraw returns the remainder after settlement or expiry.
+    let status = if snapshot.settled && snapshot.slashed_minor_units > 0 {
         BondLifecycleStatus::Impaired
+    } else if snapshot.settled || snapshot.withdrawn {
+        BondLifecycleStatus::Released
+    } else if time_expired {
+        BondLifecycleStatus::Expired
     } else {
         BondLifecycleStatus::Active
     };
-    let recovery_action = if time_expired && !snapshot.expired {
-        Some(SettlementRecoveryAction::ExpireBond)
-    } else if matches!(
-        status,
-        BondLifecycleStatus::Active | BondLifecycleStatus::Expired
-    ) {
-        None
+    let recovery_action = if !snapshot.withdrawn && (snapshot.settled || time_expired) {
+        Some(SettlementRecoveryAction::WithdrawBond)
     } else {
-        Some(SettlementRecoveryAction::ManualReview)
+        None
     };
     Ok(BondLifecycleObservation {
         chain_id: config.chain_id.clone(),
@@ -396,11 +389,13 @@ fn lifecycle_state_for_projection(
     if finality_status != SettlementFinalityStatus::Finalized {
         return Web3SettlementLifecycleState::EscrowLocked;
     }
-    if escrow_snapshot.refunded {
-        return Web3SettlementLifecycleState::TimedOut;
-    }
-    if escrow_snapshot.released_minor_units == 0 {
-        Web3SettlementLifecycleState::Failed
+    // A refund after settlement returns only the unreleased remainder.
+    if !escrow_snapshot.settled {
+        if escrow_snapshot.refunded {
+            Web3SettlementLifecycleState::TimedOut
+        } else {
+            Web3SettlementLifecycleState::Failed
+        }
     } else if escrow_snapshot.released_minor_units < escrow_snapshot.deposited_minor_units {
         Web3SettlementLifecycleState::PartiallySettled
     } else {
