@@ -267,8 +267,9 @@ impl ChioKernel {
     }
 
     /// Select once at admission and retain this snapshot until completion.
+    /// A host passes it to [`Self::reload_authorities`] as the original.
     #[must_use]
-    pub(crate) fn authority_snapshot(&self) -> Arc<KernelAuthoritySnapshot> {
+    pub fn authority_snapshot(&self) -> Arc<KernelAuthoritySnapshot> {
         select_request(&self.authorities)
     }
 
@@ -280,9 +281,20 @@ impl ChioKernel {
         LocalCapabilityAuthority::new_with_clock(snapshot, self.clock.clone())
     }
 
-    /// Publish only against the exact snapshot used to prepare this change.
-    /// A stale writer must reconsider the new policy before attempting again.
-    pub(crate) fn reload_authorities(
+    /// Rotate the kernel's signing slots and trust policy (w3a D2).
+    ///
+    /// The host builds the complete candidate, validated as at construction,
+    /// and publishes it only against `original`, the snapshot it read with
+    /// [`Self::authority_snapshot`]. If another writer published first, this
+    /// fails and the host must reconsider the new policy before retrying.
+    /// Requests admitted before the swap finish under their own snapshot.
+    /// Old keys verify afterwards only when listed in `verify_only_keys` (D4).
+    ///
+    /// # Errors
+    /// Refuses an invalid candidate, a stale `original`, or a Receipt slot
+    /// the installed settlement drain does not accept. On error the previous
+    /// snapshot keeps serving.
+    pub fn reload_authorities(
         &self,
         original: &Arc<KernelAuthoritySnapshot>,
         authorities: Arc<KernelAuthorities>,
