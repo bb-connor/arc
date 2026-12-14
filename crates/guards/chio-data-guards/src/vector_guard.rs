@@ -757,15 +757,15 @@ mod tests {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-vector-guard".into(),
-                issuer: kp.public_key(),
-                subject: kp.public_key(),
+                issuer: kp.public_key().id(),
+                subject: Keypair::generate().public_key().id(),
                 scope: ChioScope::default(),
                 issued_at: 0,
                 expires_at: u64::MAX,
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &kp,
+            &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(kp.clone())),
         )
         .unwrap()
     }

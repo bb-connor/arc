@@ -7,7 +7,10 @@ use std::str::FromStr;
 use oci_distribution::client::{Config, ImageLayer, PushResponse};
 use oci_distribution::manifest::{OciImageManifest, OCI_IMAGE_MEDIA_TYPE};
 use oci_distribution::Reference;
+use chio_core_types::crypto::KeyId;
+use chio_wasm_guards::SignedWasmModule;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::oci::{
     has_explicit_registry, has_explicit_tag, GuardRegistryClient, GuardRegistryError,
@@ -22,8 +25,8 @@ pub const GUARD_WIT_WORLD: &str = "chio:guard/guard@0.2.0";
 pub const GUARD_LAYER_ROLE_ANNOTATION: &str = "org.chio.layer.role";
 /// Manifest annotation key for the WIT world.
 pub const GUARD_WIT_WORLD_ANNOTATION: &str = "org.chio.guard.wit_world";
-/// Manifest annotation key for the Sigstore signer subject.
-pub const GUARD_SIGNER_SUBJECT_ANNOTATION: &str = "org.chio.guard.signer_subject";
+/// Schema version of the closed guard config blob.
+pub const GUARD_CONFIG_SCHEMA_VERSION: &str = "chio.guard.config.v2";
 /// OCI image manifest media type required by the Chio guard artifact schema.
 pub const GUARD_OCI_MANIFEST_MEDIA_TYPE: &str = OCI_IMAGE_MEDIA_TYPE;
 
@@ -86,15 +89,26 @@ impl FromStr for GuardPublishRef {
     }
 }
 
-/// JSON config blob stored in the OCI artifact config descriptor.
+/// JSON config blob stored in the OCI artifact config descriptor
+/// (`chio.guard.config.v2`).
+///
+/// The config is closed: unknown members, including the retired
+/// `signer_public_key`, are refused. It carries the publisher's `signer` and
+/// the exact signed module statement (`module_signature`), so a pulled
+/// artifact brings its own signature. Neither member is trusted: admission
+/// resolves `signer` against host `trusted_guard_module_keys` and verifies
+/// `module_signature` over the cached module bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GuardArtifactConfig {
-    /// Schema version discriminator.
+    /// Schema version discriminator. Always [`GUARD_CONFIG_SCHEMA_VERSION`].
     pub schema_version: String,
     /// WIT world compiled by the guard component.
     pub wit_world: String,
-    /// Ed25519 signer public key encoded as `ed25519:<base64>`.
-    pub signer_public_key: String,
+    /// Key id of the publisher that signed `module_signature`.
+    pub signer: KeyId,
+    /// The signed module statement and its ML-DSA-87 signature.
+    pub module_signature: SignedWasmModule,
     /// Runtime fuel limit.
     pub fuel_limit: u64,
     /// Runtime memory limit in bytes.
@@ -104,21 +118,68 @@ pub struct GuardArtifactConfig {
 }
 
 impl GuardArtifactConfig {
-    /// Build a config blob for the current guard WIT world.
+    /// Build a config blob for the current guard WIT world. The config
+    /// signer is taken from the signed statement, so the two cannot differ.
     pub fn new(
-        signer_public_key: impl Into<String>,
+        module_signature: SignedWasmModule,
         fuel_limit: u64,
         memory_limit_bytes: u64,
         epoch_id_seed: impl Into<String>,
     ) -> Self {
         Self {
-            schema_version: "chio.guard.config.v1".to_owned(),
+            schema_version: GUARD_CONFIG_SCHEMA_VERSION.to_owned(),
             wit_world: GUARD_WIT_WORLD.to_owned(),
-            signer_public_key: signer_public_key.into(),
+            signer: module_signature.signer,
+            module_signature,
             fuel_limit,
             memory_limit_bytes,
             epoch_id_seed: epoch_id_seed.into(),
         }
+    }
+
+    /// Decode config bytes strictly and check their internal consistency.
+    ///
+    /// Refuses unknown, duplicate and missing members, a schema version
+    /// other than [`GUARD_CONFIG_SCHEMA_VERSION`], a WIT world other than
+    /// [`GUARD_WIT_WORLD`] and a `signer` that differs from the statement
+    /// signer. This does not verify the signature.
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let config: Self = crate::input::external(bytes)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Check the internal consistency rules of [`Self::decode`].
+    pub fn validate(&self) -> Result<()> {
+        if self.schema_version != GUARD_CONFIG_SCHEMA_VERSION {
+            return Err(GuardRegistryError::GuardConfigInvalid(format!(
+                "schema_version must be {GUARD_CONFIG_SCHEMA_VERSION}"
+            )));
+        }
+        if self.wit_world != GUARD_WIT_WORLD {
+            return Err(GuardRegistryError::GuardConfigInvalid(format!(
+                "wit_world must be {GUARD_WIT_WORLD}"
+            )));
+        }
+        if self.signer != self.module_signature.signer {
+            return Err(GuardRegistryError::GuardConfigSignerMismatch {
+                config: self.signer.to_hex(),
+                statement: self.module_signature.signer.to_hex(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Check that the signed statement names the exact module bytes.
+    pub(crate) fn ensure_names_module(&self, module: &[u8]) -> Result<()> {
+        let actual = format!("{:x}", Sha256::digest(module));
+        if self.module_signature.module_hash != actual {
+            return Err(GuardRegistryError::GuardModuleAdmissionDigestMismatch {
+                expected: self.module_signature.module_hash.clone(),
+                actual,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -133,8 +194,6 @@ pub struct GuardPublishArtifactInput {
     pub manifest: Vec<u8>,
     /// Config blob fields.
     pub config: GuardArtifactConfig,
-    /// Optional Sigstore signer subject annotation.
-    pub signer_subject: Option<String>,
 }
 
 /// Built artifact data ready for an OCI registry push.
@@ -150,7 +209,13 @@ pub struct GuardPublishArtifact {
 
 impl GuardPublishArtifact {
     /// Build the publish artifact without performing any network I/O.
+    ///
+    /// Refuses a config that fails [`GuardArtifactConfig::validate`] or whose
+    /// signed statement does not name the exact module bytes. This does not
+    /// verify the signature; the publisher signs and every loader verifies.
     pub fn build(input: GuardPublishArtifactInput) -> Result<Self> {
+        input.config.validate()?;
+        input.config.ensure_names_module(&input.module)?;
         let config_bytes = serde_json::to_vec(&input.config)?;
         let config = Config::new(config_bytes, GUARD_CONFIG_MEDIA_TYPE.to_owned(), None);
 
@@ -168,13 +233,10 @@ impl GuardPublishArtifact {
             ),
         ];
 
-        let mut annotations = HashMap::from([(
+        let annotations = HashMap::from([(
             GUARD_WIT_WORLD_ANNOTATION.to_owned(),
             input.config.wit_world.clone(),
         )]);
-        if let Some(signer_subject) = input.signer_subject {
-            annotations.insert(GUARD_SIGNER_SUBJECT_ANNOTATION.to_owned(), signer_subject);
-        }
 
         let mut manifest = OciImageManifest::build(&layers, &config, Some(annotations));
         manifest.media_type = Some(GUARD_OCI_MANIFEST_MEDIA_TYPE.to_owned());
