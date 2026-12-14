@@ -60,7 +60,6 @@ const NO_IN_PROCESS_SMOKE_TARGETS: &[&str] = &[
     "manifest_roundtrip",
     "revocation_oracle_merkle",
     // These optional targets run through their scheduled, feature-enabled binaries.
-    "response_authority_protocol",
     "response_lifecycle",
 ];
 
