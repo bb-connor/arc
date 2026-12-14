@@ -99,7 +99,7 @@ fn make_request(request_id: &str, capability: &CapabilityToken) -> ToolCallReque
         capability: capability.clone(),
         tool_name: "echo".to_string(),
         server_id: "srv".to_string(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         arguments: serde_json::json!({ "payload": "hello" }),
         dpop_proof: None,
         execution_nonce: None,
@@ -151,7 +151,13 @@ fn receipt_records_w3c_otel_trace_and_span_ids() -> Result<(), Box<dyn Error>> {
     )?;
 
     assert_eq!(response.verdict, Verdict::Allow);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    let receipt_key = kernel
+        .authority_snapshot()
+        .authorities()
+        .receipt()?
+        .public_key()
+        .map_err(|error| format!("kernel Receipt key is unreadable: {error:?}"))?;
+    assert!(response.receipt.verify_signature(&receipt_key)?);
 
     let metadata = response
         .receipt

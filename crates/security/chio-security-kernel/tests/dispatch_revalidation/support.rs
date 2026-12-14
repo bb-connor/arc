@@ -314,14 +314,14 @@ pub(super) fn run(
     let security = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
         TenantId::new("overlay-tenant").test_unwrap(),
         chio_security_types::ports::SessionId::new("overlay-session").test_unwrap(),
-        PrincipalId::new(subject.public_key().to_hex()).test_unwrap(),
+        PrincipalId::new(subject.public_key().id().to_hex()).test_unwrap(),
         IsolationEpochId::new("overlay-epoch").test_unwrap(),
         LineageId::new(capability.id.clone()).test_unwrap(),
         1,
     ));
     let request = ToolCallRequest {
         request_id: "overlay-request".into(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         capability,
         tool_name: "read".into(),
         server_id: "overlay-server".into(),

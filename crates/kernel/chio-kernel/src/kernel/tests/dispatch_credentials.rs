@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::authoritative_spend::PresentedNonceView;
@@ -1137,6 +1138,7 @@ fn nested_url_elicitation_commits_credentials_fail_closed() -> Result<(), Box<dy
     let mut client = NoopNestedFlowClient;
 
     let result = fixture.kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&fixture.kernel.authority_snapshot()),
         &context,
         &fixture.request,
         &mut client,
@@ -1237,6 +1239,7 @@ fn nested_url_elicitation_does_not_attempt_credential_rollback_after_dispatch(
     let mut client = NoopNestedFlowClient;
 
     let result = fixture.kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&fixture.kernel.authority_snapshot()),
         &context,
         &fixture.request,
         &mut client,
@@ -1476,8 +1479,13 @@ fn nested_late_approval_replay_rolls_back_credentials_and_dispatch_claim(
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let mut client = NoopNestedFlowClient;
 
-    let response =
-        kernel.evaluate_tool_call_with_nested_flow_client(&context, &request, &mut client, None)?;
+    let response = kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&kernel.authority_snapshot()),
+        &context,
+        &request,
+        &mut client,
+        None,
+    )?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     kernel.request_session_cancellation(&session_id, &context.request_id)?;
@@ -1551,6 +1559,7 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
     let error = fixture
         .kernel
         .evaluate_tool_call_with_nested_flow_client_async(
+            EvaluationAuthority::local(&fixture.kernel.authority_snapshot()),
             &context,
             &fixture.request,
             &mut client,
@@ -1642,7 +1651,13 @@ async fn nested_revocation_during_dispatch_prevents_allow_finalization(
     let evaluation = tokio::spawn(async move {
         let mut client = NoopNestedFlowClient;
         evaluation_kernel
-            .evaluate_tool_call_with_nested_flow_client_async(&context, &request, &mut client, None)
+            .evaluate_tool_call_with_nested_flow_client_async(
+                EvaluationAuthority::local(&evaluation_kernel.authority_snapshot()),
+                &context,
+                &request,
+                &mut client,
+                None,
+            )
             .await
     });
 

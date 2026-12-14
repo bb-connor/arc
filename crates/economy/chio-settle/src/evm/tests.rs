@@ -1256,7 +1256,7 @@ async fn prepare_web3_escrow_dispatch_derives_expected_identity() {
         format_b256(hash_string_id("cap-escrow-unit"))
     );
     assert_eq!(prepared.call.to_address, config.escrow_contract);
-    assert_eq!(prepared.commitment().lane_kind, "evm_merkle_proof");
+    assert_eq!(prepared.commitment().lane_kind, "evm_release_authorization");
     assert_eq!(requests[0]["method"], "eth_call");
 }
 

@@ -81,7 +81,6 @@ fn native_conformance_suite_runs_against_fixture() {
             output_dir.join("trace-attenuation-negative.ndjson"),
         ),
         trace_freshness_negative_output: Some(output_dir.join("trace-freshness-negative.ndjson")),
-        trace_observer_key_output: Some(output_dir.join("trace-key.txt")),
     };
 
     let summary = run_native_conformance_suite(&options).expect("run native suite");
@@ -95,23 +94,37 @@ fn native_conformance_suite_runs_against_fixture() {
         .iter()
         .all(|result| result.status == NativeStatus::Pass));
 
+    // The trace is unsigned diagnostic output. It decodes without any key,
+    // but it cannot project under a Receipt pin the harness did not enroll.
     let trace_path = summary.trace_output.expect("trace output");
-    let trace_key_path = summary
-        .trace_observer_key_output
-        .expect("trace observer key output");
     let trace = fs::read(trace_path).expect("read trace");
-    let trusted_key = chio_core::crypto::PublicKey::from_hex(
-        fs::read_to_string(trace_key_path)
-            .expect("read trace key")
-            .trim(),
+    let observations =
+        chio_trace_validate::decode_observations(&trace).expect("decode native trace");
+    let revokes = observations
+        .observations()
+        .iter()
+        .filter(|observation| {
+            matches!(
+                observation.body.event,
+                chio_trace_validate::ObservationEvent::Revoke { .. }
+            )
+        })
+        .count();
+    assert_eq!(revokes, 1);
+    let stranger = chio_core::crypto::Keypair::generate().public_key();
+    let stranger_pins = chio_kernel::receipt_store::TrustedKernelKeys::new(
+        [stranger.clone()],
+        &chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Receipt,
+            stranger,
+        )])
+        .expect("stranger pin"),
     )
-    .expect("parse trace key");
-    let observations = chio_trace_validate::decode_observations(&trace, &[trusted_key])
-        .expect("decode native trace");
-    let projection =
-        chio_trace_validate::project_revocation_trace(&observations).expect("project native trace");
-    assert_eq!(projection.action_coverage().revoke, 1);
-    assert_eq!(projection.action_coverage().post_revocation_evaluate, 1);
+    .expect("stranger receipt pins");
+    assert!(
+        chio_trace_validate::project_revocation_trace(&observations, &stranger_pins).is_err(),
+        "a trace must not project under a Receipt pin it was not produced under"
+    );
 
     let report = fs::read_to_string(summary.report_output).expect("read report");
     assert!(report.contains("Chio Native Conformance Report"));

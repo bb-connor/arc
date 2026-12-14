@@ -85,10 +85,13 @@ fn public_original_scope_uses_the_installed_sqlite_authority_without_admission(
         chio_test_support::clock::clock(),
     )?;
     let operations = Arc::new(authority.admission_operation_store());
+    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
     kernel.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins,
     )?;
     let installed = kernel
         .durable_admission_store_uuid()

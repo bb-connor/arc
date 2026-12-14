@@ -78,13 +78,16 @@ fn paid_kernel(
     authority: &SqliteAuthorityStore,
     facts: &Arc<PricingFacts>,
     invocations: &Arc<AtomicU64>,
+    origins: &Arc<RetainedTestOrigins>,
 ) -> Result<ChioKernel, Box<dyn Error>> {
     let mut kernel =
-        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock())?;
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_payment_adapter(Box::new(TracedCapture(facts.clone())));
@@ -115,6 +118,7 @@ fn crash_at_resolved_then_recover(
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
     let (_temp, database, locks) = provision()?;
     let keypair = Keypair::generate();
+    let origins = RetainedTestOrigins::new();
     let invocations = Arc::new(AtomicU64::new(0));
     let facts = Arc::new(PricingFacts::default());
     facts.rate.store(10, Ordering::SeqCst);
@@ -128,7 +132,7 @@ fn crash_at_resolved_then_recover(
             chio_test_support::clock::clock(),
         )?;
         let fence = authority.mutation_fence();
-        let mut kernel = paid_kernel(keypair.clone(), &authority, &facts, &invocations)?;
+        let mut kernel = paid_kernel(keypair.clone(), &authority, &facts, &invocations, &origins)?;
         let agent = Keypair::generate();
         let capability = kernel.issue_capability(&agent.public_key(), paid_scope(), 300)?;
         let mut request = paid_request(&capability);
@@ -246,7 +250,7 @@ fn crash_at_resolved_then_recover(
         Some(&at_resolved.evaluation)
     );
 
-    let mut kernel = paid_kernel(keypair.clone(), &authority, &facts, &invocations)?;
+    let mut kernel = paid_kernel(keypair.clone(), &authority, &facts, &invocations, &origins)?;
     let recovered_trace: Trace = Arc::new(Mutex::new(Vec::new()));
     let hook_trace = recovered_trace.clone();
     kernel.install_durable_finalization_cutpoint(Arc::new(move |reached| {
@@ -318,8 +322,8 @@ fn crash_at_resolved_then_recover(
             serde_json::json!({"original_paid_output": true}),
         ))
     );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
-    assert_eq!(response.receipt.kernel_key, keypair.public_key());
+    assert!(response.receipt.verify_signature(&keypair.public_key())?);
+    assert_eq!(response.receipt.signer, keypair.public_key().id());
     assert_eq!(response.receipt.capability_id, request.capability.id);
     let financial = response
         .receipt

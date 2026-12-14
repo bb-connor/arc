@@ -1,5 +1,8 @@
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
 #[path = "support/role_authorities.rs"]
 mod role_authorities;
+use receipt_trust::receipt_trust;
 use role_authorities::role_authorities;
 
 use std::error::Error;
@@ -34,6 +37,7 @@ use chio_kernel::{
     ToolServerStreamResult, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE,
     DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteToolOutcomeStore};
 
 #[path = "durable_admission_sqlite/aggregate_budget.rs"]
@@ -806,6 +810,7 @@ fn sqlite_restart_completes_a_committed_capture_without_request_replay(
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let kernel_keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let payment_calls = Arc::new(PaymentCalls::default());
@@ -826,8 +831,14 @@ fn sqlite_restart_completes_a_committed_capture_without_request_replay(
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations.clone(),
+            outcomes,
+            fence.clone(),
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.set_budget_store_handle(budget);
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
             calls: Some(payment_calls.clone()),
@@ -876,8 +887,14 @@ fn sqlite_restart_completes_a_committed_capture_without_request_replay(
     let mut recovered_kernel = ChioKernel::new_with_clock(
         kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
-    );
-    recovered_kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+    )?;
+    recovered_kernel.set_durable_admission_store(
+        operations.clone(),
+        outcomes,
+        fence.clone(),
+        origins.clone(),
+        origins.clone(),
+    )?;
     recovered_kernel.set_budget_store_handle(budget);
     recovered_kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
         calls: Some(payment_calls.clone()),
@@ -914,6 +931,7 @@ fn sqlite_restart_completes_a_committed_release_without_request_replay(
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let kernel_keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let payment_calls = Arc::new(PaymentCalls::default());
@@ -934,8 +952,14 @@ fn sqlite_restart_completes_a_committed_release_without_request_replay(
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations.clone(),
+            outcomes,
+            fence.clone(),
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.set_budget_store_handle(budget);
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
             calls: Some(payment_calls.clone()),
@@ -992,8 +1016,14 @@ fn sqlite_restart_completes_a_committed_release_without_request_replay(
     let mut recovered_kernel = ChioKernel::new_with_clock(
         kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
-    );
-    recovered_kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+    )?;
+    recovered_kernel.set_durable_admission_store(
+        operations.clone(),
+        outcomes,
+        fence.clone(),
+        origins.clone(),
+        origins.clone(),
+    )?;
     recovered_kernel.set_budget_store_handle(budget);
     recovered_kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
         calls: Some(payment_calls.clone()),
@@ -1030,6 +1060,7 @@ fn sqlite_durable_admission_atomically_publishes_receipt_and_terminal_outcome(
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let kernel_keypair = Keypair::generate();
     let invocations = Arc::new(AtomicU64::new(0));
     let (request, response, first_owner_epoch) = {
@@ -1045,8 +1076,14 @@ fn sqlite_durable_admission_atomically_publishes_receipt_and_terminal_outcome(
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair.clone())?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations.clone(), outcomes.clone(), fence)?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations.clone(),
+            outcomes.clone(),
+            fence,
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.register_tool_server(Box::new(MutationServer {
             invocations: invocations.clone(),
         }));
@@ -1097,8 +1134,14 @@ fn sqlite_durable_admission_atomically_publishes_receipt_and_terminal_outcome(
     let mut recovered_kernel = ChioKernel::new_with_clock(
         kernel_config(kernel_keypair)?,
         chio_test_support::clock::clock(),
-    );
-    recovered_kernel.set_durable_admission_store(operations, outcomes, fence)?;
+    )?;
+    recovered_kernel.set_durable_admission_store(
+        operations,
+        outcomes,
+        fence,
+        origins.clone(),
+        origins.clone(),
+    )?;
     recovered_kernel.register_tool_server(Box::new(MutationServer {
         invocations: invocations.clone(),
     }));
@@ -1120,6 +1163,7 @@ fn sqlite_durable_zero_charge_persists_release_evidence_and_reopens_cleanly(
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let kernel_keypair = Keypair::generate();
 
     let operation_id = {
@@ -1135,8 +1179,14 @@ fn sqlite_durable_zero_charge_persists_release_evidence_and_reopens_cleanly(
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations.clone(),
+            outcomes,
+            fence.clone(),
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.set_budget_store_handle(budget);
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter::default()));
         kernel.register_tool_server(Box::new(ZeroCostMutationServer {
@@ -1220,6 +1270,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let lock_root = temp.path().join("locks");
         create_private_directory(&lock_root)?;
         SqliteAuthorityStore::provision(&database, &lock_root)?;
+        let origins = RetainedTestOrigins::new();
         let kernel_keypair = Keypair::generate();
         let invocations = Arc::new(AtomicU64::new(0));
         let payment_calls = Arc::new(PaymentCalls::default());
@@ -1237,8 +1288,14 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
             let mut kernel = ChioKernel::new_with_clock(
                 kernel_config(kernel_keypair.clone())?,
                 chio_test_support::clock::clock(),
-            );
-            kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+            )?;
+            kernel.set_durable_admission_store(
+                operations.clone(),
+                outcomes,
+                fence.clone(),
+                origins.clone(),
+                origins.clone(),
+            )?;
             kernel.set_budget_store_handle(budget);
             kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
                 calls: Some(payment_calls.clone()),
@@ -1339,8 +1396,14 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let mut recovered = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
-        );
-        recovered.set_durable_admission_store(operations.clone(), outcomes, fence)?;
+        )?;
+        recovered.set_durable_admission_store(
+            operations.clone(),
+            outcomes,
+            fence,
+            origins.clone(),
+            origins.clone(),
+        )?;
         recovered.set_budget_store_handle(budget);
         recovered.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
             calls: Some(payment_calls.clone()),
@@ -1386,6 +1449,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let lock_root = temp.path().join("locks");
         create_private_directory(&lock_root)?;
         SqliteAuthorityStore::provision(&database, &lock_root)?;
+        let origins = RetainedTestOrigins::new();
         let kernel_keypair = Keypair::generate();
         let invocations = Arc::new(AtomicU64::new(0));
         let payment_calls = Arc::new(PaymentCalls::default());
@@ -1403,8 +1467,14 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
             let mut kernel = ChioKernel::new_with_clock(
                 kernel_config(kernel_keypair.clone())?,
                 chio_test_support::clock::clock(),
-            );
-            kernel.set_durable_admission_store(operations.clone(), outcomes, fence.clone())?;
+            )?;
+            kernel.set_durable_admission_store(
+                operations.clone(),
+                outcomes,
+                fence.clone(),
+                origins.clone(),
+                origins.clone(),
+            )?;
             kernel.set_budget_store_handle(budget);
             kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
                 calls: Some(payment_calls.clone()),
@@ -1459,8 +1529,14 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let mut recovered = ChioKernel::new_with_clock(
             kernel_config(kernel_keypair)?,
             chio_test_support::clock::clock(),
-        );
-        recovered.set_durable_admission_store(operations, outcomes, fence)?;
+        )?;
+        recovered.set_durable_admission_store(
+            operations,
+            outcomes,
+            fence,
+            origins.clone(),
+            origins.clone(),
+        )?;
         recovered.set_budget_store_handle(budget);
         recovered.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
             calls: Some(payment_calls.clone()),
@@ -1488,6 +1564,7 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let lock_root = temp.path().join("locks");
         create_private_directory(&lock_root)?;
         SqliteAuthorityStore::provision(&database, &lock_root)?;
+        let origins = RetainedTestOrigins::new();
         let invocations = Arc::new(AtomicU64::new(0));
         let payment_calls = Arc::new(PaymentCalls::default());
         let authority = SqliteAuthorityStore::open_serving_with_clock(
@@ -1502,8 +1579,14 @@ fn output_digest_delivery_contract_enforces_every_lane() -> Result<(), Box<dyn E
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations, outcomes, fence)?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations,
+            outcomes,
+            fence,
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.set_budget_store_handle(budget);
         kernel.set_payment_adapter(Box::new(PrepaidFinalPaymentAdapter {
             calls: payment_calls.clone(),
@@ -1559,6 +1642,7 @@ fn malformed_delivery_digests_are_rejected_before_dispatch() -> Result<(), Box<d
         let lock_root = temp.path().join("locks");
         create_private_directory(&lock_root)?;
         SqliteAuthorityStore::provision(&database, &lock_root)?;
+        let origins = RetainedTestOrigins::new();
         let invocations = Arc::new(AtomicU64::new(0));
         let payment_calls = Arc::new(PaymentCalls::default());
         let authority = SqliteAuthorityStore::open_serving_with_clock(
@@ -1573,8 +1657,14 @@ fn malformed_delivery_digests_are_rejected_before_dispatch() -> Result<(), Box<d
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
-        );
-        kernel.set_durable_admission_store(operations, outcomes, fence)?;
+        )?;
+        kernel.set_durable_admission_store(
+            operations,
+            outcomes,
+            fence,
+            origins.clone(),
+            origins.clone(),
+        )?;
         kernel.set_budget_store_handle(budget);
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
             calls: Some(payment_calls.clone()),
@@ -1629,6 +1719,7 @@ fn delivery_marked_grant_cannot_fall_through_to_an_unmarked_sibling() -> Result<
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let invocations = Arc::new(AtomicU64::new(0));
     let payment_calls = Arc::new(PaymentCalls::default());
     let authority = SqliteAuthorityStore::open_serving_with_clock(
@@ -1643,8 +1734,14 @@ fn delivery_marked_grant_cannot_fall_through_to_an_unmarked_sibling() -> Result<
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
-    );
-    kernel.set_durable_admission_store(operations, outcomes, fence)?;
+    )?;
+    kernel.set_durable_admission_store(
+        operations,
+        outcomes,
+        fence,
+        origins.clone(),
+        origins.clone(),
+    )?;
     kernel.set_budget_store_handle(budget);
     kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
         calls: Some(payment_calls.clone()),
@@ -1690,6 +1787,7 @@ fn output_digest_admission_rejects_malformed_commitments() -> Result<(), Box<dyn
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let invocations = Arc::new(AtomicU64::new(0));
     let payment_calls = Arc::new(PaymentCalls::default());
     let authority = SqliteAuthorityStore::open_serving_with_clock(
@@ -1704,8 +1802,14 @@ fn output_digest_admission_rejects_malformed_commitments() -> Result<(), Box<dyn
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
-    );
-    kernel.set_durable_admission_store(operations, outcomes, fence)?;
+    )?;
+    kernel.set_durable_admission_store(
+        operations,
+        outcomes,
+        fence,
+        origins.clone(),
+        origins.clone(),
+    )?;
     kernel.set_budget_store_handle(budget);
     kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {
         calls: Some(payment_calls.clone()),
@@ -1804,6 +1908,7 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
         let lock_root = temp.path().join("locks");
         create_private_directory(&lock_root)?;
         SqliteAuthorityStore::provision(&database, &lock_root)?;
+        let origins = RetainedTestOrigins::new();
         let authority = SqliteAuthorityStore::open_serving_with_clock(
             &database,
             &lock_root,
@@ -1813,11 +1918,13 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
         let mut kernel = ChioKernel::new_with_clock(
             kernel_config(Keypair::generate())?,
             chio_test_support::clock::clock(),
-        );
+        )?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            origins.clone(),
+            origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter { calls: None }));
@@ -1841,6 +1948,7 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
     let lock_root = temp.path().join("locks");
     create_private_directory(&lock_root)?;
     SqliteAuthorityStore::provision(&database, &lock_root)?;
+    let origins = RetainedTestOrigins::new();
     let authority = SqliteAuthorityStore::open_serving_with_clock(
         &database,
         &lock_root,
@@ -1852,11 +1960,13 @@ fn stream_delivery_cannot_satisfy_a_committed_output_digest() -> Result<(), Box<
     let mut kernel = ChioKernel::new_with_clock(
         kernel_config(Keypair::generate())?,
         chio_test_support::clock::clock(),
-    );
+    )?;
     kernel.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_payment_adapter(Box::new(ReversiblePaymentAdapter {

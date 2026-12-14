@@ -23,7 +23,7 @@ carries no authenticated proof of the process that produced it.
 - `runner/native_launch.rs` reads explicit cage paths, grants, and execution IDs.
 - `native_suite.rs` dispatches artifact, stdio, and HTTP fixture drivers and
   captures signed runtime revocation traces.
-- `econsim.rs` validates and signs typed economic simulation matrices.
+- `econsim.rs` validates the unsigned local economic simulation diagnostic report.
 - `fuzz.rs` exposes a lockfile parser/query target behind the `fuzz` feature.
 - `src/bin/` contains report, cross-language, native runner, native fixture,
   and economic simulation entrypoints.
@@ -66,8 +66,9 @@ package identity, and repository fixture layout. An invalid explicit
 
 The `in-repo-fixtures` feature is declared but currently has no source gate.
 Runtime checkout discovery and packaged-fixture fallback determine defaults.
-`econsim` validators check case consistency, coverage, and provenance fields;
-signing rejects missing targets and unresolved high or critical findings.
+`econsim` validators check case consistency, coverage, and provenance fields.
+The runner publishes no report for missing targets or unresolved high or
+critical findings. The report is an unsigned local diagnostic, not evidence.
 Provenance fields must be nonempty; library validation does not prove their truth.
 
 ## Dependencies
@@ -78,7 +79,6 @@ Provenance fields must be nonempty; library validation does not prove their trut
 `serde_json` and `toml` decode fixtures and peer locks.
 `reqwest` and `tiny_http` support local HTTP fixture traffic.
 `tempfile` holds temporary runtime state.
-Optional `chio-selective-disclosure` and `chio-workflow` support BBS tests.
 The larger dev-dependency graph exposes production crates to regression tests.
 
 ## Verification

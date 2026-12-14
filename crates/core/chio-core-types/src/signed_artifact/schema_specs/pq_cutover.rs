@@ -11,7 +11,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.quorum.roster-acceptance.v1", None),
     ("chio.quorum.epoch-checkpoint.v1", None),
     ("chio.quorum.authorization-slot-checkpoint.v1", None),
-    ("chio.federation.transport.peer-auth.v1", None),
     ("chio.release-manifest.v1", None),
     ("chio.key-log.key-authorization.v1", None),
     ("chio.authority-recovery.v1", None),
@@ -22,4 +21,5 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     // Cold-root seal statement, no role (f1-seal, w2a B1).
     ("chio.seal.key-delegation.v1", None),
     ("chio.holder-key-binding.v1", None),
+    ("chio.finding.pool-mutation-receipt.v1", None),
 ];

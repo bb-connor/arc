@@ -21,7 +21,7 @@ fn raw_adapter() -> BedrockAdapter {
         "bedrock-1",
         "Bedrock Converse",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "arn:aws:iam::123456789012:role/ChioAgentRole",
         "123456789012",
     )
@@ -37,7 +37,7 @@ fn adapter() -> BedrockAdapter {
         "bedrock-1",
         "Bedrock Converse",
         "0.1.0",
-        signer.public_key().to_hex(),
+        signer.public_key().id(),
         "arn:aws:iam::123456789012:role/ChioAgentRole",
         "123456789012",
     )
@@ -67,12 +67,22 @@ fn adapter() -> BedrockAdapter {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
+    let registered_key = signer.public_key();
+    let signer = chio_core::RoleSigner::new(
+        chio_core::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer),
+    );
     let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            &config.server_id,
+            &registered_key,
+            RuntimeToolTopology::remote(),
+        )
         .unwrap();
     BedrockAdapter::new_with_registry(config, Arc::new(transport::MockTransport::new()), &registry)
         .unwrap()

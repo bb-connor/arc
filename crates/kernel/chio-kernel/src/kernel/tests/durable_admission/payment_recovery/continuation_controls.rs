@@ -135,9 +135,16 @@ fn review_target_retained_finalization_does_not_mint_fresh_execution_nonce() -> 
     let after_evaluation = kernel.authority_snapshot();
     assert!(std::sync::Arc::ptr_eq(&snapshot, &after_evaluation));
     assert_eq!(after_evaluation.generation(), generation);
+    let verified = kernel.verify_capability_full_pre_admit(
+        &snapshot,
+        &request.capability,
+        None,
+        kernel.read_authority_time()?.as_secs(),
+    )?;
     let mut original = kernel
         .begin_durable_tool_admission(
             &snapshot,
+            &verified,
             crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
@@ -148,7 +155,7 @@ fn review_target_retained_finalization_does_not_mint_fresh_execution_nonce() -> 
     // nonce route. The original validated return did not contain a nonce.
     optional_nonce(&mut kernel);
     let returned = kernel
-        .recover_durable_tool_admission(&mut original, &request)?
+        .recover_durable_tool_admission(&snapshot, &verified, &mut original, &request)?
         .ok_or("retained return")?;
     assert_eq!(returned.verdict, Verdict::Allow, "{returned:?}");
     assert!(

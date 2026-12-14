@@ -36,10 +36,3 @@ pub(crate) fn render_error_json(error: &CliError) -> Result<serde_json::Value, B
     write_cli_error(&mut output, error, true)?;
     Ok(serde_json::from_slice(&output)?)
 }
-
-pub(crate) fn fixture_path(relative: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join("examples/chio-3vendor/fixtures")
-        .join(relative)
-}

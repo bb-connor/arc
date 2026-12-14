@@ -51,6 +51,8 @@ pub struct Fixture {
     /// Installs the strict execution nonce profile with this issuance lifetime.
     pub nonce_ttl_secs: Option<u64>,
     pub caller_executor: Option<chio_kernel::caller_delivery::CallerExecutorIdentityV1>,
+    /// Host custody of retained tool originals, kept across every reopen.
+    origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
 }
 
 pub struct Runtime {
@@ -91,12 +93,33 @@ impl Fixture {
             invocations: Arc::new(AtomicUsize::new(0)),
             nonce_ttl_secs: None,
             caller_executor: None,
+            origins: chio_kernel::test_support::RetainedTestOrigins::new(),
         };
         SqliteAuthorityStore::provision(
             fixture.database(),
             fixture.directory.path().join("locks"),
         )?;
         Ok(fixture)
+    }
+
+    /// Open the receipt store under this fixture's pinned Receipt and
+    /// Checkpoint keys.
+    fn open_receipts(&self) -> TestResult<SqliteReceiptStore> {
+        let pins = || {
+            chio_core::crypto::DisjointRoleKeys::from_pins([
+                (AuthorityRole::Receipt, self.receipt.public_key()),
+                (AuthorityRole::Checkpoint, self.checkpoint.public_key()),
+            ])
+        };
+        let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(
+            [self.receipt.public_key()],
+            &pins()?,
+        )?;
+        Ok(SqliteReceiptStore::open(
+            self.directory.path().join("receipts.db"),
+            chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        )?
+        .with_checkpoint_signer_keys(Arc::new(pins()?)))
     }
 
     pub fn database(&self) -> PathBuf {
@@ -176,13 +199,13 @@ impl Fixture {
             &config.capability_trust_roots,
         )?;
         let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
-        kernel.set_receipt_store_handle(Arc::new(SqliteReceiptStore::open(
-            self.directory.path().join("receipts.db"),
-        )?))?;
+        kernel.set_receipt_store_handle(Arc::new(self.open_receipts()?))?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            self.origins.clone(),
+            self.origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_revocation_store_handle(Arc::new(authority.revocation_store()));

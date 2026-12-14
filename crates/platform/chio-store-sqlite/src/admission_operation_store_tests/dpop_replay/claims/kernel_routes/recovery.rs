@@ -16,6 +16,7 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
         agent,
         kernel: original_kernel,
         calls,
+        origins,
     } = route;
     drop(original_kernel);
     let Fixture {
@@ -39,7 +40,7 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
         lock_root,
         _clock: Some(_clock),
     };
-    let mut kernel = kernel(&fixture, signer)?;
+    let mut kernel = kernel(&fixture, signer, &origins)?;
     kernel.set_operation_owned_dpop_authority(domain)?;
     kernel.register_tool_server(Box::new(Server(calls.clone())));
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
@@ -120,6 +121,7 @@ fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() ->
         let kernel = kernel(
             &fixture,
             super::super::super::super::retained_request::original_signer()?,
+            &chio_kernel::test_support::RetainedTestOrigins::new(),
         )?;
         // Startup cleans historical custody before any fresh serving profile
         // is selected. It cannot treat that history as a new proof or permit.

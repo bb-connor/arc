@@ -11,7 +11,7 @@ use super::*;
 fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-stale-head-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Three real receipts -> claim-log entries 1..=3.
     for i in 0..3 {
         let receipt =
@@ -39,6 +39,7 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
     // FAIL-CLOSED: a STALE head (claim_log_max_seq = 3) puts the orphan at
     // entry_seq 4 inside the adopted pre_delta. The append must be denied.
     let mut stale_head = VerifiedHead {
+        verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,
         chain_frontier: None,
         claim_log_count: 3,
@@ -48,12 +49,13 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
     let raw_json = serde_json::to_string(&receipt)?;
     let (response, _rx) = std::sync::mpsc::sync_channel(1);
     let requests = vec![ReceiptCommitRequest {
+        trusted: test_trusted().clone(),
         receipt,
         raw_json,
         ensure_lineage: false,
         response,
     }];
-    let error = append_receipt_batch(&store.pool, &mut stale_head, true, None, None, &requests)
+    let error = append_receipt_batch(&store.pool, &mut stale_head, writer_qualification(&store, true), &requests)
         .err()
         .ok_or("stale-head append over an out-of-band orphan row must be denied")?;
     match &error {
@@ -70,6 +72,7 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
     // (= 4) has an EMPTY delta, so the range validator does NOT re-scan the
     // below-floor orphan; appending a brand-new receipt succeeds.
     let mut fresh_head = VerifiedHead {
+        verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,
         chain_frontier: None,
         claim_log_count: 4,
@@ -79,12 +82,13 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
     let raw_json = serde_json::to_string(&receipt)?;
     let (response, _rx) = std::sync::mpsc::sync_channel(1);
     let requests = vec![ReceiptCommitRequest {
+        trusted: test_trusted().clone(),
         receipt,
         raw_json,
         ensure_lineage: false,
         response,
     }];
-    let results = append_receipt_batch(&store.pool, &mut fresh_head, true, None, None, &requests)?;
+    let results = append_receipt_batch(&store.pool, &mut fresh_head, writer_qualification(&store, true), &requests)?;
     assert!(
         results.iter().all(|result| result.is_ok()),
         "empty-delta append must add no validation and succeed: {results:?}"
@@ -107,7 +111,7 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
 fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-resync-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Three real receipts -> claim-log entries 1..=3.
     for i in 0..3 {
         let receipt =
@@ -136,13 +140,14 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
     // inside the adopted resync delta. The resync must REJECT it, not silently
     // absorb it, and must not advance the head.
     let mut stale_head = VerifiedHead {
+        verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,
         chain_frontier: None,
         claim_log_count: 3,
         claim_log_max_seq: 3,
     };
     let connection = store.connection()?;
-    let error = resync_head_after_write(&connection, &mut stale_head)
+    let error = resync_head_after_write(&connection, &mut stale_head, test_trusted(), &test_checkpoints())
         .err()
         .ok_or("resync over an out-of-band orphan row must be rejected")?;
     match &error {
@@ -161,12 +166,13 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
     // resync delta, so the range validator does NOT re-scan the below-floor
     // orphan and the resync is a no-op.
     let mut fresh_head = VerifiedHead {
+        verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,
         chain_frontier: None,
         claim_log_count: 4,
         claim_log_max_seq: 4,
     };
-    resync_head_after_write(&connection, &mut fresh_head)?;
+    resync_head_after_write(&connection, &mut fresh_head, test_trusted(), &test_checkpoints())?;
     assert_eq!(
         fresh_head.claim_log_max_seq, 4,
         "empty-delta resync must be a no-op"
@@ -187,7 +193,7 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
 fn write_job_response_reflects_resync_failure() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-write-resync-fail");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Real receipts -> claim-log entries 1..=3, writer head at claim_log_max_seq 3.
     for i in 0..3 {
         let receipt =
@@ -248,7 +254,7 @@ fn write_job_response_reflects_resync_failure() -> Result<(), Box<dyn std::error
 fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-writer-preval-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Real receipts -> claim-log entries 1..=3, writer head at claim_log_max_seq 3.
     for i in 0..3 {
         let receipt =
@@ -331,12 +337,12 @@ fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std:
 #[test]
 fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path, store, keypair) = open_seeded_store("chio-head-allcols", 3)?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
     let connection = store.connection()?;
-    let mut head = seed_verified_head(&connection)?;
+    let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
 
     // Baseline: an untouched same-seq checkpoint verifies clean on the fast path.
-    verify_head_against_latest_checkpoint(&connection, &mut head)?;
+    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
 
     // Tamper a SIGNED-BODY integrity COLUMN (batch_end_seq) out of band while
     // leaving statement_json (and thus the body digest) intact, bypassing the
@@ -348,7 +354,7 @@ fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::
     )?;
     assert_eq!(tampered, 1, "expected to tamper exactly one checkpoint row");
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head)
+    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
         .err()
         .ok_or("a tampered signed-body column must be rejected on the fast path")?;
     match &error {
@@ -379,7 +385,7 @@ fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::
 fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-adopted-delta-gap");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     // Four real, correctly-projecting receipts -> contiguous claim-log entries
     // 1,2,3,4. Every row projects from its source receipt, so the projection
     // cross-check alone cannot fail; only the contiguity rule can.
@@ -394,7 +400,7 @@ fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>
 
     // Contiguous delta (0, 4] = {1,2,3,4}: every row present and projecting, so
     // the validator accepts it.
-    validate_adopted_claim_log_delta(&connection, 0, 4)?;
+    validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())?;
 
     // Punch an INTERIOR hole: delete entry_seq 3 (drop the append-only trigger
     // first), leaving {1,2,4}. The three surviving rows still project cleanly.
@@ -408,7 +414,7 @@ fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>
     // Now (0, 4] = {1,2,4} is non-contiguous. Without the contiguity check the
     // projection loop would accept the surviving rows and return Ok; the
     // contiguity scan detects the gap at entry_seq 3 and fails closed.
-    let error = validate_adopted_claim_log_delta(&connection, 0, 4)
+    let error = validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
         .err()
         .ok_or("a non-contiguous adopted delta must be rejected")?;
     match &error {
@@ -442,7 +448,7 @@ fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>
 fn adopted_delta_ignores_untrusted_watermark() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-adopted-delta-bogus-watermark");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     for i in 0..4 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-bogus-wm-{i}"), (i + 1) as u64, &keypair);
@@ -476,7 +482,7 @@ fn adopted_delta_ignores_untrusted_watermark() -> Result<(), Box<dyn std::error:
     // Because the covered prefix is still live, the watermark is untrusted, so
     // the floor stays at 0 and the contiguity scan detects the hole at entry_seq
     // 3, failing closed.
-    let error = validate_adopted_claim_log_delta(&connection, 0, 4)
+    let error = validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
         .err()
         .ok_or("an untrusted watermark must not let a non-contiguous delta pass")?;
     match &error {

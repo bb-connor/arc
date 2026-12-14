@@ -381,6 +381,7 @@ impl SqliteReceiptStore {
 
 #[cfg(test)]
 mod tests {
+    use crate::receipt_store::tests::support::test_trusted;
     use super::*;
     use crate::receipt_store::reports::governed_population_tests::{metered_metadata, population};
     use serde_json::{json, Value};
@@ -456,7 +457,7 @@ mod tests {
         let mut reader = store.connection()?;
         let snapshot = reader.transaction()?;
         let summary =
-            SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &query)?;
+            SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &query, test_trusted())?;
         assert_eq!(summary.metered_receipts, 2);
         assert_eq!(summary.missing_evidence_receipts, 2);
         let newest: String = snapshot.query_row(
@@ -483,7 +484,7 @@ mod tests {
             MeteredBillingReconciliationState::Reconciled,
             Some("confirmed"),
         )?;
-        let page = SqliteReceiptStore::metered_billing_reconciliation_page(&snapshot, &query)?;
+        let page = SqliteReceiptStore::metered_billing_reconciliation_page(&snapshot, &query, test_trusted())?;
         assert_eq!(page.len(), 1);
         let row = page.first().ok_or("missing snapshot row")?;
         assert_eq!(row.receipt_id, newest);

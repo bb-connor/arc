@@ -7,8 +7,7 @@ use std::path::PathBuf;
 
 const CHILD_POINT: &str = "CHIO_SECURITY_RELEASE_CRASH_POINT";
 const DIRECTORY: &str = "CHIO_SECURITY_RELEASE_CRASH_DIRECTORY";
-const SIGNER: &str = "CHIO_SECURITY_RELEASE_CRASH_SIGNER";
-const AGENT: &str = "CHIO_SECURITY_RELEASE_CRASH_AGENT";
+const SEEDS: &str = "CHIO_SECURITY_RELEASE_CRASH_SEEDS";
 
 struct EffectServer(PathBuf);
 
@@ -48,11 +47,7 @@ fn run_child() -> TestResult {
     let point =
         DurableFinalizationCutpoint::parse(&std::env::var(CHILD_POINT)?).ok_or("child cutpoint")?;
     let directory = PathBuf::from(std::env::var(DIRECTORY)?);
-    let mut fixture = Fixture::attach(
-        directory.clone(),
-        &std::env::var(SIGNER)?,
-        &std::env::var(AGENT)?,
-    )?;
+    let mut fixture = Fixture::attach(directory.clone(), &std::env::var(SEEDS)?)?;
     install_effect_server(&mut fixture);
     fixture.finalization_cutpoint = Some(point);
     let request: ToolCallRequest =
@@ -94,8 +89,7 @@ fn crash_recovery(
         .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
         .env(CHILD_POINT, point.name())
         .env(DIRECTORY, fixture.directory.path())
-        .env(SIGNER, fixture.signer.seed_hex())
-        .env(AGENT, fixture.agent.seed_hex())
+        .env(SEEDS, fixture.child_seeds()?)
         .output()?;
     assert_eq!(
         output.status.signal(),

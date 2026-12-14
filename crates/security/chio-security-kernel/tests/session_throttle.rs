@@ -199,15 +199,18 @@ fn request() -> ToolCallRequest {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-a".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope(),
             issued_at: 1,
             expires_at: 60,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(keypair.clone()),
+        ),
     )
     .unwrap_or_else(|error| panic!("sign capability: {error}"));
     ToolCallRequest {

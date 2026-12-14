@@ -1,12 +1,13 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::transport::{read_frame, ChioTransport, TransportError};
 
 fn encode_frame(body: &[u8]) -> Vec<u8> {
@@ -18,11 +19,13 @@ fn encode_frame(body: &[u8]) -> Vec<u8> {
 
 fn make_capability_token() -> CapabilityToken {
     let kp = Keypair::generate();
+    let key_id = kp.public_key().id();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(kp));
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-adversarial-001".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: key_id.clone(),
+            subject: key_id,
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "srv".to_string(),
@@ -41,7 +44,7 @@ fn make_capability_token() -> CapabilityToken {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &kp,
+        &signer,
     )
     .expect("capability token should sign")
 }

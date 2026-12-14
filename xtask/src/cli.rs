@@ -227,8 +227,7 @@ pub enum CheckCommand {
     },
     /// Run a fixture-and-schema gate by facet name.
     Fixtures {
-        /// Facet name. Pheromone facets are in ci-gates/pheromone.toml; the
-        /// The `runtime-*` facets are in ci-gates/runtime.toml.
+        /// Facet name. The `runtime-*` facets are in ci-gates/runtime.toml.
         facet: String,
         /// Schema/metadata validation only; skip cargo tests and orchestration.
         #[arg(long, conflicts_with = "negative_only")]
@@ -506,7 +505,7 @@ mod tests {
 
     #[test]
     fn check_fixtures_parses_with_facet() {
-        match parse(&["xtask", "check", "fixtures", "relay-observability"]) {
+        match parse(&["xtask", "check", "fixtures", "runtime-spine"]) {
             Command::Check {
                 command:
                     CheckCommand::Fixtures {
@@ -515,7 +514,7 @@ mod tests {
                         negative_only,
                     },
             } => {
-                assert_eq!(facet, "relay-observability");
+                assert_eq!(facet, "runtime-spine");
                 assert!(!schema_only && !negative_only);
             }
             other => panic!("expected check fixtures, got {other:?}"),
@@ -524,7 +523,13 @@ mod tests {
 
     #[test]
     fn check_fixtures_schema_only_parses() {
-        match parse(&["xtask", "check", "fixtures", "relay", "--schema-only"]) {
+        match parse(&[
+            "xtask",
+            "check",
+            "fixtures",
+            "runtime-spine",
+            "--schema-only",
+        ]) {
             Command::Check {
                 command:
                     CheckCommand::Fixtures {
@@ -533,7 +538,7 @@ mod tests {
                         negative_only,
                     },
             } => {
-                assert_eq!(facet, "relay");
+                assert_eq!(facet, "runtime-spine");
                 assert!(schema_only);
                 assert!(!negative_only);
             }
@@ -547,7 +552,7 @@ mod tests {
             "xtask",
             "check",
             "fixtures",
-            "relay",
+            "runtime-spine",
             "--schema-only",
             "--negative-only",
         ]) {

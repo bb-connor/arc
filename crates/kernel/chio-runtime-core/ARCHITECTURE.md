@@ -22,7 +22,7 @@ Operations and buyer APIs produce or verify reports from supplied evidence.
 - SQLite submodules implement source qualification, leases, evidence, exact v1 schemas, and write fences.
 - `store/sqlite/source_qualification.rs` verifies the live physical backend binding.
 - `orchestration.rs` loads and validates evidence; `ops.rs` generates local reports.
-- `pheromone_policy.rs`, `treaty/`, and `buyer/` implement policy and evidence checks.
+- `treaty/` and `buyer/` implement policy and evidence checks.
 
 ## Data and control flow
 
@@ -30,7 +30,7 @@ The runtime hook prepares inputs and commits only under kernel-owned claim autho
 Preparation checks profile freshness, stored bundle identity, and request binding.
 Supplied trust input is verified; a nonempty trusted-key set requires trust input.
 With neither configured, preparation can accept ordinary bound evidence.
-Selected policy evaluation adds its own requirements and checks.
+Destructive admission is refused until its replacement gate lands.
 The kernel reserves operation-owned resources before the hook records trust-floor transitions.
 The kernel hook resolves referenced artifacts from verifier-owned storage.
 Swarm verification compares stored hashes, mandatory route metadata, pinned keys,
@@ -63,7 +63,7 @@ Operation-owned admission requires the explicit physical source/destination qual
 `chio-federation` and `chio-attest-buyer-core` verify treaty and buyer artifacts.
 `chio-runtime-proof-parity` checks regenerated proof consistency.
 `chio-sqlite-file-identity` binds SQLite runtime sources to file identity.
-`chio-weights` supports peer-weight policy; `rusqlite` supplies durable transactions.
+`chio-weights` supplies model cards for provider health; `rusqlite` supplies durable transactions.
 
 ## Verification
 
