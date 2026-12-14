@@ -1582,6 +1582,44 @@ pub(crate) fn parse_capital_authority_keys(
         .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
+/// Parses `--federation-identity-key` values (`pk1.` text) into the
+/// enrolled own-organization FederationIdentity keys. No keys yields `None`,
+/// which refuses every federation admission policy.
+pub(crate) fn parse_federation_identity_keys(
+    keys: &[String],
+) -> Result<Option<chio_core::crypto::DisjointRoleKeys>, CliError> {
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let pins = keys
+        .iter()
+        .map(|key| {
+            chio_core::crypto::PublicKey::from_text(key)
+                .map(|key| (chio_core::crypto::AuthorityRole::FederationIdentity, key))
+                .map_err(|error| {
+                    CliError::cli_other_error(format!(
+                        "invalid --federation-identity-key `{key}`: {error}"
+                    ))
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    chio_core::crypto::DisjointRoleKeys::from_pins(pins)
+        .map(Some)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
+}
+
+/// Local federation policy registries require at least one
+/// `--federation-identity-key`.
+pub(crate) fn require_federation_identity_keys(
+    keys: &[String],
+) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+    parse_federation_identity_keys(keys)?.ok_or_else(|| {
+        CliError::cli_other_error(
+            "local federation policy registries require --federation-identity-key".to_string(),
+        )
+    })
+}
+
 /// Local capital issuance requires at least one `--capital-authority-key`.
 pub(crate) fn require_local_capital_authority(
     keys: &[String],
@@ -1602,6 +1640,7 @@ pub(crate) fn cmd_trust_serve(
     policy_path: Option<&Path>,
     enterprise_providers_file: Option<&Path>,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     scim_lifecycle_file: Option<&Path>,
     verifier_policies_file: Option<&Path>,
     verifier_challenge_db: Option<&Path>,
@@ -1648,6 +1687,8 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    let federation_identity =
+        parse_federation_identity_keys(federation_identity_keys)?.map(std::sync::Arc::new);
     // This CLI has no independent Capability enrollment. A seed or existing
     // authority database supports status reads without authorizing issuance.
     if authority_keyring_config_path.is_some() {
@@ -1700,6 +1741,7 @@ pub(crate) fn cmd_trust_serve(
         fiscal_runtime,
         enterprise_providers_file: enterprise_providers_file.map(Path::to_path_buf),
         federation_policies_file: federation_policies_file.map(Path::to_path_buf),
+        federation_identity,
         scim_lifecycle_file: scim_lifecycle_file.map(Path::to_path_buf),
         verifier_policies_file: verifier_policies_file.map(Path::to_path_buf),
         verifier_challenge_db_path: verifier_challenge_db.map(Path::to_path_buf),

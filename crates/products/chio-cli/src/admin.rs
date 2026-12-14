@@ -49,11 +49,14 @@ fn load_enterprise_provider_registry_local(
     }
 }
 
+/// Every record of a local registry verifies under the operator's
+/// `--federation-identity-key` pins. No pin refuses the command.
 fn load_federation_policy_registry_local(
     path: &Path,
+    federation_identity_keys: &chio_core::crypto::DisjointRoleKeys,
 ) -> Result<FederationAdmissionPolicyRegistry, CliError> {
     if path.exists() {
-        FederationAdmissionPolicyRegistry::load(path)
+        FederationAdmissionPolicyRegistry::load(path, federation_identity_keys)
     } else {
         Ok(FederationAdmissionPolicyRegistry::default())
     }
@@ -219,6 +222,7 @@ pub(crate) fn cmd_trust_provider_delete(
 pub(crate) fn cmd_trust_federation_policy_list(
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -228,7 +232,8 @@ pub(crate) fn cmd_trust_federation_policy_list(
             .list_federation_policies()?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let registry = load_federation_policy_registry_local(path, &keys)?;
         FederationAdmissionPolicyListResponse {
             configured: true,
             count: registry.policies.len(),
@@ -260,6 +265,7 @@ pub(crate) fn cmd_trust_federation_policy_get(
     policy_id: &str,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -269,7 +275,8 @@ pub(crate) fn cmd_trust_federation_policy_get(
             .get_federation_policy(policy_id)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let registry = load_federation_policy_registry_local(path, &keys)?;
         registry.get(policy_id).cloned().ok_or_else(|| {
             CliError::cli_other_error(format!("federation policy `{policy_id}` was not found"))
         })?
@@ -300,6 +307,7 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
     input_path: &Path,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -311,8 +319,9 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
             .upsert_federation_policy(&record.policy.body.policy_id, &record)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let mut registry = load_federation_policy_registry_local(path)?;
-        registry.upsert(record.clone())?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let mut registry = load_federation_policy_registry_local(path, &keys)?;
+        registry.upsert(record.clone(), &keys)?;
         registry.save(path)?;
         registry
             .get(&record.policy.body.policy_id)
@@ -340,6 +349,7 @@ pub(crate) fn cmd_trust_federation_policy_delete(
     policy_id: &str,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -349,7 +359,8 @@ pub(crate) fn cmd_trust_federation_policy_delete(
             .delete_federation_policy(policy_id)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let mut registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let mut registry = load_federation_policy_registry_local(path, &keys)?;
         let deleted = registry.remove(policy_id);
         registry.save(path)?;
         FederationAdmissionPolicyDeleteResponse {

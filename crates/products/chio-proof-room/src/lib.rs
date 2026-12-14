@@ -16,7 +16,6 @@ use sha2::{Digest, Sha256};
 
 mod bundle_a;
 mod bundle_b;
-mod crypto_context;
 mod fixture_a;
 mod fixture_b;
 mod receipt_coverage;
@@ -27,9 +26,6 @@ mod tests;
 
 pub(crate) use bundle_a::*;
 pub(crate) use bundle_b::*;
-pub use crypto_context::{
-    crypto_context_rejected_report_bytes_with_bbs, crypto_context_verified_report_bytes_with_bbs,
-};
 pub(crate) use fixture_a::*;
 pub(crate) use fixture_b::*;
 pub use server::{
@@ -155,10 +151,6 @@ const COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV: &str =
 const COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV: &str = "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS";
 const TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV: &str = "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS";
 const SWARM_TRUSTED_WITNESS_KEYS_ENV: &str = "CHIO_SWARM_TRUSTED_WITNESS_KEYS";
-const DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS_ENV: &str =
-    "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS";
-const DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS_ENV: &str =
-    "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV: &str =
@@ -356,21 +348,6 @@ pub(crate) fn commerce_trusted_payment_signer_keys_from_env() -> Result<Vec<Publ
     required_public_keys_from_env(
         COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV,
         "commerce payment signer",
-    )
-}
-
-pub(crate) fn disclosure_lineage_verifier_trust_from_env(
-) -> Result<chio_disclosure_lineage::DisclosureLineageVerifierTrust, String> {
-    Ok(
-        chio_disclosure_lineage::DisclosureLineageVerifierTrust::new()
-            .with_trusted_lineage_signer_keys(required_public_keys_from_env(
-                DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS_ENV,
-                "disclosure lineage signer",
-            )?)
-            .with_trusted_crypto_context_report_signer_keys(required_public_keys_from_env(
-                DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS_ENV,
-                "disclosure crypto context report signer",
-            )?),
     )
 }
 

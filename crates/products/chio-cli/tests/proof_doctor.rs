@@ -71,8 +71,6 @@ const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: &str =
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
-const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -194,14 +192,6 @@ fn proof_doctor_command() -> std::process::Command {
     command.env(
         "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
         COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
     );
     command.env(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS",

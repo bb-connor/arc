@@ -177,32 +177,9 @@ fn evidence_role_signed(
     Ok(Some(signed))
 }
 
-/// Re-signs a crypto context report that names the disclosure lineage
-/// fixture signer through the typed report signer.
-fn crypto_context_report_signed(
-    value: &serde_json::Value,
-) -> Result<Option<serde_json::Value>, String> {
-    let lineage_key = Keypair::from_seed(&DISCLOSURE_LINEAGE_SIGNATURE_SEED)
-        .public_key()
-        .to_hex();
-    let names_lineage_key = value
-        .get("signature")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|signature| signature.strip_prefix("sig-ed25519:"))
-        .and_then(|reference| reference.split_once(':'))
-        .is_some_and(|(key_hex, _)| key_hex == lineage_key);
-    if !names_lineage_key {
-        return Ok(None);
-    }
-    let mut resigned = value.clone();
-    sign_disclosure_crypto_report_json(&mut resigned).map_err(|error| error.to_string())?;
-    Ok((resigned != *value).then_some(resigned))
-}
-
 /// `value` re-signed when it is a trust-market or risk artifact whose inline
 /// `sig-ed25519:<key>:<signature>` covers its other members under its
-/// `schema` and `<key>` is a fixture key, or a crypto context report signed by
-/// the disclosure lineage fixture key. `None` otherwise.
+/// `schema` and `<key>` is a fixture key. `None` otherwise.
 fn inline_signed(
     value: &serde_json::Value,
     signers: &[Keypair],
@@ -210,9 +187,6 @@ fn inline_signed(
     let Some(schema) = value.get("schema").and_then(serde_json::Value::as_str) else {
         return Ok(None);
     };
-    if schema == chio_selective_disclosure::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1 {
-        return crypto_context_report_signed(value);
-    }
     if !is_trust_market_signed_artifact_schema(schema) {
         return Ok(None);
     }

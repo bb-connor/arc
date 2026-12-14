@@ -697,6 +697,48 @@ fn server_transport_cli_flags_are_paired_and_explicit() {
     assert!(parse_cli(args).is_ok());
 }
 
+#[test]
+fn pki_issue_leaf_parses_names_usage_and_default_validity() {
+    let cli = parse_cli([
+        "chio",
+        "pki",
+        "issue-leaf",
+        "--root-cert",
+        "r.pem",
+        "--root-key",
+        "r.key",
+        "--dns",
+        "a.example",
+        "--ip",
+        "127.0.0.1",
+        "--usage",
+        "both",
+        "--out-cert",
+        "c.pem",
+        "--out-key",
+        "k.pem",
+    ])
+    .unwrap();
+    match cli.command {
+        Commands::Pki {
+            command:
+                PkiCommands::IssueLeaf {
+                    dns_names,
+                    ip_addresses,
+                    usage,
+                    validity_days,
+                    ..
+                },
+        } => {
+            assert_eq!(dns_names, ["a.example"]);
+            assert_eq!(ip_addresses, [std::net::IpAddr::from([127, 0, 0, 1])]);
+            assert_eq!(usage, PkiLeafUsage::Both);
+            assert_eq!(validity_days, 7);
+        }
+        _ => panic!("expected chio pki issue-leaf"),
+    }
+}
+
 const API_PROTECT: &[&str] = &["chio", "api", "protect", "--upstream", "http://127.0.0.1:1"];
 const MCP_SERVE_HTTP: &[&str] = &[
     "chio",

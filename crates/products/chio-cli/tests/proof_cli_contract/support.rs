@@ -169,9 +169,6 @@ const PUBLIC_SETTLEMENT_FIXTURE_ENV: &[(&str, &str)] = &[
         "1743293560",
     ),
 ];
-const DISCLOSURE_LINEAGE_SIGNATURE_SEED: [u8; 32] = [29; 32];
-const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
 pub(crate) const PROOF_SERVE_HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const PROOF_SERVE_HTTP_READ_POLL: Duration = Duration::from_millis(200);
 const PROOF_SERVE_HTTP_WAIT_TIMEOUT: Duration = Duration::from_secs(180);
@@ -285,14 +282,6 @@ pub(crate) fn chio_command() -> std::process::Command {
             (
                 "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
                 COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
-            ),
-            (
-                "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-                DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-            ),
-            (
-                "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-                DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
             ),
             (
                 "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
@@ -1259,14 +1248,6 @@ fn source_verifier_fixture_env() -> Vec<(&'static str, String)> {
         (
             "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
             COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS.to_string(),
-        ),
-        (
-            "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-            DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS.to_string(),
-        ),
-        (
-            "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-            DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS.to_string(),
         ),
     ];
     env.extend(
@@ -3438,11 +3419,6 @@ pub(crate) fn refresh_signed_lineage_subgraph_digest(bundle: &Path) {
     lineage.subgraph_sha256 =
         chio_selective_disclosure::compute_signed_lineage_subgraph_digest(&lineage)
             .test_expect("signed lineage subgraph digest computes");
-    lineage.signature = chio_selective_disclosure::sign_lineage_subgraph(
-        &lineage,
-        &Keypair::from_seed(&DISCLOSURE_LINEAGE_SIGNATURE_SEED),
-    )
-    .test_expect("signed lineage subgraph signs");
     let lineage = serde_json::to_value(lineage).test_expect("signed lineage subgraph serializes");
     write_json(&path, &lineage);
 }

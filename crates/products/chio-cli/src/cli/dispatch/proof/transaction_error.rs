@@ -358,67 +358,9 @@ pub(super) fn map_disclosure_lineage_proof_error(
     let spec: &'static ErrorCodeSpec = match &error {
         Error::InvalidArtifact(_) => &TRANSACTION_CLAIM_REJECTED,
         Error::DigestMismatch(_) => &TRANSACTION_ARTIFACT_HASH_MISMATCH,
-        Error::SignatureInvalid(_) => &TRANSACTION_SIGNATURE_INVALID,
         Error::UnsupportedSchema(_) => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::Unsupported(_) => &TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
     };
     CliError::registry_error(spec, format!("proof verify: {error}"))
-}
-
-/// A selective disclosure rejection keeps the caller's message; its code
-/// comes from the variant alone.
-pub(super) fn map_selective_disclosure_proof_error(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-    message: String,
-) -> CliError {
-    CliError::registry_error(selective_disclosure_spec(error), message)
-}
-
-/// A crypto context rejection keeps the caller's message; its code comes
-/// from the variant alone.
-pub(super) fn map_crypto_context_proof_error(
-    error: &chio_selective_disclosure::DisclosureCryptoContextError,
-    message: String,
-) -> CliError {
-    use chio_selective_disclosure::DisclosureCryptoContextError as Error;
-
-    let spec = match error {
-        Error::SelectiveDisclosure(inner) => selective_disclosure_spec(inner),
-        Error::InvalidContext(_) => &TRANSACTION_CLAIM_REJECTED,
-    };
-    CliError::registry_error(spec, message)
-}
-
-fn selective_disclosure_spec(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-) -> &'static ErrorCodeSpec {
-    use chio_selective_disclosure::SelectiveDisclosureError as Error;
-
-    match error {
-        Error::SignatureVerificationFailed | Error::ReceiptSignatureInvalid => {
-            &TRANSACTION_SIGNATURE_INVALID
-        }
-        Error::ContentHashMismatch(_) | Error::TransparencyInclusionHashMismatch(_) => {
-            &TRANSACTION_ARTIFACT_HASH_MISMATCH
-        }
-        Error::CanonicalJson(_)
-        | Error::MalformedHexField { .. }
-        | Error::DisclosureDuplicateIndex(_)
-        | Error::DisclosureIndexOutOfRange(_)
-        | Error::SchemaMismatch(_)
-        | Error::Hex(_) => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::ProjectionVersionMismatch(_) => &TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
-        Error::SignedProjectionMismatch
-        | Error::ProofVerificationFailed
-        | Error::ReceiptBbsSignatureMissing
-        | Error::ReceiptBbsBindingInvalid(_)
-        | Error::ProjectionManifestInvalid(_)
-        | Error::TransparencyInclusionInvalid(_)
-        | Error::UnknownIssuer(_)
-        | Error::IssuerKeyMismatch
-        | Error::KeySeedTooShort
-        | Error::Crypto(_) => &TRANSACTION_CLAIM_REJECTED,
-    }
 }
 
 /// A runtime proof rejection is classed by its owner-defined rejection code.
@@ -512,10 +454,6 @@ fn is_public_settlement_independent_head_missing_error(message: &str) -> bool {
 fn is_settlement_unverified_error(message: &str) -> bool {
     message.starts_with("settlement event missing settlement packet evidence")
         || message == "public settlement finality requires successful settlement state"
-}
-
-pub(super) fn is_transparency_preview_not_allowed_code(code: &str) -> bool {
-    code == "disclosure_context_transparency_state_insufficient"
 }
 
 fn is_authorization_not_bound_error(message: &str) -> bool {
@@ -753,33 +691,14 @@ mod tests {
             let error = map_proof_error(error);
             assert_eq!(proof_verify_exit_code(&error), exit_code, "{error}");
         }
-        let lineage_cases = [
-            (
-                Lineage::Unsupported("lineage subgraph signature unsupported".into()),
-                50,
-            ),
-            (
-                Lineage::UnsupportedSchema("unsupported crypto context report schema".into()),
-                30,
-            ),
-        ];
+        let lineage_cases = [(
+            Lineage::UnsupportedSchema("unsupported crypto context report schema".into()),
+            30,
+        )];
         for (error, exit_code) in lineage_cases {
             let error = map_disclosure_lineage_proof_error(error);
             assert_eq!(proof_verify_exit_code(&error), exit_code, "{error}");
         }
-    }
-
-    #[test]
-    fn transparency_preview_matches_only_the_exact_check_code() {
-        assert!(is_transparency_preview_not_allowed_code(
-            "disclosure_context_transparency_state_insufficient"
-        ));
-        assert!(!is_transparency_preview_not_allowed_code(
-            "x_disclosure_context_transparency_state_insufficient"
-        ));
-        assert!(!is_transparency_preview_not_allowed_code(
-            "disclosure_context_nonce_replayed, disclosure_context_transparency_state_insufficient"
-        ));
     }
 
     #[test]
