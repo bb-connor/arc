@@ -22,10 +22,12 @@ The verifier reads no clock and opens no network or database connection.
 
 ## Trust file
 
-`kernel_keys` holds 1 to 64 keys: the package envelope, every tool receipt,
-every child receipt and every checkpoint must be signed by one of them
-(`checkpoint_keys` may add checkpoint-only signers); a signer outside them
-refuses with `attest:bundle-trust-missing`. `exchange_keys` and
+`kernels` holds 1 to 64 pinned kernels, each a `receipt` key and an optional
+`checkpoint` key. The package envelope, every tool receipt and every child
+receipt must be signed by a pinned `receipt` key, and every checkpoint by a
+pinned `checkpoint` key; a signer outside them refuses with
+`attest:bundle-trust-missing`. An inclusion proof binds a receipt only to a
+checkpoint of the same kernel. `exchange_keys` and
 `root_policy_keys` hold 0 to 64 keys for anchored roots, which this verifier
 does not read. `checkpoint_trust_anchor` is the only input that
 can make publication claims `trust_anchored`; every publication must carry

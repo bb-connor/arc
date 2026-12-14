@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define CHIO_FFI_ABI_VERSION 1
+#define CHIO_FFI_ABI_VERSION 2
 
 #define CHIO_FFI_NO_MAX_DELEGATION_DEPTH UINT32_MAX
 
@@ -85,11 +85,25 @@
 
 #define CHIO_FFI_ERROR_UNREGISTERED_SCHEMA_ID 30
 
-#define CHIO_FFI_ERROR_SIGNATURE_ALGORITHM_MISMATCH 31
-
 #define CHIO_FFI_ERROR_SIGNATURE_REJECTED 32
 
 #define CHIO_FFI_ERROR_SIGNER_KEY_MISMATCH 33
+
+#define CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA 34
+
+#define CHIO_FFI_ERROR_NOT_OWN_CUSTODY_SCHEMA 35
+
+#define CHIO_FFI_ERROR_SIGNING_FAILED 36
+
+#define CHIO_FFI_ERROR_ENTROPY_UNAVAILABLE 37
+
+#define CHIO_FFI_ERROR_INVALID_KEY_ID 38
+
+#define CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED 39
+
+#define CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED 40
+
+#define CHIO_FFI_ERROR_UNRESOLVED_SIGNER 41
 
 #define CHIO_FFI_ERROR_INTERNAL 255
 
@@ -120,31 +134,28 @@ ChioFfiResult chio_sha256_hex_utf8(const char *input_utf8);
 
 ChioFfiResult chio_sha256_hex_bytes(const uint8_t *input, size_t input_len);
 
-ChioFfiResult chio_public_key_from_seed_ed25519(const char *seed_hex);
-
-ChioFfiResult chio_sign_wrapped_json_ed25519(const char *schema_id,
-                                             const char *input_json,
-                                             const char *seed_hex);
-
-/**
- * Succeeds with `true` only when the signature verifies; every refusal is an
- * error result.
- */
-ChioFfiResult chio_verify_wrapped_json(const char *schema_id,
-                                       const char *input_json,
-                                       const char *public_key_hex,
-                                       const char *signature_hex);
+ChioFfiResult chio_verify_json(const char *schema_id,
+                               const char *input_json,
+                               const char *role,
+                               const char *signer,
+                               const char *keys_json,
+                               const char *pins_json,
+                               const char *signature);
 
 ChioFfiResult chio_verify_capability_json(const char *input_json,
-                                          uint64_t now_secs,
-                                          uint32_t max_delegation_depth);
+                                          const char *keys_json,
+                                          const char *pins_json,
+                                          uint64_t now,
+                                          uint32_t max_depth);
 
-ChioFfiResult chio_verify_receipt_json(const char *input_json);
+ChioFfiResult chio_verify_receipt_json(const char *input_json,
+                                       const char *keys_json,
+                                       const char *pins_json);
 
-ChioFfiResult chio_verify_receipt_json_with_trusted_signers(const char *input_json,
-                                                            const char *trusted_signers_json);
-
-ChioFfiResult chio_verify_manifest_json(const char *input_json);
+ChioFfiResult chio_verify_signed_manifest_json(const char *input_json,
+                                               const char *server_id,
+                                               const char *keys_json,
+                                               const char *pins_json);
 
 #ifdef __cplusplus
 }  // extern "C"
