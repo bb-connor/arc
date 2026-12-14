@@ -21,7 +21,7 @@ pub struct AcpReceiptRequest {
 
 /// Trait for signing ACP audit entries into full Chio receipts.
 ///
-/// Implementations hold the Ed25519 key material needed to produce
+/// Implementations hold the signing key material needed to produce
 /// signed receipts. The proxy itself never touches private keys
 /// directly -- it delegates through this trait.
 pub trait ReceiptSigner: Send + Sync {

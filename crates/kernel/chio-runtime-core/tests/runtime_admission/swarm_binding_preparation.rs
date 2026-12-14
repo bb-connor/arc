@@ -130,7 +130,13 @@ fn swarm_binding_denies_same_id_same_scope_reissued_capability() -> TestResult {
     let mut request = fixture.request.clone();
     let mut body = request.capability.body();
     body.expires_at -= 1;
-    request.capability = CapabilityToken::sign(body, &swarm_witness_keypair())?;
+    request.capability = CapabilityToken::sign(
+        body,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(swarm_witness_keypair()),
+        ),
+    )?;
     assert!(request.capability.verify_integrity_embedded_key()?);
     assert_eq!(request.capability.id, fixture.request.capability.id);
     assert_eq!(
@@ -165,15 +171,21 @@ fn swarm_binding_denies_changed_subject_issuer_scope_and_signature() -> TestResu
         let mut body = request.capability.body();
         let mut signer = swarm_witness_keypair();
         match mutation {
-            "subject" => body.subject = Keypair::from_seed(&[57; 32]).public_key(),
+            "subject" => body.subject = Keypair::from_seed(&[57; 32]).public_key().id(),
             "issuer" => {
                 signer = Keypair::from_seed(&[58; 32]);
-                body.issuer = signer.public_key();
+                body.issuer = signer.public_key().id();
             }
             "scope" => body.scope.grants[0].max_invocations = Some(2),
             _ => {}
         }
-        request.capability = CapabilityToken::sign(body, &signer)?;
+        request.capability = CapabilityToken::sign(
+            body,
+            &chio_core_types::crypto::RoleSigner::new(
+                chio_core_types::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(signer.clone()),
+            ),
+        )?;
         request.agent_id = request.capability.subject.to_hex();
         if mutation == "signature" {
             request.capability.signature = signer.sign_exempt(

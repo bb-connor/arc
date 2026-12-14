@@ -1,4 +1,5 @@
 use super::super::{prepare_runtime_admission, RuntimeAdmissionPreparation};
+use super::operator_signer;
 use crate::{
     runtime_peer_weights_sha256, InMemoryRuntimeAdmissionStore, RuntimeAdmissionBundle,
     RuntimeAdmissionInput, RuntimeAdmissionProfile, RuntimePeerWeight, RuntimePeerWeights,
@@ -150,13 +151,13 @@ fn chio_native_runtime_policy_material_emits_chio_decision(
     let verifier = Keypair::generate();
     let mut trust = trust_body(1, None);
     trust.schema = "chio.runtime.verifier-trust-bundle.v1".to_string();
-    let signed_trust = SignedExportEnvelope::sign(trust, &verifier)?;
+    let signed_trust = SignedExportEnvelope::sign(trust, &operator_signer(&verifier))?;
     let mut weights = peer_weights();
     weights.schema = "chio.runtime.peer-weights.v1".to_string();
     let mut policy = policy(runtime_peer_weights_sha256(&weights)?);
     policy.schema = "chio.runtime.pheromone-policy.v1".to_string();
-    let signed_policy = SignedExportEnvelope::sign(policy, &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(policy, &operator_signer(&verifier))?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
 
     let RuntimeAdmissionPreparation::Rejected(rejected) =
@@ -218,7 +219,7 @@ fn signed_query_report(
 ) -> Result<SignedRuntimePheromoneQueryReport, Box<dyn std::error::Error>> {
     Ok(SignedExportEnvelope::sign(
         crate::RuntimePheromoneQueryReport(query_report_body(advisory)),
-        verifier,
+        &operator_signer(&verifier),
     )?)
 }
 
@@ -264,11 +265,14 @@ fn signed_runtime_pheromone_policy_can_deny_before_dispatch(
     bundle.governance_receipt_id = None;
     store.insert_bundle(bundle)?;
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(
+        policy(runtime_peer_weights_sha256(&weights)?),
+        &operator_signer(&verifier),
+    )?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
 
     let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
     let RuntimeAdmissionPreparation::Rejected(rejected) =
@@ -315,12 +319,13 @@ fn runtime_pheromone_policy_requires_action_class_for_governance_scoped_rule(
     bundle.governance_receipt_id = None;
     store.insert_bundle(bundle)?;
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
     let mut policy_body = policy(runtime_peer_weights_sha256(&weights)?);
     policy_body.rules[0].action_class_id = "workflow.destructive.vendor_call".to_string();
-    let signed_policy = SignedExportEnvelope::sign(policy_body, &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(policy_body, &operator_signer(&verifier))?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
 
     let RuntimeAdmissionPreparation::Rejected(rejected) =
@@ -360,11 +365,14 @@ fn runtime_pheromone_policy_rejects_query_report_signed_by_other_key(
     store.insert_bundle(admission_bundle)?;
     let verifier = Keypair::generate();
     let attacker = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(
+        policy(runtime_peer_weights_sha256(&weights)?),
+        &operator_signer(&verifier),
+    )?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let attacker_query_report = signed_query_report(advisory(0.10), &attacker)?;
 
     let RuntimeAdmissionPreparation::Rejected(rejected) =
@@ -403,11 +411,14 @@ fn runtime_pheromone_policy_enforces_distinct_origin_floor(
     admission_bundle.governance_receipt_id = None;
     store.insert_bundle(admission_bundle)?;
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(
+        policy(runtime_peer_weights_sha256(&weights)?),
+        &operator_signer(&verifier),
+    )?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let mut low_origin_advisory = advisory(0.10);
     low_origin_advisory.distinct_origin_pairs = 0;
     let low_origin_query_report = signed_query_report(low_origin_advisory, &verifier)?;
@@ -448,11 +459,14 @@ fn runtime_pheromone_policy_rejects_future_dated_advisory() -> Result<(), Box<dy
     admission_bundle.governance_receipt_id = None;
     store.insert_bundle(admission_bundle)?;
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     let weights = peer_weights();
-    let signed_policy =
-        SignedExportEnvelope::sign(policy(runtime_peer_weights_sha256(&weights)?), &verifier)?;
-    let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
+    let signed_policy = SignedExportEnvelope::sign(
+        policy(runtime_peer_weights_sha256(&weights)?),
+        &operator_signer(&verifier),
+    )?;
+    let signed_weights = SignedExportEnvelope::sign(weights, &operator_signer(&verifier))?;
     let mut future_advisory = advisory(0.10);
     future_advisory.evaluated_at_unix_ms = 1_800_000_002_000;
     let future_query_report = signed_query_report(future_advisory, &verifier)?;

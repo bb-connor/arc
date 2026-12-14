@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chio_core_types::receipt::decision::Decision;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use serde::{Deserialize, Serialize};
 
 use crate::intern::Interner;
@@ -59,7 +60,7 @@ pub struct RevocationProjection {
     pub(crate) depth_max: u32,
     pub(crate) action_coverage: ActionCoverage,
     pub(crate) invariant_witnesses: InvariantWitnessCoverage,
-    pub(crate) observer_keys: Vec<String>,
+    pub(crate) receipt_signers: Vec<String>,
     pub(crate) log_sha256: String,
     pub(crate) itf_json: Vec<u8>,
     pub(crate) states: Vec<serde_json::Value>,
@@ -102,8 +103,9 @@ impl RevocationProjection {
     }
 
     #[must_use]
-    pub fn observer_keys(&self) -> &[String] {
-        &self.observer_keys
+    /// KeyIds of the pinned Receipt keys that verified nested receipts.
+    pub fn receipt_signers(&self) -> &[String] {
+        &self.receipt_signers
     }
 
     #[must_use]
@@ -119,6 +121,7 @@ impl RevocationProjection {
 
 pub fn project_revocation_trace(
     validated_trace: &ValidatedTrace,
+    trusted_receipt_keys: &TrustedKernelKeys,
 ) -> Result<RevocationProjection, TraceError> {
     let observations = &validated_trace.observations;
     let trace_id = observations
@@ -137,7 +140,7 @@ pub fn project_revocation_trace(
     let mut capabilities = Interner::default();
     let mut events = Vec::with_capacity(observations.len());
     let mut coverage = ActionCoverage::default();
-    let mut observer_keys = BTreeSet::new();
+    let mut receipt_signers = BTreeSet::new();
     let mut known_epochs: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
     let mut invariant_witnesses = InvariantWitnessCoverage::default();
     let mut receipts_by_authority: BTreeMap<u32, u64> = BTreeMap::new();
@@ -147,8 +150,7 @@ pub fn project_revocation_trace(
         .ok_or_else(|| TraceError::InvalidInput("observation trace is empty".to_string()))?;
 
     for observation in observations {
-        observer_keys.insert(observation.observer_key.to_hex());
-        let authority_hex = observation.body.authority_key.to_hex();
+        let authority_hex = observation.body.authority.to_hex();
         let authority = authorities.intern(&authority_hex, "authority")?;
         let (capability_id, action) = match &observation.body.event {
             ObservationEvent::Revoke {
@@ -176,18 +178,21 @@ pub fn project_revocation_trace(
                 delegation_depth,
                 ..
             } => {
-                if receipt.kernel_key != observation.body.authority_key {
+                if receipt.signer != observation.body.authority {
                     return Err(TraceError::InvalidInput(format!(
                         "evaluation event {} authority does not match its receipt kernel key",
                         observation.body.sequence
                     )));
                 }
-                if !receipt.verify_integrity_embedded_key()? {
-                    return Err(TraceError::InvalidInput(format!(
-                        "evaluation event {} has an invalid receipt signature",
-                        observation.body.sequence
-                    )));
-                }
+                trusted_receipt_keys
+                    .verify_tool_receipt(receipt)
+                    .map_err(|error| {
+                        TraceError::InvalidInput(format!(
+                            "evaluation event {} receipt is not verified under a pinned Receipt key: {error}",
+                            observation.body.sequence
+                        ))
+                    })?;
+                receipt_signers.insert(receipt.signer.to_hex());
                 if !receipt.action.verify_hash()? {
                     return Err(TraceError::InvalidInput(format!(
                         "evaluation event {} has an invalid receipt action hash",
@@ -311,7 +316,7 @@ pub fn project_revocation_trace(
         depth_max,
         action_coverage: coverage,
         invariant_witnesses,
-        observer_keys: observer_keys.into_iter().collect(),
+        receipt_signers: receipt_signers.into_iter().collect(),
         log_sha256,
         itf_json,
         states,

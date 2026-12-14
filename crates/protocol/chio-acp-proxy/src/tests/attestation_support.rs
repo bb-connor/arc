@@ -44,8 +44,8 @@ fn make_capability_token(
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("cap-{tool_name}-{issued_at}"),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.to_string(),
@@ -65,7 +65,10 @@ fn make_capability_token(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )
     .expect("capability token should sign")
 }
@@ -124,8 +127,13 @@ fn test_authority_manifest_registry_with(
             .collect(),
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
+    let registered_key = signer.public_key();
+    let signer = chio_core::RoleSigner::new(
+        chio_core::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer),
+    );
     let signed = sign_manifest(&manifest, &signer).expect("sign ACP authority test manifest");
     let mut registry = VerifiedManifestRegistry::default();
     registry
@@ -221,8 +229,8 @@ fn make_receipt_with_metadata(
             evidence,
             metadata,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
             tenant_id: None,
         },
         signer,
@@ -307,8 +315,8 @@ fn make_authorization_receipt_with_semantics(
                 }
             })),
             trust_level: semantics.trust_level,
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
             tenant_id: None,
         },
         signer,
@@ -371,8 +379,8 @@ fn make_authorization_receipt_with_tenant(
             metadata: receipt.metadata.clone(),
             trust_level: receipt.trust_level,
             tenant_id: Some(tenant_id.to_string()),
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         };
         receipt = ChioReceipt::sign(body, signer).expect("authorization receipt signs");
     }

@@ -43,8 +43,8 @@ pub struct BedrockAdapterConfig {
     pub server_name: String,
     /// Adapter version string, independent of the upstream SDK version.
     pub server_version: String,
-    /// Hex-encoded Ed25519 public key for receipt provenance.
-    pub public_key: String,
+    /// Manifest signer selected by the operator for this server.
+    pub signer: chio_core::KeyId,
     /// Pinned upstream API surface, always [`BEDROCK_CONVERSE_API_VERSION`].
     pub api_version: String,
     /// AWS region this adapter is pinned to, always [`BEDROCK_REGION`].
@@ -63,7 +63,7 @@ impl BedrockAdapterConfig {
         server_id: impl Into<String>,
         server_name: impl Into<String>,
         server_version: impl Into<String>,
-        public_key: impl Into<String>,
+        signer: chio_core::KeyId,
         caller_arn: impl Into<String>,
         account_id: impl Into<String>,
     ) -> Self {
@@ -71,7 +71,7 @@ impl BedrockAdapterConfig {
             server_id: server_id.into(),
             server_name: server_name.into(),
             server_version: server_version.into(),
-            public_key: public_key.into(),
+            signer,
             api_version: BEDROCK_CONVERSE_API_VERSION.to_string(),
             region: BEDROCK_REGION.to_string(),
             caller_arn: caller_arn.into(),
@@ -356,7 +356,7 @@ fn admitted_security_snapshot(
         })?;
     if manifest.name != config.server_name
         || manifest.version != config.server_version
-        || manifest.public_key != config.public_key
+        || manifest.signer != config.signer
     {
         return Err(BedrockAdapterError::ConfigManifestMismatch {
             server_id: config.server_id.clone(),
@@ -481,7 +481,7 @@ mod tests {
             "bedrock-1",
             "Bedrock Converse",
             "0.1.0",
-            "deadbeef",
+            chio_core::Keypair::generate().public_key().id(),
             "arn:aws:iam::123456789012:role/ChioAgentRole",
             "123456789012",
         )
@@ -499,7 +499,7 @@ mod tests {
             "bedrock-1",
             "Bedrock Converse",
             "0.1.0",
-            signer.public_key().to_hex(),
+            signer.public_key().id(),
             "arn:aws:iam::123456789012:role/ChioAgentRole",
             "123456789012",
         );
@@ -527,12 +527,22 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_hex(),
+            signer: signer.public_key().id(),
         };
+        let registered_key = signer.public_key();
+        let signer = chio_core::RoleSigner::new(
+            chio_core::AuthorityRole::Manifest,
+            std::sync::Arc::new(signer),
+        );
         let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
         let mut registry = VerifiedManifestRegistry::default();
         registry
-            .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+            .register_public_only(
+                signed,
+                &config.server_id,
+                &registered_key,
+                RuntimeToolTopology::remote(),
+            )
             .unwrap();
         (config, registry, flow)
     }
@@ -617,7 +627,7 @@ mod tests {
     #[test]
     fn registry_bound_constructor_rejects_config_mismatch() {
         let (mut config, registry, _) = admitted_registry("get_weather");
-        config.public_key = "wrong-key".to_string();
+        config.signer = Keypair::generate().public_key().id();
 
         let error = match BedrockAdapter::new_with_registry(
             config,

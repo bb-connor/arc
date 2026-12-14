@@ -1,6 +1,6 @@
 mod support;
 
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::Keypair;
 use chio_core_types::receipt::{body::ChioReceipt, decision::Decision};
 use chio_kernel::{RuntimeTraceEvent, RuntimeTraceObserver};
 use chio_trace_validate::{
@@ -40,19 +40,14 @@ fn admitted_child(source_sequence: u64) -> RuntimeTraceEvent {
     }
 }
 
-fn recorder(authority: &Keypair) -> Result<(RuntimeTraceRecorder, PublicKey), TraceError> {
-    let observer = Keypair::from_seed(&[41; 32]);
-    let observer_key = observer.public_key();
-    Ok((
-        RuntimeTraceRecorder::new(authority.public_key(), observer, "callback-order-test")?,
-        observer_key,
-    ))
+fn recorder(authority: &Keypair) -> Result<RuntimeTraceRecorder, TraceError> {
+    RuntimeTraceRecorder::new(authority.public_key().id(), "callback-order-test")
 }
 
 #[test]
 fn recorder_orders_callbacks_by_kernel_source_sequence() -> Result<(), TraceError> {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, observer_key) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
 
     recorder.observe(RuntimeTraceEvent::RevocationAdmission {
         source_sequence: 2,
@@ -79,7 +74,7 @@ fn recorder_orders_callbacks_by_kernel_source_sequence() -> Result<(), TraceErro
     });
 
     let encoded = recorder.finish()?;
-    let decoded = decode_observations(&encoded, &[observer_key])?;
+    let decoded = decode_observations(&encoded)?;
     let ObservationEvent::Revoke { capability_id, .. } = &decoded.observations()[0].body.event
     else {
         return Err(TraceError::InvalidInput(
@@ -255,7 +250,7 @@ fn recorder_rejects_an_ancestor_revocation_between_admission_and_append() -> Res
 fn recorder_accepts_an_unrelated_revocation_between_admission_and_append() -> Result<(), TraceError>
 {
     let authority = Keypair::from_seed(&[43; 32]);
-    let (recorder, observer_key) = recorder(&authority)?;
+    let recorder = recorder(&authority)?;
     recorder.observe(admitted_child(1));
     recorder.observe(RuntimeTraceEvent::RevocationCommitted {
         source_sequence: 2,
@@ -269,7 +264,7 @@ fn recorder_accepts_an_unrelated_revocation_between_admission_and_append() -> Re
     });
 
     let encoded = recorder.finish()?;
-    let decoded = decode_observations(&encoded, &[observer_key])?;
+    let decoded = decode_observations(&encoded)?;
     assert_eq!(decoded.observations().len(), 2);
     Ok(())
 }

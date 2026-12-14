@@ -47,25 +47,20 @@ pub(crate) fn evaluate_runtime_pheromone_policy(
 
     let policy = input.policy.ok_or("missing_runtime_pheromone_policy")?;
     let peer_weights = input.peer_weights.ok_or("missing_runtime_peer_weights")?;
-    validate_signed_verifier_material(
+    let policy_key = validate_signed_verifier_material(
         &policy.body.verifier_id,
         &policy.body.key_id,
-        &policy.signer_key,
-        || policy.verify_signature(&policy.signer_key),
+        policy,
         input.trusted_verifier_keys,
         input.now_unix_ms,
     )
     .map_err(|_| "runtime_pheromone_policy_untrusted")?;
     input.checks.push(passed("runtime_policy.signature"));
-    if query_report.signer_key != policy.signer_key {
+    if query_report.signer != policy.signer {
         return Err("runtime_pheromone_policy_query_report_signer_mismatch");
     }
-    if !query_report
-        .verify_signature(&policy.signer_key)
-        .map_err(|_| "runtime_pheromone_query_report_signature_invalid")?
-    {
-        return Err("runtime_pheromone_query_report_signature_invalid");
-    }
+    crate::verify_operator_config_export(query_report, policy_key)
+        .map_err(|_| "runtime_pheromone_query_report_signature_invalid")?;
     input
         .checks
         .push(passed("runtime_pheromone_query_report.signature"));
@@ -83,8 +78,7 @@ pub(crate) fn evaluate_runtime_pheromone_policy(
     validate_signed_verifier_material(
         &peer_weights.body.verifier_id,
         &peer_weights.body.key_id,
-        &peer_weights.signer_key,
-        || peer_weights.verify_signature(&peer_weights.signer_key),
+        peer_weights,
         input.trusted_verifier_keys,
         input.now_unix_ms,
     )
@@ -253,27 +247,25 @@ fn validate_peer_weights(weights: &RuntimePeerWeights) -> Result<(), &'static st
     Ok(())
 }
 
-fn validate_signed_verifier_material<F>(
+fn validate_signed_verifier_material<'a, T>(
     verifier_id: &str,
     key_id: &str,
-    signer_key: &PublicKey,
-    verify_signature: F,
-    trusted_verifier_keys: &[RuntimeTrustedVerifierKey],
+    envelope: &chio_core_types::receipt::lineage::SignedExportEnvelope<T>,
+    trusted_verifier_keys: &'a [RuntimeTrustedVerifierKey],
     now_unix_ms: u64,
-) -> Result<(), &'static str>
+) -> Result<&'a PublicKey, &'static str>
 where
-    F: FnOnce() -> Result<bool, chio_core_types::Error>,
+    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
 {
-    if !verify_signature().map_err(|_| "signature_invalid")? {
-        return Err("signature_invalid");
-    }
     let Some(trusted_key) = trusted_verifier_keys.iter().find(|trusted| {
         trusted.verifier_id == verifier_id
             && trusted.key_id == key_id
-            && trusted.public_key == *signer_key
+            && trusted.public_key.id() == envelope.signer
     }) else {
         return Err("signer_untrusted");
     };
+    crate::verify_operator_config_export(envelope, &trusted_key.public_key)
+        .map_err(|_| "signature_invalid")?;
     if trusted_key.status != "active" {
         return Err("signer_inactive");
     }
@@ -282,5 +274,5 @@ where
     {
         return Err("signer_stale");
     }
-    Ok(())
+    Ok(&trusted_key.public_key)
 }

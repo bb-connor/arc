@@ -38,7 +38,7 @@ fn adapter() -> BedrockAdapter {
         "bedrock-1",
         "Bedrock Converse",
         "0.1.0",
-        "deadbeef",
+        chio_core::Keypair::generate().public_key().id(),
         "arn:aws:iam::123456789012:role/ChioAgentRole",
         "123456789012",
     )
