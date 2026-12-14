@@ -8,7 +8,7 @@ fn resign_bilateral_envelope_unanimous_deny(
 ) -> Result<(), ChioPackageError> {
     use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
     use base64::Engine;
-    use chio_core_types::crypto::{Ed25519Backend, SigningBackend};
+    use chio_core_types::crypto::ExemptFormat;
     use chio_federation::bilateral_dsse::{pae, PAYLOAD_TYPE_IN_TOTO};
 
     let (mut statement, _) = envelope
@@ -31,20 +31,14 @@ fn resign_bilateral_envelope_unanimous_deny(
         .map_err(|error| ChioPackageError::Federation(error.to_string()))?;
     envelope.payload = BASE64_STANDARD.encode(&statement_bytes);
     let pae_bytes = pae(PAYLOAD_TYPE_IN_TOTO, &statement_bytes);
-    let sig_a = Ed25519Backend::new(buyer_key.clone())
-        .sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-            chio_core_types::crypto::ExemptFormat::DssePae,
-            &pae_bytes,
-        ))
+    let sig_a = buyer_key
+        .sign_exempt(ExemptFormat::DssePae, &pae_bytes)
         .map_err(|error| ChioPackageError::Federation(error.to_string()))?;
-    let sig_b = Ed25519Backend::new(vendor_key.clone())
-        .sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-            chio_core_types::crypto::ExemptFormat::DssePae,
-            &pae_bytes,
-        ))
+    let sig_b = vendor_key
+        .sign_exempt(ExemptFormat::DssePae, &pae_bytes)
         .map_err(|error| ChioPackageError::Federation(error.to_string()))?;
-    envelope.signatures[0].sig = BASE64_STANDARD.encode(sig_a.to_bytes());
-    envelope.signatures[1].sig = BASE64_STANDARD.encode(sig_b.to_bytes());
+    envelope.signatures[0].sig = BASE64_STANDARD.encode(sig_a.as_bytes());
+    envelope.signatures[1].sig = BASE64_STANDARD.encode(sig_b.as_bytes());
     Ok(())
 }
 
@@ -58,18 +52,9 @@ fn refresh_workflow_step_parent_chain(steps: &mut [StepRecord]) -> Result<(), Ch
 }
 
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
-use chio_core_types::receipt::signing::ReceiptSigningHandle;
-use chio_selective_disclosure::{
-    derive_selective_disclosure_proof_from_receipt, sign_chio_receipt_with_bbs,
-    BBS_CIPHERSUITE_SHA256, PROJECTION_VERSION_RECEIPT_V1,
-};
 
-fn rebuild_verifier_material(
-    package: &mut ChioProofPackage,
-    context: &ChioVerificationContext,
-) -> ChioVerifierTrustBundle {
-    let document =
-        refresh_verifier_material_for_package(package, context).expect("trust bundle rebuilds");
+fn rebuild_verifier_material(package: &mut ChioProofPackage) -> ChioVerifierTrustBundle {
+    let document = refresh_verifier_material_for_package(package).expect("trust bundle rebuilds");
     ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses")
 }
 
@@ -112,107 +97,6 @@ fn refresh_runtime_parent_chain(artifacts: &mut [RuntimeProofArtifact]) {
 fn runtime_vendor_helper_reports_unknown_step() {
     let error = runtime_vendor(VENDORS.len()).expect_err("unknown step must fail");
     assert!(error.to_string().contains("unknown runtime vendor step 3"));
-}
-
-#[test]
-fn fresh_proof_package_binds_disclosure_subject_to_workflow() {
-    let package = fresh_proof_package().expect("fresh package builds");
-    let projection = project_workflow_receipt_body(&package.workflow_receipt.body())
-        .expect("workflow projection derives");
-
-    assert_eq!(
-        package.selective_disclosure_proof.subject_sha256_hex,
-        projection.subject_sha256_hex
-    );
-}
-
-fn receipt_v1_runtime_package() -> (
-    ChioProofPackage,
-    ChioVerifierTrustBundle,
-    ChioVerificationContext,
-) {
-    let context = verification_context();
-    let bbs_keypair =
-        generate_bbs_keypair(BBS_KEY_MATERIAL, BBS_KEY_INFO).expect("fixture BBS keypair derives");
-    let mut receipts = Vec::new();
-    for (index, vendor) in VENDORS.iter().enumerate() {
-        let vendor_key = Keypair::from_seed(&vendor.seed);
-        let body = receipt_body(vendor, &vendor_key).expect("receipt body builds");
-        let receipt = if index == 0 {
-            // WYSIWYS handle bound to the exact preimage the body's
-            // content_hash is defined over (sha256_hex(vendor.output_label)).
-            let handle = ReceiptSigningHandle::from_content_preimage(vendor.output_label.to_vec());
-            sign_chio_receipt_with_bbs(body, &vendor_key, &bbs_keypair, handle)
-                .expect("receipt signs with BBS")
-        } else {
-            ChioReceipt::sign(body, &vendor_key).expect("receipt signs")
-        };
-        receipts.push(receipt);
-    }
-    let mut package =
-        proof_package_from_runtime_receipts(receipts).expect("runtime package builds");
-    package.selective_disclosure_proof = derive_selective_disclosure_proof_from_receipt(
-        &package.tool_receipts[0],
-        &bbs_keypair,
-        &DisclosureSet(vec![1, 5, 11]),
-        &context
-            .expected_bbs_proof_nonce()
-            .expect("context nonce derives"),
-    )
-    .expect("receipt-bound proof derives");
-
-    let mut trust_bundle_document =
-        verifier_trust_bundle_document_for_package(&package).expect("trust bundle builds");
-    trust_bundle_document.disclosure_policy = ChioDisclosurePolicy {
-        projection_version: PROJECTION_VERSION_RECEIPT_V1.to_string(),
-        ciphersuite: BBS_CIPHERSUITE_SHA256.to_string(),
-        message_count: 14,
-        required_disclosed_indices: vec![1, 5, 11],
-        required_disclosed_fields: vec![
-            "capability_id".to_string(),
-            "id".to_string(),
-            "tool_name".to_string(),
-        ],
-    };
-    let trust_bundle = ChioVerifierTrustBundle::from_document(trust_bundle_document)
-        .expect("receipt v1 trust bundle parses");
-
-    (package, trust_bundle, context)
-}
-
-#[test]
-fn receipt_v1_disclosure_verifies_when_runtime_receipt_carries_embedded_bbs() {
-    let (package, trust_bundle, context) = receipt_v1_runtime_package();
-
-    let report =
-        verify_package(&package, &trust_bundle, &context).expect("receipt v1 package verifies");
-    assert!(report.accepted);
-    assert!(report
-        .checks
-        .iter()
-        .any(|check| check.code == "bbs.selective_disclosure"));
-}
-
-#[test]
-fn receipt_v1_disclosure_rejects_tampered_embedded_bbs_material() {
-    let (mut package, trust_bundle, context) = receipt_v1_runtime_package();
-    package.tool_receipts[0]
-        .bbs_signature
-        .as_mut()
-        .expect("receipt carries BBS material")
-        .signature_hex = "00".repeat(112);
-
-    let error = verify_package(&package, &trust_bundle, &context)
-        .expect_err("tampered receipt-bound BBS material must fail closed");
-    let message = error.to_string();
-    assert!(
-        message.contains("federation verification failed"),
-        "{message}"
-    );
-    assert!(
-        message.contains("resolved receipt signature is invalid"),
-        "{message}"
-    );
 }
 
 #[test]
@@ -408,7 +292,7 @@ fn runtime_receipt_package_rejects_cross_workflow_action_payload() -> Result<(),
         "tool": VENDORS[0].tool_name,
     }))
     .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
-    receipts[0] = ChioReceipt::sign(body, &Keypair::from_seed(&VENDOR_A_SEED))
+    receipts[0] = ChioReceipt::sign(body, &vendor_receipt_signer(&VENDORS[0]))
         .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
 
     let Err(error) = proof_package_from_runtime_receipts(receipts) else {
@@ -469,7 +353,7 @@ fn stale_lease_fails_closed() {
         .expect("scope digest rebuilds");
     package.capability_leases[0] = SignedExportEnvelope::sign(
         package.capability_leases[0].body.clone(),
-        &Keypair::from_seed(&BUYER_SEED),
+        &role_signer(AuthorityRole::Capability, BUYER_SEED),
     )
     .expect("lease re-signs");
     let trust_bundle = verifier_trust_bundle().unwrap();
@@ -509,7 +393,8 @@ fn bad_vendor_signature_fails_closed() {
         .sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
             b"not the workflow body",
-        );
+        )
+        .unwrap();
     let trust_bundle = verifier_trust_bundle().unwrap();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
@@ -552,7 +437,7 @@ fn step_tool_receipt_mismatch_fails_closed() {
         package.workflow_receipt.steps[1].tool_receipt_id.clone();
     resign_workflow_receipt(&mut package).expect("workflow resigns");
     let context = verification_context();
-    let trust_bundle = rebuild_verifier_material(&mut package, &context);
+    let trust_bundle = rebuild_verifier_material(&mut package);
 
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("tool receipt"));
@@ -564,7 +449,7 @@ fn step_output_hash_mismatch_fails_closed() {
     package.workflow_receipt.steps[0].output_hash = Some("0".repeat(64));
     resign_workflow_receipt(&mut package).expect("workflow resigns");
     let context = verification_context();
-    let trust_bundle = rebuild_verifier_material(&mut package, &context);
+    let trust_bundle = rebuild_verifier_material(&mut package);
 
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("output hash"));
@@ -577,7 +462,7 @@ fn step_consistency_anchor_mismatch_fails_closed() {
         Some("chio:consistency:wf-chio-refund-001:wrong".to_string());
     resign_workflow_receipt(&mut package).expect("workflow resigns");
     let context = verification_context();
-    let trust_bundle = rebuild_verifier_material(&mut package, &context);
+    let trust_bundle = rebuild_verifier_material(&mut package);
 
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(error.to_string().contains("consistency anchor"));
@@ -586,7 +471,7 @@ fn step_consistency_anchor_mismatch_fails_closed() {
 #[test]
 fn bilateral_envelope_deny_verdict_fails_package_verification() {
     let mut package = fresh_proof_package().expect("fresh package builds");
-    let buyer_key = Keypair::from_seed(&BUYER_SEED);
+    let buyer_key = Keypair::from_seed(&BUYER_DSSE_SEED);
     let vendor_key = Keypair::from_seed(&VENDOR_A_SEED);
     resign_bilateral_envelope_unanimous_deny(
         &mut package.bilateral_envelopes[0],
@@ -600,7 +485,7 @@ fn bilateral_envelope_deny_verdict_fails_package_verification() {
         .expect("step parent chain refreshes");
     resign_workflow_receipt(&mut package).expect("workflow resigns");
     let context = verification_context();
-    let trust_bundle = rebuild_verifier_material(&mut package, &context);
+    let trust_bundle = rebuild_verifier_material(&mut package);
 
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     let message = error.to_string();

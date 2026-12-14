@@ -161,13 +161,16 @@ fn validate_settlement_dispatch_receipt(
             ));
         }
     }
-    if !trusted_event_authority_receipt_kernel_keys.contains(&receipt.kernel_key) {
+    let Some(pinned) = trusted_event_authority_receipt_kernel_keys
+        .iter()
+        .find(|key| key.id() == receipt.signer)
+    else {
         return Err(CommerceOrderError::SettlementFailed(format!(
             "settlement dispatch receipt kernel key untrusted: {}",
             settlement.dispatch_receipt_ref
         )));
-    }
-    let signature_valid = receipt.verify_integrity_embedded_key().map_err(|error| {
+    };
+    let signature_valid = receipt.verify_signature(pinned).map_err(|error| {
         CommerceOrderError::SettlementSignatureInvalid(format!(
             "settlement dispatch receipt signature invalid: {}: {error}",
             settlement.dispatch_receipt_ref

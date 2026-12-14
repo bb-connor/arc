@@ -14,6 +14,9 @@ name = "chio_federation"
 [features]
 demo = []
 typestate = []
+# QuorumFixture: genuine quorum authorizations over a sealed key log.
+# Enabled only by dev-dependencies.
+test-support = ["chio-keyring/test-support"]
 
 [dependencies]
 chio-core-types = { workspace = true }
@@ -36,6 +39,8 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 
 [dev-dependencies]
+chio-federation = { workspace = true, features = ["test-support"] }
+chio-test-support = { workspace = true }
 # Integration test crates/trust/chio-federation/tests/oracle_gossip_e2e.rs walks
 # a single-host gossip mesh end-to-end and asserts the oracle-insert to
 # verifier-visibility latency budget. The kernel-core RevocationView is

@@ -1,6 +1,9 @@
 use std::error::Error;
 
-use chio_core::crypto::{sha256_hex, Keypair};
+use std::sync::Arc;
+
+use crate::admission_operation::test_signing::TestOriginalReceipt;
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_credit::factor::*;
 use chio_credit::obligation::*;
 
@@ -31,8 +34,7 @@ struct EconomyFixture {
     atom: ObligationAtomV1,
     disposition: ObligationDispositionRecordV1,
     settlement: ObligationSettlementLifecycleV1,
-    status: VerifiedObligationStatusProofV1,
-    claim: VerifiedReceivableClaimV1,
+    claim: VerifiedReceivableClaimEvidenceV1,
     offer: AssignmentOfferV1,
     request: NormalizedAssignmentRequestV1,
     result_signer: Keypair,
@@ -48,9 +50,13 @@ struct ProjectionFixture {
     prepared: AdmissionOperationV1,
     ready: AdmissionOperationV1,
     submitted: AdmissionOperationV1,
-    acknowledgement: VerifiedAssignmentAcknowledgementV1,
-    not_applied: VerifiedAssignmentNotAppliedV1,
+    acknowledgement: VerifiedAssignmentAcknowledgementEvidenceV1,
+    not_applied: VerifiedAssignmentNotAppliedEvidenceV1,
     context: AdmissionProjectionContext,
+}
+
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
 }
 
 fn digest(value: &str) -> String {
@@ -222,7 +228,6 @@ fn economy_fixture() -> TestResult<EconomyFixture> {
     let atom = evidence.atom;
     let disposition = evidence.disposition;
     let settlement = evidence.settlement_lifecycle;
-    let status = evidence.status_proof;
     let claim = evidence.verified_claim;
     let result_signer = evidence.result_signer;
     let offer = AssignmentOfferV1::new(claim.claim(), 1_000, 1_020, 1_400)?;
@@ -238,7 +243,6 @@ fn economy_fixture() -> TestResult<EconomyFixture> {
         atom,
         disposition,
         settlement,
-        status,
         claim,
         offer,
         request,
@@ -275,8 +279,10 @@ fn assignment_authorization(
         authority_id: "factor-assignment-authority".to_owned(),
         authority_key_epoch: 8,
     })?;
-    let signed_bind =
-        SignedAssignmentBindAuthorizationV1::sign(bind_body, &economy.assignment_signer)?;
+    let signed_bind = SignedAssignmentBindAuthorizationV1::sign(
+        bind_body,
+        &signer(AuthorityRole::Subject, &economy.assignment_signer),
+    )?;
     let bind_bytes = signed_bind.canonical_bytes()?;
     let bind_trust = AssignmentBindAuthorizationTrustV1::new(
         "factor-assignment-authority".to_owned(),
@@ -300,22 +306,6 @@ fn assignment_authorization(
             trusted_now_unix_ms: EFFECTIVE_AT,
         },
     )?;
-    let agreement_body = AssignmentAgreementBodyV1::new(
-        AGREEMENT_ID.to_owned(),
-        operation_id.to_owned(),
-        request,
-        economy.claim.claim(),
-        &economy.offer,
-        &verified_bind,
-    )?;
-    let signed_agreement = SignedAssignmentAgreementV1::sign(
-        agreement_body,
-        9,
-        &economy.seller_signer,
-        10,
-        &economy.buyer_signer,
-    )?;
-    let agreement_bytes = signed_agreement.canonical_bytes()?;
     let agreement_trust = AssignmentAgreementTrustV1::new(
         SELLER_ID.to_owned(),
         economy.seller_signer.public_key(),
@@ -324,12 +314,27 @@ fn assignment_authorization(
         economy.buyer_signer.public_key(),
         10,
     )?;
+    let agreement_body = AssignmentAgreementBodyV1::new(
+        AGREEMENT_ID.to_owned(),
+        operation_id.to_owned(),
+        request,
+        economy.claim.claim(),
+        &economy.offer,
+        &verified_bind,
+        &agreement_trust,
+    )?;
+    let signed_agreement = SignedAssignmentAgreementV1::sign(
+        agreement_body,
+        &signer(AuthorityRole::Subject, &economy.seller_signer),
+        &signer(AuthorityRole::Subject, &economy.buyer_signer),
+    )?;
+    let agreement_bytes = signed_agreement.canonical_bytes()?;
     let verified_agreement = verify_assignment_agreement(
         &agreement_bytes,
         &AssignmentAgreementVerificationV1 {
             operation_id,
             normalized_request_digest: &request_digest,
-            assignment_authority_digest: verified_bind.envelope_digest(),
+            assignment_authority_ref: verified_bind.body_ref(),
             trust: &agreement_trust,
         },
     )?;
@@ -345,38 +350,38 @@ fn resulting_disposition(
     request: &NormalizedAssignmentRequestV1,
     authorization: &VerifiedAssignmentAuthorizationSetV1,
 ) -> TestResult<ObligationDispositionRecordV1> {
-    let operation = ObligationAssignmentOperationSnapshotV1::new(
-        operation_id.to_owned(),
-        request.digest()?,
-        &economy.disposition,
-        &economy.settlement,
-        SNAPSHOT_VERSION,
-        RESOURCE_FENCE,
-    )?
-    .attach_supplemental_authorization(authorization)?;
-    let assignment = ObligationAssignmentCasV1::new(
-        operation,
-        ObligationAssignmentCasInputV1 {
-            schema: OBLIGATION_ASSIGNMENT_CAS_SCHEMA.to_owned(),
+    // The store never returns a successful CAS without authenticated state.
+    // Build the claimed successor for structural evidence verification only.
+    let prior = &economy.disposition;
+    let mut successor = serde_json::to_value(prior)?;
+    successor["version"] = serde_json::json!(prior.version() + 1);
+    successor["lifecycleFence"] = serde_json::json!(prior.lifecycle_fence() + 1);
+    successor["disposition"] = serde_json::to_value(ObligationDispositionV1::Assigned {
+        agreement_id: AGREEMENT_ID.to_owned(),
+        creditor_id: BUYER_ID.to_owned(),
+        settlement_destination_ref: BUYER_DESTINATION.to_owned(),
+    })?;
+    successor["lastTransition"] =
+        serde_json::to_value(ObligationDispositionTransitionV1::Assign {
             operation_id: operation_id.to_owned(),
             normalized_request_digest: request.digest()?,
             agreement_id: AGREEMENT_ID.to_owned(),
-            buyer_id: BUYER_ID.to_owned(),
-            buyer_settlement_destination_ref: BUYER_DESTINATION.to_owned(),
-            supplemental_authorization_digest: authorization.digest().to_owned(),
-            status_proof_digest: economy.status.envelope_digest().to_owned(),
-            effective_at_unix_ms: EFFECTIVE_AT,
-        },
-        authorization.clone(),
-        request,
-    )?;
-    Ok(economy.disposition.compare_and_swap_assignment(
-        &economy.atom,
-        &economy.settlement,
-        &economy.status,
-        &assignment,
-        RESULT_AT,
-    )?)
+            creditor_id: BUYER_ID.to_owned(),
+            settlement_destination_ref: BUYER_DESTINATION.to_owned(),
+            authority_digest: authorization.digest().to_owned(),
+        })?;
+    let resulting: ObligationDispositionRecordV1 = serde_json::from_value(successor)?;
+    prior.validate_successor(&economy.atom, &resulting)?;
+    Ok(resulting)
+}
+
+fn expected(economy: &EconomyFixture) -> AssignmentObservationsV1<'_> {
+    AssignmentObservationsV1 {
+        disposition: &economy.disposition,
+        settlement_lifecycle: &economy.settlement,
+        snapshot_version: SNAPSHOT_VERSION,
+        resource_fence: RESOURCE_FENCE,
+    }
 }
 
 fn acknowledgement(
@@ -386,7 +391,7 @@ fn acknowledgement(
     authorization: &VerifiedAssignmentAuthorizationSetV1,
     resulting_disposition: &ObligationDispositionRecordV1,
     acknowledged_at_unix_ms: u64,
-) -> TestResult<VerifiedAssignmentAcknowledgementV1> {
+) -> TestResult<VerifiedAssignmentAcknowledgementEvidenceV1> {
     let body = AssignmentAcknowledgementBodyV1::new(AssignmentAcknowledgementInputV1 {
         operation_id: operation_id.to_owned(),
         normalized_request_digest: request.digest()?,
@@ -397,7 +402,6 @@ fn acknowledgement(
         buyer_id: BUYER_ID.to_owned(),
         buyer_settlement_destination_ref: BUYER_DESTINATION.to_owned(),
         assignment_authorization_set_digest: authorization.digest().to_owned(),
-        status_proof_digest: economy.status.envelope_digest().to_owned(),
         prior_disposition_version: economy.disposition.version(),
         prior_disposition_lifecycle_fence: economy.disposition.lifecycle_fence(),
         prior_disposition_digest: economy.disposition.digest(&economy.atom)?,
@@ -414,9 +418,12 @@ fn acknowledgement(
         due_at_unix_ms: DUE_AT,
         acknowledged_at_unix_ms,
     })?;
-    let signed = SignedAssignmentAcknowledgementV1::sign(body, &economy.result_signer)?;
+    let signed = SignedAssignmentAcknowledgementV1::sign(
+        body,
+        &signer(AuthorityRole::Receipt, &economy.result_signer),
+    )?;
     let canonical = signed.canonical_bytes()?;
-    Ok(verify_assignment_acknowledgement(
+    Ok(verify_assignment_acknowledgement_evidence(
         &canonical,
         &AssignmentAcknowledgementVerificationV1 {
             atom: &economy.atom,
@@ -424,7 +431,7 @@ fn acknowledgement(
             claim: &economy.claim,
             offer: &economy.offer,
             authorization,
-            status_proof: &economy.status,
+            expected: expected(economy),
             resulting_disposition,
             trust: &economy.result_trust,
         },
@@ -435,7 +442,7 @@ fn not_applied(
     economy: &EconomyFixture,
     operation_id: &str,
     authorization: &VerifiedAssignmentAuthorizationSetV1,
-) -> TestResult<VerifiedAssignmentNotAppliedV1> {
+) -> TestResult<VerifiedAssignmentNotAppliedEvidenceV1> {
     let no_mutation_proof_digest = digest("factor-no-mutation-proof");
     let body = AssignmentNotAppliedBodyV1::new(AssignmentNotAppliedInputV1 {
         operation_id: operation_id.to_owned(),
@@ -445,7 +452,6 @@ fn not_applied(
         obligation_id: economy.atom.obligation_id().to_owned(),
         obligation_atom_digest: economy.atom.digest()?,
         assignment_authorization_set_digest: authorization.digest().to_owned(),
-        status_proof_digest: economy.status.envelope_digest().to_owned(),
         expected_disposition_version: economy.request.expected_disposition_version(),
         expected_disposition_lifecycle_fence: economy
             .request
@@ -470,9 +476,12 @@ fn not_applied(
         authority_key_epoch: RESULT_AUTHORITY_EPOCH,
         decided_at_unix_ms: RESULT_AT,
     })?;
-    let signed = SignedAssignmentNotAppliedV1::sign(body, &economy.result_signer)?;
+    let signed = SignedAssignmentNotAppliedV1::sign(
+        body,
+        &signer(AuthorityRole::Receipt, &economy.result_signer),
+    )?;
     let canonical = signed.canonical_bytes()?;
-    Ok(verify_assignment_not_applied(
+    Ok(verify_assignment_not_applied_evidence(
         &canonical,
         &AssignmentNotAppliedVerificationV1 {
             atom: &economy.atom,
@@ -480,7 +489,7 @@ fn not_applied(
             claim: &economy.claim,
             offer: &economy.offer,
             authorization,
-            status_proof: &economy.status,
+            expected: expected(economy),
             observed_disposition: &economy.disposition,
             observed_settlement_lifecycle: &economy.settlement,
             observed_snapshot_version: OBSERVED_SNAPSHOT_VERSION,
@@ -547,10 +556,21 @@ fn fixture() -> TestResult<ProjectionFixture> {
     })
 }
 
+fn sign_and_verify(
+    source: &AdmissionOperationV1,
+    projection: &AdmissionTerminalProjection,
+    seed: u8,
+) -> TestResult<VerifiedAdmissionTerminalProjectionV1> {
+    TestOriginalReceipt::from_seed(seed)?.sign_and_verify(
+        source,
+        projection,
+        &economic_terminal_capabilities(),
+    )
+}
+
 #[test]
 fn signed_anchored_economic_terminal_preserves_the_anchor_requirement() -> TestResult {
     let fixture = fixture()?;
-    let signer = Keypair::from_seed(&[92; 32]);
     let mut not_applied = verified_factor_assignment_not_applied_projection(
         &fixture.submitted,
         fixture.context.clone(),
@@ -561,13 +581,7 @@ fn signed_anchored_economic_terminal_preserves_the_anchor_requirement() -> TestR
         return Err("expected not-applied economic mutation projection".into());
     };
     result.0.anchored_effect = true;
-    let not_applied = SignedAdmissionTerminalProjectionV1::from_verified(
-        &fixture.submitted,
-        &not_applied,
-        &economic_terminal_capabilities(),
-        &signer,
-    )?
-    .verify_integrity_embedded_key()?;
+    let not_applied = sign_and_verify(&fixture.submitted, &not_applied, 92)?;
     assert!(not_applied.requires_anchored_economic_commit());
     Ok(())
 }
@@ -575,7 +589,6 @@ fn signed_anchored_economic_terminal_preserves_the_anchor_requirement() -> TestR
 #[test]
 fn signed_legacy_factor_terminals_remain_unanchored() -> TestResult {
     let fixture = fixture()?;
-    let signer = Keypair::from_seed(&[93; 32]);
     let projections = [
         verified_factor_assignment_applied_projection(
             &fixture.submitted,
@@ -589,13 +602,7 @@ fn signed_legacy_factor_terminals_remain_unanchored() -> TestResult {
         )?,
     ];
     for projection in projections {
-        let verified = SignedAdmissionTerminalProjectionV1::from_verified(
-            &fixture.submitted,
-            &projection,
-            &economic_terminal_capabilities(),
-            &signer,
-        )?
-        .verify_integrity_embedded_key()?;
+        let verified = sign_and_verify(&fixture.submitted, &projection, 93)?;
         assert!(!verified.requires_anchored_economic_commit());
     }
     Ok(())
@@ -623,7 +630,7 @@ fn applied_projection_maps_the_verified_result_exactly() -> TestResult {
     assert_eq!(binding.record_id.as_str(), body.acknowledgement_id());
     assert_eq!(
         binding.record_digest.as_str(),
-        fixture.acknowledgement.envelope_digest()
+        fixture.acknowledgement.body_digest()
     );
     assert_eq!(binding.participant_id.as_str(), body.authority_id());
     assert_eq!(binding.participant_key_epoch, body.authority_key_epoch());
@@ -668,11 +675,11 @@ fn applied_projection_maps_the_verified_result_exactly() -> TestResult {
     );
     assert_eq!(
         binding.signature_digest.as_str(),
-        fixture.acknowledgement.signature_digest()
+        fixture.acknowledgement.body_ref().to_hex()
     );
     assert_ne!(
         binding.signature_digest.as_str(),
-        fixture.acknowledgement.envelope_digest()
+        fixture.acknowledgement.body_digest()
     );
     assert_eq!(binding.status, EconomicMutationTerminalStatus::Applied);
     assert_eq!(
@@ -681,7 +688,7 @@ fn applied_projection_maps_the_verified_result_exactly() -> TestResult {
     );
     assert_eq!(
         audit_event.record_digest.as_str(),
-        fixture.acknowledgement.envelope_digest()
+        fixture.acknowledgement.body_digest()
     );
     Ok(())
 }
@@ -708,7 +715,7 @@ fn not_applied_projection_preserves_observed_snapshot_and_fence() -> TestResult 
     assert_eq!(binding.record_id.as_str(), body.result_id());
     assert_eq!(
         binding.record_digest.as_str(),
-        fixture.not_applied.envelope_digest()
+        fixture.not_applied.body_digest()
     );
     assert_eq!(binding.participant_id.as_str(), body.authority_id());
     assert_eq!(binding.participant_key_epoch, body.authority_key_epoch());
@@ -747,11 +754,11 @@ fn not_applied_projection_preserves_observed_snapshot_and_fence() -> TestResult 
     );
     assert_eq!(
         binding.signature_digest.as_str(),
-        fixture.not_applied.signature_digest()
+        fixture.not_applied.body_ref().to_hex()
     );
     assert_ne!(
         binding.signature_digest.as_str(),
-        fixture.not_applied.envelope_digest()
+        fixture.not_applied.body_digest()
     );
     assert_eq!(
         binding.status,
@@ -763,7 +770,7 @@ fn not_applied_projection_preserves_observed_snapshot_and_fence() -> TestResult 
     );
     assert_eq!(
         audit_event.record_digest.as_str(),
-        fixture.not_applied.envelope_digest()
+        fixture.not_applied.body_digest()
     );
     Ok(())
 }

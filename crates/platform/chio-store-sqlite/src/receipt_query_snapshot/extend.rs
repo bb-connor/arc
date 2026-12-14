@@ -251,6 +251,7 @@ fn settle_streaming(
 ) -> Result<(), WalkError> {
     let mut frontier = chio_kernel_core::evidence_verify::CheckpointChainFrontier::empty();
     let mut expected = checkpoint.batch_start;
+    let mut range_signer: Option<String> = None;
     while expected <= checkpoint.batch_end {
         let high = expected.saturating_add(chunk - 1).min(checkpoint.batch_end);
         let leaves = published.with_db(|db| db.pending_leaves(expected, high))?;
@@ -261,11 +262,15 @@ fn settle_streaming(
                     checkpoint.seq
                 )));
             }
-            if leaf.signer != checkpoint.kernel_key {
-                return Err(WalkError::Integrity(format!(
-                    "checkpoint {} covers mixed receipt signer range: entry {} uses kernel key {}, expected {}",
-                    checkpoint.seq, leaf.entry_seq, leaf.signer, checkpoint.kernel_key
-                )));
+            match range_signer.as_ref() {
+                Some(signer) if *signer != leaf.signer => {
+                    return Err(WalkError::Integrity(format!(
+                        "checkpoint {} covers mixed receipt signer range: entry {} uses receipt key {}, expected {}",
+                        checkpoint.seq, leaf.entry_seq, leaf.signer, signer
+                    )));
+                }
+                Some(_) => {}
+                None => range_signer = Some(leaf.signer.clone()),
             }
             frontier.append(chio_core::hashing::Hash::from_bytes(leaf.leaf_hash));
             expected += 1;

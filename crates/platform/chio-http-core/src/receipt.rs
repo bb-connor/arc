@@ -31,7 +31,7 @@ pub const CHIO_HTTP_STATUS_SCOPE_FINAL: &str = "final";
 
 /// Signed receipt for an HTTP request evaluation.
 /// Binds the request identity, route, method, verdict, and guard evidence
-/// under an Ed25519 signature from the kernel.
+/// under an ML-DSA-87 signature from the kernel's Receipt key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HttpReceipt {
     /// Authoritative content-addressed receipt id.
@@ -116,7 +116,7 @@ pub struct HttpReceipt {
     /// The kernel's public key (for verification without out-of-band lookup).
     pub kernel_key: PublicKey,
 
-    /// Ed25519 signature over canonical JSON of the body fields.
+    /// ML-DSA-87 `sig1.` signature over the versioned wrapper of the body.
     pub signature: Signature,
 }
 
@@ -338,8 +338,8 @@ impl HttpReceipt {
             metadata: self.metadata.clone(),
             trust_level: self.trust_level,
             tenant_id: None,
-            kernel_key: self.kernel_key.clone(),
-            bbs_projection_version: None,
+            signer: self.kernel_key.id(),
+            subject: None,
         };
         let mut metadata = match chio_body.metadata.take() {
             Some(Value::Object(metadata)) => metadata,
@@ -373,7 +373,7 @@ impl HttpReceipt {
         &self,
         projected: &ChioReceipt,
     ) -> chio_core_types::Result<bool> {
-        if self.kernel_key != projected.kernel_key || !self.verify_integrity_embedded_key()? {
+        if self.kernel_key.id() != projected.signer || !self.verify_integrity_embedded_key()? {
             return Ok(false);
         }
         if !projected
@@ -698,22 +698,20 @@ mod tests {
     }
 
     #[test]
-    fn projection_verifier_rejects_outer_algorithm_mismatch() {
+    fn projection_verifier_rejects_outer_signature_from_wrong_key() {
         let kp = test_keypair();
         let receipt = HttpReceipt::sign(sample_body(&kp), &kp).test_unwrap();
         let mut projected = receipt.to_chio_receipt_with_keypair(&kp).test_unwrap();
-        projected.signature =
-            Signature::from_p256_der(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]);
-        let error = receipt
-            .verify_chio_receipt_projection(&projected)
-            .test_unwrap_err();
-        match error {
-            chio_core_types::Error::InvalidSignature(message) => assert_eq!(
-                message,
-                "HTTP evidence outer signature verification failed: signature algorithm P256 does not match the pinned key algorithm Ed25519"
-            ),
-            other => panic!("expected signature refusal, received {other:?}"),
-        }
+        let wrong = Keypair::generate();
+        let mut wrong_body = projected.body();
+        wrong_body.signer = wrong.public_key().id();
+        projected.signature = ChioReceipt::sign(wrong_body, &wrong)
+            .test_unwrap()
+            .signature;
+        assert!(matches!(
+            receipt.verify_chio_receipt_projection(&projected),
+            Ok(false)
+        ));
     }
 
     #[test]

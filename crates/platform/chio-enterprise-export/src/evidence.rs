@@ -110,14 +110,18 @@ pub(super) fn parse_artifact<T: for<'de> Deserialize<'de>>(
     parse_artifact_from_value(node, value)
 }
 
-pub(super) fn parse_signed_risk_comptroller_report(
+/// `chio.risk.comptroller-report.v1` lost its signed path under D2
+/// (f2-proof-bundles P1). A shape-valid report authenticates nothing, so the
+/// enterprise profile refuses it after the digest check. Profile teardown is
+/// held for lead gate B4.
+pub(super) fn parse_risk_comptroller_report(
     bundle: &EnterpriseExportBundle,
     node: &EnterpriseEvidenceNode,
-    trusted_authority_keys: &[chio_core_types::PublicKey],
 ) -> Result<chio_risk_comptroller::RiskComptrollerReport, TransactionPassportError> {
-    let value = parse_artifact_value(bundle, node, "chio.risk.comptroller-report.v1")?;
-    chio_risk_comptroller::validate_risk_report_signature(&value, trusted_authority_keys)?;
-    parse_artifact_from_value(node, value)
+    let _value = parse_artifact_value(bundle, node, "chio.risk.comptroller-report.v1")?;
+    Err(TransactionPassportError::EnterpriseExportSignatureInvalid(
+        "chio.risk.comptroller-report.v1 is retired signed evidence (D2)".to_string(),
+    ))
 }
 
 fn parse_artifact_value(

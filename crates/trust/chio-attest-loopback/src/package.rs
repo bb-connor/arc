@@ -6,9 +6,14 @@ use crate::runtime_validation::{
 
 pub(super) fn build_proof_package_unchecked(
     input: ProofPackageInput,
-    selective_disclosure_proof: SelectiveDisclosureProof,
 ) -> Result<ChioProofPackage, ChioPackageError> {
     let buyer_key = Keypair::from_seed(&BUYER_SEED);
+    let buyer_dsse = buyer_dsse_signer();
+    let signer_key = |signer: &RoleSigner| {
+        signer
+            .public_key()
+            .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))
+    };
     match &input {
         ProofPackageInput::Fixture => {}
         ProofPackageInput::RuntimeReceipts(receipts) => {
@@ -40,18 +45,21 @@ pub(super) fn build_proof_package_unchecked(
     let mut vendor_keys = Vec::new();
     let mut peer_bindings = vec![PeerLadderBinding {
         kernel_id: BUYER_KERNEL_ID.to_string(),
-        public_key: buyer_key.public_key(),
+        public_key: signer_key(&buyer_dsse)?,
+        receipt_public_key: Keypair::from_seed(&BUYER_RECEIPT_SEED).public_key(),
         ladder_manifest_ref: buyer_ladder_ref(),
     }];
     let mut issuance_steps = Vec::new();
     let mut prepared_artifacts = Vec::new();
 
     for (index, vendor) in VENDORS.iter().enumerate() {
-        let vendor_key = Keypair::from_seed(&vendor.seed);
+        let vendor_dsse_key = signer_key(&vendor_dsse_signer(vendor))?;
+        let receipt_signer = vendor_receipt_signer(vendor);
+        let receipt_key = signer_key(&receipt_signer)?;
         let (receipt, runtime_envelope, runtime_step) = match &input {
             ProofPackageInput::Fixture => {
-                let receipt_body = receipt_body(vendor, &vendor_key)?;
-                let receipt = ChioReceipt::sign(receipt_body, &vendor_key)
+                let receipt_body = receipt_body(vendor, &receipt_key)?;
+                let receipt = ChioReceipt::sign(receipt_body, &receipt_signer)
                     .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
                 (receipt, None, None)
             }
@@ -62,7 +70,7 @@ pub(super) fn build_proof_package_unchecked(
                         index
                     ))
                 })?;
-                validate_runtime_receipt_for_vendor(receipt, vendor, &vendor_key)?;
+                validate_runtime_receipt_for_vendor(receipt, vendor, &receipt_key)?;
                 (receipt.clone(), None, None)
             }
             ProofPackageInput::RuntimeArtifacts(artifacts) => {
@@ -72,7 +80,7 @@ pub(super) fn build_proof_package_unchecked(
                         index
                     ))
                 })?;
-                validate_runtime_receipt_for_vendor(&artifact.tool_receipt, vendor, &vendor_key)?;
+                validate_runtime_receipt_for_vendor(&artifact.tool_receipt, vendor, &receipt_key)?;
                 (
                     artifact.tool_receipt.clone(),
                     Some(artifact.bilateral_envelope.clone()),
@@ -95,12 +103,13 @@ pub(super) fn build_proof_package_unchecked(
 
         peer_bindings.push(PeerLadderBinding {
             kernel_id: vendor.kernel_id.to_string(),
-            public_key: vendor_key.public_key(),
+            public_key: vendor_dsse_key.clone(),
+            receipt_public_key: receipt_key,
             ladder_manifest_ref: ladder_ref(vendor.ladder_manifest_id, vendor.kernel_id),
         });
         vendor_keys.push(VendorKeyBinding {
             vendor_id: vendor.vendor_id.to_string(),
-            public_key: vendor_key.public_key(),
+            public_key: vendor_dsse_key,
         });
     }
 
@@ -130,7 +139,8 @@ pub(super) fn build_proof_package_unchecked(
     for (index, (vendor, receipt, runtime_envelope, runtime_step)) in
         prepared_artifacts.into_iter().enumerate()
     {
-        let vendor_key = Keypair::from_seed(&vendor.seed);
+        let vendor_dsse = vendor_dsse_signer(vendor);
+        let receipt_key = signer_key(&vendor_receipt_signer(vendor))?;
         let lease = leases_by_id.remove(vendor.lease_id).ok_or_else(|| {
             ChioPackageError::Governance(format!(
                 "issued bundle is missing lease {}",
@@ -199,8 +209,11 @@ pub(super) fn build_proof_package_unchecked(
                 };
                 let envelope = sign_chio_bilateral_dsse_envelope(
                     &receipt,
-                    &buyer_key,
-                    &vendor_key,
+                    &buyer_dsse,
+                    ToolHostSigningKeys {
+                        dsse: &vendor_dsse,
+                        receipt: &receipt_key,
+                    },
                     BUYER_KERNEL_ID,
                     vendor.kernel_id,
                     vendor.tool_name,
@@ -318,6 +331,5 @@ pub(super) fn build_proof_package_unchecked(
         lease_scope_bindings,
         governance_receipts,
         workflow_intersection,
-        selective_disclosure_proof,
     })
 }

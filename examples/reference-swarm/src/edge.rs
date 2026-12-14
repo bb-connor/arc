@@ -13,6 +13,17 @@ mod outcome_tests;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
+/// The TLS configuration of every edge client: the `External` profile. An
+/// edge served over TLS must run `chio mcp serve-http --tls-profile public`;
+/// a `chio` profile edge refuses these clients.
+fn edge_tls() -> Result<chio_tls::rustls::ClientConfig, chio_tls::TlsError> {
+    chio_tls::external_client(
+        &chio_tls::ExternalTrust::from_environment()?,
+        None,
+        &[b"http/1.1"],
+    )
+}
+
 /// One edge and the server it wraps.
 #[derive(Clone, Debug)]
 pub struct EdgeTarget {
@@ -100,11 +111,13 @@ impl EdgeSession {
     }
 
     fn detached(target: &EdgeTarget, bearer: &str, session_id: Option<String>) -> Fallible<Self> {
+        let tls = edge_tls()?;
         Ok(Self {
             // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: operator-run example reaching the
             // Chio edges of its own reference stack.
             http: Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
+                .tls_backend_preconfigured(tls)
                 .build()?,
             base_url: target.base_url.trim_end_matches('/').to_string(),
             bearer: bearer.to_string(),
@@ -284,11 +297,13 @@ pub struct EdgeAdmin {
 
 impl EdgeAdmin {
     pub fn new(target: &EdgeTarget, admin_bearer: &str) -> Fallible<Self> {
+        let tls = edge_tls()?;
         Ok(Self {
             // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: operator-run example reaching the
             // Chio edges of its own reference stack.
             http: Client::builder()
                 .timeout(std::time::Duration::from_secs(15))
+                .tls_backend_preconfigured(tls)
                 .build()?,
             base_url: target.base_url.trim_end_matches('/').to_string(),
             bearer: admin_bearer.to_string(),

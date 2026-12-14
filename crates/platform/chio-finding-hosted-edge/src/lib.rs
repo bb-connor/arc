@@ -17,7 +17,6 @@ mod auth;
 mod contracts;
 mod error;
 mod input;
-mod lifecycle;
 mod operations;
 mod proxy;
 mod server;
@@ -40,12 +39,6 @@ pub use contracts::{
     HOSTED_TENANT_HEADER,
 };
 pub use error::{HostedEdgeError, HostedErrorBody, HOSTED_ERROR_SCHEMA};
-pub use lifecycle::{
-    verify_signed_hosted_api_key_lifecycle_event, HostedApiKeyIssueRequest,
-    HostedApiKeyLifecycleEvent, HostedApiKeyLifecycleOperation, HostedApiKeyLifecycleRepository,
-    HostedApiKeyManager, HostedApiKeySecret, HostedIssuedApiKey, SignedHostedApiKeyLifecycleEvent,
-    HOSTED_API_KEY_LIFECYCLE_SCHEMA,
-};
 pub use operations::{
     HostedCircuitBreaker, HostedCircuitBreakerConfig, HostedDependency, HostedEdgeMetrics,
     HostedMetricEvent, HostedMetricSnapshot, HostedRateLimitConfig, HostedRateLimiter,

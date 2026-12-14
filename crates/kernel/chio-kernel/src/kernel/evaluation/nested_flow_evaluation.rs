@@ -31,7 +31,11 @@ impl ChioKernel {
         )
     }
 
-    pub(crate) fn evaluate_tool_call_with_nested_flow_client_and_security_context<
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
+    pub(in crate::kernel) fn evaluate_tool_call_with_nested_flow_client_and_security_context<
         C: NestedFlowClient,
     >(
         &self,
@@ -77,7 +81,11 @@ impl ChioKernel {
         .await
     }
 
-    pub(crate) async fn evaluate_tool_call_with_nested_flow_client_async_and_security_context<
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
+    pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async_and_security_context<
         C: NestedFlowClient,
     >(
         &self,
@@ -105,6 +113,10 @@ impl ChioKernel {
         .await
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Admission and evaluation entry points take the request authority beside the existing explicit parameters; regrouping them is a separate API change."
+    )]
     async fn evaluate_tool_call_with_nested_flow_client_async_scoped<C: NestedFlowClient>(
         &self,
         authority: super::EvaluationAuthority<'_>,
@@ -127,7 +139,7 @@ impl ChioKernel {
         // carries the correct tenant tag.
         let tenant_id = authority.checked_session_tenant(self, Some(&parent_context.session_id))?;
         let snapshot = authority.snapshot.as_ref();
-        let response_authority = ResponseAuthority::unverified(snapshot);
+        let response_authority = ResponseAuthority::unverified(snapshot, authority.tenant);
         let _tenant_request_scope =
             self.scope_receipt_tenant_id_for_request(&request.request_id, tenant_id.clone());
         let _tenant_scope = scope_receipt_tenant_id(tenant_id);
@@ -294,7 +306,8 @@ impl ChioKernel {
             }
         };
         // From here even refusals carry the original verified subject.
-        let response_authority = ResponseAuthority::authenticated(snapshot, &verified);
+        let response_authority =
+            ResponseAuthority::authenticated(snapshot, authority.tenant, &verified);
 
         if let Err(e) = check_time_bounds(cap, now) {
             let denial = Denial::from_error(&e);
@@ -717,6 +730,7 @@ impl ChioKernel {
                         runtime_admission_metadata,
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         // Admission failed: this evaluation acquired no
                         // lease, so there is nothing for cleanup to release.
                         budget_lease_acquired: false,
@@ -761,6 +775,7 @@ impl ChioKernel {
                         runtime_admission_metadata,
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     })
                 });
@@ -777,6 +792,7 @@ impl ChioKernel {
                     budget_lease_acquired,
                     validated_governed_admission.as_ref(),
                     (snapshot, &verified),
+                    authority.tenant,
                 )
             });
         }
@@ -805,6 +821,7 @@ impl ChioKernel {
                         .rejection_metadata(runtime_admission_metadata),
                     validated_governed_admission: validated_governed_admission.as_ref(),
                     original_signing: (snapshot, &verified),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 })
             });
@@ -856,6 +873,7 @@ impl ChioKernel {
                                 runtime_admission_metadata,
                                 validated_governed_admission: validated_governed_admission.as_ref(),
                                 original_signing: (snapshot, &verified),
+                                tenant: authority.tenant,
                                 budget_lease_acquired,
                             })
                         },
@@ -885,6 +903,7 @@ impl ChioKernel {
                         ),
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     })
                 })
@@ -948,6 +967,7 @@ impl ChioKernel {
                     runtime_admission_metadata,
                     validated_governed_admission: validated_governed_admission.as_ref(),
                     original_signing: (snapshot, &verified),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 })
             });
@@ -984,6 +1004,7 @@ impl ChioKernel {
                     runtime_admission_metadata,
                     validated_governed_admission: validated_governed_admission.as_ref(),
                     original_signing: (snapshot, &verified),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 })
             });
@@ -1036,6 +1057,7 @@ impl ChioKernel {
                             .rejection_metadata(runtime_admission_metadata.clone()),
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     })
                 });
@@ -1138,6 +1160,7 @@ impl ChioKernel {
                             .denied_metadata(&runtime_admission_metadata),
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     })
                 });
@@ -1272,6 +1295,7 @@ impl ChioKernel {
                                         validated_governed_admission: validated_governed_admission
                                             .as_ref(),
                                         original_signing: (snapshot, &verified),
+                                        tenant: authority.tenant,
                                         budget_lease_acquired,
                                     },
                                     PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -1326,6 +1350,7 @@ impl ChioKernel {
                                     budget_lease_acquired,
                                     validated_governed_admission.as_ref(),
                                     (snapshot, &verified),
+                                    authority.tenant,
                                 )
                             },
                         );
@@ -1349,6 +1374,7 @@ impl ChioKernel {
                                     validated_governed_admission: validated_governed_admission
                                         .as_ref(),
                                     original_signing: (snapshot, &verified),
+                                    tenant: authority.tenant,
                                     budget_lease_acquired,
                                 },
                                 PaymentCredentialDisposition::NonePresent,
@@ -1461,6 +1487,7 @@ impl ChioKernel {
                                     validated_governed_admission: validated_governed_admission
                                         .as_ref(),
                                     original_signing: (snapshot, &verified),
+                                    tenant: authority.tenant,
                                     budget_lease_acquired,
                                 },
                                 PaymentCredentialDisposition::RetainedAfterAuthorization,
@@ -1501,6 +1528,7 @@ impl ChioKernel {
                     runtime_admission_metadata: runtime_admission_metadata.clone(),
                     validated_governed_admission: validated_governed_admission.as_ref(),
                     original_signing: (snapshot, &verified),
+                    tenant: authority.tenant,
                     budget_lease_acquired,
                 };
                 self.build_session_dispatch_refusal_response(
@@ -1552,6 +1580,7 @@ impl ChioKernel {
                             .denied_metadata(&runtime_admission_metadata),
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     },
                     if payment_authorization.is_some() {
@@ -1570,6 +1599,7 @@ impl ChioKernel {
             &mut budget_mutation,
             NativeCaptureCheckpointContext {
                 snapshot,
+                tenant: authority.tenant,
                 admitted: &dispatch_verified,
                 request,
                 security_context,
@@ -1611,6 +1641,7 @@ impl ChioKernel {
                         runtime_admission_metadata: runtime_admission_metadata.clone(),
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     },
                     credential_reservation,
@@ -1645,6 +1676,7 @@ impl ChioKernel {
                             runtime_admission_metadata: runtime_admission_metadata.clone(),
                             validated_governed_admission: validated_governed_admission.as_ref(),
                             original_signing: (snapshot, &verified),
+                            tenant: authority.tenant,
                             budget_lease_acquired,
                         },
                         PaymentCredentialDisposition::RetentionOutcomeUnknown,
@@ -1698,6 +1730,7 @@ impl ChioKernel {
                             runtime_admission_metadata,
                             validated_governed_admission: validated_governed_admission.as_ref(),
                             original_signing: (snapshot, &verified),
+                            tenant: authority.tenant,
                             budget_lease_acquired,
                         },
                         credential_reservation,
@@ -1731,12 +1764,9 @@ impl ChioKernel {
                 admission: durable_admission.as_ref(),
                 evaluation_started_at: now_unix_ms,
             })
-            .and_then(|mut prepared| {
+            .and_then(|prepared| {
                 if durable_admission.is_none() {
-                    // This is the last ordinary boundary before the effect owner
-                    // takes custody. Session tenancy alone cannot establish subject
-                    // possession or produce a sealed native Allow.
-                    prepared.hold_native_allow();
+                    // Last ordinary boundary before the effect owner takes custody.
                     if !verified.same_verified_body(&dispatch_verified)
                         || verified
                             .scope()
@@ -1772,6 +1802,7 @@ impl ChioKernel {
                         runtime_admission_metadata,
                         validated_governed_admission: validated_governed_admission.as_ref(),
                         original_signing: (snapshot, &verified),
+                        tenant: authority.tenant,
                         budget_lease_acquired,
                     },
                     credential_reservation,

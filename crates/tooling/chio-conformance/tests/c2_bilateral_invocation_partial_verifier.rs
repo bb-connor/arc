@@ -848,7 +848,7 @@ fn step_16_quorum_required_with_bare_anchor_still_fails_without_quorum_proof() {
     let setup = setup();
     let mut ext = happy_extensions();
     ext.consistency_model = Some("quorum-required".to_string());
-    ext.consistency_anchor = Some("frost-quorum".to_string());
+    ext.consistency_anchor = Some("quorum-certificate".to_string());
     let err = run_invocation_with(
         &setup,
         ext,

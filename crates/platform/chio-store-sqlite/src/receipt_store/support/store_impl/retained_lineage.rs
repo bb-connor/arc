@@ -17,6 +17,9 @@ impl SqliteReceiptStore {
         receipt_id: &str,
     ) -> Result<Option<ReceiptLineageVerification>, ReceiptStoreError> {
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+        let capability_keys = self.capability_issuer_keys()?;
         let mut connection = self.connection()?;
         // The hint selects the read path only. The serving transaction must
         // authenticate its own watermark, archive prefix and checkpoint chain.
@@ -31,6 +34,8 @@ impl SqliteReceiptStore {
                     verified_lineage(snapshot, receipt_id)
                 },
                 &trusted,
+                &checkpoints,
+                &*capability_keys,
             );
         }
         drop(connection);
@@ -50,6 +55,7 @@ impl SqliteReceiptStore {
                     archive: None,
                     watermark: 0,
                     trusted: &trusted,
+                    capability_keys: &*capability_keys,
                 },
                 &receipt_id,
             )
@@ -208,7 +214,11 @@ fn checked_claim(
                     snapshot.trusted,
                 )?;
                 if receipt.id != receipt_id
-                    || !SignedToolProjection::derive(&receipt, snapshot.live)?.source_matches(
+                    || !SignedToolProjection::derive(
+                        &receipt,
+                        snapshot.live,
+                        snapshot.capability_keys,
+                    )?.source_matches(
                         &mut connection.prepare(TOOL_SOURCE_PROJECTION_SQL)?,
                         source,
                         &raw,

@@ -3,8 +3,9 @@
 //! takes place. Anchors and the sealed log establish consistency, never quorum.
 //! A scope that expires without rotating requires a new genesis pin.
 //!
-//! The production key-log reader currently refuses sealed inclusions. A
-//! witnessed root or key-status result alone cannot establish log continuity.
+//! Inclusions are read only from [`SealedQuorumLog`], a key log whose head is
+//! sealed under a cold-root delegation. A witnessed root or key-status result
+//! alone cannot establish log continuity.
 
 // Serde's usual struct visitor also accepts a positional sequence. Forward
 // the original map (including duplicates) without a Value conversion. The

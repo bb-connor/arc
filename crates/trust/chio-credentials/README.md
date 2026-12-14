@@ -2,7 +2,9 @@
 
 `chio-credentials` issues signed reputation credentials and bundles them into
 Agent Passports. It provides holder presentations, verifier policies, portable
-JWT projections, and financial passport authority APIs for Chio trust consumers.
+JWT projections, and financial credential envelopes for Chio trust consumers.
+Every signature is ML-DSA-87; every verifier resolves the signer under a
+pinned role.
 
 ## Usage
 
@@ -39,19 +41,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Guarantees
 
 - `verify_reputation_credential` binds issuer proof method, subject DID and score
-  key, credential validity, and canonical signature. Issuer trust is policy input.
+  key, credential validity, and the signature under the issuer key the caller's
+  resolver pins for `Capability`.
 - `verify_agent_passport` verifies every credential and subject binding.
   `evaluate_agent_passport` accepts when at least one credential matches policy.
-- Presentation verification binds the holder signature and, when supplied, the
-  exact expected challenge. The native verifier does not consume replay state.
-- `evaluate_financial_credentials` adds pinned issuer authority, verified policy,
-  trusted time, lifecycle anchors, and source resolution to financial inspection.
+- Presentation verification requires the verifier's own challenge and policy
+  and binds the holder signature. The native verifier does not consume replay
+  state.
+- `inspect_financial_credential_signature` verifies the issuer and the source
+  evidence under the verifier's pins.
 
 ## Status
 
 Artifact and bounded OID4VCI/OID4VP profile helpers are implemented. HTTP endpoints
-and durable storage live in consumers. Cross-issuer activation uses the signed
-`chio.financial.cross-issuer-trust-pack.v1` under financial authority evaluation.
+and durable storage live in consumers. The financial agent passport, financial
+authority and cross-issuer migration surfaces were removed.
 Settlement-reliability credential decoding is disabled because its proof
 substrate is unavailable. Schema decoding and signature inspection alone do
 not establish current admission, financial source completeness, or revocation.

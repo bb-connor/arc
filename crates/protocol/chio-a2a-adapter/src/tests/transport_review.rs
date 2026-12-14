@@ -128,7 +128,7 @@ fn a_mutual_tls_request_refuses_a_cross_origin_redirect() {
         private_key_pem: &materials.client_private_key_pem,
     };
     let mutual_tls_config =
-        BlockingContractTls::from_pem(std::slice::from_ref(&materials.root_ca_pem), Some(identity))
+        BlockingContractTls::external(std::slice::from_ref(&materials.root_ca_pem), Some(identity))
             .expect("mutual TLS config");
     let mut contract = test_egress_contract(&initial_base_url);
     insert_test_egress_authority(&mut contract, &target_base_url);

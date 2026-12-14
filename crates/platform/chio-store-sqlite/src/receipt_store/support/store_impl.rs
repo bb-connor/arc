@@ -47,15 +47,23 @@ fn trusted_retention_archive(
     store: &SqliteReceiptStore,
     trusted: &TrustedKernelKeys,
 ) -> Result<Option<Connection>, ReceiptStoreError> {
+    let checkpoint_resolver = store.checkpoint_signer_keys();
+    let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
     let connection = store.connection()?;
-    trusted_retention_archive_for_connection(&connection, trusted)
+    trusted_retention_archive_for_connection(&connection, trusted, &checkpoints)
 }
 
 pub(crate) fn trusted_retention_archive_for_connection(
     connection: &Connection,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<Option<Connection>, ReceiptStoreError> {
-    trusted_retention_archive_for_connection_with_preflight(connection, |_, _| Ok(()), trusted)
+    trusted_retention_archive_for_connection_with_preflight(
+        connection,
+        |_, _| Ok(()),
+        trusted,
+        checkpoints,
+    )
 }
 
 /// Inspect original archive bytes in the very transaction subsequently
@@ -64,6 +72,7 @@ pub(crate) fn trusted_retention_archive_for_connection_with_preflight(
     connection: &Connection,
     mut preflight: impl FnMut(&Connection, u64) -> Result<(), ReceiptStoreError>,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<Option<Connection>, ReceiptStoreError> {
     let recorded = retention_watermark(connection)?.unwrap_or(0);
     if recorded == 0 {
@@ -79,7 +88,13 @@ pub(crate) fn trusted_retention_archive_for_connection_with_preflight(
     // when another connection can modify the same archive inode.
     archive.execute_batch("BEGIN DEFERRED TRANSACTION")?;
     preflight(&archive, recorded)?;
-    if !retention_archive_connection_is_trusted(connection, &mut archive, recorded, trusted)? {
+    if !retention_archive_connection_is_trusted(
+        connection,
+        &mut archive,
+        recorded,
+        trusted,
+        checkpoints,
+    )? {
         return Err(ReceiptStoreError::ReadBoundary(
             "configured retention archive does not authenticate the recorded prefix".to_owned(),
         ));
@@ -157,8 +172,10 @@ pub(crate) fn load_chio_receipt_batch_with_snapshot_hook(
     // Verification and every lookup share a read snapshot. A writer cannot
     // substitute receipt or checkpoint bytes between verification and reads.
     // The next batch starts a new transaction and verifies again.
+    let checkpoint_resolver = store.checkpoint_signer_keys();
+    let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
     let transaction = connection.transaction()?;
-    verify_latest_checkpoint_integrity(&transaction, &trusted)?;
+    verify_latest_checkpoint_integrity(&transaction, &trusted, &checkpoints)?;
     after_verification()?;
     let receipts = receipt_ids
         .iter()
@@ -693,8 +710,11 @@ impl ReceiptStore for SqliteReceiptStore {
             let (entry_seq, receipt) = match live {
                 Some(row) => row,
                 None => {
+                    let checkpoint_resolver = self.checkpoint_signer_keys();
+                    let checkpoints =
+                        CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
                     let Some(archive) =
-                        trusted_retention_archive_for_connection(connection, trusted)?
+                        trusted_retention_archive_for_connection(connection, trusted, &checkpoints)?
                     else {
                         return Ok(None);
                     };
@@ -873,9 +893,9 @@ impl ReceiptStore for SqliteReceiptStore {
     fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
-        keypair: &Keypair,
+        signer: chio_kernel_core::evidence_verify::CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
-        SqliteReceiptStore::create_next_receipt_checkpoint(self, max_batch, keypair)
+        SqliteReceiptStore::create_next_receipt_checkpoint(self, max_batch, signer)
     }
 
     fn load_checkpoint_by_seq(
@@ -887,10 +907,12 @@ impl ReceiptStore for SqliteReceiptStore {
 
     fn load_latest_checkpoint(&self) -> Result<Option<KernelCheckpoint>, ReceiptStoreError> {
         let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
         let mut connection = self.connection()?;
         ensure_checkpoint_transparency_guards(&connection)?;
         let transaction = connection.transaction()?;
-        let latest = verify_checkpoint_chain_integrity(&transaction, &trusted)?;
+        let latest = verify_checkpoint_chain_integrity(&transaction, &trusted, &checkpoints)?;
         transaction.commit()?;
         Ok(latest)
     }
@@ -901,13 +923,13 @@ impl ReceiptStore for SqliteReceiptStore {
 
     fn enable_background_checkpoints(
         &self,
-        keypair: Keypair,
+        signer: chio_core::crypto::RoleSigner,
         max_batch: u64,
     ) -> Result<bool, ReceiptStoreError> {
         SqliteReceiptStore::enable_background_checkpoints(
             self,
             crate::receipt_store::BackgroundCheckpointSigner {
-                keypair: std::sync::Arc::new(keypair),
+                signer: std::sync::Arc::new(signer),
                 max_batch,
             },
         )
@@ -1184,6 +1206,7 @@ fn load_retained_indexed_security_evidence(
     connection: &Connection,
     evidence_id: &OpaqueReceiptRef,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<Option<ChioReceipt>, ReceiptStoreError> {
     let receipt_id: Option<String> = connection
         .query_row(
@@ -1202,7 +1225,7 @@ fn load_retained_indexed_security_evidence(
         trusted,
     )? {
         Some(receipt) => receipt,
-        None => load_archived_security_receipt(connection, &receipt_id, trusted)?,
+        None => load_archived_security_receipt(connection, &receipt_id, trusted, checkpoints)?,
     };
     validate_indexed_security_receipt(evidence_id, &receipt)?;
     Ok(Some(receipt))
@@ -1221,10 +1244,12 @@ impl SqliteReceiptStore {
         let logical_evidence_id = evidence_id.clone();
         let evidence_id = evidence_id.as_str().to_string();
         let receipt = receipt.clone();
+        let checkpoint_resolver = self.checkpoint_signer_keys();
         let writer = self.writer_handle_with_trust(&trusted);
         writer.run_write_receipt(move |connection| {
             ensure_checkpoint_transparency_guards(connection)?;
-            if let Some(existing) = load_retained_indexed_security_evidence(connection, &logical_evidence_id, &trusted)? {
+            let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
+            if let Some(existing) = load_retained_indexed_security_evidence(connection, &logical_evidence_id, &trusted, &checkpoints)? {
                 if !same_verified_receipt_body(&existing, &receipt)? {
                     return Err(ReceiptStoreError::Conflict(format!(
                         "active-defense evidence `{evidence_id}` is already mapped to a different receipt"
@@ -1281,8 +1306,10 @@ impl SqliteReceiptStore {
         &self,
         evidence_id: &OpaqueReceiptRef,
     ) -> Result<Option<ChioReceipt>, ReceiptStoreError> {
+        let checkpoint_resolver = self.checkpoint_signer_keys();
         self.with_verified_receipt_read(|connection, trusted| {
-            load_retained_indexed_security_evidence(connection, evidence_id, trusted)
+            let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
+            load_retained_indexed_security_evidence(connection, evidence_id, trusted, &checkpoints)
         })
     }
 
@@ -1315,11 +1342,14 @@ impl SqliteReceiptStore {
                     checkpoint_seq
                 ))
             })?;
+        let trusted = self.trusted_kernel_keys()?;
+        let checkpoint_resolver = self.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
         let publication =
             chio_kernel_core::evidence_verify::build_trust_anchored_checkpoint_publication(
                 &checkpoint,
                 binding.clone(),
-                std::slice::from_ref(&checkpoint.body.kernel_key),
+                &checkpoints,
             )
             .map_err(checkpoint_error_to_receipt_store)?;
         let normalized_binding = publication.trust_anchor_binding.ok_or_else(|| {

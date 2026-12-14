@@ -14,7 +14,7 @@ use super::service::Published;
 use super::walk::{owned_checkpoint, WalkError};
 use crate::receipt_store::support::{
     decode_indexed_chio_receipt, latest_watermark_archive_path, parse_persisted_checkpoint_row,
-    PersistedCheckpointRow, SqlWorkBudget,
+    CheckpointKeys, PersistedCheckpointRow, SqlWorkBudget,
 };
 use crate::receipt_store::SqliteReceiptStore;
 
@@ -90,7 +90,9 @@ pub(super) fn fetch(
         }
     };
     if let Some(boundary) = boundary {
-        check_boundary(published, boundary)?;
+        let checkpoint_resolver = store.checkpoint_signer_keys();
+        let checkpoints = CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
+        check_boundary(published, boundary, &checkpoints)?;
     }
     let mut receipts = Vec::with_capacity(copied.len());
     for CopiedTool {
@@ -139,8 +141,12 @@ pub(super) fn fetch(
 
 /// Check the signed row and its canonical digest against the exact checkpoint
 /// whose signer, predecessors and Merkle leaves this lineage authenticated.
-fn check_boundary(published: &Published, row: PersistedCheckpointRow) -> Result<(), FetchError> {
-    let checkpoint = parse_persisted_checkpoint_row(row)
+fn check_boundary(
+    published: &Published,
+    row: PersistedCheckpointRow,
+    checkpoints: &CheckpointKeys<'_>,
+) -> Result<(), FetchError> {
+    let checkpoint = parse_persisted_checkpoint_row(row, checkpoints)
         .map_err(|error| FetchError::Mismatch(error.to_string()))?;
     let expected =
         owned_checkpoint(&checkpoint).map_err(|error| FetchError::Mismatch(error.to_string()))?;

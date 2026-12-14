@@ -344,12 +344,55 @@ pub(super) fn sample_child_receipt_with_keypair_seq_and_timestamp(
     sample_child_receipt_with_keypair_and_timestamp(&format!("{id}-{seq}"), timestamp, keypair)
 }
 
+/// The fixture key enrolled for each role that signs economy exports.
+/// Distinct roles never share a key.
+pub(super) fn export_role_keypair(role: chio_core::crypto::AuthorityRole) -> Keypair {
+    use chio_core::crypto::AuthorityRole;
+    let seed = match role {
+        AuthorityRole::Capability => 0x61,
+        AuthorityRole::TrustServiceAttestation => 0x62,
+        AuthorityRole::Subject => 0x63,
+        other => panic!("no export fixture key for role {other}"),
+    };
+    Keypair::from_seed(&[seed; 32])
+}
+
+/// The role-scoped keys every export test store enrolls.
+pub(super) fn export_signer_keys() -> Arc<chio_core::crypto::DisjointRoleKeys> {
+    use chio_core::crypto::AuthorityRole;
+    let roles = [
+        AuthorityRole::Capability,
+        AuthorityRole::TrustServiceAttestation,
+        AuthorityRole::Subject,
+    ];
+    Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins(
+            roles.map(|role| (role, export_role_keypair(role).public_key())),
+        )
+        .test_unwrap(),
+    )
+}
+
+/// A receipt store that verifies signed exports under the fixture keys.
+pub(super) fn with_export_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    store.with_export_signer_keys(export_signer_keys())
+}
+
+/// Sign through the role the schema table names for `T`, as the service would.
+pub(super) fn export_signer<T>() -> chio_core::crypto::RoleSigner
+where
+    T: chio_core::receipt::lineage::SignedExportPayload,
+{
+    let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID)
+        .unwrap_or_else(|| panic!("export schema {} has no role", T::SCHEMA_ID));
+    chio_core::crypto::RoleSigner::new(role, Arc::new(export_role_keypair(role)))
+}
+
 pub(super) fn sign_export<T>(body: T) -> SignedExportEnvelope<T>
 where
     T: chio_core::receipt::lineage::SignedExportPayload + Clone,
 {
-    let keypair = Keypair::generate();
-    SignedExportEnvelope::sign(body, &keypair).test_unwrap()
+    SignedExportEnvelope::sign(body, &export_signer::<T>()).test_unwrap()
 }
 
 pub(super) fn usd(units: u64) -> MonetaryAmount {

@@ -81,7 +81,7 @@ fn root_claim_set_rejects_tampered_claim_set_bytes() {
         schema: "chio.transaction-passport.v1".to_string(),
         id: "passport-claim-set-digest-bound".to_string(),
         issued_at: "2026-06-10T00:00:00Z".to_string(),
-        issuer: format!("did:chio:{}", keypair.public_key().to_hex()),
+        issuer: format!("did:chio:{}", keypair.public_key().id().to_hex()),
         evidence_graph_sha256: sha256_hex(&evidence_graph),
         evidence_graph_path: "evidence-graph.json".to_string(),
         not_before: None,
@@ -91,7 +91,10 @@ fn root_claim_set_rejects_tampered_claim_set_bytes() {
         verifier_policy_sha256: sha256_hex(&verifier_policy),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: String::new(),
+        signature: chio_core_types::crypto::Signature::from_bytes(
+            &[0_u8; chio_core_types::SIGNATURE_LEN],
+        )
+        .test_expect("placeholder signature has the ML-DSA-87 length"),
     };
     passport.signature = chio_transaction_passport::sign_transaction_passport(&passport, &keypair)
         .test_expect("transaction passport signs");

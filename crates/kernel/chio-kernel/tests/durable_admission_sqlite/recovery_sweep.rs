@@ -220,7 +220,7 @@ impl Serving {
     /// A kernel bound to this serving owner whose clock fence is primed
     /// before any traced read.
     fn kernel(&self, keypair: Keypair, clock: &Arc<SweepClock>) -> TestResult<ChioKernel> {
-        self.kernel_with_config(kernel_config(keypair), clock)
+        self.kernel_with_config(kernel_config(keypair)?, clock)
     }
 
     fn kernel_with_config(
