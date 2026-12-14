@@ -1714,7 +1714,7 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (293, 2, 0, 105, 40, 1)
+        (293, 2, 0, 96, 49, 1)
     );
     assert_eq!(registry.len(), 441);
 }
@@ -1737,7 +1737,7 @@ fn decision_and_money_ids_stay_on_capability() {
 /// signer holds it.
 #[test]
 fn signing_an_unsigned_body_id_is_refused() {
-    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 40);
+    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 49);
     let keypair = Keypair::from_seed(&[7u8; 32]);
     let body = serde_json::json!({"k": 1});
     let (outcome, _) = sign_wrapped(&keypair, "chio.receipt.v1", &body).test_unwrap();

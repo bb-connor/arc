@@ -3475,8 +3475,6 @@ dependencies = [
  "chio-underwriting",
  "hex",
  "proptest",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

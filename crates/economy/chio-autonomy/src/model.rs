@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::{runtime_attestation::RuntimeAssuranceTier, scope::MonetaryAmount};
 use crate::market::LiabilityCoverageClass;
-use crate::receipt::lineage::SignedExportEnvelope;
 use crate::web3::settlement::Web3SettlementLifecycleState;
 
 pub const CHIO_AUTONOMOUS_PRICING_INPUT_SCHEMA: &str = "chio.autonomous-pricing-input.v1";
@@ -248,8 +247,6 @@ pub struct AutonomousPricingInputArtifact {
     pub note: Option<String>,
 }
 
-pub type SignedAutonomousPricingInput = SignedExportEnvelope<AutonomousPricingInputArtifact>;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutonomousPricingAuthorityEnvelopeArtifact {
@@ -280,9 +277,6 @@ pub struct AutonomousPricingAuthorityEnvelopeArtifact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-pub type SignedAutonomousPricingAuthorityEnvelope =
-    SignedExportEnvelope<AutonomousPricingAuthorityEnvelopeArtifact>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -317,8 +311,6 @@ pub struct AutonomousPricingDecisionArtifact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-pub type SignedAutonomousPricingDecision = SignedExportEnvelope<AutonomousPricingDecisionArtifact>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -375,8 +367,6 @@ pub struct CapitalPoolOptimizationArtifact {
     pub note: Option<String>,
 }
 
-pub type SignedCapitalPoolOptimization = SignedExportEnvelope<CapitalPoolOptimizationArtifact>;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapitalPoolSimulationDelta {
@@ -402,8 +392,6 @@ pub struct CapitalPoolSimulationReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-pub type SignedCapitalPoolSimulationReport = SignedExportEnvelope<CapitalPoolSimulationReport>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -449,9 +437,6 @@ pub struct AutonomousExecutionDecisionArtifact {
     pub note: Option<String>,
 }
 
-pub type SignedAutonomousExecutionDecision =
-    SignedExportEnvelope<AutonomousExecutionDecisionArtifact>;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutonomousRollbackPlanArtifact {
@@ -466,8 +451,6 @@ pub struct AutonomousRollbackPlanArtifact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-pub type SignedAutonomousRollbackPlan = SignedExportEnvelope<AutonomousRollbackPlanArtifact>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -494,8 +477,6 @@ pub struct AutonomousComparisonReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-pub type SignedAutonomousComparisonReport = SignedExportEnvelope<AutonomousComparisonReport>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -527,8 +508,6 @@ pub struct AutonomousDriftReport {
     pub note: Option<String>,
 }
 
-pub type SignedAutonomousDriftReport = SignedExportEnvelope<AutonomousDriftReport>;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutonomousQualificationCase {
@@ -548,44 +527,4 @@ pub struct AutonomousQualificationMatrix {
     pub schema: String,
     pub profile_id: String,
     pub cases: Vec<AutonomousQualificationCase>,
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for AutonomousComparisonReport {
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_COMPARISON_REPORT_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for AutonomousDriftReport {
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_DRIFT_REPORT_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for AutonomousExecutionDecisionArtifact
-{
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_EXECUTION_DECISION_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for AutonomousPricingAuthorityEnvelopeArtifact
-{
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_PRICING_AUTHORITY_ENVELOPE_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for AutonomousPricingDecisionArtifact {
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_PRICING_DECISION_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for AutonomousPricingInputArtifact {
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_PRICING_INPUT_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for AutonomousRollbackPlanArtifact {
-    const SCHEMA_ID: &'static str = CHIO_AUTONOMOUS_ROLLBACK_PLAN_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for CapitalPoolOptimizationArtifact {
-    const SCHEMA_ID: &'static str = CHIO_CAPITAL_POOL_OPTIMIZATION_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for CapitalPoolSimulationReport {
-    const SCHEMA_ID: &'static str = CHIO_CAPITAL_POOL_SIMULATION_REPORT_SCHEMA;
 }
