@@ -1,5 +1,6 @@
 //! Review regressions against original durable operation and effect boundaries.
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -228,6 +229,7 @@ fn pre_dispatch_cleanup_runs_when_its_deny_timestamp_clock_sample_fails() -> Tes
             );
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -248,7 +250,7 @@ fn pre_dispatch_cleanup_runs_when_its_deny_timestamp_clock_sample_fails() -> Tes
         let denied = result?;
         assert_eq!(denied.verdict, Verdict::Deny);
         assert!(denied.output.is_none());
-        assert!(denied.receipt.verify_integrity_embedded_key()?);
+        assert!(denied.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
         let journal = store.payment_journal().ok_or("payment journal")?;
         assert_eq!(journal.state, PaymentJournalState::Settled);
         assert_eq!(
@@ -301,6 +303,7 @@ fn pre_dispatch_compensation_runs_when_its_kernel_clock_sample_fails() -> TestRe
                 make_operation_context(&session, "review-compensation-parent", &request.agent_id);
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 &request,
                 &mut NoopNestedFlowClient,
@@ -321,7 +324,7 @@ fn pre_dispatch_compensation_runs_when_its_kernel_clock_sample_fails() -> TestRe
             denied.reason.as_deref(),
             Some("runtime admission refused the call")
         );
-        assert!(denied.receipt.verify_integrity_embedded_key()?);
+        assert!(denied.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     }
     Ok(())
 }

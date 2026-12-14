@@ -3,8 +3,10 @@ use super::*;
 #[test]
 fn stopped_live_return_and_retry_retain_output_until_resume() -> TestResult {
     let (kernel, request, store, invocations) = durable_admission_fixture("stop-live-return");
-    let (mut admission, mut mutation) = pending_admission(&kernel, &request)?;
+    let (mut admission, mut mutation, original) = pending_with_original(&kernel, &request)?;
     let context = kernel.freeze_and_commit_durable_dispatch(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request.capability,
         &mut mutation,
@@ -26,6 +28,8 @@ fn stopped_live_return_and_retry_retain_output_until_resume() -> TestResult {
     let before = store.operation();
     assert_eq!(before.state(), AdmissionOperationState::Finalizing);
     let result = kernel.finalize_durable_tool_return_with_security_release(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request,
         &returned,
@@ -55,6 +59,8 @@ fn stopped_live_return_and_retry_retain_output_until_resume() -> TestResult {
     assert_eq!(store.operation(), before);
     kernel.emergency_resume()?;
     let released = kernel.finalize_durable_tool_return_with_security_release(
+        &original.snapshot,
+        &original.verified,
         &mut admission,
         &request,
         &returned,
@@ -62,7 +68,7 @@ fn stopped_live_return_and_retry_retain_output_until_resume() -> TestResult {
     )?;
     assert_eq!(released.verdict, Verdict::Allow);
     assert!(released.output.is_some());
-    assert!(released.receipt.verify_integrity_embedded_key()?);
+    assert!(released.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         released
             .receipt

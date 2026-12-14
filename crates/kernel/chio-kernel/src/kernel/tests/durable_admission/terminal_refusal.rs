@@ -1,4 +1,4 @@
-use super::recovery::{checking_server, enrolled, evaluation, plain, Original, RecoveryFixture};
+use super::recovery::{checking_server, enrolled, plain, Original, RecoveryFixture};
 use super::*;
 use crate::kernel::admission_coordinator::DurableRefusalResponse;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
@@ -135,8 +135,7 @@ fn closed_tool_refusal_signs_its_reason_and_keeps_the_outcome_unknown() -> TestR
         &original.verified,
         &request,
     );
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let denied = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let denied = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(
         denied.denial_code,
         Some(crate::ClientDenialCode::ToolUnavailable)
@@ -173,17 +172,13 @@ fn dispatched_refusal_replays_one_signed_terminal_across_restart() -> TestResult
         &store,
         &calls,
     );
-    let recovered_snapshot = recovered.authority_snapshot();
-    let second = evaluation(&recovered, &recovered_snapshot, &request)?;
     let incident = super::unknown_incident_assertions::IncidentOrigin::from_verified(
         &original.snapshot,
         &original.verified,
         &request,
     );
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
 
-    let initial = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let initial = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(initial.verdict, Verdict::Deny);
     assert_eq!(
         initial.reason.as_deref(),
@@ -214,13 +209,13 @@ fn dispatched_refusal_replays_one_signed_terminal_across_restart() -> TestResult
     assert_eq!(kernel.receipt_log().len(), 1);
     assert_exact_response(
         &initial,
-        &kernel.evaluate_tool_call_blocking(retry, &request)?,
+        &kernel.evaluate_tool_call_blocking(&request)?,
     );
     assert_eq!(kernel.receipt_log().len(), 1);
 
     assert_exact_response(
         &initial,
-        &recovered.evaluate_tool_call_blocking(second, &request)?,
+        &recovered.evaluate_tool_call_blocking(&request)?,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(store.operation(), operation);
@@ -252,15 +247,11 @@ fn compensated_budget_denial_replays_original_signed_bytes() -> TestResult {
         &store,
         &calls,
     );
-    let recovered_snapshot = recovered.authority_snapshot();
-    let second = evaluation(&recovered, &recovered_snapshot, &request)?;
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
 
     assert!(kernel.with_budget_store(|budget| {
         Ok(budget.try_increment(&request.capability.id, 0, Some(1))?)
     })?);
-    let initial = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let initial = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(initial.verdict, Verdict::Deny);
     assert_eq!(
         initial.reason,
@@ -275,12 +266,12 @@ fn compensated_budget_denial_replays_original_signed_bytes() -> TestResult {
     assert!(terminal.dispatch_commit().is_none());
     assert_exact_response(
         &initial,
-        &kernel.evaluate_tool_call_blocking(retry, &request)?,
+        &kernel.evaluate_tool_call_blocking(&request)?,
     );
 
     assert_exact_response(
         &initial,
-        &recovered.evaluate_tool_call_blocking(second, &request)?,
+        &recovered.evaluate_tool_call_blocking(&request)?,
     );
     assert_eq!(store.operation(), terminal);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -308,15 +299,11 @@ fn refusal_replay_projects_the_signed_family_code() -> TestResult {
         &store,
         &calls,
     );
-    let recovered_snapshot = recovered.authority_snapshot();
-    let second = evaluation(&recovered, &recovered_snapshot, &request)?;
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
 
     assert!(kernel.with_budget_store(|budget| {
         Ok(budget.try_increment(&request.capability.id, 0, Some(1))?)
     })?);
-    let initial = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let initial = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(
         initial.denial_code,
         Some(crate::ClientDenialCode::BudgetExhausted)
@@ -342,14 +329,14 @@ fn refusal_replay_projects_the_signed_family_code() -> TestResult {
         "{}",
         row.reason
     );
-    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert_exact_response(&initial, &replay);
     assert_eq!(
         replay.denial_code,
         Some(crate::ClientDenialCode::BudgetExhausted)
     );
 
-    let restarted_replay = recovered.evaluate_tool_call_blocking(second, &request)?;
+    let restarted_replay = recovered.evaluate_tool_call_blocking(&request)?;
     assert!(restarted_replay
         .receipt
         .verify_signature(&original.receipt)?);
@@ -384,11 +371,8 @@ fn refused_delivery_mirror_failure_retains_the_committed_receipt() -> TestResult
         &original.verified,
         &request,
     );
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
-    let again = evaluation(&kernel, &original.snapshot, &request)?;
     let error = kernel
-        .evaluate_tool_call_blocking(first, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("mirror failure refuses delivery");
     let terminal = assert_original_unknown_incident(
         &incident,
@@ -419,7 +403,7 @@ fn refused_delivery_mirror_failure_retains_the_committed_receipt() -> TestResult
         "{error:?}"
     );
     assert!(mirror.receipt().is_none());
-    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    let replay = kernel.evaluate_tool_call_blocking(&request)?;
     assert_same_receipt(&original_receipt, &replay.receipt);
     assert_same_receipt(
         &original_receipt,
@@ -430,7 +414,7 @@ fn refused_delivery_mirror_failure_retains_the_committed_receipt() -> TestResult
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_exact_response(
         &replay,
-        &kernel.evaluate_tool_call_blocking(again, &request)?,
+        &kernel.evaluate_tool_call_blocking(&request)?,
     );
     assert_eq!(mirror.successful_appends(), 1);
     Ok(())
@@ -450,14 +434,12 @@ fn terminal_refusal_replay_requires_its_canonical_receipt() -> TestResult {
         None,
         install_refusing_server,
     )?;
-    let first = evaluation(&kernel, &original.snapshot, &request)?;
-    let retry = evaluation(&kernel, &original.snapshot, &request)?;
 
-    let initial = kernel.evaluate_tool_call_blocking(first, &request)?;
+    let initial = kernel.evaluate_tool_call_blocking(&request)?;
     let terminal = store.operation();
     store.state.lock().map_err(|_| "state lock")?.receipt = None;
     let error = kernel
-        .evaluate_tool_call_blocking(retry, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect_err("absent receipt refuses replay");
     assert!(
         matches!(error, KernelError::DurableAdmission(ref reason)

@@ -317,7 +317,7 @@ fn prepared_nonce_refresh_keeps_the_original_dispatch_selection() -> TestResult 
     let fixture = Fixture::new()?;
     let approver = fixture.approver.public_key();
     let token = fixture.request.approval_token.as_ref().ok_or("approval")?;
-    assert_eq!(token.approver, approver);
+    assert_eq!(token.approver, approver.id());
     assert_ne!(approver.id(), fixture.request.capability.subject);
     assert!(fixture
         .snapshot

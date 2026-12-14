@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kernel::credential_reservation::PreparedDispatchCredentials;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
 use std::sync::{atomic::AtomicU8, Arc};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -21,7 +22,8 @@ fn dispatch_deadline_cannot_outlive_a_shorter_signed_approval() -> TestResult {
         .body();
     body.expires_at = current_unix_timestamp() + 10;
     let expires = body.expires_at;
-    fixture.request.approval_token = Some(GovernedApprovalToken::sign(body, &fixture.approver)?);
+    fixture.request.approval_token =
+        Some(GovernedApprovalToken::sign(body, &voter(&fixture.approver))?);
     let prepared = fixture.kernel.prepare_dispatch_credentials(
         &fixture.snapshot,
         &fixture.request,
@@ -145,9 +147,11 @@ fn prepared_credentials_validate_the_complete_set_before_any_reservation() -> Te
         .body();
     assert_eq!(body.request_id, fixture.request.request_id);
     body.request_id = "different-request".into();
-    let wrong_request = GovernedApprovalToken::sign(body, &fixture.approver)?;
+    let wrong_request = GovernedApprovalToken::sign(body, &voter(&fixture.approver))?;
     // The binding check runs before signature verification in admission.
-    assert!(wrong_request.verify_signature(&fixture.approver.public_key())?);
+    let approver = fixture.approver.public_key();
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.clone())])?;
+    assert!(wrong_request.verify_signature(&approver.id(), &pins)?);
     fixture.request.approval_token = Some(wrong_request);
     let refused = fixture.prepare();
     assert!(refused.as_ref().is_err_and(|error| error

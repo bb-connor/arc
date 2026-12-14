@@ -2,7 +2,7 @@ use super::make_config;
 use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot};
 use crate::kernel::{ChioKernel, KernelBuildError, KernelConfig, KernelError};
 use crate::{SettlementDrainTrust, SettlementRuntimeConfigError};
-use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver};
 use chio_settle::RetryPolicy;
 use chio_store_sqlite::{SqliteReceiptStore, SqliteSettlementOutcomeStore};
 use std::sync::Arc;
@@ -33,9 +33,17 @@ fn settlement_rotation_requires_drain_overlap_before_publication(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let clock = chio_test_support::clock::clock();
+    let config = make_config();
+    let old_key = receipt_pin(&config.authorities);
+    // The store belongs to the library dependency, so its trust types do too.
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, old_key.clone())])?;
+    let receipt_trust = chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        chio_kernel::receipt_store::TrustedKernelKeys::new([old_key.clone()], &pins)?,
+    );
     let receipts = SqliteReceiptStore::open_with_clock(
         directory.path().join("receipts.sqlite3"),
         Arc::clone(&clock),
+        receipt_trust,
     )?;
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     // SQLite implements the receipt-store trait from the library dependency.
@@ -43,8 +51,8 @@ fn settlement_rotation_requires_drain_overlap_before_publication(
     let hook = Arc::new(chio_kernel::KernelSettlementLedgerHook::new(Arc::new(
         receipts,
     )));
-    let mut kernel = ChioKernel::new_with_clock(make_config(), clock)?;
-    let old_key = receipt_pin(kernel.authority_snapshot().authorities());
+    let mut kernel = ChioKernel::new_with_clock(config, clock)?;
+    assert_eq!(receipt_pin(kernel.authority_snapshot().authorities()), old_key);
     let candidate = make_config();
     let new_key = receipt_pin(&candidate.authorities);
     assert_ne!(old_key.id(), new_key.id());

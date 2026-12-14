@@ -525,10 +525,8 @@ fn exhausted_budget_with_unconfirmed_runtime_release(nested: bool) {
             None,
         )
     } else {
-        let original = super::super::recovery::evaluation(&kernel, &snapshot, &request)
-            .expect("original local evaluation");
         exhaust();
-        kernel.evaluate_tool_call_blocking(original, &request)
+        kernel.evaluate_tool_call_blocking(&request)
     };
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     // The unreleased participant keeps the operation on its recovery path.
@@ -625,10 +623,8 @@ fn operation_owned_hook_is_refused_and_released(
         },
     )
     .expect("enroll the metadata-refusal hook before evaluation");
-    let original = super::super::recovery::evaluation(&kernel, &snapshot, &request)
-        .expect("original local evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(original, &request)
+        .evaluate_tool_call_blocking(&request)
         .expect("runtime admission denial");
     assert_eq!(response.verdict, Verdict::Deny, "{metadata}");
     assert_eq!(
