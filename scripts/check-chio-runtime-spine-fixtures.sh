@@ -48,8 +48,8 @@ def signed_body(name, output_name):
         output_name,
         {
             "body": body,
-            "signerKey": "a" * 64,
-            "signature": "b" * 128,
+            "signer": "a" * 64,
+            "signature": "sig1." + "A" * 6170,
         },
     )
 

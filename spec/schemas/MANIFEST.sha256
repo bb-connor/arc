@@ -1,4 +1,4 @@
-5094e7206d2c8bc5e691f16f0b24890376fb790a7d6c72a711bc88c9a6cbda13  spec/schemas/MANIFEST.sha256
+27a44c8258559d16a7ae5cf3ac2243e6d05e22b5e7d2d8cad72b3743859c5ca5  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -314,9 +314,9 @@ e6bc40abd61bb1650fa747dacc9f5d6a3060a511a27755297c58210b1ccfabb8  spec/schemas/c
 4f797bfbb72af728c85e2c8f02e1f9fd577f806778fd10b2155e442afc8c4c53  spec/schemas/chio-runtime/v1/orchestration-resume-plan.schema.json
 8c9a7204cb2f7e92a9c69ffe741879ce1447402547ee46c38d5be830317a765c  spec/schemas/chio-runtime/v1/orchestration-run-report.schema.json
 ac0f9c73697e975f8d3453d14576df6cbfa5010866702de677bfc5cb9f3e18e9  spec/schemas/chio-runtime/v1/orchestration-status-report.schema.json
-b12abfa9f786d6c4b94ac1a63900f521bca243f11267875be6721d3246cecce6  spec/schemas/chio-runtime/v1/peer-weights.schema.json
+a028677b695a69e7837d9cbb6224aed4f171345e37868bba3d466889bc03a3ed  spec/schemas/chio-runtime/v1/peer-weights.schema.json
 b50d634c6c750192a5ff51ec3134533a6b78710c7670c52de635f9d1ef6e4f4e  spec/schemas/chio-runtime/v1/pheromone-policy-decision.schema.json
-1e38fdb0544fe5d63a8a39e8d040afa1fb6dd81cf080e859352b28427a6c420c  spec/schemas/chio-runtime/v1/pheromone-policy.schema.json
+23953a4f60e2713a161a9ef717edb31cc4afddf4ba0f84acc0cf3d30553a1dbf  spec/schemas/chio-runtime/v1/pheromone-policy.schema.json
 93c53046ecc4708f9334d11869a61f1ff88ed0253c01944744cfd691b87ac063  spec/schemas/chio-runtime/v1/policy-activation-receipt.schema.json
 09be43cb611ab8765b756d7aa11b99bf061cb09abd756dce520f87cd4a6fda34  spec/schemas/chio-runtime/v1/proof-drift-report.schema.json
 45bf81710c34b431c3bbf4d4bb4fd09ab1cf535b4855f814b760ccd2d3a8bd21  spec/schemas/chio-runtime/v1/proof-parity-report.schema.json
@@ -338,7 +338,7 @@ d187440293d4c5a57cbdf7ec7ae6304051991082156a77ad7985e39bd6085d2c  spec/schemas/c
 f0946e69ffddd8fe61ce6c6d7336bfd1a1c03ec59d95d928a6acd6cb27440701  spec/schemas/chio-runtime/v1/trust-floor-state.schema.json
 e097328e493ecd4c32ab0dc9eb9ec6fdf599c0fae98ce3a662f241f768f4d7c1  spec/schemas/chio-runtime/v1/trusted-time-proof.schema.json
 6ff035fd361eeaa6588f4412824e39f02a24322a8a15ee592112edff442cfd70  spec/schemas/chio-runtime/v1/trusted-verifiers.schema.json
-472c1679386e60bb82615ca77453540ad13d355e76f48e062f388945052b1f5f  spec/schemas/chio-runtime/v1/verifier-trust-bundle.schema.json
+6721e3249ea7a0ea878e1ad8206cd84b9b4aef78a493efa54731a5554305ee1f  spec/schemas/chio-runtime/v1/verifier-trust-bundle.schema.json
 72677f84125886034405f6afbc3ff6d93010ccc0e97f1dd2982940db6198115d  spec/schemas/chio-runtime/v1/workflow-run-report.schema.json
 8fb8671a80178ac58df4dd9dd33dd740a9edc96039d8ffed5a436230339f17be  spec/schemas/chio-swarm/v1/authority-verifier-report.schema.json
 4bf3b09764ca24160e481a423b3edc6fefc15c3f657fd452768fdab5bb81da5f  spec/schemas/chio-swarm/v1/budget-pool.schema.json
