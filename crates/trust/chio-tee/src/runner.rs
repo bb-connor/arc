@@ -50,7 +50,10 @@ use chio_core::receipt::{body::ChioReceipt, decision::Decision};
 use chio_store_sqlite::{SqliteEncryptedBlobStore, TenantId, TenantKey};
 
 use crate::buffer::RawPayloadBuffer;
-use crate::capture::{new_event_id, rfc3339_millis, sign_frame, CaptureError, CaptureWriter};
+use crate::capture::{
+    new_event_id_with, os_entropy, rfc3339_millis, sign_frame, CaptureError, CaptureWriter,
+    EntropySource,
+};
 use crate::frame::{FrameInputs, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
 use crate::mode::{Mode, MoteState};
 use crate::persist::TeeBlobPersistence;
@@ -197,6 +200,7 @@ pub struct ShadowRunner {
     signer: Arc<RoleSigner>,
     tenant: KeyId,
     writer: Arc<CaptureWriter>,
+    entropy: EntropySource,
 }
 
 impl ShadowRunner {
@@ -236,7 +240,14 @@ impl ShadowRunner {
             signer: Arc::new(signer),
             tenant,
             writer: Arc::new(writer),
+            entropy: os_entropy,
         })
+    }
+
+    #[cfg(test)]
+    fn with_entropy(mut self, entropy: EntropySource) -> Self {
+        self.entropy = entropy;
+        self
     }
 
     /// Shared mode cell, so a SIGUSR1 handler can hot-toggle the live mode.
@@ -344,7 +355,7 @@ impl ShadowRunner {
 
         // Draw the event ID before writing either blob so entropy failure leaves no traffic.
         let unix_millis = receipt.timestamp.saturating_mul(1000);
-        let event_id = new_event_id(unix_millis)?;
+        let event_id = new_event_id_with(unix_millis, self.entropy)?;
 
         // 3. Persist redacted blobs encrypted, then hash the redacted bytes.
         self.spool
@@ -775,7 +786,29 @@ mod tests {
     }
 
     #[test]
-    fn frames_verify_under_the_pinned_tenant() {
+    fn entropy_failure_appends_nothing() {
+        let dir = tempfile::tempdir().test_unwrap();
+        let runner = ShadowRunner::with_in_memory_store(
+            config(),
+            Mode::Shadow,
+            capture_signer(),
+            dir.path(),
+            "run-entropy",
+        )
+        .test_unwrap()
+        .with_entropy(|_| Err(rand_core::Error::from(core::num::NonZeroU32::MIN)));
+        let kp = keypair();
+        let params = serde_json::json!({"q": "select 1"});
+        let req = request(&kp, "r6", params.clone());
+        let rcpt = receipt(&kp, "r6", params, Decision::Allow);
+
+        assert!(runner.after_kernel(&req, &rcpt).is_err());
+        let body = std::fs::read_to_string(runner.capture_path()).unwrap_or_default();
+        assert!(body.trim().is_empty(), "no frame may be appended");
+    }
+
+    #[test]
+    fn configured_capture_frame_round_trip() {
         let dir = tempfile::tempdir().test_unwrap();
         let runner = ShadowRunner::with_in_memory_store(
             config(),
@@ -799,8 +832,11 @@ mod tests {
         let body = std::fs::read_to_string(runner.capture_path()).test_unwrap();
         for line in body.lines().filter(|l| !l.trim().is_empty()) {
             let frame = crate::frame::parse(line.as_bytes()).test_unwrap();
-            crate::frame::verify_tenant_sig(frame, runner.tenant(), &keys)
+            let verified = crate::frame::verify_tenant_sig(frame, runner.tenant(), &keys)
                 .test_expect("frame verifies");
+            assert_eq!(verified.tenant(), runner.tenant());
+            assert_eq!(verified.frame().tee_id, "tee-runner-test");
+            assert!(matches!(verified.frame().verdict, Verdict::Allow));
         }
     }
 

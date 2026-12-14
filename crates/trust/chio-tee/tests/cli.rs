@@ -379,6 +379,34 @@ fn wrong_tenant_capture_frame_is_refused() {
 }
 
 #[test]
+fn encoded_length_precedes_label_validation() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let path = dir.path().join("short.seed");
+    // Wrong role label and one byte short: the length check must refuse it as
+    // malformed before any role binding is compared.
+    let mut line = String::from("chio-seed.v1 receipt ");
+    for byte in &TENANT_SEED[..TENANT_SEED.len() - 1] {
+        line.push_str(&format!("{byte:02x}"));
+    }
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .expect("write short seed file");
+    let output = run_with_tenant(dir.path(), &path, &tenant_key_id().to_hex(), &[], "");
+    assert!(!output.status.success(), "a short seed must fail closed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("malformed"),
+        "length must be refused before the role label: {stderr}"
+    );
+}
+
+#[test]
 fn seed_file_bound_to_another_role_is_refused() {
     use std::os::unix::fs::OpenOptionsExt;
     let dir = chio_test_support::private_tempdir().expect("tempdir");

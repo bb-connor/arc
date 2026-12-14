@@ -69,10 +69,18 @@ pub enum CaptureError {
 /// Returns [`CaptureError::Entropy`] when the OS random source fails. The
 /// caller must not emit a frame without a fresh event id.
 pub fn new_event_id(unix_millis: u64) -> Result<String, CaptureError> {
-    new_event_id_with(unix_millis, |bytes| OsRng.try_fill_bytes(bytes))
+    new_event_id_with(unix_millis, os_entropy)
 }
 
-fn new_event_id_with(
+/// Source of the 80 event-id entropy bits.
+pub(crate) type EntropySource = fn(&mut [u8; 10]) -> Result<(), rand_core::Error>;
+
+/// Draw event-id entropy from the operating-system CSPRNG.
+pub(crate) fn os_entropy(bytes: &mut [u8; 10]) -> Result<(), rand_core::Error> {
+    OsRng.try_fill_bytes(bytes)
+}
+
+pub(crate) fn new_event_id_with(
     unix_millis: u64,
     draw: impl FnOnce(&mut [u8; 10]) -> Result<(), rand_core::Error>,
 ) -> Result<String, CaptureError> {

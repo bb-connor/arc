@@ -1,8 +1,12 @@
 mod support;
 
-use chio_replay_corpus::{dedupe_last_wins, invocation_hash, DEFAULT_REDACTION_PASS_ID};
+use chio_replay_corpus::{
+    dedupe_last_wins, invocation_hash, write_fixture, CHECKPOINT_FILENAME,
+    DEFAULT_REDACTION_PASS_ID, RECEIPTS_FILENAME, ROOT_FILENAME,
+};
 use chio_tee_frame::{FrameInputs, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use support::TestResult;
 
 fn inputs(event_id: &str, invocation: serde_json::Value) -> FrameInputs {
@@ -94,15 +98,18 @@ fn invalid_shadowed_frame_is_refused_before_dedupe() -> TestResult<()> {
 }
 
 #[test]
-fn verified_frames_preserve_last_wins_order() -> TestResult<()> {
-    let frames = vec![
-        frame("01H7ZZZZZZZZZZZZZZZZZZZZZA", json!({"tool":"a"}))?,
-        frame("01H7ZZZZZZZZZZZZZZZZZZZZZB", json!({"tool":"b"}))?,
-        frame("01H7ZZZZZZZZZZZZZZZZZZZZZC", json!({"tool":"a"}))?,
-    ];
-    let tenant = frames[0].tenant();
+fn verified_frames_preserve_last_wins_and_root() -> TestResult<()> {
+    let frames = || -> TestResult<Vec<_>> {
+        Ok(vec![
+            frame("01H7ZZZZZZZZZZZZZZZZZZZZZA", json!({"tool":"a"}))?,
+            frame("01H7ZZZZZZZZZZZZZZZZZZZZZB", json!({"tool":"b"}))?,
+            frame("01H7ZZZZZZZZZZZZZZZZZZZZZC", json!({"tool":"a"}))?,
+        ])
+    };
+    let input = frames()?;
+    let tenant = input[0].tenant();
 
-    let deduped = dedupe_last_wins(frames)?;
+    let deduped = dedupe_last_wins(input)?;
 
     let ids: Vec<&str> = deduped
         .iter()
@@ -115,5 +122,28 @@ fn verified_frames_preserve_last_wins_order() -> TestResult<()> {
     assert!(deduped
         .iter()
         .all(|retained| retained.frame.tenant() == tenant));
+
+    // The fixture root commits the retained receipts, then the checkpoint.
+    let tmp = tempfile::TempDir::new()?;
+    let dir = tmp
+        .path()
+        .join("tests")
+        .join("replay")
+        .join("goldens")
+        .join("dedupe_family")
+        .join("last_wins_root");
+    let summary = write_fixture(&dir, frames()?)?;
+    assert_eq!(summary.frames_in, 3);
+    assert_eq!(summary.frames_after_dedupe, 2);
+
+    let receipts = std::fs::read(dir.join(RECEIPTS_FILENAME))?;
+    let receipts = receipts.strip_suffix(b"\n").unwrap_or(&receipts);
+    let checkpoint = std::fs::read(dir.join(CHECKPOINT_FILENAME))?;
+    let mut hasher = Sha256::new();
+    hasher.update(receipts);
+    hasher.update(&checkpoint);
+    let expected = hex::encode(hasher.finalize());
+    assert_eq!(std::fs::read_to_string(dir.join(ROOT_FILENAME))?, expected);
+    assert_eq!(summary.root_hex, expected);
     Ok(())
 }

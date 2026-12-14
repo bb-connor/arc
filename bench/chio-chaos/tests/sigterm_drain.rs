@@ -256,7 +256,7 @@ fn assert_round_invariants(
         panic!("{error}");
     }
 
-    let verified = match check_durable_acks(&store, ack_path) {
+    let verified = match check_durable_acks(&store, ack_path, pinned) {
         Ok(verified) => verified,
         Err(error) => panic!("round {round}: {error}"),
     };

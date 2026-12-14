@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use std::sync::Arc;
 
+use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
@@ -99,6 +100,9 @@ impl ChaosRng {
     }
 }
 
+/// Upper bound on one recovered receipt's canonical bytes.
+const MAX_RECEIPT_BYTES: usize = 1024 * 1024;
+
 /// The durable-ack line the victim appends after a successful flush. The
 /// checker parses this exact shape; keeping the format in one place binds the
 /// producer and the consumer to the same contract.
@@ -170,11 +174,13 @@ pub fn chaos_receipt(
 /// number of acked receipts that verified.
 ///
 /// For each `ack <seq>` line in `ack_path`: the acknowledged `entry_seq` must be
-/// at or below the store's recovered committed floor AND the entry must read
-/// back. A missing or empty ack file is treated as "no promises made yet" and
+/// at or below the store's recovered committed floor, the entry must read back
+/// and it must verify under the run's independently `pinned` Receipt key. A
+/// missing or empty ack file is treated as "no promises made yet" and
 /// verifies zero (per-round tolerant: a single crash round may kill the victim
 /// before it durably acked anything). A malformed ack line, a promise beyond the
-/// committed floor, or a committed but unreadable entry is a fail-closed
+/// committed floor, or a committed entry that is unreadable, altered or signed by
+/// a foreign key is a fail-closed
 /// [`ChaosError::InvariantViolated`].
 ///
 /// The returned count lets a multi-round crash lane prove the run as a whole
@@ -187,6 +193,7 @@ pub fn chaos_receipt(
 pub fn check_durable_acks(
     store: &SqliteReceiptStore,
     ack_path: &Path,
+    pinned: &PublicKey,
 ) -> Result<usize, ChaosError> {
     let committed = store
         .latest_committed_entry_seq()
@@ -222,9 +229,21 @@ pub fn check_durable_acks(
                     "read back acknowledged entry_seq {seq}: {error}"
                 ))
             })?;
-        if rows.is_empty() {
+        let [(_, bytes)] = rows.as_slice() else {
             return Err(ChaosError::InvariantViolated(format!(
                 "acknowledged receipt entry_seq {seq} is committed but unreadable after recovery"
+            )));
+        };
+        let receipt: ChioReceipt = UntrustedJsonText::from_wire(bytes, MAX_RECEIPT_BYTES)
+            .and_then(|text| text.decode_signed())
+            .map_err(|error| {
+                ChaosError::InvariantViolated(format!(
+                    "acknowledged receipt entry_seq {seq} does not decode: {error}"
+                ))
+            })?;
+        if !matches!(receipt.verify_signature(pinned), Ok(true)) {
+            return Err(ChaosError::InvariantViolated(format!(
+                "acknowledged receipt entry_seq {seq} does not verify under the run receipt pin"
             )));
         }
         verified += 1;
@@ -409,10 +428,12 @@ mod tests {
     fn check_durable_acks_counts_zero_for_absent_file() {
         let dir = tempfile::tempdir().test_unwrap();
         let db_path = dir.path().join("receipts.sqlite");
-        let store = SqliteReceiptStore::open(&db_path).test_unwrap();
+        let pinned = Keypair::generate().public_key();
+        let store = SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&pinned).test_unwrap())
+            .test_unwrap();
         let absent = dir.path().join("does-not-exist.log");
-        let verified =
-            check_durable_acks(&store, &absent).test_expect("absent ack file must verify zero");
+        let verified = check_durable_acks(&store, &absent, &pinned)
+            .test_expect("absent ack file must verify zero");
         assert_eq!(
             verified, 0,
             "an absent ack file made no durability promises"

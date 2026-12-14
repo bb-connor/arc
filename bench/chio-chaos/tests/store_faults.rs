@@ -278,7 +278,7 @@ fn run_enospc_round(round: u64) -> Result<(), ChaosError> {
             &store,
             "recovery health after reopen with a larger page cap",
         )?;
-        check_durable_acks(&store, &ack)?;
+        check_durable_acks(&store, &ack, &run.pinned)?;
         let receipt = run.receipt(&format!("enospc-{round}-recovered"), 3_000_000)?;
         store
             .append_chio_receipt_returning_seq(&receipt)

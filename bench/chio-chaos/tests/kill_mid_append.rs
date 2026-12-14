@@ -222,7 +222,7 @@ fn assert_round_invariants(
     }
 
     // 3. No acknowledged receipt was lost.
-    let verified = match check_durable_acks(&store, ack_path) {
+    let verified = match check_durable_acks(&store, ack_path, pinned) {
         Ok(verified) => verified,
         Err(error) => panic!("round {round}: {error}"),
     };
@@ -268,7 +268,8 @@ fn ack_checker_detects_fabricated_loss() {
     std::fs::write(&ack_path, &honest).test_unwrap();
 
     // Honest acks verify clean, and the checker counts every one it verified.
-    let verified = check_durable_acks(&store, &ack_path).test_expect("honest acks must verify");
+    let verified =
+        check_durable_acks(&store, &ack_path, &pinned).test_expect("honest acks must verify");
     assert_eq!(verified, 3, "three honest acks must each verify");
 
     // Fabricate an ack for a receipt beyond the committed floor and confirm the
@@ -278,7 +279,7 @@ fn ack_checker_detects_fabricated_loss() {
     let fabricated_path = dir.path().join("acks-fabricated.log");
     std::fs::write(&fabricated_path, fabricated).test_unwrap();
 
-    let error = check_durable_acks(&store, &fabricated_path).test_unwrap_err();
+    let error = check_durable_acks(&store, &fabricated_path, &pinned).test_unwrap_err();
     assert!(
         matches!(error, ChaosError::InvariantViolated(_)),
         "fabricated ack must be reported as InvariantViolated, got {error:?}"
@@ -309,7 +310,7 @@ fn ack_checker_detects_fabricated_loss() {
             .test_unwrap();
         assert_eq!(deleted, 1, "sabotage must delete exactly one committed row");
     }
-    let error = check_durable_acks(&store, &ack_path).test_unwrap_err();
+    let error = check_durable_acks(&store, &ack_path, &pinned).test_unwrap_err();
     match &error {
         ChaosError::InvariantViolated(message) => assert!(
             message.contains(&sabotage_seq.to_string()),
@@ -317,6 +318,45 @@ fn ack_checker_detects_fabricated_loss() {
         ),
         other => panic!("a committed-but-lost ack must be InvariantViolated, got {other:?}"),
     }
+}
+
+#[test]
+fn every_ack_has_a_verified_durable_receipt() {
+    let dir = tempfile::tempdir().test_unwrap();
+    let db_path = dir.path().join("receipts.sqlite");
+    let ack_path = dir.path().join("acks.log");
+
+    let run_key = Keypair::generate();
+    let pinned = run_key.public_key();
+    let signer = chaos_signer(run_key);
+    let store = SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&pinned).test_unwrap())
+        .test_unwrap();
+
+    let mut acks = String::new();
+    for i in 0..3u64 {
+        let receipt = chaos_receipt(&format!("verified-{i}"), i + 1, &signer).test_unwrap();
+        let seq = store
+            .append_chio_receipt_returning_seq(&receipt)
+            .test_unwrap();
+        store.flush_receipt_writes().test_unwrap();
+        acks.push_str(&ack_line(seq));
+    }
+    std::fs::write(&ack_path, &acks).test_unwrap();
+
+    assert_eq!(
+        check_durable_acks(&store, &ack_path, &pinned).test_unwrap(),
+        3,
+        "every acknowledged receipt must verify under the run pin"
+    );
+
+    // The checker holds its own pin: the same records under another expected
+    // Receipt key are not accepted.
+    let other_pin = Keypair::generate().public_key();
+    let error = check_durable_acks(&store, &ack_path, &other_pin).test_unwrap_err();
+    assert!(
+        matches!(error, ChaosError::InvariantViolated(_)),
+        "a record that does not verify under the expected pin must fail, got {error:?}"
+    );
 }
 
 /// Write the run's benchmark Receipt seed to the victim's stdin and close it.
@@ -364,7 +404,7 @@ fn foreign_receipt_after_restart_is_refused() {
         SqliteReceiptStore::open(&db_path, chaos_receipt_trust(&foreign_pin).test_unwrap());
     if let Ok(store) = reopened {
         assert!(
-            check_durable_acks(&store, &ack_path).is_err(),
+            check_durable_acks(&store, &ack_path, &foreign_pin).is_err(),
             "acks must not verify under a foreign receipt pin after restart"
         );
     }
