@@ -20,6 +20,7 @@ pub(super) struct BuyerReviewStrictDsseContext<'a> {
     pub(super) proof_package: &'a serde_json::Value,
     pub(super) runtime_step: &'a RuntimeStepEvidence,
     pub(super) signer_public_keys: &'a BTreeMap<String, PublicKey>,
+    pub(super) trusted_receipt_keys: &'a chio_kernel::receipt_store::TrustedKernelKeys,
     pub(super) generated_at_unix_ms: u64,
 }
 
@@ -76,6 +77,7 @@ pub(super) fn verify_buyer_review_strict_dsse(
     let (expected_subject_name, expected_subject_sha256) = proof_package_receipt_subject(
         context.proof_package,
         &context.runtime_step.tool_receipt_sha256,
+        context.trusted_receipt_keys,
     )?;
     let lease_id = context
         .runtime_step
@@ -143,11 +145,11 @@ pub(super) fn buyer_review_signer_public_keys_from_trust_bundle(
         if !expected_signers.contains(kernel_id) {
             continue;
         }
-        let Some(public_key_hex) = binding.get("publicKey").and_then(serde_json::Value::as_str)
+        let Some(public_key_text) = binding.get("publicKey").and_then(serde_json::Value::as_str)
         else {
             return Err("chio_buyer_review_strict_dsse_signer_mismatch");
         };
-        let public_key = PublicKey::from_hex(public_key_hex)
+        let public_key = PublicKey::from_text(public_key_text)
             .map_err(|_| "chio_buyer_review_strict_dsse_signature_invalid")?;
         if signer_public_keys
             .insert(kernel_id.to_string(), public_key)
@@ -163,14 +165,14 @@ pub(super) fn buyer_review_signer_public_keys_from_trust_bundle(
         if !expected_signers.contains(kernel_id) {
             continue;
         }
-        let Some(public_key_hex) = binding.get("publicKey").and_then(serde_json::Value::as_str)
+        let Some(public_key_text) = binding.get("publicKey").and_then(serde_json::Value::as_str)
         else {
             return Err("chio_buyer_review_strict_dsse_signer_mismatch");
         };
         let Some(trusted_key) = signer_public_keys.get(kernel_id) else {
             return Err("chio_buyer_review_strict_dsse_signer_mismatch");
         };
-        if trusted_key.to_hex() != public_key_hex {
+        if trusted_key.to_text() != public_key_text {
             return Err("chio_buyer_review_strict_dsse_signer_mismatch");
         }
     }

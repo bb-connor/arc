@@ -1,16 +1,16 @@
 use super::*;
-use chio_core_types::crypto::Ed25519Backend;
+use chio_core_types::crypto::RoleSigner;
 use chio_kernel::admission_operation::runtime_participant::RuntimeParticipantPhase;
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
 use chio_runtime_core::treaty_epoch::{
     sign_treaty_epoch_record, TreatyEpochStatusV1, VerifiedTreatyEpochUpdate,
 };
 
-fn revocable_fixture() -> TestResult<(CombinedFixture, Ed25519Backend, VerifiedTreatyEpochUpdate)> {
+fn revocable_fixture() -> TestResult<(CombinedFixture, RoleSigner, VerifiedTreatyEpochUpdate)> {
     let mut authority = None;
     let fixture = CombinedFixture::with_treaty_input(|treaty, _, _| {
         authority = Some((
-            Ed25519Backend::new(treaty.epoch_key.clone()),
+            operator_signer(&treaty.epoch_key),
             treaty.epoch_update.clone(),
         ));
         Ok(())
@@ -21,7 +21,7 @@ fn revocable_fixture() -> TestResult<(CombinedFixture, Ed25519Backend, VerifiedT
 
 fn revoke(
     fixture: &CombinedFixture,
-    backend: &Ed25519Backend,
+    backend: &RoleSigner,
     active: &VerifiedTreatyEpochUpdate,
 ) -> TestResult {
     let mut body = active.body().clone();

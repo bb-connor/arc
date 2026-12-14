@@ -19,9 +19,6 @@ pub struct RuntimeAdmissionInput<'a> {
     pub action_class_id: Option<&'a str>,
     pub runtime_trust_input: Option<&'a SignedRuntimeVerifierTrustBundle>,
     pub trusted_verifier_keys: &'a [RuntimeTrustedVerifierKey],
-    pub pheromone_query_report: Option<&'a SignedRuntimePheromoneQueryReport>,
-    pub runtime_pheromone_policy: Option<&'a SignedRuntimePheromonePolicy>,
-    pub runtime_peer_weights: Option<&'a SignedRuntimePeerWeights>,
     pub now_unix_ms: u64,
 }
 
@@ -57,21 +54,17 @@ pub(crate) fn validate_runtime_trust_input(
     }
     checks.push(passed("runtime_trust.schema"));
 
-    let signature_valid = envelope
-        .verify_signature(&envelope.signer_key)
-        .map_err(|_| "runtime_trust_signature_invalid")?;
-    if !signature_valid {
-        return Err("runtime_trust_signature_invalid");
-    }
-    checks.push(passed("runtime_trust.signature"));
-
     let Some(trusted_key) = trusted_verifier_keys.iter().find(|trusted| {
         trusted.verifier_id == body.verifier_id
             && trusted.key_id == body.key_id
-            && trusted.public_key == envelope.signer_key
+            && trusted.public_key.id() == envelope.signer
     }) else {
         return Err("runtime_trust_signer_untrusted");
     };
+    crate::verify_operator_config_export(envelope, &trusted_key.public_key)
+        .map_err(|_| "runtime_trust_signature_invalid")?;
+    checks.push(passed("runtime_trust.signature"));
+
     if trusted_key.status != "active" {
         return Err("runtime_trust_signer_inactive");
     }
@@ -167,16 +160,6 @@ fn rejected_report(
     failure_code: &'static str,
     checks: Vec<RuntimeAdmissionCheck>,
 ) -> RuntimeAdmissionReport {
-    rejected_report_with_policy(report_schema, admission_id, failure_code, checks, None)
-}
-
-fn rejected_report_with_policy(
-    report_schema: &str,
-    admission_id: &str,
-    failure_code: &'static str,
-    checks: Vec<RuntimeAdmissionCheck>,
-    pheromone_policy_decision: Option<RuntimePheromonePolicyDecision>,
-) -> RuntimeAdmissionReport {
     let metadata_key = runtime_receipt_metadata_key(report_schema);
     RuntimeAdmissionReport {
         schema: report_schema.to_string(),
@@ -184,14 +167,11 @@ fn rejected_report_with_policy(
         accepted: false,
         failure_code: Some(failure_code.to_string()),
         checks,
-        pheromone_advisory: None,
-        pheromone_policy_decision: pheromone_policy_decision.clone(),
         receipt_metadata: serde_json::json!({
             metadata_key: {
                 "admission_id": admission_id,
                 "accepted": false,
-                "failure_code": failure_code,
-                "pheromone_policy_decision": pheromone_policy_decision
+                "failure_code": failure_code
             }
         }),
     }
@@ -203,8 +183,6 @@ fn receipt_metadata(
     accepted: bool,
     failure_code: Option<&str>,
     reserved_destructive_lease_id: Option<&str>,
-    pheromone_advisory: Option<&RuntimePheromoneAdvisory>,
-    pheromone_policy_decision: Option<&RuntimePheromonePolicyDecision>,
 ) -> serde_json::Value {
     let metadata_key = runtime_receipt_metadata_key(report_schema);
     serde_json::json!({
@@ -220,9 +198,7 @@ fn receipt_metadata(
             "reserved_destructive_lease_id": reserved_destructive_lease_id,
             "governance_receipt_id": bundle.governance_receipt_id,
             "trust_bundle_sha256": bundle.trust_bundle_sha256,
-            "verification_context_sha256": bundle.verification_context_sha256,
-            "pheromone_advisory": pheromone_advisory,
-            "pheromone_policy_decision": pheromone_policy_decision
+            "verification_context_sha256": bundle.verification_context_sha256
         }
     })
 }

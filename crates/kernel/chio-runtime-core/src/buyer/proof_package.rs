@@ -208,12 +208,6 @@ fn receipt_wire_value_matches_parsed_receipt(
     remove_default_receipt_wire_field(
         &mut normalized_wire_value,
         &typed_value,
-        "algorithm",
-        |value| value.as_str() == Some("ed25519") || value.is_null(),
-    );
-    remove_default_receipt_wire_field(
-        &mut normalized_wire_value,
-        &typed_value,
         "evidence",
         |value| value.as_array().is_some_and(Vec::is_empty),
     );
@@ -254,6 +248,7 @@ fn remove_default_receipt_wire_field<F>(
 pub(super) fn proof_package_contains_signed_receipt(
     proof_package: &serde_json::Value,
     expected_sha256: &str,
+    trusted_receipt_keys: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<bool, &'static str> {
     proof_package
         .get("toolReceipts")
@@ -271,12 +266,9 @@ pub(super) fn proof_package_contains_signed_receipt(
             if !receipt_wire_value_matches_parsed_receipt(value, &receipt)? {
                 return Err("chio_buyer_review_proof_package_mismatch");
             }
-            let signature_valid = receipt
-                .verify_integrity_embedded_key()
+            trusted_receipt_keys
+                .verify_tool_receipt(&receipt)
                 .map_err(|_| "chio_buyer_review_proof_package_mismatch")?;
-            if !signature_valid {
-                return Err("chio_buyer_review_proof_package_mismatch");
-            }
             Ok(true)
         })
         .try_fold(false, |found, current| {
@@ -340,8 +332,9 @@ pub(super) fn proof_package_contains_parent_lineage_anchor(
     workflow_receipt: &serde_json::Value,
     child_workflow_step_sha256: &str,
     parent_sha256: &str,
+    trusted_receipt_keys: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<bool, &'static str> {
-    if proof_package_contains_signed_receipt(proof_package, parent_sha256)? {
+    if proof_package_contains_signed_receipt(proof_package, parent_sha256, trusted_receipt_keys)? {
         return Ok(true);
     }
     let Some(child_step) = workflow_step_by_hash(workflow_receipt, child_workflow_step_sha256)?
@@ -361,6 +354,7 @@ pub(super) fn proof_package_contains_parent_lineage_anchor(
 pub(super) fn proof_package_receipt_subject(
     proof_package: &serde_json::Value,
     receipt_sha256: &str,
+    trusted_receipt_keys: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<(String, String), &'static str> {
     let receipts = proof_package
         .get("toolReceipts")
@@ -378,12 +372,9 @@ pub(super) fn proof_package_receipt_subject(
         if !receipt_wire_value_matches_parsed_receipt(receipt_value, &receipt)? {
             return Err("chio_buyer_review_proof_package_mismatch");
         }
-        let signature_valid = receipt
-            .verify_integrity_embedded_key()
+        trusted_receipt_keys
+            .verify_tool_receipt(&receipt)
             .map_err(|_| "chio_buyer_review_proof_package_mismatch")?;
-        if !signature_valid {
-            return Err("chio_buyer_review_proof_package_mismatch");
-        }
         let subject_sha256 = canonical_sha256(&receipt.body())
             .map_err(|_| "chio_buyer_review_proof_package_mismatch")?;
         return Ok((
