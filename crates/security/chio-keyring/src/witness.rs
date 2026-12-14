@@ -242,9 +242,11 @@ impl SqliteKeyLogWitness {
                 .get(index)
                 .ok_or(KeyringError::StateInvariant("decided checkpoint is absent"))?;
             if checkpoint.checkpoint_hash()? == candidate.checkpoint_hash()? {
-                // A retry can return without applying a page.
+                // A retry can return without applying a page. A witness
+                // holds no seals, so it takes nothing past an unsealed
+                // `Recover`.
                 history
-                    .replay(&self.policy, now)?
+                    .replay(&self.policy, now, None)?
                     .ok_or(KeyringError::StateInvariant(
                         "witness decision has no retained history",
                     ))?;
@@ -263,7 +265,7 @@ impl SqliteKeyLogWitness {
                     || !response.event_envelopes.is_empty()
                     || !response.activation_commits.is_empty()
                 {
-                    let verified = history.advance(response, &self.policy, now)?;
+                    let verified = history.advance(response, &self.policy, now, None)?;
                     // The pin may only rest on a decided checkpoint. A replay of
                     // this candidate that carries newer checkpoints returns the
                     // existing signature without retaining them.
@@ -321,7 +323,7 @@ impl SqliteKeyLogWitness {
             }
         }
 
-        let verified = history.advance(response, &self.policy, now)?;
+        let verified = history.advance(response, &self.policy, now, None)?;
         let verified_candidate =
             verified
                 .checkpoints
@@ -451,7 +453,7 @@ impl SqliteKeyLogWitness {
         now: u64,
     ) -> Result<Vec<CheckpointGossip>> {
         let history = Archive::Witness.load_history(connection)?;
-        let Some(verified) = history.replay(&self.policy, now)? else {
+        let Some(verified) = history.replay(&self.policy, now, None)? else {
             return Ok(Vec::new());
         };
         let mut decisions = self.load_decisions(connection, &verified.checkpoints)?;

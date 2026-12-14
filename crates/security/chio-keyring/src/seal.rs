@@ -245,7 +245,6 @@ impl SealedKeyLog {
         delegation: &SignedSealDelegation,
         revocations: &[SignedSealDelegation],
     ) -> Result<Self> {
-        KeyLogState::replay_complete(leaves, checkpoints, activation_commits, policy)?;
         let evidence = SealEvidence {
             head: head.clone(),
             delegation: delegation.clone(),
@@ -253,6 +252,13 @@ impl SealedKeyLog {
         };
         let checkpoint = evidence.retained_checkpoint(checkpoints)?;
         let (position, grant) = evidence.verify_over(policy, checkpoint)?;
+        KeyLogState::replay_complete_sealed(
+            leaves,
+            checkpoints,
+            activation_commits,
+            policy,
+            Some(position),
+        )?;
 
         let size = usize::try_from(position.tree_size()).map_err(|_| KeyringError::NumericRange)?;
         let sealed = leaves.get(..size).ok_or(KeyringError::NumericRange)?;

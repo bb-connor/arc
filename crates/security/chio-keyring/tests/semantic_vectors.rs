@@ -103,7 +103,7 @@ impl DeterministicKeys {
         let new_artifact = keypair(3);
         let witnesses = [20, 21, 22].map(|seed| role_signer(AuthorityRole::KeyLogWitness, seed));
         let artifact_time = role_signer(AuthorityRole::KeyLogTimeAnchor, 70);
-        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
             role: LOG_ROLE,
             cold_root: cold_root(),
             log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
@@ -130,7 +130,7 @@ impl DeterministicKeys {
             recovery_keys: BTreeMap::new(),
             recovery_threshold: 0,
             max_checkpoint_future_skew: 100,
-        })
+        }, &mut genesis_body(&old_artifact))
         .test_unwrap()
         .with_artifact_time_roots(BTreeMap::from([(
             AnchorId::new("timestamp.enterprise.receipt.v1").test_unwrap(),
@@ -547,23 +547,29 @@ fn hex_nibble(value: u8) -> u8 {
     }
 }
 
-fn genesis_event(keys: &DeterministicKeys) -> SignedKeyLogEvent {
-    let public_key = keys.old_artifact.public_key();
-    let body = KeyLogEventBody {
+/// The unsigned Genesis of `old`, before its log id is derived.
+fn genesis_body(old: &Keypair) -> KeyLogEventBody {
+    let public_key = old.public_key();
+    KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-        log_id: keys.policy.log_id().clone(),
+        log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
         sequence: 0,
         event_id: EventId::new("event.receipt.genesis").test_unwrap(),
         previous_event_hash: None,
-        authority_id: keys.policy.authority_id().clone(),
+        authority_id: AuthorityId::new("authority.enterprise.receipt").test_unwrap(),
         key_id: public_key.id(),
         public_key,
-        operation: KeyLogOperation::Genesis,
+        operation: KeyLogOperation::Genesis { role: LOG_ROLE },
         effective_at: 1_000,
         verify_until: None,
         reason: Some(EventReason::new("receipt-secret-canary-7a9e").test_unwrap()),
         issued_at: 1_000,
-    };
+    }
+}
+
+fn genesis_event(keys: &DeterministicKeys) -> SignedKeyLogEvent {
+    let mut body = genesis_body(&keys.old_artifact);
+    body.log_id = keys.policy.log_id().clone();
     SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
             BootstrapAuthorization::sign(&body, &*keys.bootstrap).test_unwrap(),

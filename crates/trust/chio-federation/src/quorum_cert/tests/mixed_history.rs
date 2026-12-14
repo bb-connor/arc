@@ -1,7 +1,7 @@
 //! Federation validates the quorum objects. Keyring authenticates the same
 //! unsigned bodies in a complete, in-memory history under signed operator heads.
 use super::*;
-use chio_core_types::{sha256, CanonicalBytes, SealPublicKey};
+use chio_core_types::{sha256, CanonicalBytes};
 use chio_keyring::{
     verify_key_log_leaf_inclusion, AuthorityId, BootstrapAuthorization, EventId,
     KeyLogAuthorizations, KeyLogCheckpointBody, KeyLogEventBody, KeyLogHistoryLeaf,
@@ -13,9 +13,28 @@ use chio_keyring::{
 fn key_genesis(operator: &RoleSigner, old: &Keypair) -> (KeyLogPolicy, SignedKeyLogEvent) {
     let bootstrap = Keypair::from_seed(&[131; 32]);
     let witness = signer(AuthorityRole::KeyLogWitness, 132);
-    let policy = ok(KeyLogPolicy::new(KeyLogPolicyConfig {
+    let mut body = KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.into(),
+        log_id: ok(LogId::new("log.mixed.test")),
+        sequence: 0,
+        event_id: ok(EventId::new("event.genesis")),
+        previous_event_hash: None,
+        authority_id: ok(AuthorityId::new("authority.mixed.test")),
+        key_id: old.public_key().id(),
+        public_key: old.public_key(),
+        operation: KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        effective_at: 80,
+        verify_until: None,
+        reason: None,
+        issued_at: 80,
+    };
+    let cold_root = ok(chio_keyring::test_support::test_cold_root());
+    let policy = ok(chio_keyring::test_support::enrolled_genesis_policy(
+        KeyLogPolicyConfig {
         role: AuthorityRole::Receipt,
-        cold_root: ok(SealPublicKey::from_bytes(&[0x5a; 64])),
+        cold_root: cold_root.public_key().clone(),
         log_id: ok(LogId::new("log.mixed.test")),
         authority_id: ok(AuthorityId::new("authority.mixed.test")),
         bootstrap_key: bootstrap.public_key(),
@@ -26,22 +45,9 @@ fn key_genesis(operator: &RoleSigner, old: &Keypair) -> (KeyLogPolicy, SignedKey
         recovery_keys: BTreeMap::new(),
         recovery_threshold: 0,
         max_checkpoint_future_skew: 100,
-    }));
-    let body = KeyLogEventBody {
-        schema: KEY_LOG_EVENT_SCHEMA.into(),
-        log_id: policy.log_id().clone(),
-        sequence: 0,
-        event_id: ok(EventId::new("event.genesis")),
-        previous_event_hash: None,
-        authority_id: policy.authority_id().clone(),
-        key_id: old.public_key().id(),
-        public_key: old.public_key(),
-        operation: KeyLogOperation::Genesis,
-        effective_at: 80,
-        verify_until: None,
-        reason: None,
-        issued_at: 80,
-    };
+    },
+        &mut body,
+    ));
     let event = SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(ok(BootstrapAuthorization::sign(
             &body, &bootstrap,

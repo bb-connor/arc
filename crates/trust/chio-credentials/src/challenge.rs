@@ -467,7 +467,6 @@ pub fn evaluate_agent_passport(
     now: u64,
     policy: &PassportVerifierPolicy,
 ) -> Result<PassportPolicyEvaluation, CredentialError> {
-    policy.validate()?;
     let verification = verify_agent_passport(passport, keys, now)?;
     let mut matched_credential_indexes = Vec::new();
     let mut matched_issuers = BTreeSet::new();
@@ -533,9 +532,6 @@ pub fn create_passport_presentation_challenge_with_reference(
         return Err(CredentialError::InvalidChallengeValidityWindow);
     }
     validate_challenge_identity_fields(&verifier, &nonce)?;
-    if let Some(policy) = &policy {
-        policy.validate()?;
-    }
 
     Ok(PassportPresentationChallenge {
         schema: PASSPORT_PRESENTATION_CHALLENGE_SCHEMA.to_string(),
@@ -570,9 +566,6 @@ pub fn verify_passport_presentation_challenge(
     }
     if now > expires_at {
         return Err(CredentialError::ChallengeExpired);
-    }
-    if let Some(policy) = &challenge.policy {
-        policy.validate()?;
     }
     Ok(())
 }

@@ -40,7 +40,22 @@ impl HistoryFixture {
         let log_id = LogId::new("log.enterprise.test").test_unwrap();
         let authority_id = AuthorityId::new("authority.enterprise.test").test_unwrap();
         let roster_id = WitnessRosterId::new("roster.enterprise.v1").test_unwrap();
-        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        let mut genesis_body = KeyLogEventBody {
+            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+            log_id: log_id.clone(),
+            sequence: 0,
+            event_id: EventId::new("event.genesis").test_unwrap(),
+            previous_event_hash: None,
+            authority_id: authority_id.clone(),
+            key_id: old.public_key().id(),
+            public_key: old.public_key(),
+            operation: KeyLogOperation::Genesis { role: support::LOG_ROLE },
+            effective_at: 1_000,
+            verify_until: None,
+            reason: Some(EventReason::new("initial key").test_unwrap()),
+            issued_at: 1_000,
+        };
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
             role: support::LOG_ROLE,
             cold_root: support::cold_root(),
             log_id: log_id.clone(),
@@ -66,23 +81,9 @@ impl HistoryFixture {
             recovery_keys: BTreeMap::new(),
             recovery_threshold: 0,
             max_checkpoint_future_skew: 100,
-        })
+        }, &mut genesis_body)
         .test_unwrap();
-        let genesis_body = KeyLogEventBody {
-            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-            log_id: log_id.clone(),
-            sequence: 0,
-            event_id: EventId::new("event.genesis").test_unwrap(),
-            previous_event_hash: None,
-            authority_id: authority_id.clone(),
-            key_id: old.public_key().id(),
-            public_key: old.public_key(),
-            operation: KeyLogOperation::Genesis,
-            effective_at: 1_000,
-            verify_until: None,
-            reason: Some(EventReason::new("initial key").test_unwrap()),
-            issued_at: 1_000,
-        };
+        let log_id = policy.log_id().clone();
         let genesis = SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
                 BootstrapAuthorization::sign(&genesis_body, bootstrap.as_ref()).test_unwrap(),

@@ -97,6 +97,36 @@ struct Fixture {
     witness_backends: [RoleSigner; 3],
     audit_backends: [RoleSigner; 2],
     witness_ids: [&'static str; 3],
+    genesis_issued_at: u64,
+}
+
+/// The unsigned Genesis of `active` at `issued_at`, before its log id is
+/// derived.
+fn genesis_body(active: &Keypair, issued_at: u64) -> KeyLogEventBody {
+    KeyLogEventBody {
+        schema: KEY_LOG_EVENT_SCHEMA.to_string(),
+        log_id: LogId::new("log.independent.processes").test_unwrap(),
+        sequence: 0,
+        event_id: EventId::new("event.independent.genesis").test_unwrap(),
+        previous_event_hash: None,
+        authority_id: AuthorityId::new("authority.independent.processes").test_unwrap(),
+        key_id: active.public_key().id(),
+        public_key: active.public_key(),
+        operation: KeyLogOperation::Genesis {
+            role: support::LOG_ROLE,
+        },
+        effective_at: issued_at,
+        verify_until: None,
+        reason: Some(EventReason::new("independent service genesis").test_unwrap()),
+        issued_at,
+    }
+}
+
+/// [`genesis_body`] with its derived log id.
+fn derived_genesis_body(active: &Keypair, issued_at: u64) -> KeyLogEventBody {
+    let mut body = genesis_body(active, issued_at);
+    body.log_id = chio_keyring::genesis_derived_log_id(&body).test_unwrap();
+    body
 }
 
 impl Fixture {
@@ -117,11 +147,13 @@ impl Fixture {
         let artifact_time = Arc::new(role_signer(AuthorityRole::KeyLogTimeAnchor, 20));
         let witness_ids = ["witness.a", "witness.b", "witness.c"];
         let policy_path = trusted_temp_path(&directory, "policy.json");
+        let genesis_issued_at = now_millis();
+        let log_id = derived_genesis_body(&active, genesis_issued_at).log_id;
         let policy = KeyLogPolicyDocument {
             schema: KEY_LOG_POLICY_DOCUMENT_SCHEMA.to_string(),
             role: support::LOG_ROLE,
             cold_root_public_key: cold_root().to_text(),
-            log_id: "log.independent.processes".to_string(),
+            log_id: log_id.as_str().to_string(),
             authority_id: "authority.independent.processes".to_string(),
             bootstrap_public_key: bootstrap.public_key().to_text(),
             operator_public_key: operator.public_key().test_unwrap().to_text(),
@@ -158,6 +190,15 @@ impl Fixture {
                 ),
             ]),
             max_checkpoint_future_skew_millis: 60_000,
+            bootstrap_enrolment: Some(
+                chio_keyring::test_support::enrol_bootstrap_key(
+                    support::cold_root_key(),
+                    &log_id,
+                    &bootstrap.public_key(),
+                )
+                .test_unwrap(),
+            ),
+            bootstrap_enrolment_revocations: Vec::new(),
         };
         write_private_file(&policy_path, serde_json::to_vec(&policy).test_unwrap()).test_unwrap();
         Self {
@@ -169,6 +210,7 @@ impl Fixture {
             witness_backends,
             audit_backends,
             witness_ids,
+            genesis_issued_at,
         }
     }
 
@@ -411,22 +453,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     let store = Arc::new(
         chio_keyring::SqliteKeyLogStore::open(&operator_path, policy.clone()).test_unwrap(),
     );
-    let issued_at = now_millis();
-    let body = KeyLogEventBody {
-        schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-        log_id: LogId::new("log.independent.processes").test_unwrap(),
-        sequence: 0,
-        event_id: EventId::new("event.independent.genesis").test_unwrap(),
-        previous_event_hash: None,
-        authority_id: AuthorityId::new("authority.independent.processes").test_unwrap(),
-        key_id: fixture.active.public_key().id(),
-        public_key: fixture.active.public_key(),
-        operation: KeyLogOperation::Genesis,
-        effective_at: issued_at,
-        verify_until: None,
-        reason: Some(EventReason::new("independent service genesis").test_unwrap()),
-        issued_at,
-    };
+    let body = derived_genesis_body(&fixture.active, fixture.genesis_issued_at);
     let event = chio_keyring::SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
             BootstrapAuthorization::sign(&body, &*keypair(1)).test_unwrap(),
@@ -712,7 +739,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     let rotated = keypair(4);
     let rotation_issued_at = loop {
         let current = now_millis();
-        if current > issued_at {
+        if current > fixture.genesis_issued_at {
             break current;
         }
         thread::sleep(Duration::from_millis(1));
@@ -1046,22 +1073,7 @@ impl Fixture {
         let operator_path = self.path("operator.sqlite");
         let store =
             Arc::new(chio_keyring::SqliteKeyLogStore::open(&operator_path, policy).test_unwrap());
-        let issued_at = now_millis();
-        let body = KeyLogEventBody {
-            schema: KEY_LOG_EVENT_SCHEMA.to_string(),
-            log_id: LogId::new("log.independent.processes").test_unwrap(),
-            sequence: 0,
-            event_id: EventId::new("event.independent.genesis").test_unwrap(),
-            previous_event_hash: None,
-            authority_id: AuthorityId::new("authority.independent.processes").test_unwrap(),
-            key_id: self.active.public_key().id(),
-            public_key: self.active.public_key(),
-            operation: KeyLogOperation::Genesis,
-            effective_at: issued_at,
-            verify_until: None,
-            reason: Some(EventReason::new("independent service genesis").test_unwrap()),
-            issued_at,
-        };
+        let body = derived_genesis_body(&self.active, self.genesis_issued_at);
         let event = chio_keyring::SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
                 BootstrapAuthorization::sign(&body, &*keypair(1)).test_unwrap(),
