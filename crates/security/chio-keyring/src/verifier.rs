@@ -217,9 +217,9 @@ impl SqlitePinnedKeyLogVerifier {
             .verification_key_for_artifact(key_id, artifact_hash, time_evidence)
     }
 
-    /// Imports a seal over a retained checkpoint. The seal is verified
-    /// against the retained head before anything is stored, and every seal is
-    /// refused until seal delegations exist (w2a B1).
+    /// Checks a seal against the retained checkpoint it names, then refuses
+    /// it: the verifier does not hold seals yet. A sealed head is accepted
+    /// only by [`crate::SealedKeyLog::verify`] over the complete history.
     pub fn import_seal(&self, head: &SealedKeyLogHead) -> Result<()> {
         let checkpoint = Archive::Verifier
             .load_checkpoints(&*self.connection()?)?
@@ -228,7 +228,7 @@ impl SqlitePinnedKeyLogVerifier {
             .ok_or(KeyringError::SealRejected(
                 "seal names a checkpoint this verifier does not retain",
             ))?;
-        head.verify(&checkpoint, &self.policy.cold_root)
+        head.refuse_import(&checkpoint, &self.policy.cold_root)
     }
 
     /// Verify the complete router evidence for exact artifact bytes against a

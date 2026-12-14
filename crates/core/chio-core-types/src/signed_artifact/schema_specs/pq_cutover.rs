@@ -1,6 +1,6 @@
 //! Wrapper schema ids the post-quantum cutover adds before their bodies are
-//! frozen. Each id has a row in `roles.rs` or is an any-role schema, and no
-//! registry entry yet. `tests/support/pending_body_freeze.rs` lists exactly
+//! frozen. Each id has a row in `roles.rs`, is an any-role schema, or is a
+//! cold-root seal schema with no role, and has no registry entry yet. `tests/support/pending_body_freeze.rs` lists exactly
 //! these ids; the body freeze adds the generated schema and the
 //! `registry.json` row for each.
 
@@ -19,4 +19,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.channel.reservation-authority.v1", None),
     ("chio.web3-escrow-release-key-offer.v1", None),
     ("chio.web3-bond-release-key-offer.v1", None),
+    // Cold-root seal statement, no role (f1-seal, w2a B1).
+    ("chio.seal.key-delegation.v1", None),
 ];

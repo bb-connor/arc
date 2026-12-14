@@ -84,17 +84,17 @@ pub(super) fn projection_reference_digest(
         "payment" => payment_journal_reference_digest(connection, key, sequence),
         "revocation" => revocation_reference_digest(connection, key, sequence),
         "revocation_entry" => super::revocation_entry::reference_digest(connection, key, sequence),
-        "frost" => connection
+        "quorum" => connection
             .query_row(
                 r#"
-                SELECT chain_digest FROM frost_projection_commits
+                SELECT chain_digest FROM quorum_projection_commits
                 WHERE projection_key = ?1 AND projection_sequence = ?2
                 "#,
-                params![key, sqlite_u64(sequence, "FROST projection sequence")?],
+                params![key, sqlite_u64(sequence, "quorum projection sequence")?],
                 |row| row.get::<_, String>(0),
             )
             .optional()?
-            .ok_or_else(|| invalid("FROST projection reference is absent")),
+            .ok_or_else(|| invalid("quorum projection reference is absent")),
         "economic" => connection
             .query_row(
                 r#"

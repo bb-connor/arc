@@ -32,10 +32,6 @@ fn fixture_key(seed: u8, index: u8) -> Keypair {
     Keypair::from_seed(&bytes)
 }
 
-fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
-    left.id() == right.id() && left.as_bytes() == right.as_bytes()
-}
-
 struct Held(Arc<AuthorityPublication>);
 
 impl AuthorityRotationGuard for Held {
@@ -70,7 +66,7 @@ impl Installation {
             publication = publication.elected(leader.to_owned(), term)?;
         }
         let backend = Arc::new(fixture_key(seed, index));
-        if !same_key(publication.issuer(), &backend.public_key()) {
+        if *publication.issuer() != backend.public_key() {
             return Err(refused("fixture backend does not match enrolled issuer"));
         }
         Ok(Self {
@@ -103,7 +99,7 @@ impl AuthoritySignerSource for Installation {
         if head.publication_id() != self.publication.publication_id()
             || head.generation() != self.publication.generation()
             || head.election() != self.publication.election()
-            || !same_key(head.issuer(), self.publication.issuer())
+            || head.issuer() != self.publication.issuer()
         {
             return Err(refused("fixture signing head does not match installation"));
         }
@@ -341,13 +337,13 @@ impl TestAuthorityHost {
         let next = self.expected_status(snapshot, pending, status.rotated_at)?;
         if next.issuer_state != status.issuer_state
             || next.generation != status.generation
-            || !same_key(&next.public_key, &status.public_key)
+            || next.public_key != status.public_key
             || next.trusted_public_keys.len() != status.trusted_public_keys.len()
             || !next
                 .trusted_public_keys
                 .iter()
                 .zip(&status.trusted_public_keys)
-                .all(|(expected, actual)| same_key(expected, actual))
+                .all(|(expected, actual)| expected == actual)
         {
             return Err(refused("status differs from the prepared fixture change"));
         }

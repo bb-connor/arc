@@ -6,10 +6,11 @@ impl SqliteFiscalStore {
     pub fn bind_fee_schedule(
         &self,
         envelope: &SignedOpenMarketFeeSchedule,
+        signer_keys: &dyn chio_core::crypto::RoleKeyResolver,
         schedule: &VerifiedFiscalSchedule,
         fence: &StoreMutationFence,
     ) -> Result<(), FiscalStoreError> {
-        match self.bind_fee_schedule_admitted(envelope, schedule, fence, || {
+        match self.bind_fee_schedule_admitted(envelope, signer_keys, schedule, fence, || {
             Ok::<(), std::convert::Infallible>(())
         })? {
             Ok(()) => Ok(()),
@@ -22,9 +23,13 @@ impl SqliteFiscalStore {
     /// refusal is returned as `Ok(Err(_))` after the transaction rolls back,
     /// so neither the binding nor its projection commit is persisted. Store
     /// failures stay `Err(_)`. Nothing after a successful commit refuses it.
+    ///
+    /// The envelope is verified under `signer_keys` for the role the schema
+    /// table names, never under a key it carries.
     pub fn bind_fee_schedule_admitted<E>(
         &self,
         envelope: &SignedOpenMarketFeeSchedule,
+        signer_keys: &dyn chio_core::crypto::RoleKeyResolver,
         schedule: &VerifiedFiscalSchedule,
         fence: &StoreMutationFence,
         admit: impl FnOnce() -> Result<(), E>,
@@ -33,14 +38,12 @@ impl SqliteFiscalStore {
             .body
             .validate()
             .map_err(|error| invariant(format!("fee schedule envelope is invalid: {error}")))?;
-        if !envelope
-            .verify_signature(&envelope.signer_key)
+        envelope
+            .clone()
+            .verify(signer_keys)
             .map_err(|error| {
                 invariant(format!("fee schedule envelope signature failed: {error}"))
-            })?
-        {
-            return Err(invariant("fee schedule envelope signature is invalid"));
-        }
+            })?;
         let FiscalParams::OpenMarketFeeAndBondSchedule { fee_schedule } = &schedule.body().params
         else {
             return Err(FiscalStoreError::Conflict);

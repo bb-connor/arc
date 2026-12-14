@@ -50,12 +50,16 @@ sequence. Their order is `leaf_index + 1`. A proof's tree size only selects
 the root used to verify inclusion. A completion must follow its roster link
 and use the latest roster for that scope strictly before completion.
 
-**Production verification is blocked.** `SqlitePinnedKeyLogVerifier` returns
-`QuorumLogError::Unsealed` for `sealed_snapshot`, `sealed_leaf` and
-`preceding_roster`. A key-log pin, an unsealed witnessed checkpoint or an
-archived key-status result cannot substitute for these reads. The synthetic
-reader is confined to tests. This hold also covers member authorization
-signing, epoch advance and historical completion verification.
+**The sealed reader.** `SealedQuorumLog` is the only production reader. It is
+built from a `chio_keyring::SealedKeyLog`, which only
+`SealedKeyLog::verify` constructs: the complete history from genesis
+replays, its head is witnessed, and an SLH-DSA seal over that head verifies
+under a seal key that the pinned cold root delegated for this log at or
+before the head's position and has not revoked by then. The reader serves
+only that sealed prefix, and decodes every roster-link body in it, so a
+roster query covers every intervening leaf. A key-log pin, an unsealed
+witnessed checkpoint or an archived key-status result cannot substitute for
+these reads. The synthetic reader is confined to unit tests.
 
 ### Signing and execution
 

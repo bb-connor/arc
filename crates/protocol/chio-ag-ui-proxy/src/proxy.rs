@@ -30,7 +30,6 @@ mod tests {
         token::{CapabilityToken, CapabilityTokenBody},
     };
     use chio_core::crypto::{AuthorityRole, KeyId, KeySet, Keypair, RoleSigner};
-    use chio_core::delegation_receipt::ScopeAttenuation;
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -389,7 +388,7 @@ mod tests {
             &child_body.scope,
             &role(&root_subject, AuthorityRole::Subject),
             &delegatee.public_key(),
-            ScopeAttenuation::empty(),
+            Default::default(),
             1_700_000_001,
             [14_u8; 16],
         )?;
