@@ -7,6 +7,7 @@ rust-version = "1.93"
 license.workspace = true
 repository.workspace = true
 publish = false
+autotests = false
 
 [lib]
 name = "chio_settle"
@@ -57,14 +58,25 @@ tokio = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
-chio-anchor = { workspace = true }
 chio-core-types = { workspace = true }
 chio-link = { workspace = true }
 chio-lms = { workspace = true }
 chio-test-support = { workspace = true }
-chio-kernel = { workspace = true }
 chio-kernel-core = { workspace = true }
 chio-spec-validate = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "approval_witness"
+path = "tests/approval_witness.rs"
+
+[[test]]
+name = "channel_schemas"
+path = "tests/channel_schemas.rs"
+
+[[test]]
+name = "x402_approval_binding"
+path = "tests/x402_approval_binding.rs"
+
