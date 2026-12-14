@@ -146,6 +146,21 @@ fn chio_server_refuses_stock_rustls_client() -> TestResult<()> {
     Ok(())
 }
 
+/// Sends a key share for the first group only, so a server that accepts only
+/// a later group must ask for it with a HelloRetryRequest.
+#[derive(Debug)]
+struct FirstGroupShareOnly;
+
+impl rustls::client::KeyShareSelector for FirstGroupShareOnly {
+    fn select_key_shares(
+        &self,
+        _hint: Option<usize>,
+        _supported: &[&'static dyn rustls::crypto::SupportedKxGroup],
+    ) -> rustls::client::KeyShareSelection {
+        rustls::client::KeyShareSelection::new().with(0)
+    }
+}
+
 #[test]
 fn chio_server_moves_x25519_first_client_to_mlkem1024_by_hello_retry() -> TestResult<()> {
     // The client offers [X25519, MLKEM1024] and sends only an X25519 key
@@ -157,13 +172,15 @@ fn chio_server_moves_x25519_first_client_to_mlkem1024_by_hello_retry() -> TestRe
         ClientAuth::None,
         &[],
     )?;
-    let client = hand_built_client(
+    let mut client = hand_built_client(
         CryptoProvider {
             kx_groups: vec![kx_group::X25519, kx_group::MLKEM1024],
             ..aws_lc_rs::default_provider()
         },
         &chain.root,
     )?;
+    // The default selector would also send an MLKEM1024 share.
+    client.kx_selector = &FirstGroupShareOnly;
     let (client, server) = handshake(client, server, NAME)?;
     assert_eq!(
         client.handshake_kind(),
