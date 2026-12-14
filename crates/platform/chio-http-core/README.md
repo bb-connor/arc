@@ -7,18 +7,28 @@ forwarding.
 
 ## Usage
 
-Evaluate a local session-allowed GET using the explicit ephemeral
-constructor. This example signs a decision receipt without forwarding an
-HTTP request. Durable deployments use the builder with receipt, revocation,
-and admission stores.
+Evaluate a local session-allowed GET on an authority that opts into
+ephemeral receipt and revocation state. This example signs a decision
+receipt without forwarding an HTTP request. Durable deployments attach
+receipt, revocation, and admission stores to the builder instead. The
+Receipt, Dispatch, and Capability signers hold three distinct keys.
 
 ```rust
 use std::collections::HashMap;
+use std::sync::Arc;
+use chio_core_types::{AuthorityRole, RoleSigner};
 use chio_http_core::{CallerIdentity, HttpAuthority, HttpAuthorityInput,
-    HttpAuthorityPolicy, HttpMethod, Keypair};
+    HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod, Keypair};
 
-let authority = HttpAuthority::new_ephemeral(
-    Keypair::from_seed(&[5; 32]), "example-policy".into());
+let signer = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+let authority = HttpAuthority::builder()
+    .allow_ephemeral_receipt_log(true)
+    .allow_ephemeral_revocation_store(true)
+    .build(HttpAuthoritySigners {
+        receipt: signer(AuthorityRole::Receipt, 5),
+        dispatch: signer(AuthorityRole::Dispatch, 6),
+        capability: signer(AuthorityRole::Capability, 7),
+    }, "example-policy".into())?;
 let query = HashMap::new();
 let result = authority.evaluate(HttpAuthorityInput {
     request_id: "request-demo".into(), method: HttpMethod::Get,
