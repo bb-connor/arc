@@ -12,6 +12,7 @@ use crate::seal::SealTable;
 
 use crate::{
     AnchorId, ArtifactTimeAnchorBody, ArtifactTimeAnchorKind, CheckpointStage, Clock, EventId,
+    EventReason, KeyLogEventBody, KeyLogOperation,
     KeyActivationCommitBody, KeyEnterpriseReceiptStage, KeyLogCheckpointBody, KeyLogHead,
     KeyLogPin, KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyStatusVerification,
     KeyringArtifactSignature, KeyringError, Result, SealEvidence, SignedArtifactTimeAnchor,
@@ -872,6 +873,32 @@ impl SqliteKeyLogStore {
             &seals,
         )?)?;
         Ok(Some(state))
+    }
+
+    /// The unsigned body of the next event of this log (card w8k): the
+    /// replayed log supplies the sequence, predecessor and ids, and the body
+    /// is refused when replay would refuse it for its position or
+    /// lifecycle. A log with no Genesis uses
+    /// [`KeyLogEventBody::prepare_genesis`].
+    pub fn prepare_next_event(
+        &self,
+        operation: KeyLogOperation,
+        public_key: chio_core_types::PublicKey,
+        reason: Option<EventReason>,
+        verify_until: Option<u64>,
+        issued_at: u64,
+    ) -> Result<KeyLogEventBody> {
+        let state = self.load_state()?.ok_or(KeyringError::StateInvariant(
+            "the key log has no Genesis to follow",
+        ))?;
+        state.prepare_next(
+            &self.policy,
+            operation,
+            public_key,
+            reason,
+            verify_until,
+            issued_at,
+        )
     }
 
     pub fn head(&self) -> Result<Option<KeyLogHead>> {

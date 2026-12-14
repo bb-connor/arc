@@ -11,6 +11,9 @@ use crate::{
 };
 
 mod mixed;
+mod prepare;
+
+pub use prepare::genesis_derived_log_id;
 
 pub use mixed::KeyLogHistoryLeaf;
 use mixed::{HistoryEntry, KeyEventTip};
@@ -709,6 +712,9 @@ pub struct KeyLogState {
     /// covers it the event has no effect, and the log takes no further
     /// event.
     unsealed_recover: Option<LogPosition>,
+    /// Body digest of the last authenticated key event, across any quorum
+    /// leaves after it: the next event's `previous_event_hash`.
+    key_event_tip: Option<Hash>,
 }
 
 impl KeyLogState {
@@ -748,6 +754,7 @@ impl KeyLogState {
             tree_size: LogPosition::from_tree_size(0),
             sealed_through: None,
             unsealed_recover: None,
+            key_event_tip: None,
         };
         let mut seen_event_ids = BTreeSet::new();
         let mut introduced_key_ids = BTreeSet::new();
@@ -983,6 +990,7 @@ impl KeyLogState {
         {
             return Err(KeyringError::InvalidWitnessActivation);
         }
+        state.key_event_tip = authenticated.body_hash;
 
         let active_count = state
             .keys
@@ -1053,6 +1061,13 @@ impl KeyLogState {
     #[must_use]
     pub fn tree_size(&self) -> LogPosition {
         self.tree_size
+    }
+
+    /// Body digest of the last authenticated key event, across any quorum
+    /// leaves after it: what the next event names as `previous_event_hash`.
+    #[must_use]
+    pub fn authenticated_key_event_tip(&self) -> Option<Hash> {
+        self.key_event_tip
     }
 
     /// The highest position a verified seal covers, or `None` when no

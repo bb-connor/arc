@@ -234,7 +234,7 @@ impl WitnessedRotationRuntime {
             if !witness_ids.insert(witness.witness_id().clone()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
-            match self.synchronize_witness_to_candidate(witness, &pending.checkpoint) {
+            match self.store.synchronize_witness_to_candidate(witness, &pending.checkpoint) {
                 Ok(signature) => {
                     if &signature.witness_id != witness.witness_id() {
                         return Err(KeyringError::InvalidSignature);
@@ -332,7 +332,7 @@ impl WitnessedRotationRuntime {
             ));
         }
         for witness in services.witnesses() {
-            match self.synchronize_witness_to_candidate(witness, checkpoint) {
+            match self.store.synchronize_witness_to_candidate(witness, checkpoint) {
                 Ok(signature) => {
                     self.store
                         .store_witness_signature(&checkpoint_hash, &signature)?;
@@ -389,6 +389,93 @@ impl WitnessedRotationRuntime {
         ))
     }
 
+    fn persist_enterprise_receipt(
+        &self,
+        event_id: &EventId,
+        stage: KeyEnterpriseReceiptStage,
+    ) -> Result<()> {
+        let sink = match &self.mode {
+            WitnessedRotationMode::Standard => return Ok(()),
+            WitnessedRotationMode::Enterprise { receipt_sink, .. } => receipt_sink,
+        };
+        let receipt = self
+            .store
+            .load_enterprise_receipts()?
+            .into_iter()
+            .find(|receipt| &receipt.body.event_id == event_id && receipt.body.stage == stage)
+            .ok_or(KeyringError::StateInvariant(
+                "key rotation is missing its enterprise receipt",
+            ))?;
+        sink.persist(&receipt)
+    }
+}
+
+/// What [`SqliteKeyLogStore::collect_head_witnesses`] reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadWitnessOutcome {
+    pub checkpoint_hash: Hash,
+    pub stage: CheckpointStage,
+    /// Witnesses whose signature over the head was verified and stored.
+    pub answered: Vec<WitnessId>,
+    /// The pending `Rotate` the witnessed head covers, for `activate_rotation`.
+    pub activation_due: Option<EventId>,
+}
+
+impl SqliteKeyLogStore {
+    /// Bring every reachable witness to the local head, Genesis included,
+    /// and store each signature it returns. An unreachable witness is
+    /// skipped; any other failure refuses.
+    pub fn collect_head_witnesses(
+        &self,
+        services: &IndependentKeyLogServices,
+    ) -> Result<HeadWitnessOutcome> {
+        if services.configuration_binding() != self.configuration_binding()? {
+            return Err(KeyringError::StateInvariant(
+                "key log and external services use different policy bindings",
+            ));
+        }
+        let head = self
+            .load_checkpoints()?
+            .into_iter()
+            .last()
+            .ok_or(KeyringError::StateInvariant("operator key log has no head"))?
+            .checkpoint;
+        let checkpoint_hash = head.checkpoint_hash()?;
+        let mut answered = Vec::new();
+        let mut seen = BTreeSet::new();
+        for witness in services.witnesses() {
+            if !seen.insert(witness.witness_id().clone()) {
+                return Err(KeyringError::DuplicateIdentifier);
+            }
+            match self.synchronize_witness_to_candidate(witness, &head) {
+                Ok(signature) => {
+                    if &signature.witness_id != witness.witness_id() {
+                        return Err(KeyringError::InvalidSignature);
+                    }
+                    answered.push(signature.witness_id);
+                }
+                Err(KeyringError::Io(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let stage = self.verified_checkpoint_stage(&checkpoint_hash)?;
+        let activation_due = match stage {
+            CheckpointStage::Witnessed => self
+                .load_state()?
+                .filter(|state| state.tree_size().tree_size() == head.body.tree_size)
+                .and_then(|state| state.pending_event_id().cloned()),
+            CheckpointStage::Pending | CheckpointStage::Activated => None,
+        };
+        Ok(HeadWitnessOutcome {
+            checkpoint_hash,
+            stage,
+            answered,
+            activation_due,
+        })
+    }
+
+    /// Page `witness` forward to `target` and store each signature it
+    /// returns on the way.
     fn synchronize_witness_to_candidate(
         &self,
         witness: &dyn KeyLogWitnessClient,
@@ -397,7 +484,7 @@ impl WitnessedRotationRuntime {
         let target_hash = target.checkpoint_hash()?;
         for _ in 0..MAX_RUNTIME_SYNC_PAGES {
             let pin = witness.pin()?;
-            let response = self.store.synchronization_response(pin.as_ref())?;
+            let response = self.synchronization_response(pin.as_ref())?;
             let candidate = match response.checkpoints.last() {
                 Some(checkpoint) => checkpoint,
                 None if pin
@@ -423,25 +510,5 @@ impl WitnessedRotationRuntime {
         Err(KeyringError::InvalidCheckpoint(
             "witness synchronization exceeded its page limit",
         ))
-    }
-
-    fn persist_enterprise_receipt(
-        &self,
-        event_id: &EventId,
-        stage: KeyEnterpriseReceiptStage,
-    ) -> Result<()> {
-        let sink = match &self.mode {
-            WitnessedRotationMode::Standard => return Ok(()),
-            WitnessedRotationMode::Enterprise { receipt_sink, .. } => receipt_sink,
-        };
-        let receipt = self
-            .store
-            .load_enterprise_receipts()?
-            .into_iter()
-            .find(|receipt| &receipt.body.event_id == event_id && receipt.body.stage == stage)
-            .ok_or(KeyringError::StateInvariant(
-                "key rotation is missing its enterprise receipt",
-            ))?;
-        sink.persist(&receipt)
     }
 }
