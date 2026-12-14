@@ -1095,6 +1095,9 @@ pub(crate) enum CertCommands {
         /// Output file for the certificate JSON.
         #[arg(long)]
         output: Option<PathBuf>,
+
+        #[command(flatten)]
+        session_keys: crate::cert::CertificateSessionKeys,
     },
 
     /// Verify a compliance certificate.
@@ -1103,11 +1106,11 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
 
-        /// File containing one independently trusted kernel public key for
-        /// certificate verification. Use canonical `pk1.` text without whitespace
-        /// or a trailing newline.
-        #[arg(long, value_name = "PATH")]
-        trusted_kernel_pubkey: PathBuf,
+        #[command(flatten)]
+        receipt_keys: crate::cert::CertificateReceiptKeys,
+
+        #[command(flatten)]
+        session_keys: crate::cert::CertificateSessionKeys,
 
         /// The exact independent compliance profile used during generation.
         #[arg(long)]
