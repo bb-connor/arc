@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chio_core_types::{Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend};
+use chio_core_types::{Keypair, PublicKey, Signer, SigningOutcome};
 use chio_decoy::{
     Clock, DecoyCreateRequest, PrivateDecoyRegistry, SecretMaterial, SignedWatermarkEnvelope,
     TrustedWatermarkKey, WatermarkIssueError, WatermarkIssueRequest, WatermarkIssuer,
@@ -190,14 +190,14 @@ impl chio_security_types::clock::Clock for TestClock {
 }
 
 struct CountingSigner {
-    backend: Ed25519Backend,
+    backend: Keypair,
     calls: AtomicUsize,
 }
 
 impl CountingSigner {
     fn new(seed: [u8; 32]) -> Self {
         Self {
-            backend: Ed25519Backend::new(Keypair::from_seed(&seed)),
+            backend: Keypair::from_seed(&seed),
             calls: AtomicUsize::new(0),
         }
     }
@@ -207,17 +207,17 @@ impl CountingSigner {
     }
 }
 
-impl SigningBackend for CountingSigner {
+impl Signer for CountingSigner {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-        self.backend.public_key()
+        Signer::public_key(&self.backend)
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         message: chio_core_types::SigningMessage<'_>,
-    ) -> chio_core_types::Result<Signature> {
+    ) -> chio_core_types::Result<SigningOutcome> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.backend.sign_bytes(message)
+        self.backend.sign(message)
     }
 }
 
@@ -291,7 +291,7 @@ impl Fixture {
                 policy: WatermarkIssuerPolicy::new(4_000, 100, 10).test_expect("valid policy"),
             },
             WatermarkIssuerDependencies {
-                signer: Arc::clone(&signer) as Arc<dyn SigningBackend>,
+                signer: Arc::clone(&signer) as Arc<dyn Signer>,
                 keys: Arc::clone(&keys) as Arc<dyn WatermarkKeyResolver>,
                 registry: registry.clone(),
                 contexts: Arc::clone(&contexts) as Arc<dyn WatermarkSourceContextResolver>,
@@ -514,7 +514,11 @@ fn replay_is_reserved_before_signing_and_exact_operation_retry_is_idempotent() {
         .issuer
         .issue(fixture.issue_request(7, "issue-seven"))
         .test_expect("exact retry");
-    assert_eq!(retry, first);
+    // Signing is hedged: the retry carries the same envelope under a fresh signature.
+    let first = SignedWatermarkEnvelope::decode_token(&first).test_expect("decode first");
+    let retry = SignedWatermarkEnvelope::decode_token(&retry).test_expect("decode retry");
+    assert_eq!(retry.payload, first.payload);
+    assert_eq!(retry.encoded_payload, first.encoded_payload);
     assert_eq!(fixture.signer.calls(), 2);
 
     assert_eq!(
@@ -909,10 +913,14 @@ fn canonical_payload_signature_and_safe_integer_tampering_are_advisory_not_clear
     assert_eq!(unsafe_report.invalid_candidates, 1);
 
     let mut signature = SignedWatermarkEnvelope::decode_token(&token).test_expect("decode token");
-    signature.signature = Keypair::from_seed(&[99_u8; 32]).sign_exempt(
-        chio_core_types::ExemptFormat::JwsSigningInput,
-        b"wrong message",
-    );
+    signature.signature = chio_core_types::sign_wrapped(
+        &Keypair::from_seed(&[99_u8; 32]),
+        "chio.signed-watermark-envelope.v1",
+        &signature.payload,
+    )
+    .test_expect("sign under a foreign key")
+    .0
+    .signature;
     let signature = signature
         .encode_token()
         .test_expect("encode signature mutation");
