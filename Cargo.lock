@@ -3049,8 +3049,10 @@ dependencies = [
  "arbitrary",
  "chio-core",
  "chio-kernel",
+ "chio-keyring",
  "regex",
  "serde",
+ "tempfile",
  "thiserror 1.0.69",
  "yaml_serde",
 ]
