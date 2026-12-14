@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_kernel::{
@@ -72,7 +74,12 @@ pub fn kernel_config() -> TestResult<KernelConfig> {
         authorities: Arc::new(authorities),
         verify_only_keys: BTreeMap::new(),
         capability_issuers: KeySet::default(),
-        capability_trust_roots: BTreeMap::new(),
+        // The kernel's own Capability key is pinned to the one scope the
+        // reference scenarios grant; nothing trusts it implicitly.
+        capability_trust_roots: BTreeMap::from([(
+            Keypair::from_seed(&[CAPABILITY; 32]).public_key().id(),
+            scope_hash(&read_file_scope())?,
+        )]),
         max_delegation_depth: 5,
         policy_hash: "arena-test-policy".to_string(),
         allow_sampling: false,
@@ -98,4 +105,21 @@ pub fn kernel() -> TestResult<ChioKernel> {
 /// A capability subject identity, distinct from every kernel authority.
 pub fn subject() -> PublicKey {
     Keypair::from_seed(&[0xa5; 32]).public_key()
+}
+
+/// The single grant every reference scenario step uses.
+pub fn read_file_scope() -> ChioScope {
+    ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "filesystem".to_string(),
+            tool_name: "read_file".to_string(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    }
 }
