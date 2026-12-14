@@ -64,8 +64,8 @@ pub(super) use swarm_fixtures::{
     canonical_test_hash, issue_root, runtime_swarm_continuation,
     runtime_swarm_join_parent_set_hash, runtime_swarm_revocation_root,
     runtime_swarm_route_plan_receipt, runtime_swarm_scope, runtime_swarm_terminal_graph_receipt,
-    runtime_swarm_witness_chain, swarm_witness_issuer, swarm_witness_keypair,
-    trusted_swarm_witness_keys, IssuedGraphs,
+    runtime_swarm_witness_chain, swarm_witness_issuer, swarm_witness_keypair, swarm_witness_pins,
+    swarm_witness_signer, trusted_swarm_witness_keys, IssuedGraphs,
 };
 
 pub(super) fn profile() -> RuntimeAdmissionProfile {
