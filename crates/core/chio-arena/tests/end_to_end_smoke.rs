@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use chio_arena::coevolve::{FitnessReport, FitnessSample};
 use chio_arena::{
     parse_scenario_str, promote_to_adversarial_suite, promote_to_fixtures, render_leaderboard,
-    write_arena_bundle, AdversaryClass, ArenaReceipt, ArenaRun, BlessEnv, Leaderboard,
-    ScenarioVerdict, ARENA_PROMOTE_CAP_DEFAULT,
+    write_arena_bundle, AdversaryClass, ArenaCaptureAuthority, ArenaReceipt, ArenaRun, BlessEnv,
+    Leaderboard, ScenarioVerdict, ARENA_PROMOTE_CAP_DEFAULT,
 };
 use chio_core::crypto::sha256_hex;
 use chio_core::receipt::{
@@ -125,7 +125,17 @@ fn end_to_end_smoke() -> Result<(), Box<dyn std::error::Error>> {
         .join("target")
         .join("arena")
         .join(&scenario.id);
-    let bundle = write_arena_bundle(&bundle_dir, &scenario, &run)?;
+    let capture_signer = support::capture_signer();
+    let capture_pins = support::capture_pins()?;
+    let bundle = write_arena_bundle(
+        &bundle_dir,
+        &scenario,
+        &run,
+        ArenaCaptureAuthority {
+            signer: &capture_signer,
+            pins: &capture_pins,
+        },
+    )?;
     assert!(bundle_dir.join("receipts.ndjson").is_file());
     assert!(bundle_dir.join("checkpoint.json").is_file());
     assert!(bundle_dir.join("root.hex").is_file());

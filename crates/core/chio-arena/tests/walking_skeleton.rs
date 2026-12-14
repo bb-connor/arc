@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_arena::{
-    load_scenario, write_arena_bundle, ArenaRuntime, KernelStepRequest, ScenarioVerdict,
-    ARENA_MANIFEST_FILENAME,
+    load_scenario, write_arena_bundle, ArenaCaptureAuthority, ArenaRuntime, KernelStepRequest,
+    ScenarioVerdict, ARENA_MANIFEST_FILENAME,
 };
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::sha256_hex;
@@ -80,7 +80,17 @@ async fn walking_skeleton_loads_runs_and_writes_fixture_shape(
 
     let tmp = tempfile::TempDir::new()?;
     let fixture_dir = tmp.path().join("arena").join(&scenario.id);
-    let summary = write_arena_bundle(&fixture_dir, &scenario, &run)?;
+    let capture_signer = support::capture_signer();
+    let capture_pins = support::capture_pins()?;
+    let summary = write_arena_bundle(
+        &fixture_dir,
+        &scenario,
+        &run,
+        ArenaCaptureAuthority {
+            signer: &capture_signer,
+            pins: &capture_pins,
+        },
+    )?;
 
     assert_eq!(summary.receipt_count, 1);
     let file_names = fs::read_dir(&fixture_dir)?
