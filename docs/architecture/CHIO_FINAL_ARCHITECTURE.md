@@ -155,10 +155,7 @@ relay path, including catch-up and future replay endpoints.
   local signing keys, revocation publication requests, revocation checkpoints,
   peer pins, and verifier trust bundles. New authority emitters write
   `chio.federation.*` wrapper IDs.
-- `cargo xtask check fixtures runtime`,
-  `cargo xtask check fixtures transit`, and
-  `scripts/check-chio-authority-issuance.sh` own Chio pheromone schema,
-  fixture, public receive/query CLI validation, and federation authority
+- `scripts/check-chio-authority-issuance.sh` owns federation authority
   issuance validation.
 - `scripts/check-chio-runtime-spine.sh`, `scripts/check-chio-runtime-policy.sh`,
   `scripts/check-chio-runtime-proof-parity.sh`,
@@ -665,7 +662,7 @@ when the commitment was signed before revocation; historical verification may
 expose an explicit as-of mode.
 
 Current verification:
-`cargo xtask check fixtures runtime --schema-only` validates a Chio-native
+`cargo xtask check fixtures runtime-policy --schema-only` validates a Chio-native
 trust-floor state against
 `spec/schemas/chio-runtime/v1/trust-floor-state.schema.json`.
 
