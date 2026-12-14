@@ -2645,7 +2645,6 @@ dependencies = [
  "chio-mcp-remote",
  "chio-metrics-spec",
  "chio-open-market",
- "chio-pheromone",
  "chio-policy",
  "chio-process",
  "chio-proof-room",
@@ -4022,18 +4021,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "chio-pheromone"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
 ]
 
 [[package]]
