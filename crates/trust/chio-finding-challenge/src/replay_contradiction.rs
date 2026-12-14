@@ -23,15 +23,18 @@
 //! predicate and compared with what the seller claimed.
 
 use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::{sha256_hex, KeyId};
 use chio_core_types::receipt::decision::Decision;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{
     FindingChallengeFacet, FindingClaimedVerdict, FindingPredicate, FindingReceiptRole,
     FindingRecipePhaseKind, FindingReplayContradictionFacet, FindingReplayObservation,
     FindingReplayPredicateResult, FindingReplayRecipeInput, FindingReplayReproduction,
     FindingReplayTerminalResult, MAX_CHALLENGE_RECIPE_PREIMAGE_BYTES, MAX_REPLAY_OBSERVATION_BYTES,
 };
-use chio_finding_verifier::{verify_checkpoint_membership, verify_receipt_strict};
+use chio_finding_verifier::{
+    verify_checkpoint_membership, verify_receipt_strict, ReceiptStrictError,
+};
 
 use crate::evaluate::EvaluationContext;
 use crate::ingress::strict_parse;
@@ -47,18 +50,14 @@ use crate::standing::bind_purchase_record;
 
 pub(crate) fn evaluate_replay_contradiction(
     context: &EvaluationContext<'_>,
-    pinned_authority_status_key: &PublicKey,
+    pinned_authority_status_key: &KeyId,
     evaluated_at: u64,
     reproduction: &[FindingReplayReproduction],
     recipe_preimage: &str,
-    purchase_record_envelope_sha256: &str,
+    purchase_record_ref: SignedBodyRef,
     evidence: &FindingReplayContradictionEvidence<'_>,
 ) -> Result<FindingChallengeAdjudication, FindingChallengeInadmissible> {
-    bind_purchase_record(
-        context,
-        &evidence.purchase_standing,
-        purchase_record_envelope_sha256,
-    )?;
+    bind_purchase_record(context, &evidence.purchase_standing, purchase_record_ref)?;
 
     let Some(committed_recipe_sha256) = context.finding.replay_recipe_sha256.as_deref() else {
         return Err(FindingChallengeInadmissible::RecipeCommitmentAbsent);
@@ -82,9 +81,9 @@ pub(crate) fn evaluate_replay_contradiction(
             "payload_sha256",
         ));
     }
-    if recipe.verifier_profile_envelope_sha256 != context.profile_envelope_sha256 {
+    if recipe.verifier_profile_ref != context.profile_ref {
         return Err(FindingChallengeInadmissible::RecipeBindingMismatch(
-            "verifier_profile_envelope_sha256",
+            "verifier_profile_ref",
         ));
     }
     if recipe.resource_bounds.max_runtime_secs > context.profile.resource_caps.max_runtime_secs
@@ -128,9 +127,9 @@ pub(crate) fn evaluate_replay_contradiction(
                 "recipe_digest",
             ));
         }
-        if observation.verifier_profile_digest != context.profile_envelope_sha256 {
+        if observation.verifier_profile_ref != context.profile_ref {
             return Err(FindingChallengeInadmissible::ObservationBindingMismatch(
-                "verifier_profile_digest",
+                "verifier_profile_ref",
             ));
         }
         if let Some(first) = observations.first() {
@@ -204,13 +203,27 @@ pub(crate) fn evaluate_replay_contradiction(
             &tuple.receipt_ref.receipt_id,
             &tuple.receipt_ref.receipt_sha256,
         ) || !checkpoint_matches_reference(resolved.checkpoint, &tuple.checkpoint_ref)
-            || verify_receipt_strict(&resolved.receipt.receipt).is_err()
             || !matches!(resolved.receipt.receipt.action.verify_hash(), Ok(true))
         {
             return Ok(facet.adjudication(
                 FindingReplayPredicateResult::Indeterminate,
                 FindingChallengeReason::ReplayObservationNotEstablished,
             ));
+        }
+        match verify_receipt_strict(&resolved.receipt.receipt, replay_policy, context.keys) {
+            Ok(()) => {}
+            Err(ReceiptStrictError::SignerNotPinned | ReceiptStrictError::UnresolvedSigner) => {
+                return Ok(facet.adjudication(
+                    FindingReplayPredicateResult::Indeterminate,
+                    FindingChallengeReason::ReplayAuthorityNotEstablished,
+                ))
+            }
+            Err(ReceiptStrictError::ReceiptIdMismatch | ReceiptStrictError::SignatureInvalid) => {
+                return Ok(facet.adjudication(
+                    FindingReplayPredicateResult::Indeterminate,
+                    FindingChallengeReason::ReplayObservationNotEstablished,
+                ))
+            }
         }
         let receipt = &resolved.receipt.receipt;
         if !matches!(receipt.decision, Some(Decision::Allow)) {
@@ -219,11 +232,11 @@ pub(crate) fn evaluate_replay_contradiction(
                 FindingChallengeReason::ReplayObservationNotEstablished,
             ));
         }
-        if receipt.kernel_key != replay_policy.key
-            || !policy_covers(replay_policy, receipt.timestamp)
+        if !policy_covers(replay_policy, receipt.timestamp)
             || !authority_status_establishes_role(
                 evidence.replay_authority_status,
                 pinned_authority_status_key,
+                context.keys,
                 replay_policy,
                 receipt.timestamp,
                 evaluated_at,
@@ -240,6 +253,7 @@ pub(crate) fn evaluate_replay_contradiction(
             resolved.checkpoint_transparency,
             context.profile,
             &tuple.checkpoint_ref.checkpoint_ref,
+            context.keys,
         )
         .is_err()
         {
@@ -275,9 +289,9 @@ pub(crate) fn evaluate_replay_contradiction(
             "recipe_sha256": facet.recipe_sha256,
             "replay_run_id": observation.replay_run_id,
             "runner_manifest_sha256": recipe.runner_manifest_sha256,
-            "verifier_profile_envelope_sha256": recipe.verifier_profile_envelope_sha256,
+            "verifier_profile_envelope_sha256": recipe.verifier_profile_ref.to_hex(),
         });
-        if recipe.verifier_profile_envelope_sha256 != context.profile_envelope_sha256
+        if recipe.verifier_profile_ref != context.profile_ref
             || receipt.tool_server != recipe.runner_server
             || receipt.tool_name != recipe.runner_tool
             || receipt.action.parameters != expected_action
