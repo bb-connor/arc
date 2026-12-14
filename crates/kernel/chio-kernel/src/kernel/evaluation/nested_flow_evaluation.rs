@@ -1752,12 +1752,9 @@ impl ChioKernel {
                 admission: durable_admission.as_ref(),
                 evaluation_started_at: now_unix_ms,
             })
-            .and_then(|mut prepared| {
+            .and_then(|prepared| {
                 if durable_admission.is_none() {
-                    // This is the last ordinary boundary before the effect owner
-                    // takes custody. Session tenancy alone cannot establish subject
-                    // possession or produce a sealed native Allow.
-                    prepared.hold_native_allow();
+                    // Last ordinary boundary before the effect owner takes custody.
                     if !verified.same_verified_body(&dispatch_verified)
                         || verified
                             .scope()
