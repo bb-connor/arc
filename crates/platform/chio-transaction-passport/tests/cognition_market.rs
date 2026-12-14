@@ -1280,7 +1280,7 @@ fn cognition_market_qualified_profile_rejects_recipe_for_another_profile() -> Te
         .get("attachments/status-proof-input.json")
         .ok_or("status attachment missing")?
         .clone();
-    let recipe = recipe_bytes_for_profile("bb", &"33".repeat(32))?;
+    let recipe = recipe_bytes_for_profile("bb", &SignedBodyRef::from_hex(&"33".repeat(32))?)?;
     let report = report_bytes(&recipe, &status)?;
     replace_graph_artifact(&mut bundle, "attachments/replay-recipe-input.json", recipe)?;
     replace_graph_artifact(&mut bundle, "report.json", report)?;
@@ -1305,14 +1305,19 @@ fn cognition_market_qualified_profile_rejects_unpinned_profile() -> TestResult {
         .get("attachments/status-proof-input.json")
         .ok_or("status attachment missing")?
         .clone();
-    let recipe = recipe_bytes_for_profile("bb", &"33".repeat(32))?;
+    let recipe = recipe_bytes_for_profile("bb", &SignedBodyRef::from_hex(&"33".repeat(32))?)?;
     let profile_id = bundle
         .trust
         .trusted_verifier_profile
         .body
         .profile_id
         .clone();
-    let report = report_bytes_for_profile(&recipe, &status, &profile_id, &"33".repeat(32))?;
+    let report = report_bytes_for_profile(
+        &recipe,
+        &status,
+        &profile_id,
+        &SignedBodyRef::from_hex(&"33".repeat(32))?,
+    )?;
     replace_graph_artifact(&mut bundle, "attachments/replay-recipe-input.json", recipe)?;
     replace_graph_artifact(&mut bundle, "report.json", report)?;
     resign_graph(&mut bundle)?;
