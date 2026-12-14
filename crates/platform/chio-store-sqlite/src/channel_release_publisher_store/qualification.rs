@@ -46,22 +46,22 @@ pub(super) fn validate_candidate(
             "original_dispatch_digest",
             candidate.original_dispatch_digest.as_str(),
         ),
-        ("frost_slot_id", candidate.frost_slot_id.as_str()),
+        ("quorum_slot_id", candidate.quorum_slot_id.as_str()),
         (
-            "frost_authorization_id",
-            candidate.frost_authorization_id.as_str(),
+            "quorum_authorization_id",
+            candidate.quorum_authorization_id.as_str(),
         ),
         (
-            "frost_action_digest",
-            candidate.frost_action_digest.as_str(),
+            "quorum_action_digest",
+            candidate.quorum_action_digest.as_str(),
         ),
         (
-            "frost_envelope_digest",
-            candidate.frost_envelope_digest.as_str(),
+            "quorum_signer_set_digest",
+            candidate.quorum_signer_set_digest.as_str(),
         ),
         (
-            "frost_roster_digest",
-            candidate.frost_roster_digest.as_str(),
+            "quorum_roster_digest",
+            candidate.quorum_roster_digest.as_str(),
         ),
         ("publication_root", candidate.publication_root.as_str()),
         ("root_operation_id", candidate.root_operation_id.as_str()),
@@ -171,15 +171,15 @@ pub(super) fn validate_candidate(
         || candidate.closing_channel_predecessor_digest != candidate.source_channel_head_digest
         || candidate.closing_escrow_predecessor_digest != candidate.source_escrow_head_digest
         || candidate.closing_checkpoint_sequence <= candidate.source_checkpoint_sequence
-        || candidate.frost_resource_id != candidate.channel_id
-        || candidate.frost_resource_version != candidate.source_channel_state_version
-        || candidate.frost_resource_fence != candidate.source_lifecycle_fence
+        || candidate.quorum_resource_id != candidate.channel_id
+        || candidate.quorum_resource_version != candidate.source_channel_state_version
+        || candidate.quorum_resource_fence != candidate.source_lifecycle_fence
         || candidate.root_operation_id == candidate.release_operation_id
         || candidate.root_effect_slot_id == candidate.release_effect_slot_id
         || candidate.root_idempotency_key == candidate.release_idempotency_key
         || candidate.root_call_digest == candidate.release_call_digest
-        || candidate.root_effect_scope_id != candidate.frost_scope_id
-        || candidate.release_effect_scope_id != candidate.frost_scope_id
+        || candidate.root_effect_scope_id != candidate.quorum_scope_id
+        || candidate.release_effect_scope_id != candidate.quorum_scope_id
         || candidate.root_effect_kind != CHANNEL_RELEASE_ROOT_PUBLICATION_EFFECT_KIND
         || candidate.release_effect_kind != CHANNEL_RELEASE_BROADCAST_EFFECT_KIND
         || candidate.release_call_digest != candidate.prepared_call_digest
@@ -204,7 +204,7 @@ pub(super) fn validate_candidate_freshness(
     trusted_now_unix_ms: u64,
 ) -> Result<(), ChannelReleasePublisherError> {
     if trusted_now_unix_ms < candidate.authorized_at_unix_ms
-        || trusted_now_unix_ms < candidate.frost_issued_at_unix_ms
+        || trusted_now_unix_ms < candidate.quorum_issued_at_unix_ms
         || trusted_now_unix_ms >= candidate.close_submission_cutoff_unix_ms
         || trusted_now_unix_ms >= candidate.escrow_deadline_unix_ms
     {
@@ -482,7 +482,7 @@ pub(super) fn qualify_effect_binding(
     } else {
         slot.admission_handoff.operation_version == operation.version()
     };
-    let frost = slot.frost.as_ref();
+    let quorum = slot.quorum.as_ref();
     if slot.slot_id != slot_id
         || slot.resource_key.scope_id != scope_id
         || slot.operation_id != binding.operation_id().as_str()
@@ -490,7 +490,7 @@ pub(super) fn qualify_effect_binding(
         || slot.idempotency_key != idempotency_key
         || slot.parameters_digest != call_digest
         || slot.resource_head_digest != resource_head_digest
-        || slot.action_digest != candidate.frost_action_digest
+        || slot.action_digest != candidate.quorum_action_digest
         || slot.state != expected_state
         || slot.request.request_namespace_digest != binding.request_namespace_digest().as_str()
         || slot.request.request_id != binding.request_id().as_str()
@@ -499,11 +499,11 @@ pub(super) fn qualify_effect_binding(
         || !handoff_version_matches
         || slot.admission_handoff.lifecycle_fence != operation.coordinator_lease_epoch()
         || slot.admission_handoff.store_fence != *fence
-        || frost.is_none_or(|frost| {
-            frost.authorization_slot_id != candidate.frost_slot_id
-                || frost.authorization_id != candidate.frost_authorization_id
-                || frost.action_digest != candidate.frost_action_digest
-                || frost.signed_envelope_digest != candidate.frost_envelope_digest
+        || quorum.is_none_or(|quorum| {
+            quorum.authorization_slot_id != candidate.quorum_slot_id
+                || quorum.authorization_id != candidate.quorum_authorization_id
+                || quorum.action_digest != candidate.quorum_action_digest
+                || quorum.signer_set_digest != candidate.quorum_signer_set_digest
         })
         || head.resource_key != slot.resource_head_key()
         || head.operation_id.as_deref() != Some(operation.binding().operation_id().as_str())

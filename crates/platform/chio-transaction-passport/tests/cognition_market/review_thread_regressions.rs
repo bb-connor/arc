@@ -71,7 +71,7 @@ fn cognition_market_qualified_profile_binds_status_authorization_envelope_digest
         .clone();
     different_authorization.revoked_from = Some(CHECKED_AT);
     status_trust.signed_status_operator_authorization =
-        SignedExportEnvelope::sign(different_authorization, &Keypair::from_seed(&[8_u8; 32]))?;
+        sign_export(different_authorization, &Keypair::from_seed(&[8_u8; 32]))?;
 
     let error = verify(&bundle)
         .err()

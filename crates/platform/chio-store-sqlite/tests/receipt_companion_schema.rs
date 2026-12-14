@@ -4,6 +4,9 @@ use chio_settle::SettlementRouteError;
 use chio_store_sqlite::dead_letters::{DeadLetterStoreError, SqliteDeadLetterStore};
 use chio_store_sqlite::{SqliteIouEnvelopeStore, SqliteSettlementOutcomeStore};
 
+#[path = "support/receipt_trust.rs"]
+mod receipt_trust;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Catalog = Vec<(String, String, Option<String>)>;
 
@@ -28,7 +31,7 @@ fn open_component(
     pool: &r2d2::Pool<r2d2_sqlite::SqliteConnectionManager>,
 ) -> Result<(), SchemaRefusal> {
     match component {
-        "iou" => SqliteIouEnvelopeStore::open_with_pool(pool.clone())
+        "iou" => SqliteIouEnvelopeStore::open_with_pool(pool.clone(), no_subject_keys())
             .map(drop)
             .map_err(|error| match error {
                 IouEnvelopeStoreError::Schema(error) => error,
@@ -56,7 +59,7 @@ fn companion_openers_accept_complete_schema_and_refuse_missing_objects() -> Test
         for object_type in ["table", "index"] {
             let directory = tempfile::tempdir()?;
             let path = directory.path().join("receipt.sqlite");
-            drop(chio_store_sqlite::SqliteReceiptStore::open(&path)?);
+            drop(chio_store_sqlite::SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
             let pool = r2d2::Pool::builder()
                 .max_size(1)
                 .build(r2d2_sqlite::SqliteConnectionManager::file(&path))?;
@@ -97,8 +100,8 @@ fn companion_openers_accept_complete_schema_and_refuse_missing_objects() -> Test
 fn alongside_openers_refuse_missing_companion_index() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipt.sqlite");
-    let receipts = chio_store_sqlite::SqliteReceiptStore::open(&path)?;
-    drop(SqliteIouEnvelopeStore::open_alongside(&receipts)?);
+    let receipts = chio_store_sqlite::SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?;
+    drop(SqliteIouEnvelopeStore::open_alongside(&receipts, no_subject_keys())?);
     drop(SqliteDeadLetterStore::open_alongside(&receipts)?);
     drop(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     let connection = rusqlite::Connection::open(&path)?;
@@ -107,7 +110,7 @@ fn alongside_openers_refuse_missing_companion_index() -> TestResult {
         [], |row| row.get(0))?;
     connection.execute_batch(&format!("DROP INDEX \"{}\"", index.replace('"', "\"\"")))?;
     assert!(matches!(
-        SqliteIouEnvelopeStore::open_alongside(&receipts),
+        SqliteIouEnvelopeStore::open_alongside(&receipts, no_subject_keys()),
         Err(IouEnvelopeStoreError::Schema(
             SchemaRefusal::CatalogMismatch
         ))
@@ -127,4 +130,12 @@ fn alongside_openers_refuse_missing_companion_index() -> TestResult {
     )?;
     assert_eq!(count, 0);
     Ok(())
+}
+
+/// No Subject key is enrolled: these stores only open and refuse.
+fn no_subject_keys() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    match chio_core::crypto::DisjointRoleKeys::from_pins([]) {
+        Ok(keys) => std::sync::Arc::new(keys),
+        Err(error) => panic!("empty Subject key set: {error}"),
+    }
 }

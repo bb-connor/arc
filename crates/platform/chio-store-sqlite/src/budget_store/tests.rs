@@ -14,6 +14,10 @@ mod schema_contract;
 mod support;
 use support::*;
 
+#[path = "tests/anchor_approval.rs"]
+pub(super) mod anchor_approval;
+use anchor_approval::AnchorApproval;
+
 #[test]
 fn sqlite_budget_store_persists_across_reopen() {
     let (_path_dir, path) = temp_sqlite_path("chio-budgets");
@@ -634,9 +638,10 @@ fn caller_provided_snapshot_anchor_cannot_create_usage_or_coverage() {
 }
 
 #[test]
-fn elected_leader_provenance_bootstraps_a_fresh_follower() {
+fn elected_leader_provenance_bootstraps_a_fresh_follower() -> Result<(), Box<dyn std::error::Error>>
+{
     let (_path_dir, path) = temp_sqlite_path("chio-budget-verified-anchor-bootstrap");
-    let store = SqliteBudgetStore::open(&path).unwrap();
+    let store = SqliteBudgetStore::open(&path)?;
     let usage = usage_record("cap-verified-anchor", 0, 7, 1_717_171_717, 42, 550, 375);
     let snapshot = BudgetStoreSnapshot {
         usages: vec![usage.clone()],
@@ -646,58 +651,41 @@ fn elected_leader_provenance_bootstraps_a_fresh_follower() {
         covered_head: 0,
         origin_ack_heads: Vec::new(),
     };
-    let keypair = chio_core::crypto::Keypair::generate();
-    let mut body = BudgetSnapshotAnchorCommitment {
-        schema: "chio.budget-snapshot-anchor-commitment.v1".to_string(),
-        commit_sequence: 1,
-        previous_chain_digest: "0000000000000000000000000000000000000000000000000000000000000000"
-            .to_string(),
-        chain_digest: String::new(),
-        anchor_set_digest: budget_snapshot_anchor_set_digest(std::slice::from_ref(&usage)).unwrap(),
-        leader_url: "https://leader.example".to_string(),
-        election_term: 9,
-        committed_at: 1_717_171_718,
-        signer_public_key: keypair.public_key().to_hex(),
-    };
-    body.chain_digest = budget_snapshot_anchor_chain_digest(&body).unwrap();
-    let signature = keypair
-        .sign_wrapped(
-            "chio.budget-snapshot-anchor-commitment.v1",
-            &chio_core::CanonicalBytes::from_serializable(&body).unwrap(),
-        )
-        .unwrap();
-    let chain = vec![SignedBudgetSnapshotAnchorCommitment { body, signature }];
-    let leader_node = chio_core::crypto::Keypair::generate();
+    let approval = AnchorApproval::new(
+        &budget_snapshot_anchor_set_digest(std::slice::from_ref(&usage))?,
+        "https://leader.example",
+        9,
+        1_717_171_718,
+    )?;
+    let chain = approval.chain()?;
     let provenance = BudgetSnapshotAnchorProvenance {
         schema: "chio.budget-snapshot-anchor-provenance.v1".to_string(),
-        cluster_authenticator: budget_snapshot_anchor_authenticator(&leader_node, &chain).unwrap(),
+        cluster_authenticator: budget_snapshot_anchor_authenticator(
+            &approval.leader_signer(),
+            &chain,
+            &approval,
+        )?,
         chain,
     };
 
-    store
-        .import_budget_snapshot_with_anchor_provenance(
-            &snapshot,
-            &provenance,
-            "https://leader.example",
-            9,
-            &leader_node.public_key(),
-        )
-        .unwrap();
+    store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval)?;
 
     assert_eq!(
-        store.get_usage("cap-verified-anchor", 0).unwrap(),
+        store.get_usage("cap-verified-anchor", 0)?,
         Some(usage.clone())
     );
-    assert_eq!(store.list_usage_history_anchors().unwrap(), vec![usage]);
-    assert_eq!(store.budget_snapshot_covered_head().unwrap(), 0);
+    assert_eq!(store.list_usage_history_anchors()?, vec![usage]);
+    assert_eq!(store.budget_snapshot_covered_head()?, 0);
 
     let _ = fs::remove_file(path);
+    Ok(())
 }
 
 #[test]
-fn anchor_provenance_rejects_wrong_cluster_root_before_install() {
+fn anchor_provenance_rejects_wrong_cluster_root_before_install(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-budget-anchor-wrong-root");
-    let store = SqliteBudgetStore::open(&path).unwrap();
+    let store = SqliteBudgetStore::open(&path)?;
     let usage = usage_record("cap-forged-anchor", 0, 1, 10, 1, 0, 0);
     let snapshot = BudgetStoreSnapshot {
         usages: vec![usage.clone()],
@@ -707,51 +695,37 @@ fn anchor_provenance_rejects_wrong_cluster_root_before_install() {
         covered_head: 0,
         origin_ack_heads: Vec::new(),
     };
-    let keypair = chio_core::crypto::Keypair::generate();
-    let mut body = BudgetSnapshotAnchorCommitment {
-        schema: "chio.budget-snapshot-anchor-commitment.v1".to_string(),
-        commit_sequence: 1,
-        previous_chain_digest: "0000000000000000000000000000000000000000000000000000000000000000"
-            .to_string(),
-        chain_digest: String::new(),
-        anchor_set_digest: budget_snapshot_anchor_set_digest(&snapshot.usage_history_anchors)
-            .unwrap(),
-        leader_url: "https://leader.example".to_string(),
-        election_term: 2,
-        committed_at: 11,
-        signer_public_key: keypair.public_key().to_hex(),
-    };
-    body.chain_digest = budget_snapshot_anchor_chain_digest(&body).unwrap();
-    let chain = vec![SignedBudgetSnapshotAnchorCommitment {
-        signature: keypair
-            .sign_wrapped(
-                "chio.budget-snapshot-anchor-commitment.v1",
-                &chio_core::CanonicalBytes::from_serializable(&body).unwrap(),
-            )
-            .unwrap(),
-        body,
-    }];
-    let pinned_leader = chio_core::crypto::Keypair::generate();
+    let approval = AnchorApproval::new(
+        &budget_snapshot_anchor_set_digest(&snapshot.usage_history_anchors)?,
+        "https://leader.example",
+        2,
+        11,
+    )?;
+    let chain = approval.chain()?;
+    // Another node's wrapped signature over the exact chain.
     let other_node = chio_core::crypto::Keypair::generate();
+    let cluster_authenticator = other_node
+        .sign_wrapped(
+            chio_core::signed_artifact::CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
+            &chio_core::CanonicalBytes::from_serializable(&serde_json::json!({
+                "chain": chain
+            }))?,
+        )?
+        .to_text();
     let provenance = BudgetSnapshotAnchorProvenance {
         schema: "chio.budget-snapshot-anchor-provenance.v1".to_string(),
-        cluster_authenticator: budget_snapshot_anchor_authenticator(&other_node, &chain).unwrap(),
+        cluster_authenticator,
         chain,
     };
 
-    let error = store
-        .import_budget_snapshot_with_anchor_provenance(
-            &snapshot,
-            &provenance,
-            "https://leader.example",
-            2,
-            &pinned_leader.public_key(),
-        )
-        .expect_err("a signature by another node must not install anchors");
-    assert!(error.to_string().contains("cluster authentication failed"));
-    assert!(store.list_usage_history_anchors().unwrap().is_empty());
+    let refused =
+        store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval);
+    assert!(matches!(refused, Err(BudgetStoreError::Invariant(message))
+        if message.contains("cluster authentication failed")));
+    assert!(store.list_usage_history_anchors()?.is_empty());
 
     let _ = fs::remove_file(path);
+    Ok(())
 }
 
 #[test]

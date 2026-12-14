@@ -3,7 +3,6 @@ mod evidence_refs;
 pub use evidence_refs::{try_validate_risk_evidence_refs, validate_risk_evidence_refs};
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::{PublicKey, Signature};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
@@ -26,8 +25,6 @@ pub struct RiskComptrollerReport {
     pub subject: String,
     verdict: String,
     risk_state: String,
-    #[serde(default)]
-    pub signature: String,
     facility: RiskFacilityState,
     #[serde(default)]
     facility_lifecycle: Vec<RiskFacilityTransition>,
@@ -310,67 +307,6 @@ pub fn validate_risk_report(
     validate_risk_coverage_claim_scope(report)?;
     validate_risk_facility_closure(report)?;
     Ok(())
-}
-
-pub fn validate_signed_risk_report(
-    passport: &TransactionPassport,
-    report_value: &serde_json::Value,
-    trusted_authority_keys: &[PublicKey],
-) -> Result<RiskComptrollerReport, TransactionPassportError> {
-    validate_risk_report_signature(report_value, trusted_authority_keys)?;
-    let report: RiskComptrollerReport = serde_json::from_value(report_value.clone())
-        .map_err(|error| claim_failed(error.to_string()))?;
-    validate_risk_report(passport, &report)?;
-    Ok(report)
-}
-
-pub fn validate_risk_report_signature(
-    report_value: &serde_json::Value,
-    trusted_authority_keys: &[PublicKey],
-) -> Result<(), TransactionPassportError> {
-    if trusted_authority_keys.is_empty() {
-        return Err(claim_failed("risk comptroller trusted signer keys missing"));
-    }
-    let signature_value = report_value
-        .get("signature")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| claim_failed("risk comptroller report signature missing"))?;
-    let Some(signature_ref) = signature_value.strip_prefix("sig-ed25519:") else {
-        return Err(claim_failed(
-            "risk comptroller report signature unsupported",
-        ));
-    };
-    let Some((public_key_hex, signature_hex)) = signature_ref.split_once(':') else {
-        return Err(claim_failed("risk comptroller report signature malformed"));
-    };
-    require_non_empty(public_key_hex, "risk_comptroller_signature_public_key")?;
-    require_non_empty(signature_hex, "risk_comptroller_signature")?;
-    let public_key = PublicKey::from_hex(public_key_hex)
-        .map_err(|_| claim_failed("risk comptroller report signature public key invalid"))?;
-    if !trusted_authority_keys.contains(&public_key) {
-        return Err(claim_failed("risk comptroller report signer untrusted"));
-    }
-    let signature = Signature::from_hex(signature_hex)
-        .map_err(|_| signature_invalid("risk comptroller report signature invalid"))?;
-    let mut signed_value = report_value.clone();
-    signed_value
-        .as_object_mut()
-        .ok_or_else(|| claim_failed("risk comptroller report signature payload invalid"))?
-        .remove("signature");
-    if chio_core_types::crypto::verify_wrapped(
-        &public_key,
-        chio_core_types::signed_artifact::CHIO_RISK_COMPTROLLER_REPORT_V1_SCHEMA,
-        &signed_value,
-        &signature,
-    )
-    .is_ok()
-    {
-        Ok(())
-    } else {
-        Err(signature_invalid(
-            "risk comptroller report signature invalid",
-        ))
-    }
 }
 
 pub fn validate_risk_portfolio_reports(
@@ -1218,5 +1154,5 @@ fn validate_risk_claim_appeal(appeal: &RiskClaimAppeal) -> Result<(), Transactio
 #[path = "validation_helpers.rs"]
 mod validation_helpers;
 use validation_helpers::{
-    claim_failed, optional_non_empty, parse_rfc3339_utc, require_non_empty, signature_invalid,
+    claim_failed, optional_non_empty, parse_rfc3339_utc, require_non_empty,
 };

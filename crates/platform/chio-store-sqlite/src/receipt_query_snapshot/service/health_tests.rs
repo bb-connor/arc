@@ -1,7 +1,7 @@
 use super::*;
 fn ready_service() -> (tempfile::TempDir, ReceiptQuerySnapshots) {
     let directory = chio_test_support::private_tempdir().unwrap();
-    let store = Arc::new(SqliteReceiptStore::open(directory.path().join("receipts.db")).unwrap());
+    let store = Arc::new(crate::evidence_export::tests::open_evidence_store(directory.path().join("receipts.db")));
     let service = ReceiptQuerySnapshots::start(
         store,
         ReceiptQuerySnapshotConfig {

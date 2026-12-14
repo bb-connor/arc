@@ -20,7 +20,7 @@ use chio_core_types::{
         decision::{Decision, ToolCallAction},
         kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
     },
-    Keypair,
+    Keypair, Signature, SIGNATURE_LEN,
 };
 use chio_transaction_passport::TransactionPassport;
 
@@ -110,7 +110,6 @@ type HmacSha256 = Hmac<Sha256>;
 pub(crate) const STANDARD_WEBHOOKS_VERIFIER_SECRET: &[u8] =
     b"chio-agent-web-standard-webhooks-fixture-secret-v1";
 const TRANSACTION_PASSPORT_SIGNATURE_SEED: [u8; 32] = [7; 32];
-pub(crate) const AGENT_WEB_FIXTURE_SIDECAR_SIGNATURE_SEED: [u8; 32] = [17; 32];
 pub(crate) const AGENT_WEB_FIXTURE_KERNEL_SIGNATURE_SEED: [u8; 32] = [18; 32];
 const FORGED_STANDARD_WEBHOOKS_SIGNATURE_REF: &str =
     "v1,Zm9yZ2VkLXN0YW5kYXJkLXdlYmhvb2tzLXNpZ25hdHVyZQ==";
@@ -128,7 +127,6 @@ pub(crate) fn agent_web_fixture_trust() -> AgentWebVerifierTrust {
         )
         .with_standard_webhooks_replay_store(Arc::new(InMemoryAgentWebReplayStore::new()))
         .with_trusted_receipt_kernel_keys([agent_web_fixture_kernel_keypair().public_key()])
-        .with_trusted_envelope_sidecar_keys([agent_web_fixture_sidecar_keypair().public_key()])
 }
 
 pub(crate) fn transaction_passport_keypair() -> Keypair {
@@ -137,14 +135,9 @@ pub(crate) fn transaction_passport_keypair() -> Keypair {
 
 pub(crate) fn sign_transaction_passport(passport: &mut TransactionPassport) {
     let keypair = transaction_passport_keypair();
-    passport.issuer = format!("did:chio:{}", keypair.public_key().to_hex());
-    passport.signature = String::new();
+    passport.issuer = format!("did:chio:{}", keypair.public_key().id().to_hex());
     passport.signature = chio_transaction_passport::sign_transaction_passport(passport, &keypair)
         .test_expect("transaction passport signs");
-}
-
-pub(crate) fn agent_web_fixture_sidecar_keypair() -> Keypair {
-    Keypair::from_seed(&AGENT_WEB_FIXTURE_SIDECAR_SIGNATURE_SEED)
 }
 
 pub(crate) fn agent_web_fixture_kernel_keypair() -> Keypair {
@@ -583,13 +576,11 @@ fn agent_web_receipt_intents(
     intents
 }
 
-pub(crate) fn sign_agent_web_envelopes(
+pub(crate) fn content_address_agent_web_envelopes(
     artifacts: &mut BTreeMap<String, Vec<u8>>,
     graph_nodes: &mut [Value],
     passport_scope_sha256: &str,
 ) {
-    let keypair = agent_web_fixture_sidecar_keypair();
-    let public_key = keypair.public_key().to_hex();
     for node in graph_nodes {
         if node.get("role").and_then(Value::as_str) != Some("agent-web-proof-envelope") {
             continue;
@@ -607,7 +598,7 @@ pub(crate) fn sign_agent_web_envelopes(
         .test_expect("Agent Web envelope parses");
         envelope["agent_web_passport_scope_sha256"] =
             Value::String(passport_scope_sha256.to_string());
-        sign_agent_web_envelope_value(&mut envelope, &keypair, &public_key);
+        content_address_agent_web_envelope_value(&mut envelope);
         let envelope_bytes = json_bytes(envelope);
         node["sha256"] = Value::String(chio_core_types::sha256_hex(&envelope_bytes));
         artifacts.insert(path, envelope_bytes);
@@ -671,32 +662,6 @@ pub(crate) fn bind_agent_web_envelope_manifest_digests(
         node["sha256"] = Value::String(chio_core_types::sha256_hex(&envelope_bytes));
         artifacts.insert(path, envelope_bytes);
     }
-}
-
-fn agent_web_envelope_signature_payload(envelope: &Value) -> Value {
-    let mut fields = vec![
-        "schema",
-        "envelope_id",
-        "transaction_passport_ref",
-        "source_protocol",
-        "source_protocol_version",
-        "external_subject",
-        "external_subject_path",
-        "external_subject_digest",
-        "external_subject_signature_ref",
-        "projection_manifest_ref",
-        "projection_manifest_sha256",
-        "chio_claim_refs",
-        "receipt_refs",
-        "disclosure_capsule_refs",
-        "settlement_refs",
-        "risk_refs",
-        "limitations",
-    ];
-    if envelope.get("agent_web_passport_scope_sha256").is_some() {
-        fields.insert(3, "agent_web_passport_scope_sha256");
-    }
-    agent_web_envelope_payload(envelope, &fields)
 }
 
 fn agent_web_envelope_id(envelope: &Value) -> String {
@@ -909,8 +874,8 @@ pub(crate) fn signed_agent_web_receipt_bytes(
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        bbs_projection_version: None,
-        kernel_key: keypair.public_key(),
+        signer: keypair.public_key().id(),
+        subject: None,
     };
     let receipt = ChioReceipt::sign(body, &keypair).test_expect("Agent Web receipt signs");
     serde_json::to_vec(&receipt).test_expect("Agent Web receipt serializes")
@@ -936,7 +901,7 @@ impl AgentWebBundleBuilder {
                 expires_at: None,
                 issuer: format!(
                     "did:chio:{}",
-                    transaction_passport_keypair().public_key().to_hex()
+                    transaction_passport_keypair().public_key().id().to_hex()
                 ),
                 evidence_graph_sha256: String::new(),
                 evidence_graph_path: "evidence-graph.json".to_string(),
@@ -945,7 +910,8 @@ impl AgentWebBundleBuilder {
                 verifier_policy_sha256: String::new(),
                 verifier_policy_path: "verifier-policy.json".to_string(),
                 omission_policy: Vec::new(),
-                signature: "0".repeat(128),
+                signature: Signature::from_bytes(&[0; SIGNATURE_LEN])
+                    .test_expect("placeholder signature has the suite length"),
             },
             artifacts: BTreeMap::new(),
             raw_artifacts: BTreeMap::new(),
@@ -998,20 +964,11 @@ pub(crate) fn replace_agent_web_envelope_artifact(
     let mut value: Value =
         serde_json::from_slice(artifact).test_expect("Agent Web envelope artifact parses");
     mutate(&mut value);
-    let keypair = agent_web_fixture_sidecar_keypair();
-    let public_key = keypair.public_key().to_hex();
-    sign_agent_web_envelope_value(&mut value, &keypair, &public_key);
+    content_address_agent_web_envelope_value(&mut value);
     replace_agent_web_json_value(bundle, relative_path, value);
 }
 
-pub(crate) fn sign_agent_web_envelope_with_key(envelope: &mut Value, keypair: &Keypair) {
-    let public_key = keypair.public_key().to_hex();
-    sign_agent_web_envelope_value(envelope, keypair, &public_key);
-}
-
 pub(crate) fn relabel_agent_web_envelopes(bundle: &mut AgentWebInteropBundle, schema: &str) {
-    let sidecar_keypair = agent_web_fixture_sidecar_keypair();
-    let sidecar_public_key = sidecar_keypair.public_key().to_hex();
     let mut graph: Value = serde_json::from_slice(&bundle.evidence_graph_bytes)
         .test_expect("Agent Web evidence graph parses");
     let mut node_id_replacements = Vec::new();
@@ -1044,7 +1001,7 @@ pub(crate) fn relabel_agent_web_envelopes(bundle: &mut AgentWebInteropBundle, sc
             )
             .test_expect("Agent Web envelope parses");
             envelope["schema"] = Value::String(schema.to_string());
-            sign_agent_web_envelope_value(&mut envelope, &sidecar_keypair, &sidecar_public_key);
+            content_address_agent_web_envelope_value(&mut envelope);
             let bytes = json_bytes(envelope);
             node["schema"] = Value::String(schema.to_string());
             node["sha256"] = Value::String(chio_core_types::sha256_hex(&bytes));
@@ -1112,44 +1069,6 @@ pub(crate) fn append_agent_web_json_artifact(
     digest
 }
 
-pub(crate) fn replace_agent_web_receipt_for_subject(
-    bundle: &mut AgentWebInteropBundle,
-    relative_path: &str,
-    receipt_ref: &str,
-    subject_digest: &str,
-) {
-    let policy_hash = bundle.passport.verifier_policy_sha256.clone();
-    let graph: Value = serde_json::from_slice(&bundle.evidence_graph_bytes)
-        .test_expect("Agent Web evidence graph parses");
-    let graph_nodes = graph
-        .get("nodes")
-        .and_then(Value::as_array)
-        .test_expect("Agent Web evidence graph has nodes");
-    let passport_scope_sha256 =
-        chio_agent_web_interop::agent_web_passport_scope_sha256(&bundle.passport)
-            .test_expect("Agent Web passport scope hashes");
-    let intent = agent_web_receipt_intents(
-        &bundle.artifacts,
-        graph_nodes,
-        &bundle.passport.id,
-        &bundle.passport.issuer,
-        &passport_scope_sha256,
-    )
-    .remove(receipt_ref)
-    .test_expect("Agent Web receipt resolves to one envelope");
-    let bytes = signed_agent_web_receipt_bytes(
-        AgentWebCase::Valid,
-        receipt_ref,
-        subject_digest,
-        &policy_hash,
-        true,
-        &intent,
-    );
-    let value: Value =
-        serde_json::from_slice(&bytes).test_expect("Agent Web receipt artifact parses");
-    replace_agent_web_json_value(bundle, relative_path, value);
-}
-
 fn replace_agent_web_json_value(
     bundle: &mut AgentWebInteropBundle,
     relative_path: &str,
@@ -1195,14 +1114,13 @@ fn replace_agent_web_json_value(
     sign_transaction_passport(&mut bundle.passport);
 }
 
-fn sign_agent_web_envelope_value(envelope: &mut Value, keypair: &Keypair, public_key: &str) {
+/// The envelope sidecar signature is D2 (#2054): no key signs an envelope.
+/// The retired `signature` member is stripped in memory and the envelope id
+/// is recomputed over the content-addressed fields.
+fn content_address_agent_web_envelope_value(envelope: &mut Value) {
+    envelope
+        .as_object_mut()
+        .test_expect("Agent Web envelope is an object")
+        .remove("signature");
     envelope["envelope_id"] = Value::String(agent_web_envelope_id(envelope));
-    let payload = agent_web_envelope_signature_payload(envelope);
-    let canonical = chio_core_types::canonical::CanonicalBytes::from_serializable(&payload)
-        .test_expect("Agent Web envelope canonicalizes");
-    let signature = keypair
-        .sign_wrapped("chio.agent-web-proof-envelope.v1", &canonical)
-        .test_expect("Agent Web envelope signs")
-        .to_hex();
-    envelope["signature"] = Value::String(format!("sig-ed25519:{public_key}:{signature}"));
 }

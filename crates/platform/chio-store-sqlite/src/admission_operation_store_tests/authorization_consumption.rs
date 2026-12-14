@@ -2,12 +2,13 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chio_core::capability::scope::MonetaryAmount;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
 };
 use chio_kernel::admission_operation::{
-    AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
+    AdmissionAuthorityUse, AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
     AdmissionReceiptMetadataV1, AdmissionReceiptSchema, VerifiedAdmissionReceipt,
     VerifiedAuthorizationReceiptConsumption, ADMISSION_RECEIPT_METADATA_KEY,
 };
@@ -22,19 +23,39 @@ struct Candidate {
     envelope: SignedAdmissionTerminalProjectionV1,
 }
 
-fn signer() -> Keypair {
-    Keypair::from_seed(&[0x71; 32])
+fn receipt_signer(originals: &AnchoredOriginals) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Receipt, Arc::new(originals.signer.clone()))
 }
-fn claimant() -> Result<String, Box<dyn Error>> {
+
+fn claimant(originals: &AnchoredOriginals) -> Result<String, Box<dyn Error>> {
     Ok(
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(&signer().public_key())?
-            .as_str()
-            .to_owned(),
+        chio_kernel::admission_operation::execution_nonce_coordinator_id(
+            originals.snapshot.dispatch_key(),
+        )?
+        .as_str()
+        .to_owned(),
     )
+}
+
+fn verify_candidate(
+    originals: &AnchoredOriginals,
+    candidate: &Candidate,
+    envelope: &SignedAdmissionTerminalProjectionV1,
+) -> Result<
+    chio_kernel::admission_operation::VerifiedAdmissionTerminalProjectionV1,
+    chio_kernel::admission_operation::AdmissionOperationError,
+> {
+    let authority = originals
+        .resolve(candidate.operation.binding(), AdmissionAuthorityUse::Fresh)
+        .map_err(|_| {
+            chio_kernel::admission_operation::AdmissionOperationError::TerminalProjectionBindingMismatch
+        })?;
+    envelope.verify(&authority, AdmissionAuthorityUse::Fresh)
 }
 
 fn candidate(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     suffix: &str,
     at: u64,
     claimant: &str,
@@ -66,6 +87,7 @@ fn candidate(
         effect_class: SideEffectClass::Monetary,
     })?;
     let mut operation = AdmissionOperationV1::prepare(binding, fixture.fence.owner_epoch)?;
+    originals.enroll(&operation)?;
     fixture.store.begin(&operation, &fixture.fence, at)?;
     let transitions = [
         (
@@ -174,7 +196,8 @@ fn candidate(
         tool_outcome_id: Some(outcome.outcome_id().clone()),
         tool_outcome_version: Some(outcome.version()),
     };
-    let kernel = Keypair::from_seed(&[0x71; 32]);
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let kernel = receipt_signer(originals);
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: format!("per-call-receipt-{suffix}"),
@@ -196,14 +219,14 @@ fn candidate(
             metadata: Some(serde_json::json!({ ADMISSION_RECEIPT_METADATA_KEY: metadata })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: originals.signer.public_key().id(),
+            subject: None,
         },
         &kernel,
     )?;
     let receipt = VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         receipt,
-        &kernel.public_key(),
+        &authority,
         &Decision::Allow,
         "tool-outcome-test-server",
         "tool-outcome-test-tool",
@@ -245,11 +268,12 @@ fn candidate(
         &operation,
         &context,
         receipt.receipt(),
-        &kernel.public_key(),
         &source,
         consumption,
         outcome.outcome_id().clone(),
         outcome.version(),
+        &authority,
+        AdmissionAuthorityUse::Fresh,
     )?;
     let projection =
         AdmissionTerminalProjection::Completed(Box::new(AdmissionCompletedProjection {
@@ -267,9 +291,10 @@ fn candidate(
         &operation,
         &projection,
         &fixture.store.admission_projection_capabilities(),
-        &kernel,
+        &originals.snapshot.authorities().receipt()?,
+        &authority,
     )?;
-    envelope.verify_integrity_embedded_key()?;
+    envelope.verify(&authority, AdmissionAuthorityUse::Fresh)?;
     Ok(Candidate {
         operation,
         envelope,
@@ -290,6 +315,7 @@ fn terminal_counts(fixture: &Fixture) -> AnchoredTestResult<(i64, i64, i64)> {
 // Resign the entire adversarial envelope, including the modified canonical
 // records and manifest. Each negative must reach semantic binding validation.
 fn substituted(
+    originals: &AnchoredOriginals,
     candidate: &Candidate,
     variant: usize,
 ) -> AnchoredTestResult<SignedAdmissionTerminalProjectionV1> {
@@ -320,7 +346,7 @@ fn substituted(
             let source: ChioReceipt = serde_json::from_value(proof["source_receipt"].clone())?;
             let mut body = source.body();
             body.tenant_id = Some("foreign-source-tenant".to_owned());
-            let changed = ChioReceipt::sign(body, &signer())?;
+            let changed = ChioReceipt::sign(body, &receipt_signer(originals))?;
             proof["source_receipt_digest"] = sha256_hex(&canonical_json_bytes(&changed)?).into();
             proof["consumption"]["authorizationReceiptId"] = changed.id.clone().into();
             proof["source_receipt"] = serde_json::to_value(changed)?;
@@ -350,7 +376,7 @@ fn substituted(
         .ok_or("receipt replay digest")? = sha256_hex(&manifest_bytes).into();
     body["projection_json"] = STANDARD.encode(projection_bytes).into();
     body["manifest_json"] = STANDARD.encode(manifest_bytes).into();
-    let signature = signer().sign_wrapped(
+    let signature = originals.signer.sign_wrapped(
         "chio.signed-admission-terminal-projection.v1",
         &chio_core::CanonicalBytes::from_serializable(body)?,
     )?;
@@ -361,12 +387,18 @@ fn substituted(
 #[test]
 fn signed_authorization_consumption_rejects_substitutions_and_reopens_exactly() -> AnchoredTestResult
 {
-    let fixture = fixture();
-    let candidate = candidate(&fixture, "primary", now_ms(), &claimant()?)?;
+    let (fixture, originals) = anchored_fixture()?;
+    let candidate = candidate(
+        &fixture,
+        &originals,
+        "primary",
+        now_ms(),
+        &claimant(&originals)?,
+    )?;
     let before = terminal_counts(&fixture)?;
     for variant in 0..8 {
-        let altered = substituted(&candidate, variant)?;
-        assert!(matches!(altered.verify_integrity_embedded_key(), Err(chio_kernel::admission_operation::AdmissionOperationError::TerminalProjectionBindingMismatch)), "variant {variant}");
+        let altered = substituted(&originals, &candidate, variant)?;
+        assert!(matches!(verify_candidate(&originals, &candidate, &altered), Err(chio_kernel::admission_operation::AdmissionOperationError::TerminalProjectionBindingMismatch)), "variant {variant}");
         assert!(
             matches!(
                 fixture.store.commit_signed_terminal_projection(&altered),
@@ -384,7 +416,7 @@ fn signed_authorization_consumption_rejects_substitutions_and_reopens_exactly() 
             Some(candidate.operation.clone())
         );
     }
-    let verified = candidate.envelope.verify_integrity_embedded_key()?;
+    let verified = verify_candidate(&originals, &candidate, &candidate.envelope)?;
     let first = fixture
         .store
         .commit_signed_terminal_projection(&candidate.envelope)?;
@@ -398,7 +430,7 @@ fn signed_authorization_consumption_rejects_substitutions_and_reopens_exactly() 
     );
     assert_eq!(terminal_counts(&fixture)?, committed);
     // A signed but altered replay cannot replace an already committed terminal.
-    assert!(matches!(fixture.store.commit_signed_terminal_projection(&substituted(&candidate, 0)?),
+    assert!(matches!(fixture.store.commit_signed_terminal_projection(&substituted(&originals, &candidate, 0)?),
         Err(AdmissionOperationStoreError::Operation(
             chio_kernel::admission_operation::AdmissionOperationError::TerminalProjectionBindingMismatch))));
     assert_eq!(terminal_counts(&fixture)?, committed);
@@ -413,7 +445,12 @@ fn signed_authorization_consumption_rejects_substitutions_and_reopens_exactly() 
     } = fixture;
     drop(store);
     drop(authority);
-    let reopened = crate::test_authority::open_serving(&database, &lock_root)?;
+    let reopened = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals.clone(),
+    )?;
     let store = reopened.admission_operation_store();
     let replay = store
         .load_terminal_replay(&candidate.operation.replay_key())?
@@ -452,23 +489,19 @@ fn signed_authorization_consumption_rejects_substitutions_and_reopens_exactly() 
 #[test]
 fn authorization_consumption_refuses_other_claimants_and_double_consumption_atomically(
 ) -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let first = candidate(&fixture, "first", at, &claimant()?)?;
+    let first = candidate(&fixture, &originals, "first", at, &claimant(&originals)?)?;
     fixture
         .store
         .commit_signed_terminal_projection(&first.envelope)?;
-    let second = candidate(&fixture, "second", at, &claimant()?)?;
+    let second = candidate(&fixture, &originals, "second", at, &claimant(&originals)?)?;
     assert_eq!(
-        first
-            .envelope
-            .verify_integrity_embedded_key()?
+        verify_candidate(&originals, &first, &first.envelope)?
             .authorization_consumption()
             .ok_or("first")?
             .authorization_receipt_id,
-        second
-            .envelope
-            .verify_integrity_embedded_key()?
+        verify_candidate(&originals, &second, &second.envelope)?
             .authorization_consumption()
             .ok_or("second")?
             .authorization_receipt_id
@@ -486,6 +519,7 @@ fn authorization_consumption_refuses_other_claimants_and_double_consumption_atom
     );
     let other = candidate(
         &fixture,
+        &originals,
         "foreign-claimant",
         now_ms(),
         "kernel:foreign-claimant",

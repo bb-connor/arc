@@ -105,7 +105,7 @@ fn standalone_minimal_passport_rejects_anchor_over_a_non_receipt_artifact() {
                         .test_expect("canonical policy-anchor statement body"),
                 )
                 .test_expect("checkpoint statement signs")
-                .to_hex();
+                .to_text();
             artifact["artifact_ref"] = json!(sha256_hex(&policy_bytes));
             artifact["root_hash"] = json!(leaf_hex);
             artifact["leaf_hash"] = json!(leaf_hex);
@@ -209,7 +209,7 @@ fn standalone_minimal_passport_rejects_signed_checkpoint_missing_required_body_f
                         .test_expect("canonical malformed checkpoint body"),
                 )
                 .test_expect("checkpoint statement signs")
-                .to_hex();
+                .to_text();
             artifact["checkpoint_statement"] = json!({
                 "body": body,
                 "signature": signature
@@ -238,7 +238,7 @@ fn standalone_minimal_passport_rejects_signed_checkpoint_unknown_body_fields() {
                         .test_expect("canonical field-smuggled checkpoint body"),
                 )
                 .test_expect("checkpoint statement signs")
-                .to_hex();
+                .to_text();
             artifact["checkpoint_statement"] = json!({
                 "body": body,
                 "signature": signature
@@ -269,7 +269,7 @@ fn standalone_minimal_passport_rejects_signed_checkpoint_explicit_null_options()
                         .test_expect("canonical explicit-null checkpoint body"),
                 )
                 .test_expect("checkpoint statement signs")
-                .to_hex();
+                .to_text();
             artifact["checkpoint_statement"] = json!({
                 "body": body,
                 "signature": signature
@@ -289,7 +289,18 @@ fn standalone_minimal_passport_rejects_signed_checkpoint_explicit_null_options()
 
 #[test]
 fn standalone_minimal_passport_rejects_noncanonical_checkpoint_body_encodings() {
-    for field in ["merkle_root", "chain_root", "kernel_key"] {
+    for (field, expected) in [
+        (
+            "merkle_root",
+            "checkpoint statement body uses noncanonical field encodings",
+        ),
+        (
+            "chain_root",
+            "checkpoint statement body uses noncanonical field encodings",
+        ),
+        // pk1 text has one spelling: any other case is unreadable.
+        ("kernel_key", "checkpoint statement kernel_key is unreadable"),
+    ] {
         let (artifacts, evidence_graph_bytes, verifier_policy_bytes) =
             transparency_anchored_fixture(|artifact| {
                 let mut body = artifact["checkpoint_statement"]["body"].clone();
@@ -312,7 +323,7 @@ fn standalone_minimal_passport_rejects_noncanonical_checkpoint_body_encodings() 
                             .test_expect("canonical noncanonical-wire checkpoint body"),
                     )
                     .test_expect("checkpoint statement signs")
-                    .to_hex();
+                    .to_text();
                 artifact["checkpoint_statement"] = json!({
                     "body": body,
                     "signature": signature
@@ -322,12 +333,7 @@ fn standalone_minimal_passport_rejects_noncanonical_checkpoint_body_encodings() 
         let error =
             verify_standalone_anchored(&artifacts, &evidence_graph_bytes, &verifier_policy_bytes)
                 .test_expect_err("a noncanonical checkpoint field encoding must deny");
-        assert!(
-            error
-                .to_string()
-                .contains("checkpoint statement body uses noncanonical field encodings"),
-            "{field}: {error}"
-        );
+        assert!(error.to_string().contains(expected), "{field}: {error}");
     }
 }
 
@@ -348,7 +354,7 @@ fn standalone_minimal_passport_rejects_noncanonical_checkpoint_signature_encodin
     assert!(
         error
             .to_string()
-            .contains("checkpoint statement signature uses a noncanonical encoding"),
+            .contains("checkpoint statement signature is unreadable"),
         "{error}"
     );
 }
@@ -465,7 +471,7 @@ fn configure_two_leaf_transparency_proof(artifact: &mut Value) {
                 .test_expect("canonical two-leaf checkpoint body"),
         )
         .test_expect("checkpoint statement signs")
-        .to_hex();
+        .to_text();
     artifact["checkpoint_statement"] = json!({
         "body": body,
         "signature": signature
@@ -485,7 +491,7 @@ fn standalone_minimal_passport_rejects_zero_checkpoint_issuance_time() {
                         .test_expect("canonical zero-time checkpoint body"),
                 )
                 .test_expect("checkpoint statement signs")
-                .to_hex();
+                .to_text();
             artifact["checkpoint_statement"] = json!({
                 "body": body,
                 "signature": signature
