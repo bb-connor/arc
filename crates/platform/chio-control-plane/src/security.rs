@@ -68,7 +68,7 @@ use chio_security_kernel::{
     CapabilitySetSuspensionGuard, Clock, ContainmentGuard, EgressRestrictionGuard,
     FlowPostInvocationHook, FlowPostInvocationPort, FlowPreDispatchHook, FlowPreDispatchPort,
     FlowPreInvocationGuard, FlowPreInvocationPort, IssuanceFreezeAdmission, MissingContextPolicy,
-    RawOutputTripwireHook, SessionThrottleGuard, SystemClock, TripwireEventPublisher,
+    SessionThrottleGuard, SystemClock, TripwireEventPublisher,
     TripwireGuard,
 };
 use chio_security_types::ports::TripwireDetectorPort;
@@ -189,16 +189,6 @@ impl ActiveDefenseRuntime {
             Arc::clone(&self.clock),
             missing_context,
         )));
-    }
-
-    pub(crate) fn raw_output_pipeline(&self) -> PostInvocationPipeline {
-        let mut pipeline = PostInvocationPipeline::new();
-        pipeline.add(Box::new(RawOutputTripwireHook::new(
-            Arc::clone(&self.tripwire_detector),
-            Arc::clone(&self.tripwire_publisher),
-            MissingContextPolicy::Deny,
-        )));
-        pipeline
     }
 
     pub(crate) fn append_flow_post_invocation(&self, pipeline: &mut PostInvocationPipeline) {
@@ -411,7 +401,6 @@ mod tests {
         assert_eq!(
             kernel.post_invocation_hook_names(),
             [
-                "chio-watermark-tripwire",
                 "output-sanitizer",
                 "output-sanitizer",
                 "chio-flow-post-invocation",

@@ -4,27 +4,23 @@ use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use chio_core_types::{canonical_json_bytes, Keypair, Signer};
+use chio_core_types::canonical_json_bytes;
 use chio_decoy::registry::{
     RegistryKeyRing, RegistryKeyVersion, RetiredRegistryKey, VersionedRegistryKey,
 };
 use chio_decoy::{
     DecoyCreateRequest, DecoyDetection, DecoyDetector, ObservationClass, PrivateDecoyRegistry,
     PrivilegedExportCredential, RegistryError, RegistryExportAuthorizer, RegistryExportGrant,
-    RegistryKey, RegistryKeyProvider, SecretMaterial, TripwireObservation, TrustedWatermarkKey,
-    WatermarkIssueRequest, WatermarkIssuer, WatermarkIssuerConfig, WatermarkIssuerDependencies,
-    WatermarkIssuerPolicy, WatermarkKeyResolver, WatermarkKeyStatus, WatermarkSequenceStore,
-    WatermarkSourceContext, WatermarkSourceContextResolver,
+    RegistryKey, RegistryKeyProvider, SecretMaterial, TripwireObservation,
 };
 use chio_security_types::ports::{
     ArtifactId, BoundedVec, Digest32, PortError, PortResult, RecordId, SealedDecoyRegistryStore,
     TenantId,
 };
 use chio_security_types::{
-    DecoyArtifactLookup, DecoyOperationAttempt, DecoyOperationKind, DecoyScan, DecoySurface,
+    DecoyArtifactLookup, DecoyScan, DecoySurface,
     DecoyVersion, EncryptedDecoyEnvelope, SealedDecoyCasRequest, SealedDecoyPage,
-    SealedDecoyRecord, SealedMarkerLookup, SealedPublicRefLookup, WatermarkSequenceReservation,
-    WatermarkSequenceReservationResult,
+    SealedDecoyRecord, SealedMarkerLookup, SealedPublicRefLookup,
 };
 use chio_test_support::prelude::*;
 
@@ -349,129 +345,8 @@ fn create(
         .test_expect("create decoy")
 }
 
-fn arm(registry: &PrivateDecoyRegistry, tenant_id: &TenantId, artifact_id: &ArtifactId) {
-    for (operation, kind) in [
-        ("begin-watermark", DecoyOperationKind::BeginMaterialization),
-        ("arm-watermark", DecoyOperationKind::Arm),
-    ] {
-        let current = registry
-            .load_private(tenant_id, artifact_id)
-            .test_expect("load watermark")
-            .test_expect("watermark exists");
-        registry
-            .apply_transition(
-                tenant_id,
-                artifact_id,
-                &DecoyOperationAttempt {
-                    operation_id: RecordId::new(operation).test_expect("valid operation"),
-                    kind,
-                    expected_generation: current.generation,
-                    expected_version: current.version,
-                    successor_artifact_id: None,
-                },
-            )
-            .test_expect("advance watermark lifecycle");
-    }
-}
-
-struct SourceContext(WatermarkSourceContext);
-
-impl WatermarkSourceContextResolver for SourceContext {
-    fn resolve(&self, source_receipt_id: &RecordId) -> PortResult<Option<WatermarkSourceContext>> {
-        Ok((self.0.source_receipt_id == *source_receipt_id).then(|| self.0.clone()))
-    }
-}
-
-struct WatermarkKeys {
-    tenant_id: TenantId,
-    key_id: RecordId,
-    key: TrustedWatermarkKey,
-}
-
-impl WatermarkKeyResolver for WatermarkKeys {
-    fn resolve(
-        &self,
-        tenant_id: &TenantId,
-        key_id: &RecordId,
-    ) -> PortResult<Option<TrustedWatermarkKey>> {
-        Ok((self.tenant_id == *tenant_id && self.key_id == *key_id).then(|| self.key.clone()))
-    }
-}
-
-struct TestClock;
-
-impl chio_security_types::clock::Clock for TestClock {
-    fn read(
-        &self,
-    ) -> core::result::Result<
-        chio_security_types::clock::ClockReading,
-        chio_security_types::clock::ClockError,
-    > {
-        chio_security_types::clock::Clock::read(
-            &chio_security_types::clock::FixedClock::from_millis(150),
-        )
-    }
-}
-
-struct Sequences;
-
-impl WatermarkSequenceStore for Sequences {
-    fn reserve(
-        &self,
-        _: &WatermarkSequenceReservation,
-    ) -> PortResult<WatermarkSequenceReservationResult> {
-        Ok(WatermarkSequenceReservationResult::Reserved)
-    }
-}
-
-fn issue_watermark(registry: PrivateDecoyRegistry, marker_ref: RecordId, tenant_id: TenantId) {
-    let source_receipt_id = RecordId::new("receipt-a").test_expect("valid receipt");
-    let key_id = RecordId::new("watermark-signing-key").test_expect("valid key id");
-    let signer = Arc::new(Keypair::from_seed(&[0x33; 32]));
-    let issuer = WatermarkIssuer::new(
-        WatermarkIssuerConfig {
-            key_id: key_id.clone(),
-            policy: WatermarkIssuerPolicy::new(100, 100, 10).test_expect("valid issuer policy"),
-        },
-        WatermarkIssuerDependencies {
-            signer: Arc::clone(&signer) as Arc<dyn Signer>,
-            keys: Arc::new(WatermarkKeys {
-                tenant_id: tenant_id.clone(),
-                key_id,
-                key: TrustedWatermarkKey {
-                    public_key: signer.public_key(),
-                    status: WatermarkKeyStatus::Active,
-                    not_before_unix_ms: 1,
-                    signing_cutoff_unix_ms: 1_000,
-                    verify_until_unix_ms: 2_000,
-                },
-            }),
-            registry,
-            contexts: Arc::new(SourceContext(WatermarkSourceContext {
-                tenant_id,
-                application_id: RecordId::new("application-a").test_expect("valid application"),
-                session_id: RecordId::new("session-a").test_expect("valid session"),
-                source_receipt_id: source_receipt_id.clone(),
-                tool_id: RecordId::new("tool-a").test_expect("valid tool"),
-                issued_at_unix_ms: 140,
-                not_after_unix_ms: 1_000,
-            })),
-            sequences: Arc::new(Sequences),
-            clock: Arc::new(TestClock),
-        },
-    );
-    issuer
-        .issue(WatermarkIssueRequest {
-            source_receipt_id,
-            marker_ref,
-            sequence: 1,
-            operation_id: RecordId::new("issue-a").test_expect("valid operation"),
-        })
-        .test_expect("retired public reference resolves during overlap");
-}
-
 #[test]
-fn overlap_opens_retired_private_public_and_marker_lookups_and_writes_active() {
+fn overlap_opens_retired_private_and_marker_lookups_and_writes_active() {
     let store = Arc::new(MemoryStore::default());
     let keys = Arc::new(RotatingKeys::new());
     let registry = PrivateDecoyRegistry::new(
@@ -488,14 +363,6 @@ fn overlap_opens_retired_private_public_and_marker_lookups_and_writes_active() {
         b"old-marker",
         DecoySurface::BrowserCookie,
     );
-    let watermark = create(
-        &registry,
-        "tenant-a",
-        "old-watermark",
-        b"old-watermark-marker",
-        DecoySurface::SignedWatermark,
-    );
-    arm(&registry, &tenant_a, &artifact("old-watermark"));
     keys.set_phase(OVERLAP);
 
     assert!(registry
@@ -515,13 +382,6 @@ fn overlap_opens_retired_private_public_and_marker_lookups_and_writes_active() {
         detection,
         DecoyDetection::InactiveObservation { .. }
     ));
-    issue_watermark(
-        registry.clone(),
-        watermark
-            .public_marker_ref
-            .test_expect("watermark public reference"),
-        tenant_a.clone(),
-    );
 
     create(
         &registry,

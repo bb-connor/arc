@@ -23,7 +23,6 @@ pub enum DecoySurface {
     FileMarker,
     BrowserCookie,
     InternalHostname,
-    SignedWatermark,
 }
 
 impl DecoySurface {
@@ -37,7 +36,6 @@ impl DecoySurface {
             Self::FileMarker => "file_marker",
             Self::BrowserCookie => "browser_cookie",
             Self::InternalHostname => "internal_hostname",
-            Self::SignedWatermark => "signed_watermark",
         }
     }
 }
@@ -204,12 +202,8 @@ impl DecoyRecord {
         {
             return Err(DecoyRecordError::SelfReference);
         }
-        match (self.surface, self.public_marker_ref.is_some()) {
-            (DecoySurface::SignedWatermark, false) => {
-                return Err(DecoyRecordError::MissingPublicMarkerRef);
-            }
-            (DecoySurface::SignedWatermark, true) | (_, false) => {}
-            (_, true) => return Err(DecoyRecordError::UnexpectedPublicMarkerRef),
+        if self.public_marker_ref.is_some() {
+            return Err(DecoyRecordError::UnexpectedPublicMarkerRef);
         }
         if let DecoyLifecycle::Error { attempted, .. } = &self.lifecycle {
             if attempted.expected_version != self.version {
@@ -226,7 +220,6 @@ pub enum DecoyRecordError {
     VersionOverflow,
     ZeroExpiry,
     SelfReference,
-    MissingPublicMarkerRef,
     UnexpectedPublicMarkerRef,
     ErrorVersionMismatch,
     EnvelopeTooLarge,
@@ -239,9 +232,8 @@ impl fmt::Display for DecoyRecordError {
             Self::VersionOverflow => "decoy version overflow",
             Self::ZeroExpiry => "decoy expiry must be nonzero",
             Self::SelfReference => "decoy predecessor and successor must be distinct",
-            Self::MissingPublicMarkerRef => "signed watermark requires a public marker reference",
             Self::UnexpectedPublicMarkerRef => {
-                "public marker reference is restricted to signed watermarks"
+                "public marker references were retired with the signed watermark surface"
             }
             Self::ErrorVersionMismatch => "decoy error attempt version does not match record",
             Self::EnvelopeTooLarge => "encrypted decoy envelope exceeds the byte limit",
