@@ -189,7 +189,7 @@ pub(crate) use chio_core::capability::{
     trust_policy::AttestationTrustPolicy,
 };
 #[cfg(not(loom))]
-pub(crate) use chio_core::crypto::{sha256_hex, Keypair};
+pub(crate) use chio_core::crypto::sha256_hex;
 #[cfg(not(loom))]
 pub(crate) use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
