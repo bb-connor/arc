@@ -257,20 +257,31 @@ pub fn build_chio_passport_portable_projection(
 }
 
 /// Issue the SD-JWT VC projection of `passport`. `issuer` signs under the
-/// `ExemptJws` role. `holder_key` is the holder's own JWS key, bound as
-/// `cnf.jwk`; it is never the holder's native Chio key.
+/// `ExemptJws` role. `holder.key` is the holder's own JWS key, bound as
+/// `cnf.jwk`; `keys` pins it for ExemptJws and the passport subject for
+/// Subject, and `holder.binding` must bind exactly that key.
 pub fn issue_chio_passport_sd_jwt_vc(
     passport: &AgentPassport,
     credential_issuer: &str,
     issuer: &RoleSigner,
-    holder_key: &PublicKey,
+    holder: PortableHolder<'_>,
     keys: &dyn RoleKeyResolver,
     now: u64,
     passport_status: Option<Oid4vciChioPassportStatusReference>,
 ) -> Result<ChioPassportSdJwtVcEnvelope, CredentialError> {
     let credential_issuer = normalize_credential_issuer(credential_issuer)?;
     let projection = build_chio_passport_portable_projection(passport, keys, now)?;
-    let holder_jwk = PortableAkpJwk::for_public_key(holder_key);
+    let valid_until = unix_from_rfc3339(&passport.valid_until)?;
+    verify_issuance_holder(
+        holder,
+        issuer,
+        &projection,
+        &credential_issuer,
+        valid_until,
+        keys,
+        now,
+    )?;
+    let holder_jwk = PortableAkpJwk::for_public_key(holder.key);
     let holder_thumbprint = holder_jwk.thumbprint()?;
 
     let mut payload = Map::new();
@@ -278,10 +289,7 @@ pub fn issue_chio_passport_sd_jwt_vc(
     payload.insert("sub".to_string(), Value::String(holder_thumbprint.clone()));
     payload.insert("iat".to_string(), Value::Number(now.into()));
     payload.insert("nbf".to_string(), Value::Number(now.into()));
-    payload.insert(
-        "exp".to_string(),
-        Value::Number(unix_from_rfc3339(&passport.valid_until)?.into()),
-    );
+    payload.insert("exp".to_string(), Value::Number(valid_until.into()));
     payload.insert(
         "vct".to_string(),
         Value::String(CHIO_PASSPORT_SD_JWT_VC_TYPE.to_string()),
@@ -370,9 +378,14 @@ pub fn issue_chio_passport_sd_jwt_vc(
 
 /// Verify an SD-JWT VC under the issuer key `issuer_keys` pins for the JWS
 /// header `kid`. No key the credential or its envelope carries is used.
+/// `holder_binding` must bind the `cnf.jwk` key to the issuer-authenticated
+/// subject and passport; `keys` pins the subject for Subject and the holder
+/// key for ExemptJws.
 pub fn verify_chio_passport_sd_jwt_vc(
     compact: &str,
     issuer_keys: &KeySet,
+    holder_binding: &SignedHolderKeyBinding,
+    keys: &dyn RoleKeyResolver,
     now: u64,
 ) -> Result<ChioPassportSdJwtVcVerification, CredentialError> {
     if compact.len() > 16 * 1024 * 1024 {
@@ -506,6 +519,19 @@ pub fn verify_chio_passport_sd_jwt_vc(
             "portable credential `sub` does not match cnf.jwk thumbprint".to_string(),
         ));
     }
+    verify_credential_holder(
+        holder_binding,
+        &HolderBindingExpectation {
+            subject: subject_did,
+            passport_id,
+            issuer,
+            valid_until: expires_at,
+            holder_key: &holder_jwk.to_public_key()?,
+        },
+        issuer_keys,
+        keys,
+        now,
+    )?;
     let disclosure_digests = payload_object
         .get("_sd")
         .and_then(Value::as_array)

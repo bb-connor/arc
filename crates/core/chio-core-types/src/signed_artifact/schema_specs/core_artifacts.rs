@@ -202,17 +202,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         )),
     ),
     (
-        CHIO_FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_V1_SCHEMA,
-        Some(("agent_passport_source_manifest", "financial-credentials-v1")),
-    ),
-    (
-        CHIO_FINANCIAL_AGENT_PASSPORT_PRESENTATION_CHALLENGE_V1_SCHEMA,
-        Some((
-            "agent_passport_presentation_challenge",
-            "financial-credentials-v1",
-        )),
-    ),
-    (
         CHIO_FINDING_V1_SCHEMA,
         Some(("finding", "finding-market-v1")),
     ),

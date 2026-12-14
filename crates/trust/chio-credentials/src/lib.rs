@@ -126,6 +126,7 @@ include!("presentation.rs");
 include!("policy.rs");
 include!("oid4vci.rs");
 include!("oid4vp.rs");
+include!("holder_binding.rs");
 include!("discovery.rs");
 include!("portable_reputation.rs");
 #[cfg(test)]

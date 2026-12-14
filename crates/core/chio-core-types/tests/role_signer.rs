@@ -9,9 +9,7 @@ use chio_core_types::crypto::{
     verify_wrapped, AuthorityRole, DisjointRoleKeys, ExemptFormat, Keypair, PublicKey,
     RoleKeyResolver, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
-use chio_core_types::signed_artifact::{
-    any_role_schemas, schema_role_rows, COLD_ROOT_SEAL_SCHEMAS,
-};
+use chio_core_types::signed_artifact::{any_role_schemas, schema_role_rows};
 use chio_core_types::{
     is_supported_signed_artifact_schema, registered_wrapper_schema, Error, Result,
     EXEMPT_PAYLOAD_TYPES, KNOWN_SIGNED_ARTIFACT_SCHEMAS, UNSIGNED_BODY_SCHEMAS,
@@ -1219,8 +1217,16 @@ fn subject_signs_passport_presentation_responses_and_verifier_policy() {
         assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
     }
     // Ruled role table, D1 flow whole: the financial response goes with its
-    // challenge.
+    // challenge, and neither is registered.
     assert_no_role("chio.financial-agent-passport-presentation-response.v1");
+}
+
+#[test]
+fn subject_signs_the_holder_key_binding() {
+    let schema_id = "chio.holder-key-binding.v1";
+    assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
+    assert!(refuses(AuthorityRole::ExemptJws, schema_id), "{schema_id}");
+    assert!(refuses(AuthorityRole::Capability, schema_id), "{schema_id}");
 }
 
 #[test]
@@ -1408,7 +1414,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 130),
+        (Subject, 131),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1436,7 +1442,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 293);
+    assert_eq!(schema_role_rows().len(), 294);
 }
 
 #[test]
@@ -1512,8 +1518,8 @@ fn every_registered_schema_has_a_role() {
 const W1B_NO_ROLE_REASON: &str = "no role assigned at w1b; see role-table-rediff";
 
 /// Each id in the compiled registry is in exactly one of: one role row, the
-/// any-role set, `IDS_WITHOUT_ROLE`, `IDS_DELETED_PENDING_REMOVAL` (a home
-/// with no signer), the unsigned-body ids, or the cold-root seal ids. Each list names registered ids only, each once, each
+/// any-role set, `IDS_WITHOUT_ROLE`, or `IDS_DELETED_PENDING_REMOVAL` (a home
+/// with no signer). Each list names registered ids only, each once, each
 /// with a reason, and each pending removal with a rule and an owner.
 #[test]
 fn every_registered_signed_id_has_exactly_one_home() {
@@ -1576,14 +1582,13 @@ fn every_registered_signed_id_has_exactly_one_home() {
         let unassigned = usize::from(listed.contains_key(schema_id));
         let pending = usize::from(deleted.contains_key(schema_id));
         let unsigned = usize::from(UNSIGNED_BODY_SCHEMAS.contains(schema_id));
-        let sealed = usize::from(COLD_ROOT_SEAL_SCHEMAS.contains(schema_id));
-        match rows + any_role + unassigned + pending + unsigned + sealed {
+        match rows + any_role + unassigned + pending + unsigned {
             1 => {}
             0 => homeless.push(*schema_id),
             homes => failures.push(format!(
                 "{schema_id}: {homes} homes ({rows} role rows, any-role {any_role}, \
                  IDS_WITHOUT_ROLE {unassigned}, IDS_DELETED_PENDING_REMOVAL {pending}, \
-                 UNSIGNED_BODY_SCHEMAS {unsigned}, COLD_ROOT_SEAL_SCHEMAS {sealed})"
+                 UNSIGNED_BODY_SCHEMAS {unsigned})"
             )),
         }
     }
@@ -1656,17 +1661,6 @@ fn producers_deleted_pending_removal_keep_their_schema_home() {
     )));
 }
 
-/// Only the cold root seals these ids (f1-seal): no role signs or is trusted
-/// for them, and no `RoleSigner` signs them.
-#[test]
-fn cold_root_seal_ids_have_no_role() {
-    assert_eq!(COLD_ROOT_SEAL_SCHEMAS, ["chio.seal.key-delegation.v1"]);
-    for schema_id in COLD_ROOT_SEAL_SCHEMAS {
-        assert!(registered_wrapper_schema(schema_id), "{schema_id}");
-        assert_no_role(schema_id);
-    }
-}
-
 #[test]
 fn ids_without_role_are_refused_by_every_role() {
     for (schema_id, _) in IDS_WITHOUT_ROLE {
@@ -1691,10 +1685,8 @@ fn role_rows_and_lists_partition_the_registry() {
     assert_eq!(deleted.len(), IDS_DELETED_PENDING_REMOVAL.len());
     let unsigned: BTreeSet<&str> = UNSIGNED_BODY_SCHEMAS.iter().copied().collect();
     assert_eq!(unsigned.len(), UNSIGNED_BODY_SCHEMAS.len());
-    let sealed: BTreeSet<&str> = COLD_ROOT_SEAL_SCHEMAS.iter().copied().collect();
-    assert_eq!(sealed.len(), COLD_ROOT_SEAL_SCHEMAS.len());
     assert_eq!(any_role.len(), any_role_schemas().len());
-    let parts = [&rows, &any_role, &without, &deleted, &unsigned, &sealed];
+    let parts = [&rows, &any_role, &without, &deleted, &unsigned];
     for (index, part) in parts.iter().enumerate() {
         for other in &parts[index + 1..] {
             let shared: Vec<&&str> = part.intersection(other).collect();
@@ -1711,12 +1703,11 @@ fn role_rows_and_lists_partition_the_registry() {
             any_role.len(),
             without.len(),
             deleted.len(),
-            unsigned.len(),
-            sealed.len()
+            unsigned.len()
         ),
-        (293, 2, 0, 96, 49, 1)
+        (294, 2, 0, 94, 40)
     );
-    assert_eq!(registry.len(), 441);
+    assert_eq!(registry.len(), 430);
 }
 
 #[test]
@@ -1737,7 +1728,7 @@ fn decision_and_money_ids_stay_on_capability() {
 /// signer holds it.
 #[test]
 fn signing_an_unsigned_body_id_is_refused() {
-    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 49);
+    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 40);
     let keypair = Keypair::from_seed(&[7u8; 32]);
     let body = serde_json::json!({"k": 1});
     let (outcome, _) = sign_wrapped(&keypair, "chio.receipt.v1", &body).test_unwrap();
@@ -2018,9 +2009,6 @@ fn dump_registered_ids_by_role() {
     for &(id, _) in IDS_WITHOUT_ROLE {
         record(id, None, "none");
     }
-    for &id in COLD_ROOT_SEAL_SCHEMAS {
-        record(id, None, "cold-root-seal");
-    }
 
     let mut out = String::new();
     for (id, home) in homes {
@@ -2045,7 +2033,6 @@ fn dump_registered_ids_by_role() {
     println!("unsigned: {}", UNSIGNED_BODY_SCHEMAS.len());
     println!("pending removal: {}", IDS_DELETED_PENDING_REMOVAL.len());
     println!("without a role: {}", IDS_WITHOUT_ROLE.len());
-    println!("cold-root seal: {}", COLD_ROOT_SEAL_SCHEMAS.len());
 }
 
 #[test]

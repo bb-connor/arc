@@ -1,3 +1,4 @@
+mod holder_binding;
 mod passport_credential_digests;
 mod portable_sd_jwt;
 
@@ -66,6 +67,44 @@ fn pins(capability: &[&Keypair], subject: &[&Keypair]) -> chio_core::crypto::Dis
 /// A pinned JWS key set.
 fn jws_keys(keys: &[&Keypair]) -> KeySet {
     KeySet::from_untrusted_keys(keys.iter().map(|key| key.public_key())).expect("jws key set")
+}
+
+/// The holder's portable JWS key, the binding the native `subject` signs for
+/// it on `passport`, and pins that add the subject under Subject and the
+/// JWS key under ExemptJws to the `issuers` Capability pins.
+fn portable_holder(
+    issuers: &[&Keypair],
+    subject: &Keypair,
+    holder_jws: &Keypair,
+    passport: &AgentPassport,
+) -> (
+    PublicKey,
+    SignedHolderKeyBinding,
+    chio_core::crypto::DisjointRoleKeys,
+) {
+    let binding = sign_holder_key_binding(
+        &subject_signer(subject),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &passport_artifact_id(passport).expect("passport id"),
+        "https://trust.example.com",
+        1_710_000_000,
+        1_710_086_400,
+    )
+    .expect("holder key binding");
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
+        issuers
+            .iter()
+            .map(|key| (AuthorityRole::Capability, key.public_key()))
+            .chain([
+                (AuthorityRole::Subject, subject.public_key()),
+                (AuthorityRole::ExemptJws, holder_jws.public_key()),
+            ]),
+    )
+    .expect("disjoint portable pins");
+    (holder_jws.public_key(), binding, keys)
 }
 
 /// Verify a presentation as the verifier that issued `challenge` and owns
@@ -1303,6 +1342,7 @@ fn oid4vci_passport_metadata_offer_and_response_validate() {
             Some(&passport.subject),
             &keys,
             &jws_keys(&[&issuer_jws]),
+            None,
         )
         .expect("credential response valid");
 }
@@ -1384,6 +1424,7 @@ fn oid4vci_metadata_and_response_can_carry_passport_status_distribution() {
             Some(&passport.subject),
             &keys,
             &jws_keys(&[&issuer_jws]),
+            None,
         )
         .expect("credential response with status reference valid");
 }
@@ -1536,11 +1577,15 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
     let passport_id = passport_artifact_id(&passport).expect("passport id");
 
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_jwt_vc_json(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1549,6 +1594,8 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
     let verification = verify_chio_passport_jwt_vc_json(
         &envelope.compact,
         &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
         1_710_000_200,
     )
     .expect("portable jwt vc verification");
@@ -1571,6 +1618,7 @@ fn portable_jwt_vc_json_passport_projection_roundtrip_verifies() {
             Some(&passport.subject),
             &keys,
             &jws_keys(&[&issuer_jws]),
+            Some(&binding),
         )
         .expect("portable jwt vc response valid");
     assert_eq!(response.subject_hint(), Some(passport.subject.as_str()));
@@ -1595,11 +1643,15 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
     let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1621,6 +1673,7 @@ fn portable_response_rejects_mismatched_compact_profile_format() {
             Some(&passport.subject),
             &keys,
             &jws_keys(&[&issuer_jws]),
+            Some(&binding),
         )
         .expect_err("mismatched compact profile should fail");
     match error {
@@ -1649,11 +1702,15 @@ fn portable_sd_jwt_rejects_missing_holder_binding() {
     let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1663,8 +1720,14 @@ fn portable_sd_jwt_rejects_missing_holder_binding() {
         payload.remove("cnf");
     });
 
-    let error = verify_chio_passport_sd_jwt_vc(&compact, &jws_keys(&[&issuer_jws]), 1_710_000_200)
-        .expect_err("missing holder binding should fail");
+    let error = verify_chio_passport_sd_jwt_vc(
+        &compact,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .expect_err("missing holder binding should fail");
     match error {
         CredentialError::InvalidOid4vciCredentialResponse(message) => {
             assert!(message.contains("cnf.jwk"));
@@ -1691,11 +1754,15 @@ fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
     let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1719,8 +1786,14 @@ fn portable_sd_jwt_rejects_unknown_disclosure_claims() {
             );
         });
 
-    let error = verify_chio_passport_sd_jwt_vc(&compact, &jws_keys(&[&issuer_jws]), 1_710_000_200)
-        .expect_err("unknown disclosure claim should fail");
+    let error = verify_chio_passport_sd_jwt_vc(
+        &compact,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .expect_err("unknown disclosure claim should fail");
     match error {
         CredentialError::InvalidOid4vciCredentialResponse(message) => {
             assert!(message.contains("not part of the supported Chio profile"));
@@ -1747,11 +1820,15 @@ fn portable_sd_jwt_allows_subset_disclosure_for_presentation() {
     let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1759,9 +1836,14 @@ fn portable_sd_jwt_allows_subset_disclosure_for_presentation() {
     .expect("portable envelope");
     let segments = envelope.compact.split('~').collect::<Vec<_>>();
     let filtered = format!("{}~{}~", segments[0], segments[1]);
-    let verification =
-        verify_chio_passport_sd_jwt_vc(&filtered, &jws_keys(&[&issuer_jws]), 1_710_000_200)
-            .test_ok("subset disclosure verification");
+    let verification = verify_chio_passport_sd_jwt_vc(
+        &filtered,
+        &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
+        1_710_000_200,
+    )
+    .test_ok("subset disclosure verification");
     assert_eq!(verification.disclosure_claims, vec!["chio_issuer_dids"]);
 }
 
@@ -1784,11 +1866,15 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
     let subject_did = did_for(subject.public_key());
     let passport =
         build_agent_passport(&subject_did.to_string(), vec![credential]).expect("passport");
+    let (holder_key, binding, keys) = portable_holder(&[&issuer], &subject, &holder_jws, &passport);
     let envelope = issue_chio_passport_sd_jwt_vc(
         &passport,
         "https://trust.example.com",
         &jws_signer(&issuer_jws),
-        &holder_jws.public_key(),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
         &keys,
         1_710_000_100,
         None,
@@ -1878,6 +1964,8 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
         &response_jwt,
         &request,
         &jws_keys(&[&issuer_jws]),
+        &binding,
+        &keys,
         1_710_000_220,
     )
     .expect("verify oid4vp response");
