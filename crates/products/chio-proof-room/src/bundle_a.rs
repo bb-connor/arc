@@ -867,18 +867,20 @@ pub(crate) fn verify_bundle_signature(
         if entry.keyid.is_empty() || entry.sig.is_empty() {
             return Err(("proof-room.signature.field-missing".to_string()).into());
         }
-        let public_key = PublicKey::from_hex(&entry.keyid)
+        let key_id = chio_core_types::crypto::KeyId::from_hex(&entry.keyid)
             .map_err(|error| format!("proof-room.signature.key-invalid: {error}"))?;
-        let key_id = public_key.to_hex();
-        if !declared_signer_keys.contains(&key_id) || !trusted_signer_keys.contains(&key_id) {
+        let Some(public_key) = trusted_signer_keys
+            .get(&key_id)
+            .filter(|_| declared_signer_keys.contains(&key_id))
+        else {
             return Err((format!(
                 "proof-room.signature.signer-untrusted: set {PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS_ENV} to include trusted bundle signer keys"
             )).into());
-        }
-        let signature = Signature::from_hex(&entry.sig)
+        };
+        let signature = Signature::from_text(&entry.sig)
             .map_err(|error| format!("proof-room.signature.signature-invalid: {error}"))?;
         if chio_core_types::crypto::verify_exempt(
-            &public_key,
+            public_key,
             chio_core_types::crypto::ExemptFormat::DssePae,
             &signing_payload,
             &signature,
@@ -895,7 +897,7 @@ pub(crate) fn verify_bundle_signature(
 pub(crate) fn trusted_bundle_signer_keys(
     bundle_root: &Path,
     manifest: &ProofRoomBundleManifest,
-) -> Result<BTreeSet<String>, ProofRoomError> {
+) -> Result<BTreeSet<chio_core_types::crypto::KeyId>, ProofRoomError> {
     let Some(reference) = manifest
         .artifacts
         .iter()
@@ -921,9 +923,9 @@ pub(crate) fn trusted_bundle_signer_keys(
         if root.key_digest != sha256_hex(root.key_id.as_bytes()) {
             return Err(("proof-room.signature.trust-root-digest-mismatch".to_string()).into());
         }
-        let public_key = PublicKey::from_hex(&root.key_id)
+        let key_id = chio_core_types::crypto::KeyId::from_hex(&root.key_id)
             .map_err(|error| format!("proof-room.signature.trust-root-key-invalid: {error}"))?;
-        trusted.insert(public_key.to_hex());
+        trusted.insert(key_id);
     }
     Ok(trusted)
 }

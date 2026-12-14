@@ -289,9 +289,6 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
         let passport = source_passport_for_evidence_graph(&context.passport, &evidence_graph_bytes);
         let trusted_passport_signer_keys = crate::transaction_trusted_root_keys_from_env()
             .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_market_authority_keys =
-            crate::trust_market_trusted_authority_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         let report = chio_trust_market_context::verify_trust_market_context(
             &chio_trust_market_context::TrustMarketBundle {
                 passport,
@@ -300,7 +297,6 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
                 verifier_policy_bytes: context.verifier_policy_bytes.clone(),
                 artifacts: context.artifacts.clone(),
                 trusted_passport_signer_keys,
-                trusted_market_authority_keys,
             },
         )
         .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
@@ -364,12 +360,6 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
         let passport = source_passport_for_evidence_graph(&context.passport, &evidence_graph_bytes);
         let trusted_passport_signer_keys = crate::transaction_trusted_root_keys_from_env()
             .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_approval_signer_keys =
-            crate::enterprise_trusted_approval_signer_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_risk_comptroller_signer_keys =
-            crate::enterprise_trusted_risk_comptroller_signer_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         let trusted_receipt_kernel_keys = crate::enterprise_trusted_receipt_kernel_keys_from_env()
             .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         let report = chio_enterprise_export::verify_enterprise_export(
@@ -381,34 +371,17 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
                 artifacts: context.artifacts.clone(),
                 trusted_passport_signer_keys,
                 trusted_receipt_kernel_keys,
-                trusted_approval_signer_keys,
-                trusted_risk_comptroller_signer_keys,
             },
         )
         .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         push_source_family_report(&mut family_reports, report)?;
     }
+    // The runtime-security family is removed (#2054): its claims are
+    // refused, never passed by skipping their only check.
     if requirements.requires(CLAIM_PREFIX_RUNTIME) {
-        let evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-            &context.evidence_graph_bytes,
-            is_runtime_source_node,
-        )?;
-        let artifacts = embedded_runtime_artifacts(&evidence_graph_bytes, &context.artifacts)
-            .map_err(|error| format!("proof-room.runtime-invalid: {error}"))?;
-        let runtime_trust = crate::runtime_trust_from_env()
-            .map_err(|error| format!("proof-room.runtime-invalid: {error}"))?;
-        let report = chio_transaction_passport::verify_runtime_security_claims_with_trust(
-            &chio_transaction_passport::RuntimeSecurityBundle {
-                passport: context.passport.clone(),
-                evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(context.evidence_graph_bytes.clone()),
-                verifier_policy_bytes: context.verifier_policy_bytes.clone(),
-                artifacts,
-            },
-            &runtime_trust,
-        )
-        .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        push_source_family_report(&mut family_reports, report)?;
+        return Err(crate::fixture_a::RUNTIME_SECURITY_REMOVED
+            .to_string()
+            .into());
     }
 
     let mut report = if family_reports.is_empty() {
@@ -562,15 +535,20 @@ pub(crate) fn push_source_local_family_report(
                 ))
                 .into());
             }
-            let mut trust = crate::public_settlement_verifier_trust_from_env(&proof_bundle)
-                .map_err(|error| format!("proof-room.public-settlement-invalid: {error}"))?;
+            let (mut trust, role_keys) =
+                crate::public_settlement_verifier_trust_from_env(&proof_bundle)
+                    .map_err(|error| format!("proof-room.public-settlement-invalid: {error}"))?;
             trust.expected_trust_market_context =
                 expected_public_settlement_trust_market_context.cloned();
             push_source_local_family_result(
                 family_reports,
                 required_claims,
                 route,
-                chio_web3::settlement_proof::verify_public_settlement_proof(&proof_bundle, &trust),
+                chio_web3::settlement_proof::verify_public_settlement_proof(
+                    &proof_bundle,
+                    &trust,
+                    &role_keys,
+                ),
             )
         }
         ProofRoomFixtureReportRoute::StandaloneRisk
@@ -871,64 +849,16 @@ pub(crate) fn is_enterprise_evidence_graph_node(node: &serde_json::Value) -> boo
     )
 }
 
-fn is_runtime_source_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    matches!(
-        role,
-        "advisory-observation"
-            | "claim-set"
-            | "request"
-            | "verifier-policy"
-            | "policy-activation-receipt"
-            | "execution-lease"
-            | "trust-root"
-            | "tool-server-ack"
-            | "trusted-time-proof"
-            | "revocation-freshness-proof"
-            | "sandbox-attestation"
-            | "swarm-task-graph"
-            | "swarm-budget-pool"
-            | "swarm-join-receipt"
-            | "swarm-route-plan-receipt"
-            | "runtime-attack-simulation-report"
-            | "runtime-chaos-run-report"
-    )
-}
-
 pub(crate) fn verify_source_standalone_risk_report(
     context: &SourceVerifierContext,
     required_claims: &[String],
 ) -> Result<serde_json::Value, ProofRoomError> {
-    let trusted_risk_comptroller_signer_keys =
-        crate::enterprise_trusted_risk_comptroller_signer_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-    verify_source_standalone_risk_report_with_keys(
-        context,
-        required_claims,
-        &trusted_risk_comptroller_signer_keys,
-    )
-}
-
-pub(crate) fn verify_source_standalone_risk_report_with_keys(
-    context: &SourceVerifierContext,
-    required_claims: &[String],
-    trusted_risk_comptroller_signer_keys: &[chio_core_types::PublicKey],
-) -> Result<serde_json::Value, ProofRoomError> {
     let risk_report_value =
         embedded_risk_comptroller_report_value(&context.evidence_graph_bytes, &context.artifacts)
             .map_err(|error| format!("proof-room.risk-invalid: {error}"))?;
-    let risk_report = chio_risk_comptroller::validate_signed_risk_report(
-        &context.passport,
-        &risk_report_value,
-        trusted_risk_comptroller_signer_keys,
-    )
-    .map_err(|error| ProofRoomError::verification("proof-room.source-verifier.failed", error))?;
+    let risk_report =
+        crate::fixture_a::standalone_risk_report(&context.passport, risk_report_value)
+            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
     let risk_evidence_graph =
         parse_embedded_evidence_graph(&context.evidence_graph_bytes, "evidence graph")
             .map_err(|error| format!("proof-room.evidence-graph-invalid: {error}"))?;
@@ -942,7 +872,8 @@ pub(crate) fn verify_source_standalone_risk_report_with_keys(
     })
     .map_err(|error| ProofRoomError::verification("proof-room.source-verifier.failed", error))?;
     let verified_claims = vec![CLAIM_RISK_COMPTROLLER_REPORT_BOUND.to_string()];
-    let report = serde_json::json!({
+    // The risk comptroller report is unsigned (D2): structural only.
+    let mut report = serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
         "id": format!("verifier-report-{}", context.passport.id),
         "issued_at": context.passport.issued_at.clone(),
@@ -958,6 +889,9 @@ pub(crate) fn verify_source_standalone_risk_report_with_keys(
         "subject": risk_report.subject,
         "verified_claims": verified_claims,
     });
+    crate::structural_check::label_structural_check(&mut report).map_err(|error| {
+        ProofRoomError::verification("proof-room.source-verifier.failed", error)
+    })?;
     ensure_source_required_claims_verified(required_claims, &report, CLAIM_PREFIX_RISK, "risk")?;
     Ok(report)
 }
@@ -1070,17 +1004,22 @@ pub(crate) fn verify_source_root_claim_set_artifacts(
             &externally_verified_claims,
         )
     } else {
+        // Without checkpoint anchors the passport signature is still
+        // verified: there is no unchecked passport path.
+        let trusted_root_signer_keys = crate::transaction_trusted_root_keys_from_env()
+            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         let mut root_artifacts = BTreeMap::new();
         root_artifacts.insert(
             context.passport.claim_set_path.clone(),
             context.claim_set_bytes.clone(),
         );
-        chio_transaction_passport::verify_passport_root_and_claim_set_artifacts_unchecked_signature_with_external_claims(
+        chio_transaction_passport::verify_passport_root_and_claim_set_artifacts_with_external_claims(
             &context.passport,
             context.passport_report_path.clone(),
             &context.evidence_graph_bytes,
             &context.verifier_policy_bytes,
             &root_artifacts,
+            &trusted_root_signer_keys,
             &externally_verified_claims,
         )
     }
@@ -1315,7 +1254,7 @@ pub(crate) fn verify_transaction_passport_file_with_options(
             },
         )
     } else {
-        chio_transaction_passport::verify_standalone_minimal_passport_artifacts_unchecked_signature(
+        chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
             &passport,
             passport_report_path.clone(),
             &evidence_graph_bytes,

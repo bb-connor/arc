@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     embedded_swarm_authority_bundle, ensure_source_policy_required_claims_verified,
     is_agent_web_evidence_graph_node, merge_source_family_verifier_reports,
-    source_verifier_context_with_options, verify_source_standalone_risk_report_with_keys,
+    source_verifier_context_with_options,
 };
 use chio_core_types::PublicKey;
 
@@ -496,34 +496,6 @@ fn source_standalone_risk_rejects_tampered_supporting_evidence() -> Result<(), B
     assert!(error
         .to_string()
         .contains("risk facility lifecycle evidence missing"));
-    Ok(())
-}
-
-#[test]
-fn source_standalone_risk_rejects_untrusted_comptroller_signer() -> Result<(), Box<dyn Error>> {
-    configure_proof_room_fixture_trust();
-    let root = repo_root()?;
-    let source = root.join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let work = tempfile::tempdir()?;
-    copy_dir_all(&source, work.path())?;
-
-    let passport_path = work.path().join("transaction-passport.json");
-    let context = source_verifier_context_with_options(work.path(), &passport_path, true)?;
-    let untrusted_keys = vec![PublicKey::from_hex(
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    )?];
-    let result = verify_source_standalone_risk_report_with_keys(
-        &context,
-        &["claim.risk.comptroller_report_bound".to_string()],
-        &untrusted_keys,
-    );
-    let error = result
-        .err()
-        .ok_or("untrusted standalone risk signer unexpectedly verified")?;
-
-    assert!(error
-        .to_string()
-        .contains("risk comptroller report signer untrusted"));
     Ok(())
 }
 

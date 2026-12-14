@@ -866,7 +866,7 @@ fn rejects_detached_signature_trusted_only_by_bundle_supplied_roots() -> Result<
     copy_dir_all(&source, work.path())?;
 
     let attacker_keypair = Keypair::from_seed(&[8; 32]);
-    let attacker_key_id = attacker_keypair.public_key().to_hex();
+    let attacker_key_id = attacker_keypair.public_key().id().to_hex();
     let trust_roots_path = work.path().join("artifacts/authority/trust-roots.json");
     let mut trust_roots: serde_json::Value = serde_json::from_slice(&fs::read(&trust_roots_path)?)?;
     let root = trust_roots["roots"]

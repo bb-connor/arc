@@ -146,7 +146,6 @@ fn validation_public_reason(message: &str) -> Option<&'static str> {
     }
     match message {
         "proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys" => Some("CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys"),
-        "proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys" => Some("CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys"),
         "proof-room.public-settlement-invalid: CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs" => Some("CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs"),
         "proof-room.source-verifier.failed: enterprise export claim failed: telemetry projection passport mismatch" => Some("telemetry projection passport mismatch"),
         "proof-room.source-verifier.failed: enterprise export claim failed: telemetry SIEM event missing receipt" => Some("telemetry SIEM event missing receipt"),
@@ -172,7 +171,6 @@ mod tests {
     #[test]
     fn public_reasons_require_the_expected_owner_and_complete_literal() {
         for (message, reason) in [
-            ("proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys", "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys"),
             ("proof-room.source-verifier.failed: enterprise export claim failed: telemetry projection passport mismatch", "telemetry projection passport mismatch"),
             ("proof-room.source-verifier.failed: enterprise export claim failed: telemetry SIEM event missing receipt", "telemetry SIEM event missing receipt"),
         ] {

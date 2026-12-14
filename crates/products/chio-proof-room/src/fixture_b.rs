@@ -351,10 +351,6 @@ pub(crate) fn embedded_commerce_order_bundle(
         verified_trust_market_context: verified_trust_market_context.cloned(),
         trusted_event_authority_receipt_kernel_keys:
             crate::commerce_trusted_event_authority_receipt_kernel_keys_from_env()?,
-        trusted_payment_signer_keys: crate::commerce_trusted_payment_signer_keys_from_env()?,
-        trusted_provider_trust_signer_keys: crate::commerce_trusted_provider_keys_from_env()?,
-        trusted_risk_comptroller_signer_keys:
-            crate::enterprise_trusted_risk_comptroller_signer_keys_from_env()?,
     })
 }
 
@@ -580,49 +576,6 @@ pub(crate) fn embedded_disclosure_lineage_bundle(
         leakage_ledger,
         crypto_context_report,
     })
-}
-
-pub(crate) fn embedded_runtime_artifacts(
-    evidence_graph_bytes: &[u8],
-    artifacts: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let graph = parse_embedded_evidence_graph(evidence_graph_bytes, "runtime evidence graph")?;
-    let mut runtime_artifacts = BTreeMap::new();
-    for node in graph
-        .nodes
-        .iter()
-        .filter(|node| is_runtime_artifact_role(&node.role))
-    {
-        let bytes = artifacts
-            .get(&node.path)
-            .ok_or_else(|| format!("missing runtime artifact: {}", node.path))?;
-        runtime_artifacts.insert(node.path.clone(), bytes.clone());
-    }
-    if runtime_artifacts.is_empty() {
-        return Err("missing runtime evidence artifacts".to_string());
-    }
-    Ok(runtime_artifacts)
-}
-
-pub(crate) fn is_runtime_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "claim-set"
-            | "receipt"
-            | "request"
-            | "execution-lease"
-            | "trust-root"
-            | "tool-server-ack"
-            | "trusted-time-proof"
-            | "revocation-freshness-proof"
-            | "sandbox-attestation"
-            | "swarm-task-graph"
-            | "swarm-budget-pool"
-            | "swarm-join-receipt"
-            | "swarm-route-plan-receipt"
-            | "runtime-attack-simulation-report"
-            | "runtime-chaos-run-report"
-    )
 }
 
 pub(crate) fn embedded_swarm_authority_bundle(

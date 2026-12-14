@@ -10,6 +10,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId};
 use chio_core_types::{PublicKey, Signature};
 use chio_egress_contract::HttpEgressContract;
 use sha2::{Digest, Sha256};
@@ -136,32 +137,22 @@ const AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS_ENV: &str =
 const AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS_ENV: &str =
     "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS";
 const AGENT_WEB_TRUSTED_KERNEL_KEYS_ENV: &str = "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS";
-const AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV: &str =
-    "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS";
 const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
 const TRANSACTION_TRUSTED_CHECKPOINT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_CHECKPOINT_KEYS";
-const RUNTIME_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_RUNTIME_TRUSTED_ROOT_KEYS";
-const ENTERPRISE_TRUSTED_APPROVAL_KEYS_ENV: &str = "CHIO_ENTERPRISE_TRUSTED_APPROVAL_KEYS";
-const ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS_ENV: &str =
-    "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS";
 const ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS_ENV: &str =
     "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_PROVIDER_KEYS_ENV: &str = "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS";
 const COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV: &str =
     "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS";
-const COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV: &str = "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS";
-const TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV: &str = "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS";
 const SWARM_TRUSTED_WITNESS_KEYS_ENV: &str = "CHIO_SWARM_TRUSTED_WITNESS_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS";
+const PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV: &str =
+    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS";
+const PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS";
 const PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS";
 const PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS";
-const PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS_ENV: &str =
-    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS";
-const PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS_ENV: &str =
-    "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS";
 const PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS";
 const PUBLIC_SETTLEMENT_MAINNET_BLOCKED_ENV: &str = "CHIO_PUBLIC_SETTLEMENT_MAINNET_BLOCKED";
 const PUBLIC_SETTLEMENT_MINIMUM_CONFIRMATIONS_ENV: &str =
@@ -232,20 +223,6 @@ pub(crate) fn agent_web_verifier_trust_from_env(
             ))
         }
     }
-    match env::var(AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV) {
-        Ok(keys) => {
-            trust = trust.with_trusted_envelope_sidecar_keys(parse_public_keys(
-                AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV,
-                &keys,
-            )?);
-        }
-        Err(env::VarError::NotPresent) => {}
-        Err(env::VarError::NotUnicode(_)) => {
-            return Err(format!(
-                "{AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS_ENV} must be valid UTF-8"
-            ))
-        }
-    }
     Ok(trust)
 }
 
@@ -293,37 +270,23 @@ fn parse_public_keys(env_name: &str, keys: &str) -> Result<Vec<PublicKey>, Strin
             if key.is_empty() {
                 return Err(format!("{env_name} must not contain empty public keys"));
             }
-            PublicKey::from_hex(key)
+            PublicKey::from_text(key)
                 .map_err(|error| format!("{env_name} contains invalid public key: {error}"))
         })
         .collect()
 }
 
-pub(crate) fn trust_market_trusted_authority_keys_from_env() -> Result<Vec<PublicKey>, String> {
-    match env::var(TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV, &keys),
-        Err(env::VarError::NotPresent) => Err(format!(
-            "{TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV} must pin trusted market authority keys"
-        )),
-        Err(env::VarError::NotUnicode(_)) => Err(format!(
-            "{TRUST_MARKET_TRUSTED_AUTHORITY_KEYS_ENV} must be valid UTF-8"
-        )),
+/// Operator pins keyed by `KeyId`. Repeated keys are refused.
+pub(crate) type PinnedKeys = BTreeMap<KeyId, PublicKey>;
+
+fn pinned_keys(env_name: &str, keys: Vec<PublicKey>) -> Result<PinnedKeys, String> {
+    let mut pinned = PinnedKeys::new();
+    for key in keys {
+        if pinned.insert(key.id(), key).is_some() {
+            return Err(format!("{env_name} repeats a public key"));
+        }
     }
-}
-
-pub(crate) fn enterprise_trusted_approval_signer_keys_from_env() -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_APPROVAL_KEYS_ENV,
-        "enterprise approval signer",
-    )
-}
-
-pub(crate) fn enterprise_trusted_risk_comptroller_signer_keys_from_env(
-) -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(
-        ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS_ENV,
-        "enterprise risk comptroller signer",
-    )
+    Ok(pinned)
 }
 
 pub(crate) fn enterprise_trusted_receipt_kernel_keys_from_env() -> Result<Vec<PublicKey>, String> {
@@ -333,22 +296,11 @@ pub(crate) fn enterprise_trusted_receipt_kernel_keys_from_env() -> Result<Vec<Pu
     )
 }
 
-pub(crate) fn commerce_trusted_provider_keys_from_env() -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(COMMERCE_TRUSTED_PROVIDER_KEYS_ENV, "commerce provider")
-}
-
 pub(crate) fn commerce_trusted_event_authority_receipt_kernel_keys_from_env(
 ) -> Result<Vec<PublicKey>, String> {
     required_public_keys_from_env(
         COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS_ENV,
         "commerce event authority receipt kernel",
-    )
-}
-
-pub(crate) fn commerce_trusted_payment_signer_keys_from_env() -> Result<Vec<PublicKey>, String> {
-    required_public_keys_from_env(
-        COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS_ENV,
-        "commerce payment signer",
     )
 }
 
@@ -624,30 +576,78 @@ fn required_json_rpc_string<'a>(
         .ok_or_else(|| format!("{label}.{field} must be a string"))
 }
 
+/// Public settlement trust and the role keys its signatures resolve
+/// against. Every pin comes from operator configuration: capital
+/// instruction signers (Capability), capital authority principals,
+/// checkpoint signers (Checkpoint), beneficiary identities (Subject) and
+/// operator tuples of Subject, Receipt and Checkpoint keys.
 pub(crate) fn public_settlement_verifier_trust_from_env(
     proof_bundle: &chio_web3::settlement_proof::PublicSettlementProofBundle,
-) -> Result<chio_web3::settlement_proof::PublicSettlementVerifierTrust, String> {
-    Ok(chio_web3::settlement_proof::PublicSettlementVerifierTrust {
-        trusted_bundle_signer_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS_ENV,
-            "public settlement bundle signer",
+) -> Result<
+    (
+        chio_web3::settlement_proof::PublicSettlementVerifierTrust,
+        DisjointRoleKeys,
+    ),
+    String,
+> {
+    let capital_signers = required_public_keys_from_env(
+        PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV,
+        "public settlement capital signer",
+    )?;
+    let capital_authority = chio_web3::credit::TrustedCapitalAuthority::new(
+        required_public_keys_from_env(
+            PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV,
+            "public settlement capital authority",
         )?,
-        trusted_capital_signer_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS_ENV,
-            "public settlement capital signer",
-        )?,
-        trusted_anchor_kernel_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV,
-            "public settlement anchor kernel",
-        )?,
-        trusted_beneficiary_identity_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV,
-            "public settlement beneficiary identity",
-        )?,
-        trusted_oracle_keys: required_public_keys_from_env(
-            PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS_ENV,
-            "public settlement oracle",
-        )?,
+    )
+    .map_err(|error| format!("{PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS_ENV}: {error}"))?;
+    let anchor_kernels = required_public_keys_from_env(
+        PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS_ENV,
+        "public settlement anchor kernel",
+    )?;
+    let beneficiaries = required_public_keys_from_env(
+        PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS_ENV,
+        "public settlement beneficiary identity",
+    )?;
+    let operators = public_settlement_operators_from_env()?;
+    let mut role_pins = Vec::new();
+    role_pins.extend(
+        capital_signers
+            .iter()
+            .map(|key| (AuthorityRole::Capability, key.clone())),
+    );
+    role_pins.extend(
+        anchor_kernels
+            .iter()
+            .map(|key| (AuthorityRole::Checkpoint, key.clone())),
+    );
+    role_pins.extend(
+        beneficiaries
+            .iter()
+            .map(|key| (AuthorityRole::Subject, key.clone())),
+    );
+    for (subject, receipt, checkpoint) in &operators {
+        role_pins.push((AuthorityRole::Subject, subject.clone()));
+        role_pins.push((AuthorityRole::Receipt, receipt.clone()));
+        role_pins.push((AuthorityRole::Checkpoint, checkpoint.clone()));
+    }
+    let role_keys = distinct_role_keys(role_pins)?;
+    let key_ids = |keys: &[PublicKey]| keys.iter().map(PublicKey::id).collect::<BTreeSet<_>>();
+    let trust = chio_web3::settlement_proof::PublicSettlementVerifierTrust {
+        trusted_capital_signer_keys: key_ids(&capital_signers),
+        trusted_capital_authority: capital_authority,
+        trusted_anchor_kernel_keys: key_ids(&anchor_kernels),
+        trusted_beneficiary_identity_keys: key_ids(&beneficiaries),
+        trusted_operators: operators
+            .iter()
+            .map(
+                |(subject, receipt, checkpoint)| chio_web3::anchors::Web3OperatorPins {
+                    subject: subject.id(),
+                    receipt: receipt.id(),
+                    checkpoint: checkpoint.id(),
+                },
+            )
+            .collect(),
         allowed_chain_ids: required_string_list_from_env(
             PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS_ENV,
             "public settlement chain IDs",
@@ -693,7 +693,48 @@ pub(crate) fn public_settlement_verifier_trust_from_env(
                 )?,
             },
         ),
+    };
+    Ok((trust, role_keys))
+}
+
+/// One `DisjointRoleKeys` from role pins: the same key pinned twice under
+/// the same role counts once; a key under two roles is refused.
+fn distinct_role_keys(
+    pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
+) -> Result<DisjointRoleKeys, String> {
+    let distinct = pins
+        .into_iter()
+        .collect::<BTreeSet<(AuthorityRole, PublicKey)>>();
+    DisjointRoleKeys::from_pins(distinct)
+        .map_err(|error| format!("public settlement role pins refused: {error}"))
+}
+
+/// `CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS`: comma-separated operator
+/// tuples, each `subject_pk;receipt_pk;checkpoint_pk` in `pk1.` text.
+fn public_settlement_operators_from_env() -> Result<Vec<(PublicKey, PublicKey, PublicKey)>, String>
+{
+    let env_name = PUBLIC_SETTLEMENT_TRUSTED_OPERATORS_ENV;
+    parse_string_list(
+        env_name,
+        &required_string_from_env(env_name, "public settlement operators")?,
+    )?
+    .iter()
+    .map(|tuple| {
+        let keys = tuple
+            .split(';')
+            .map(|key| {
+                PublicKey::from_text(key.trim())
+                    .map_err(|error| format!("{env_name} contains invalid public key: {error}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        match <[PublicKey; 3]>::try_from(keys) {
+            Ok([subject, receipt, checkpoint]) => Ok((subject, receipt, checkpoint)),
+            Err(_) => Err(format!(
+                "{env_name} entries must be subject;receipt;checkpoint public keys"
+            )),
+        }
     })
+    .collect()
 }
 
 pub(crate) fn transaction_trusted_root_keys_from_env() -> Result<Vec<PublicKey>, String> {
@@ -717,27 +758,15 @@ pub(crate) fn transaction_trusted_checkpoint_keys_from_env() -> Result<Vec<Publi
         )),
     }
 }
-pub(crate) fn runtime_trust_from_env(
-) -> Result<chio_transaction_passport::RuntimeSecurityTrust, String> {
-    let trusted_passport_signer_keys = transaction_trusted_root_keys_from_env()?;
-    let trusted_root_signer_keys = match env::var(RUNTIME_TRUSTED_ROOT_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(RUNTIME_TRUSTED_ROOT_KEYS_ENV, &keys),
-        Err(env::VarError::NotPresent) => Err(format!(
-            "{RUNTIME_TRUSTED_ROOT_KEYS_ENV} must pin trusted runtime root keys"
-        )),
-        Err(env::VarError::NotUnicode(_)) => Err(format!(
-            "{RUNTIME_TRUSTED_ROOT_KEYS_ENV} must be valid UTF-8"
-        )),
-    }?;
-    Ok(chio_transaction_passport::RuntimeSecurityTrust {
-        trusted_passport_signer_keys,
-        trusted_root_signer_keys,
-    })
-}
-
-pub(crate) fn swarm_trusted_witness_keys_from_env() -> Result<Vec<PublicKey>, String> {
+/// Pinned `Swarm` role keys for swarm witness issuers.
+pub(crate) fn swarm_trusted_witness_keys_from_env() -> Result<DisjointRoleKeys, String> {
     match env::var(SWARM_TRUSTED_WITNESS_KEYS_ENV) {
-        Ok(keys) => parse_public_keys(SWARM_TRUSTED_WITNESS_KEYS_ENV, &keys),
+        Ok(keys) => DisjointRoleKeys::from_pins(
+            parse_public_keys(SWARM_TRUSTED_WITNESS_KEYS_ENV, &keys)?
+                .into_iter()
+                .map(|key| (AuthorityRole::Swarm, key)),
+        )
+        .map_err(|error| format!("{SWARM_TRUSTED_WITNESS_KEYS_ENV} refused: {error}")),
         Err(env::VarError::NotPresent) => Err(format!(
             "{SWARM_TRUSTED_WITNESS_KEYS_ENV} must pin trusted swarm witness keys"
         )),
@@ -749,45 +778,26 @@ pub(crate) fn swarm_trusted_witness_keys_from_env() -> Result<Vec<PublicKey>, St
 
 pub(crate) fn swarm_trusted_witness_keys_for_bundle(
     _bundle: &chio_swarm_authority::SwarmAuthorityBundle,
-) -> Result<Vec<PublicKey>, String> {
+) -> Result<DisjointRoleKeys, String> {
     swarm_trusted_witness_keys_from_env()
 }
 
-pub(crate) fn proof_room_trusted_bundle_signer_keys_from_env() -> Result<BTreeSet<String>, String> {
-    proof_room_public_key_set_from_env(PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS_ENV)
+/// Pinned proof-room bundle (DSSE) signer keys, by `KeyId`.
+pub(crate) fn proof_room_trusted_bundle_signer_keys_from_env() -> Result<PinnedKeys, String> {
+    proof_room_pinned_keys_from_env(PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS_ENV)
 }
 
-pub(crate) fn proof_room_trusted_receipt_kernel_keys_from_env() -> Result<BTreeSet<String>, String>
-{
-    proof_room_public_key_set_from_env(PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS_ENV)
+/// Pinned receipt kernel keys, by `KeyId`.
+pub(crate) fn proof_room_trusted_receipt_kernel_keys_from_env() -> Result<PinnedKeys, String> {
+    proof_room_pinned_keys_from_env(PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS_ENV)
 }
 
-fn proof_room_public_key_set_from_env(env_name: &str) -> Result<BTreeSet<String>, String> {
+fn proof_room_pinned_keys_from_env(env_name: &str) -> Result<PinnedKeys, String> {
     match env::var(env_name) {
-        Ok(keys) => parse_proof_room_public_key_set(env_name, &keys),
-        Err(env::VarError::NotPresent) => Ok(BTreeSet::new()),
+        Ok(keys) => pinned_keys(env_name, parse_public_keys(env_name, &keys)?),
+        Err(env::VarError::NotPresent) => Ok(PinnedKeys::new()),
         Err(env::VarError::NotUnicode(_)) => Err(format!("{env_name} must be valid UTF-8")),
     }
-}
-
-fn parse_proof_room_public_key_set(env_name: &str, keys: &str) -> Result<BTreeSet<String>, String> {
-    if keys.trim().is_empty() {
-        return Err(format!(
-            "{env_name} must contain comma-separated public keys"
-        ));
-    }
-
-    keys.split(',')
-        .map(|key| {
-            let key = key.trim();
-            if key.is_empty() {
-                return Err(format!("{env_name} must not contain empty public keys"));
-            }
-            PublicKey::from_hex(key)
-                .map(|key| key.to_hex())
-                .map_err(|error| format!("{env_name} contains invalid public key: {error}"))
-        })
-        .collect()
 }
 const ENTERPRISE_APPROVAL_CASE_SCHEMA: &str = "chio.enterprise.approval-case.v1";
 const ENTERPRISE_CONTROL_EVIDENCE_MAP_SCHEMA: &str = "chio.enterprise.control-evidence-map.v1";
