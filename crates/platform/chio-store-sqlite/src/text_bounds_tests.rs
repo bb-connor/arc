@@ -328,7 +328,7 @@ fn fiscal_refuses_nul_padding() -> TestResult {
     assert_column_refuses_nul_padding(
         &catalog,
         "fiscal_authority_state",
-        "finalized_checkpoint_digest",
+        "finalized_checkpoint_ref",
         Bound::ExactText(HEX64),
     )?;
     assert_column_refuses_nul_padding(

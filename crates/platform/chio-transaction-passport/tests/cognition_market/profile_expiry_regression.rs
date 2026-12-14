@@ -69,7 +69,8 @@ fn rebind_recipe_and_finding_with(
             .ok_or("report missing")?,
     )?;
     report.body.finding_id = finding.finding_id.clone();
-    report.body.finding_artifact_sha256 = finding_sha256;
+    report.body.finding_artifact_ref =
+        chio_finding::verify_finding(&finding, &finding.issuer, &deployment_role_keys()?)?;
     report.body.replay_recipe_input_sha256 = Some(sha256_hex(&recipe_bytes));
     report.body.status_proof_input_sha256 = Some(sha256_hex(&status_bytes));
     report
