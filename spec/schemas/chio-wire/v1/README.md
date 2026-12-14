@@ -369,7 +369,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.swarm.route-plan-receipt.v1`: `swarm/swarm-route-plan-receipt-body.schema.json`
 - `chio.swarm.task-graph.v1`: `swarm/swarm-task-graph-body.schema.json`
 - `chio.swarm.terminal-graph-receipt.v1`: `swarm/swarm-terminal-graph-receipt-body.schema.json`
-- `chio.tee-bless-audit.v1`: `runtime/tee-bless-audit.schema.json`
 - `chio.tee-capture-frame.v1`: `runtime/tee-capture-frame.schema.json`
 - `chio.threshold-approval-proposal.v1`: `capability/threshold-approval-proposal-body.schema.json`
 - `chio.trace-observation.v1`: `provenance/trace-observation.schema.json`

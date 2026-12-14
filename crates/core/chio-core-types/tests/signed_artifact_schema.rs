@@ -319,42 +319,22 @@ fn fiscal_genesis_policy_remains_outside_the_signed_artifact_registry() {
 }
 
 #[test]
-fn econsim_qualification_matrix_is_registered_and_unknown_versions_fail_closed() {
-    let schema = "chio.econsim.qualification-matrix.v1";
-    assert!(chio_core_types::is_supported_signed_artifact_schema(schema));
-    assert!(chio_core_types::built_in_signed_artifact_registry()
-        .iter()
-        .any(|entry| entry.schema == schema
-            && entry.artifact_kind == "economic_simulation_qualification_matrix"
-            && entry.introduced_by == "economic-wind-tunnel-v1"));
-    assert!(chio_core_types::validate_signed_artifact_schema(schema).is_ok());
-    assert!(chio_core_types::validate_signed_artifact_schema(
-        "chio.econsim.qualification-matrix.v9"
-    )
-    .is_err());
-
-    let body: serde_json::Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../spec/schemas/chio-econsim/v1/fixtures/qualification-matrix.positive.json"
-    )))
-    .expect("econsim qualification fixture parses");
-    assert_eq!(body["schema"], schema);
-    #[derive(Clone, serde::Serialize)]
-    #[serde(transparent)]
-    struct QualificationMatrix(serde_json::Value);
-    impl chio_core_types::receipt::lineage::SignedExportPayload for QualificationMatrix {
-        const SCHEMA_ID: &'static str = "chio.econsim.qualification-matrix.v1";
+fn retired_econsim_matrix_and_tee_bless_audit_ids_are_unregistered() {
+    for (schema, kind) in [
+        (
+            "chio.econsim.qualification-matrix.v1",
+            "economic_simulation_qualification_matrix",
+        ),
+        ("chio.tee-bless-audit.v1", "tee_bless_audit"),
+    ] {
+        assert!(!chio_core_types::is_supported_signed_artifact_schema(
+            schema
+        ));
+        assert!(chio_core_types::validate_signed_artifact_schema(schema).is_err());
+        assert!(!chio_core_types::built_in_signed_artifact_registry()
+            .iter()
+            .any(|entry| entry.schema == schema || entry.artifact_kind == kind));
     }
-    // Pending removal. Registry membership alone grants no signing role.
-    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
-    let signer = RoleSigner::new(
-        AuthorityRole::Receipt,
-        std::sync::Arc::new(Keypair::from_seed(&[91; 32])),
-    );
-    assert!(matches!(
-        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(QualificationMatrix(body), &signer),
-        Err(chio_core_types::Error::UnregisteredSchemaId(id)) if id == schema
-    ));
 }
 
 #[test]

@@ -572,7 +572,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.swarm.route-plan-receipt-signature.v1",
         "swarm_route_plan_receipt_signature",
     ),
-    signing_wrapper("chio.tee-bless-audit.v1", "tee_bless_audit"),
     signing_wrapper("chio.tee-capture-frame.v1", "tee_capture_frame"),
     signing_wrapper("chio.trace-observation.v1", "trace_observation"),
     (
