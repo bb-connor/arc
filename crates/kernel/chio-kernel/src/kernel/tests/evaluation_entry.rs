@@ -2,6 +2,7 @@ use super::*;
 use crate::admission_operation::{AdmissionOperationError, LOCAL_SYSTEM_TENANT_ID};
 use crate::kernel::authorities::{KernelAuthorities, LocalRootSeed};
 use crate::kernel::evaluation::EvaluationAuthority;
+use chio_core_types::crypto::AuthorityRole;
 use std::sync::OnceLock;
 
 // The plain evaluation API keeps the properties the removed per-call token
@@ -39,7 +40,9 @@ fn security_context(
     request: &ToolCallRequest,
     tenant: &str,
 ) -> TestResult<SecurityInvocationContext> {
-    let invalid = |error| format!("{error:?}");
+    fn invalid(error: impl std::fmt::Debug) -> String {
+        format!("{error:?}")
+    }
     Ok(SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
         chio_security_types::ports::TenantId::new(tenant).map_err(invalid)?,
         chio_security_types::ports::SessionId::new(session.as_str()).map_err(invalid)?,
@@ -221,7 +224,7 @@ fn evaluation_purpose_is_fixed_by_the_entry_point() -> TestResult {
         .clone()
         .ok_or("reservation mints a nonce")?;
     let mut presented = request.clone();
-    presented.execution_nonce = Some(nonce);
+    presented.execution_nonce = Some(*nonce);
     let receipts = kernel.receipt_log().len();
     assert!(matches!(
         kernel.authorize_tool_call_reserving_blocking_with_metadata(&presented, None),

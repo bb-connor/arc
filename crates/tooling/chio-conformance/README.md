@@ -38,7 +38,6 @@ checkout path when using repository defaults.
 | `default` | Yes | Enables `in-repo-fixtures`. |
 | `in-repo-fixtures` | Yes | Declared fixture feature; current runtime discovery also runs with this feature disabled. |
 | `fuzz` | No | Exposes `fuzz::peers_lock_decode` for lockfile fuzz targets. |
-| `chio-bbs` | No | Enables optional disclosure/workflow dependencies and the BBS selective-disclosure test. |
 
 ## Guarantees
 

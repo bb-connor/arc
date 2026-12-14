@@ -21,11 +21,15 @@ fuzz = ["dep:arbitrary"]
 [dependencies]
 chio-core = { workspace = true }
 chio-kernel = { workspace = true }
+chio-keyring = { workspace = true }
 serde = { workspace = true }
 yaml_serde = { workspace = true }
 thiserror = { workspace = true }
 regex = "1"
 arbitrary = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -3,9 +3,9 @@ use super::support::*;
 fn signed_metadata_receipt(
     metadata: serde_json::Value,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
-    let keypair = Keypair::from_seed(&[61; 32]);
+    let keypair = receipt_test_keypair();
     let mut body = sample_receipt().body();
-    body.kernel_key = keypair.public_key();
+    body.signer = keypair.public_key().id();
     body.metadata = Some(metadata);
     Ok(ChioReceipt::sign(body, &keypair)?)
 }
@@ -20,7 +20,7 @@ fn stored_tool_json_rejects_duplicate_keys_and_precision_aliases(
     let raw = String::from_utf8(canonical_json_bytes(&receipt)?)
         .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
     assert_eq!(
-        decode_verified_chio_receipt(&raw, "test tool", Some(1))?.id,
+        decode_verified_chio_receipt(&raw, "test tool", Some(1), test_trusted())?.id,
         receipt.id
     );
     let id = format!("\"id\":\"{}\"", receipt.id);
@@ -41,7 +41,7 @@ fn stored_tool_json_rejects_duplicate_keys_and_precision_aliases(
         assert_eq!(raw.matches(original).count(), 1);
         let aliased = raw.replacen(original, replacement, 1);
         assert!(matches!(
-            decode_verified_chio_receipt(&aliased, "test tool", Some(1)),
+            decode_verified_chio_receipt(&aliased, "test tool", Some(1), test_trusted()),
             Err(ReceiptStoreError::UntrustedInput(error)) if matches!(error.as_ref(), chio_core::canonical::UntrustedJsonError::SignedInput(chio_core::Error::CanonicalJson(reason)) if reason.contains(cause))
         ));
     }
@@ -54,14 +54,14 @@ fn stored_child_json_rejects_duplicate_keys() -> Result<(), Box<dyn std::error::
     let raw = String::from_utf8(canonical_json_bytes(&receipt)?)
         .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
     assert_eq!(
-        decode_verified_child_receipt(&raw, "test child", Some(2))?.id,
+        decode_verified_child_receipt(&raw, "test child", Some(2), test_trusted())?.id,
         receipt.id
     );
     let original = r#""id":"child-rcpt-test-001""#;
     assert_eq!(raw.matches(original).count(), 1);
     let aliased = raw.replacen(original, r#""id":"shadow","id":"child-rcpt-test-001""#, 1);
     assert!(matches!(
-        decode_verified_child_receipt(&aliased, "test child", Some(2)),
+        decode_verified_child_receipt(&aliased, "test child", Some(2), test_trusted()),
         Err(ReceiptStoreError::UntrustedInput(error)) if matches!(error.as_ref(), chio_core::canonical::UntrustedJsonError::SignedInput(chio_core::Error::CanonicalJson(reason)) if reason.contains("duplicate object key"))
     ));
     Ok(())
@@ -90,7 +90,7 @@ fn stored_financial_receipt_preserves_full_unsigned_domain(
         let raw = canonical_json_bytes(&receipt)?;
         let text = std::str::from_utf8(&raw)
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
-        let restored = decode_verified_chio_receipt(text, "test financial", Some(3))?;
+        let restored = decode_verified_chio_receipt(text, "test financial", Some(3), test_trusted())?;
         assert_eq!(canonical_json_bytes(&restored)?, raw);
         assert_eq!(restored.signature, receipt.signature);
     }
@@ -111,7 +111,7 @@ fn stored_receipts_accept_both_historical_writer_encodings(
         serde_json::to_string(&receipt)?,
         serde_json::to_string_pretty(&receipt)?,
     ] {
-        let restored = decode_verified_chio_receipt(&raw, "historical tool", Some(4))?;
+        let restored = decode_verified_chio_receipt(&raw, "historical tool", Some(4), test_trusted())?;
         assert_eq!(restored.signature, receipt.signature);
         assert_eq!(
             canonical_json_bytes(&restored)?,
@@ -121,7 +121,7 @@ fn stored_receipts_accept_both_historical_writer_encodings(
     let child = sample_child_receipt();
     let raw = serde_json::to_string(&child)?;
     assert_eq!(
-        decode_verified_child_receipt(&raw, "historical child", Some(5))?.signature,
+        decode_verified_child_receipt(&raw, "historical child", Some(5), test_trusted())?.signature,
         child.signature
     );
     Ok(())

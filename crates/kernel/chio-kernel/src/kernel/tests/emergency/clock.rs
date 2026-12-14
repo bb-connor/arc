@@ -26,7 +26,7 @@ fn clock_failure_during_emergency_stop_cannot_resume_execution() {
         (3, ClockError::MonotonicRegression),
     ] {
         let clock = Arc::new(FaultClock(AtomicUsize::new(0)));
-        let mut kernel = ChioKernel::new_with_clock(make_config(), clock.clone());
+        let mut kernel = ChioKernel::new_with_clock(make_config(), clock.clone()).unwrap();
         kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
         let agent = make_keypair();
         let cap = make_capability(
@@ -61,7 +61,10 @@ fn clock_failure_during_emergency_stop_cannot_resume_execution() {
         let denied = kernel.evaluate_tool_call_blocking(&stopped).unwrap();
         assert_eq!(denied.verdict, Verdict::Deny);
         assert_eq!(denied.reason.as_deref(), Some(EMERGENCY_STOP_DENY_REASON));
-        assert!(denied.receipt.verify_integrity_embedded_key().unwrap());
+        assert!(denied
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))
+            .unwrap());
         kernel.emergency_resume().unwrap();
         let resumed = make_request("explicitly-resumed", &cap, "read_file", "srv-a");
         assert_eq!(

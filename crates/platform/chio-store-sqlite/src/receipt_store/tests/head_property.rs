@@ -31,7 +31,7 @@ proptest! {
     fn prop_incremental_head_matches_full_audit(ops in proptest::collection::vec(head_op_strategy(), 1..16)) {
         let (_path_dir, path) = temp_sqlite_path("chio-head-prop");
         let keypair = receipt_test_keypair();
-        let store = SqliteReceiptStore::open(&path)
+        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let mut appended: u64 = 0;
         for op in &ops {
@@ -57,7 +57,7 @@ proptest! {
                         .map_err(|error| TestCaseError::fail(error.to_string()))?;
                     if appended > 0 {
                         store
-                            .create_next_receipt_checkpoint(u64::from(*max_batch), &keypair)
+                            .create_next_receipt_checkpoint(u64::from(*max_batch), checkpoint_signer(&checkpoint_role_signer()))
                             .map_err(|error| TestCaseError::fail(error.to_string()))?;
                     }
                 }
@@ -71,7 +71,7 @@ proptest! {
         let connection = store
             .connection()
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let reference = seed_verified_head(&connection)
+        let reference = seed_verified_head(&connection, test_trusted(), &test_checkpoints())
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         prop_assert_eq!(snapshot.checkpoint_seq, reference.checkpoint_seq());

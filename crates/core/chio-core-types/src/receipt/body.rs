@@ -32,6 +32,11 @@ use super::signing::{bind_receipt_signing_nonce, ChioReceiptSigningBody, Receipt
 /// Current signed receipt schema.
 pub const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 
+/// Wrapper schema of a finding-pool mutation receipt (CR-6). The body is a
+/// receipt body; only the `FindingPool` role signs this id.
+pub const CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA: &str =
+    "chio.finding.pool-mutation-receipt.v1";
+
 /// A Chio receipt. Signed proof that a tool call was evaluated by the Kernel.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChioReceipt {
@@ -280,6 +285,10 @@ impl ChioReceipt {
     /// Check the requested key id before the operation and verify the atomic
     /// result against that same key, including across signer rotation.
     pub fn sign(body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
+        Self::sign_under(CHIO_RECEIPT_SCHEMA, body, signer)
+    }
+
+    fn sign_under(schema: &str, body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
         let selected = signer.public_key()?;
         if selected.id() != body.signer {
             return Err(Error::SignerKeyMismatch);
@@ -288,7 +297,7 @@ impl ChioReceipt {
         let signing_body = ChioReceiptSigningBody::from(&body);
         let canonical = CanonicalBytes::from_serializable(&signing_body)?;
         let outcome =
-            sign_wrapped_for_embedded_key(&selected, signer, CHIO_RECEIPT_SCHEMA, &canonical)?;
+            sign_wrapped_for_embedded_key(&selected, signer, schema, &canonical)?;
         Ok(Self::from_signed_body(body, outcome.signature))
     }
 
@@ -317,6 +326,19 @@ impl ChioReceipt {
         // used afterwards, enforcing one-time consumption per signature.
         handle.ensure_body_matches(&body)?;
         Self::sign(body, signer)
+    }
+
+    /// Sign a finding-pool mutation receipt under
+    /// [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`], with the same
+    /// content-hash check as [`Self::sign_with_handle`]. A signer for any
+    /// role other than `FindingPool` refuses the schema.
+    pub fn sign_finding_pool_mutation_with_handle(
+        body: ChioReceiptBody,
+        signer: &dyn Signer,
+        handle: ReceiptSigningHandle,
+    ) -> Result<Self> {
+        handle.ensure_body_matches(&body)?;
+        Self::sign_under(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, body, signer)
     }
 
     /// Extract the body for re-verification.

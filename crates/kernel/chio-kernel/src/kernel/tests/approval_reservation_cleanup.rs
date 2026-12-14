@@ -2,6 +2,7 @@
 
 use super::threshold_verifiers::{Fixture, TestResult};
 use super::*;
+use crate::kernel::evaluation::EvaluationAuthority;
 use std::sync::atomic::AtomicU64;
 
 struct ReservingRuntimeHook {
@@ -89,6 +90,7 @@ fn failed_approval_reservation_releases_runtime_custody_when_the_budget_reverse_
                 make_operation_context(&session, "approval-cleanup-parent", &request.agent_id);
             kernel.begin_session_request(&parent, OperationKind::ToolCall, true)?;
             kernel.evaluate_tool_call_with_nested_flow_client(
+                EvaluationAuthority::local(&kernel.authority_snapshot()),
                 &parent,
                 request,
                 &mut NoopNestedFlowClient,
@@ -101,7 +103,7 @@ fn failed_approval_reservation_releases_runtime_custody_when_the_budget_reverse_
         assert_eq!(invocations.load(Ordering::SeqCst), 0);
         let response = response?;
         assert_eq!(response.verdict, Verdict::Deny);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response.receipt.verify_signature(&kernel_receipt_key(kernel))?);
         let reason = response.reason.as_deref().ok_or("denial reason")?;
         assert!(
             reason.contains("threshold approval requires a durable admission operation")

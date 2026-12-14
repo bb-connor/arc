@@ -34,8 +34,8 @@ fn channel_terminal_projection_rebases_immutable_evidence_over_a_later_checkpoin
         .ok_or(AdmissionOperationError::TerminalProjectionBindingMismatch)?;
     later_view.checkpoint_digest = channel_digest("terminal-later-rebase-checkpoint");
     later_view.observed_at = 1_700;
-    later_view.seal(&Keypair::from_seed(&[61; 32]))?;
-    let later_view = verify_economic_state_view(later_view, &anchor_pins())?;
+    later_view.seal(&anchor_signer(), &anchor_pins()?)?;
+    let later_view = verify_economic_state_view(later_view, &anchor_pins()?)?;
     let issued_at = 1_701;
     let transition = compose_channel_terminal_transition(
         fixture.base.advance.open(),
@@ -74,6 +74,7 @@ fn channel_terminal_projection_rebases_immutable_evidence_over_a_later_checkpoin
         &fixture.base.receipt,
         &fixture.base.tool_outcome,
         &advance,
+        &original,
     )?;
     assert_eq!(
         obligation.as_ref().map(ObligationProjection::atom),

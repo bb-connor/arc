@@ -85,7 +85,10 @@ fn session_tenant_id_is_stamped_on_tool_call_receipt() {
         "receipt must carry the session-derived tenant tag"
     );
     // Signature must still verify with the tenant tag included in the body.
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
 }
 
 #[test]
@@ -96,27 +99,34 @@ fn request_keyed_tenant_scope_survives_missing_thread_local_scope() {
     let _thread_scope = scope_receipt_tenant_id(None);
 
     let receipt = kernel
-        .build_and_sign_receipt(ReceiptParams {
-            request_id: Some("req-tenant-map"),
-            capability_id: "cap-tenant-map",
-            tool_name: "read_file",
-            server_id: "srv-a",
-            decision: Decision::Allow,
-            action: ToolCallAction::from_parameters(serde_json::json!({
-                "path": "/app/src/main.rs",
-            }))
-            .unwrap(),
-            content_hash: chio_core::crypto::sha256_hex(b"tenant-map-content"),
-            canonical_content: b"tenant-map-content".to_vec(),
-            metadata: None,
-            timestamp: 1_700_000_100,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })
+        .build_and_sign_receipt(
+            &kernel.authority_snapshot(),
+            None,
+            ReceiptParams {
+                request_id: Some("req-tenant-map"),
+                capability_id: "cap-tenant-map",
+                subject: None,
+                tool_name: "read_file",
+                server_id: "srv-a",
+                decision: Decision::Allow,
+                action: ToolCallAction::from_parameters(serde_json::json!({
+                    "path": "/app/src/main.rs",
+                }))
+                .unwrap(),
+                content_hash: chio_core::crypto::sha256_hex(b"tenant-map-content"),
+                canonical_content: b"tenant-map-content".to_vec(),
+                metadata: None,
+                timestamp: 1_700_000_100,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )
         .unwrap();
 
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-map"));
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
 }
 
 #[test]
@@ -271,23 +281,28 @@ fn production_build_and_sign_refuses_render_a_sign_b() {
     let content_a = b"content-A-shown-to-the-human".to_vec();
     let forged_hash_b = chio_core::crypto::sha256_hex(b"content-B-secretly-signed");
 
-    let result = kernel.build_and_sign_receipt(ReceiptParams {
-        request_id: None,
-        capability_id: "cap-wysiwys",
-        tool_name: "read_file",
-        server_id: "srv-a",
-        decision: Decision::Allow,
-        action: ToolCallAction::from_parameters(serde_json::json!({
-            "path": "/app/src/main.rs",
-        }))
-        .unwrap(),
-        content_hash: forged_hash_b,
-        canonical_content: content_a,
-        metadata: None,
-        timestamp: 1_700_000_200,
-        trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-        tenant_id: None,
-    });
+    let result = kernel.build_and_sign_receipt(
+        &kernel.authority_snapshot(),
+        None,
+        ReceiptParams {
+            request_id: None,
+            capability_id: "cap-wysiwys",
+            subject: None,
+            tool_name: "read_file",
+            server_id: "srv-a",
+            decision: Decision::Allow,
+            action: ToolCallAction::from_parameters(serde_json::json!({
+                "path": "/app/src/main.rs",
+            }))
+            .unwrap(),
+            content_hash: forged_hash_b,
+            canonical_content: content_a,
+            metadata: None,
+            timestamp: 1_700_000_200,
+            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+            tenant_id: None,
+        },
+    );
 
     let error = result.expect_err(
         "production build_and_sign_receipt MUST refuse a content_hash that was not \
@@ -310,28 +325,35 @@ fn production_build_and_sign_accepts_matching_content_hash() {
     let content_hash = chio_core::crypto::sha256_hex(&content);
 
     let receipt = kernel
-        .build_and_sign_receipt(ReceiptParams {
-            request_id: None,
-            capability_id: "cap-wysiwys-ok",
-            tool_name: "read_file",
-            server_id: "srv-a",
-            decision: Decision::Allow,
-            action: ToolCallAction::from_parameters(serde_json::json!({
-                "path": "/app/src/main.rs",
-            }))
-            .unwrap(),
-            content_hash: content_hash.clone(),
-            canonical_content: content,
-            metadata: None,
-            timestamp: 1_700_000_201,
-            trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: None,
-        })
+        .build_and_sign_receipt(
+            &kernel.authority_snapshot(),
+            None,
+            ReceiptParams {
+                request_id: None,
+                capability_id: "cap-wysiwys-ok",
+                subject: None,
+                tool_name: "read_file",
+                server_id: "srv-a",
+                decision: Decision::Allow,
+                action: ToolCallAction::from_parameters(serde_json::json!({
+                    "path": "/app/src/main.rs",
+                }))
+                .unwrap(),
+                content_hash: content_hash.clone(),
+                canonical_content: content,
+                metadata: None,
+                timestamp: 1_700_000_201,
+                trust_level: chio_core::receipt::kinds::TrustLevel::default(),
+                tenant_id: None,
+            },
+        )
         .expect("honest content_hash must sign on the production path");
 
     assert_eq!(receipt.content_hash, content_hash);
     assert!(
-        receipt.verify_integrity_embedded_key().unwrap(),
+        receipt
+            .verify_signature(&kernel_receipt_key(&kernel))
+            .unwrap(),
         "production WYSIWYS-signed receipt must verify"
     );
 }

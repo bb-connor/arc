@@ -1,10 +1,28 @@
 use super::*;
-use chio_core_types::crypto::{AuthorityRole, KeySet, RoleKeyResolver, RoleSigner};
+use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+use chio_core::capability::attenuation::DelegationParent;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet, RoleKeyResolver, RoleSigner};
 
 #[test]
 fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut kernel = make_kernel(make_config());
+    // Keep the Receipt key in the test's hands, distinct from the Capability
+    // slot, then present a token that the Receipt key signed as an issuer.
+    let receipt_key = Arc::new(make_keypair());
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    let mut config = make_config();
+    config.authorities = Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, receipt_key.clone()),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: fresh(AuthorityRole::Capability),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?);
+    let mut kernel = make_kernel(config);
     let effects = std::sync::Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(SideEffectServer::new(
         "srv-a",
@@ -12,13 +30,19 @@ fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
         effects.clone(),
     )));
     let subject = make_keypair();
-    let capability = make_capability(
+    let issued = make_capability(
         &kernel,
         &subject,
         make_scope(vec![make_grant("srv-a", "read_file")]),
         300,
     );
-    kernel.set_capability_authority(Box::new(LocalCapabilityAuthority::new(make_keypair())));
+    let mut body = issued.body();
+    body.id = "cap-signed-by-receipt-key".to_string();
+    body.issuer = receipt_key.public_key().id();
+    let capability = CapabilityToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, receipt_key.clone()),
+    )?;
     let response = kernel.evaluate_tool_call_blocking(&make_request(
         "receipt-key-is-not-issuer",
         &capability,
@@ -33,7 +57,9 @@ fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
         .as_deref()
         .is_some_and(|reason| reason.contains("not found among trusted")
             || reason.contains("not a trusted CA")));
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&receipt_key.public_key())?);
     Ok(())
 }
 
@@ -41,7 +67,9 @@ fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
 fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now = current_unix_timestamp();
-    let issuer = make_keypair();
+    let issuer = Arc::new(make_keypair());
+    let issuer_pin = issuer.public_key();
+    let issuer_signer = RoleSigner::new(AuthorityRole::Capability, issuer.clone());
     let root_subject = make_keypair();
     let delegatee = make_keypair();
     let remote_key = make_keypair();
@@ -50,48 +78,66 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
     let mut root_grant = make_grant("srv-a", "read_file");
     root_grant.operations.push(Operation::Delegate);
     let root_scope = make_scope(vec![root_grant]);
+    let trusted_scope_hash = scope_hash(&root_scope)?;
     let root = CapabilityToken::sign_aggregate_family_root(
         CapabilityTokenBody {
             id: "cap-hosted-aggregate-root".to_string(),
-            issuer: issuer.public_key(),
-            subject: root_subject.public_key(),
-            scope: root_scope,
+            issuer: issuer_pin.id(),
+            subject: root_subject.public_key().id(),
+            scope: root_scope.clone(),
             issued_at: now.saturating_sub(1),
             expires_at: now.saturating_add(300),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
         4,
-        &issuer,
+        &issuer_signer,
     )?;
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let receipt = chio_core::capability::attenuation::delegate(
-        &root,
+        DelegationParent {
+            token: &root,
+            issuer_key: &issuer_pin,
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &child_scope,
-        &root_subject,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(root_subject.clone())),
         &delegatee.public_key(),
         chio_core_types::ScopeAttenuation::empty(),
         now,
         [13_u8; 16],
     )?;
-    let child = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-hosted-aggregate-child".to_string(),
-            issuer: issuer.public_key(),
-            subject: delegatee.public_key(),
-            scope: child_scope,
-            issued_at: now,
-            expires_at: now.saturating_add(200),
-            delegation_chain: receipt.complete_chain(),
-            aggregate_invocation_budget: root.aggregate_invocation_budget.clone(),
+    let proof = AttenuationProof {
+        parent_scope_hash: trusted_scope_hash.clone(),
+        child_scope_hash: scope_hash(&child_scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&root_scope, &child_scope)?,
+    };
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "cap-hosted-aggregate-child".to_string(),
+                issuer: issuer_pin.id(),
+                subject: delegatee.public_key().id(),
+                scope: child_scope,
+                issued_at: now,
+                expires_at: now.saturating_add(200),
+                delegation_chain: receipt.complete_chain(),
+                aggregate_invocation_budget: root.aggregate_invocation_budget.clone(),
+            },
+            caveats: Vec::new(),
+            scope_attenuations: Vec::new(),
+            attenuation_proof: proof,
+            budget_share_bps: None,
         },
-        &issuer,
+        KeySet::from_untrusted_keys([root_subject.public_key()])?,
+        &issuer_signer,
     )?;
     let mut wrong_root_body = root.body();
     wrong_root_body.id = "cap-hosted-aggregate-wrong-root".to_string();
-    wrong_root_body.subject = make_keypair().public_key();
+    wrong_root_body.subject = make_keypair().public_key().id();
     wrong_root_body.aggregate_invocation_budget = None;
-    let wrong_root = CapabilityToken::sign_aggregate_family_root(wrong_root_body, 4, &issuer)?;
+    let wrong_root =
+        CapabilityToken::sign_aggregate_family_root(wrong_root_body, 4, &issuer_signer)?;
 
     let mut capabilities = chio_core::capability::features::CapabilityNegotiation::v1_default();
     capabilities.features.insert(
@@ -107,32 +153,37 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
         capabilities,
         ladder_manifest_ref: None,
     };
-    let make_hosted_kernel = || {
-        let mut config = make_config();
-        config.keypair = issuer.clone();
-        make_kernel(config).with_federation_peers(vec![peer.clone()])
+    let make_hosted_kernel = || -> Result<ChioKernel, Box<dyn std::error::Error>> {
+        let config = hosted_family_config(&issuer, &trusted_scope_hash, None)?;
+        Ok(make_kernel(config).with_federation_peers(vec![peer.clone()]))
     };
 
     let valid_path = unique_receipt_db_path("chio-hosted-aggregate-valid-root");
     let valid_store = SqliteReceiptStore::open(&valid_path)?;
     valid_store.record_capability_snapshot(&root, None)?;
     drop(valid_store);
-    let mut valid_kernel = make_hosted_kernel();
+    let mut valid_kernel = make_hosted_kernel()?;
     valid_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&valid_path)?))?;
     valid_kernel
-        .verify_capability_full_pre_admit(&child, Some(remote_kernel_id), now)
+        .verify_capability_full_pre_admit(
+            &valid_kernel.authority_snapshot(),
+            &child,
+            Some(remote_kernel_id),
+            now,
+        )
         .map_err(std::io::Error::other)?;
 
     let missing_path = unique_receipt_db_path("chio-hosted-aggregate-missing-root");
-    let mut missing_kernel = make_hosted_kernel();
+    let mut missing_kernel = make_hosted_kernel()?;
     missing_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&missing_path)?))?;
     let missing_error = match missing_kernel.verify_capability_full_pre_admit(
+        &missing_kernel.authority_snapshot(),
         &child,
         Some(remote_kernel_id),
         now,
     ) {
         Err(error) => error,
-        Ok(()) => {
+        Ok(_) => {
             return Err(std::io::Error::other("missing signed root lineage was accepted").into());
         }
     };
@@ -146,18 +197,19 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
         params![serde_json::to_string(&wrong_root)?, root.id],
     )?;
     drop(mismatch_store);
-    let mut mismatch_kernel = make_hosted_kernel();
+    let mut mismatch_kernel = make_hosted_kernel()?;
     mismatch_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&mismatch_path)?))?;
-    let mismatch_error =
-        match mismatch_kernel.verify_capability_full_pre_admit(&child, Some(remote_kernel_id), now)
-        {
-            Err(error) => error,
-            Ok(()) => {
-                return Err(
-                    std::io::Error::other("mismatched signed root lineage was accepted").into(),
-                );
-            }
-        };
+    let mismatch_error = match mismatch_kernel.verify_capability_full_pre_admit(
+        &mismatch_kernel.authority_snapshot(),
+        &child,
+        Some(remote_kernel_id),
+        now,
+    ) {
+        Err(error) => error,
+        Ok(_) => {
+            return Err(std::io::Error::other("mismatched signed root lineage was accepted").into());
+        }
+    };
     assert!(mismatch_error.contains("does not match requested root"));
 
     for path in [valid_path, missing_path, mismatch_path] {
@@ -170,7 +222,9 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
 fn hosted_cumulative_family_requires_matching_signed_root_lineage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now = current_unix_timestamp();
-    let issuer = make_keypair();
+    let issuer = Arc::new(make_keypair());
+    let issuer_pin = issuer.public_key();
+    let issuer_signer = RoleSigner::new(AuthorityRole::Capability, issuer.clone());
     let root_subject = make_keypair();
     let delegatee = make_keypair();
     let remote_key = make_keypair();
@@ -197,15 +251,23 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
         .push(cumulative_constraint(100, None));
     let root_body = CapabilityTokenBody {
         id: "cap-hosted-cumulative-root".to_string(),
-        issuer: issuer.public_key(),
-        subject: root_subject.public_key(),
+        issuer: issuer_pin.id(),
+        subject: root_subject.public_key().id(),
         scope: make_scope(vec![root_grant]),
         issued_at: now.saturating_sub(1),
         expires_at: now.saturating_add(300),
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    let root = CapabilityToken::sign_cumulative_approval_family_root(root_body.clone(), &issuer)?;
+    let root =
+        CapabilityToken::sign_cumulative_approval_family_root(root_body.clone(), &issuer_signer)?;
+    // Pin the signed root's bound policy independently of the child.
+    let trusted_scope_hash = scope_hash(&root.scope)?;
+    let parent = DelegationParent {
+        token: &root,
+        issuer_key: &issuer_pin,
+        trusted_scope_hash: &trusted_scope_hash,
+    };
     let binding = root
         .scope
         .grants
@@ -220,31 +282,33 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
         .push(cumulative_constraint(80, Some(binding)));
     let child_scope = make_scope(vec![child_grant]);
     let receipt = chio_core::capability::attenuation::delegate(
-        &root,
+        parent,
         &child_scope,
-        &root_subject,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(root_subject.clone())),
         &delegatee.public_key(),
         chio_core_types::ScopeAttenuation::empty(),
         now,
         [15_u8; 16],
     )?;
-    let child = CapabilityToken::sign(
+    let child = CapabilityToken::sign_cumulative_descendant(
         CapabilityTokenBody {
             id: "cap-hosted-cumulative-child".to_string(),
-            issuer: issuer.public_key(),
-            subject: delegatee.public_key(),
+            issuer: issuer_pin.id(),
+            subject: delegatee.public_key().id(),
             scope: child_scope,
             issued_at: now,
             expires_at: now.saturating_add(200),
             delegation_chain: receipt.complete_chain(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        KeySet::from_untrusted_keys([root_subject.public_key()])?,
+        parent,
+        &issuer_signer,
     )?;
     let mut wrong_root_body = root_body;
-    wrong_root_body.subject = make_keypair().public_key();
+    wrong_root_body.subject = make_keypair().public_key().id();
     let wrong_root =
-        CapabilityToken::sign_cumulative_approval_family_root(wrong_root_body, &issuer)?;
+        CapabilityToken::sign_cumulative_approval_family_root(wrong_root_body, &issuer_signer)?;
 
     let mut capabilities = chio_core::capability::features::CapabilityNegotiation::v1_default();
     capabilities.features.insert(
@@ -260,28 +324,43 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
         capabilities,
         ladder_manifest_ref: None,
     };
-    let make_hosted_kernel = || {
-        let mut config = make_config();
-        config.keypair = issuer.clone();
+    // The origin cosigns with its own DSSE key. The host enrolls that key
+    // beside the origin identity; neither is any local slot key.
+    let origin_dsse = Arc::new(make_keypair());
+    let federation = HostedFederation {
+        kernel_id: remote_kernel_id,
+        identity: remote_key.public_key(),
+        origin_dsse: origin_dsse.public_key(),
+        local_dsse: Arc::new(make_keypair()),
+        receipt: Arc::new(make_keypair()),
+    };
+    let make_hosted_kernel = || -> Result<ChioKernel, Box<dyn std::error::Error>> {
+        let config = hosted_family_config(&issuer, &trusted_scope_hash, Some(&federation))?;
         let mut kernel = make_kernel(config).with_federation_peers(vec![peer.clone()]);
         kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
         kernel.set_federation_cosigner(std::sync::Arc::new(
             chio_federation::bilateral::InProcessCoSigner::new(
                 remote_kernel_id,
-                remote_key.clone(),
-                issuer.public_key(),
-            ),
+                RoleSigner::new(AuthorityRole::ExemptDsse, origin_dsse.clone()),
+                federation.local_dsse.public_key(),
+                federation.receipt.public_key(),
+            )?,
         ));
-        kernel
+        Ok(kernel)
     };
 
     let valid_path = unique_receipt_db_path("chio-hosted-cumulative-valid-root");
     let valid_store = SqliteReceiptStore::open(&valid_path)?;
     valid_store.record_capability_snapshot(&root, None)?;
     drop(valid_store);
-    let mut valid_kernel = make_hosted_kernel();
+    let mut valid_kernel = make_hosted_kernel()?;
     valid_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&valid_path)?))?;
-    valid_kernel.verify_capability_full_pre_admit(&child, Some(remote_kernel_id), now)?;
+    valid_kernel.verify_capability_full_pre_admit(
+        &valid_kernel.authority_snapshot(),
+        &child,
+        Some(remote_kernel_id),
+        now,
+    )?;
     let mut valid_request =
         make_request("req-hosted-cumulative-valid", &child, "read_file", "srv-a");
     valid_request.federated_origin_kernel_id = Some(remote_kernel_id.to_string());
@@ -294,10 +373,15 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
     );
 
     let missing_path = unique_receipt_db_path("chio-hosted-cumulative-missing-root");
-    let mut missing_kernel = make_hosted_kernel();
+    let mut missing_kernel = make_hosted_kernel()?;
     missing_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&missing_path)?))?;
     let missing_error = missing_kernel
-        .verify_capability_full_pre_admit(&child, Some(remote_kernel_id), now)
+        .verify_capability_full_pre_admit(
+            &missing_kernel.authority_snapshot(),
+            &child,
+            Some(remote_kernel_id),
+            now,
+        )
         .expect_err("missing cumulative root lineage must fail closed");
     assert!(missing_error.contains("missing signed capability root snapshot"));
     let mut missing_request = make_request(
@@ -323,10 +407,15 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
         params![serde_json::to_string(&wrong_root)?, root.id],
     )?;
     drop(mismatch_store);
-    let mut mismatch_kernel = make_hosted_kernel();
+    let mut mismatch_kernel = make_hosted_kernel()?;
     mismatch_kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(&mismatch_path)?))?;
     let mismatch_error = mismatch_kernel
-        .verify_capability_full_pre_admit(&child, Some(remote_kernel_id), now)
+        .verify_capability_full_pre_admit(
+            &mismatch_kernel.authority_snapshot(),
+            &child,
+            Some(remote_kernel_id),
+            now,
+        )
         .expect_err("mismatched cumulative root lineage must fail closed");
     assert!(mismatch_error.contains("does not originate from the authenticated root"));
     let mut mismatch_request = make_request(
@@ -348,6 +437,63 @@ fn hosted_cumulative_family_requires_matching_signed_root_lineage(
         let _ = std::fs::remove_file(path);
     }
     Ok(())
+}
+
+/// The origin peer a hosted kernel enrolls for DSSE cosigning, with the
+/// host's own DSSE and Receipt keys kept outside the origin's custody.
+struct HostedFederation {
+    kernel_id: &'static str,
+    identity: PublicKey,
+    origin_dsse: PublicKey,
+    local_dsse: Arc<Keypair>,
+    receipt: Arc<Keypair>,
+}
+
+/// Install the family issuer as the hosted kernel's Capability slot and pin
+/// the root policy independently of every token presented to the kernel.
+fn hosted_family_config(
+    issuer: &Arc<Keypair>,
+    trusted_scope_hash: &str,
+    federation: Option<&HostedFederation>,
+) -> Result<KernelConfig, Box<dyn std::error::Error>> {
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    let mut config = make_config();
+    let spec = KernelAuthoritiesSpec {
+        receipt: federation.map_or_else(
+            || fresh(AuthorityRole::Receipt),
+            |federation| RoleSigner::new(AuthorityRole::Receipt, federation.receipt.clone()),
+        ),
+        dispatch: fresh(AuthorityRole::Dispatch),
+        capability: RoleSigner::new(AuthorityRole::Capability, issuer.clone()),
+        checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+        finding_pool: None,
+        exempt_dsse: federation.map(|federation| {
+            RoleSigner::new(AuthorityRole::ExemptDsse, federation.local_dsse.clone())
+        }),
+    };
+    config.authorities = Arc::new(match federation {
+        Some(federation) => KernelAuthorities::new(spec, AuthorityProfile::CheckpointingFederated)?
+            .with_federation_peer(
+                federation.kernel_id.into(),
+                federation.identity.clone(),
+                federation.origin_dsse.clone(),
+            )?,
+        None => KernelAuthorities::new(spec, AuthorityProfile::Checkpointing)?,
+    });
+    if let Some(federation) = federation {
+        for (role, key) in [
+            (AuthorityRole::FederationIdentity, federation.identity.clone()),
+            (AuthorityRole::ExemptDsse, federation.origin_dsse.clone()),
+        ] {
+            let keys = KeySet::from_untrusted_keys([key])?;
+            assert!(config.verify_only_keys.insert(role, keys).is_none());
+        }
+    }
+    assert!(config
+        .capability_trust_roots
+        .insert(issuer.public_key().id(), trusted_scope_hash.to_string())
+        .is_none());
+    Ok(config)
 }
 
 #[test]
@@ -560,18 +706,18 @@ fn issue_and_use_capability() {
 }
 
 struct FixedIssuanceAuthority {
-    signer: Keypair,
+    signer: Arc<Keypair>,
     current_issuer: PublicKey,
     substitute_subject: bool,
 }
 
 impl CapabilityAuthority for FixedIssuanceAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, KernelError> {
-        Ok(self.current_issuer.clone())
+    fn authority_key_id(&self) -> Result<KeyId, KernelError> {
+        Ok(self.current_issuer.id())
     }
 
-    fn trusted_public_keys(&self) -> Vec<PublicKey> {
-        vec![self.signer.public_key(), self.current_issuer.clone()]
+    fn trusted_key_ids(&self) -> Vec<KeyId> {
+        vec![self.signer.public_key().id(), self.current_issuer.id()]
     }
 
     fn issue_capability(
@@ -583,11 +729,11 @@ impl CapabilityAuthority for FixedIssuanceAuthority {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-kernel-substitution".to_string(),
-                issuer: self.signer.public_key(),
+                issuer: self.signer.public_key().id(),
                 subject: if self.substitute_subject {
-                    Keypair::generate().public_key()
+                    Keypair::generate().public_key().id()
                 } else {
-                    subject.clone()
+                    subject.id()
                 },
                 scope,
                 issued_at: 100,
@@ -595,24 +741,45 @@ impl CapabilityAuthority for FixedIssuanceAuthority {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &self.signer,
+            &RoleSigner::new(AuthorityRole::Capability, self.signer.clone()),
         )
         .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
 }
 
+/// The kernel no longer installs a pluggable issuer; it issues only through
+/// its Capability slot. Apply the same response check the kernel applies to
+/// that slot's output, pinned to the authority's current issuer.
+fn issue_through_kernel_response_check(
+    authority: &FixedIssuanceAuthority,
+    subject: &PublicKey,
+) -> Result<CapabilityToken, KernelError> {
+    let scope = ChioScope::default();
+    let capability = authority.issue_capability(subject, scope.clone(), 60)?;
+    crate::validate_issued_capability_response_with_binding_at(
+        &capability,
+        subject,
+        &scope,
+        60,
+        &authority.current_issuer,
+        100,
+        crate::authority::DEFAULT_CAPABILITY_ISSUANCE_CLOCK_SKEW_SECONDS,
+        None,
+    )?;
+    Ok(capability)
+}
+
 #[test]
 fn kernel_rejects_trusted_signed_issuance_substitution() {
-    let mut kernel = make_kernel(make_config());
-    let signer = Keypair::generate();
-    kernel.set_capability_authority(Box::new(FixedIssuanceAuthority {
+    let signer = Arc::new(Keypair::generate());
+    let authority = FixedIssuanceAuthority {
         current_issuer: signer.public_key(),
         signer,
         substitute_subject: true,
-    }));
+    };
     let requested_subject = Keypair::generate().public_key();
 
-    let result = kernel.issue_capability(&requested_subject, ChioScope::default(), 60);
+    let result = issue_through_kernel_response_check(&authority, &requested_subject);
 
     assert!(matches!(
         result,
@@ -622,15 +789,13 @@ fn kernel_rejects_trusted_signed_issuance_substitution() {
 
 #[test]
 fn kernel_rejects_historical_issuance_key() {
-    let mut kernel = make_kernel(make_config());
-    kernel.set_capability_authority(Box::new(FixedIssuanceAuthority {
-        signer: Keypair::generate(),
+    let authority = FixedIssuanceAuthority {
+        signer: Arc::new(Keypair::generate()),
         current_issuer: Keypair::generate().public_key(),
         substitute_subject: false,
-    }));
+    };
 
-    let result =
-        kernel.issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60);
+    let result = issue_through_kernel_response_check(&authority, &Keypair::generate().public_key());
 
     assert!(matches!(result, Err(KernelError::UntrustedIssuer)));
 }
@@ -1480,11 +1645,12 @@ fn delegated_tool_call_with_scope_escalation_denies() {
     let link_timestamp = current_unix_timestamp();
     let link = make_chain_bound_delegation_link(
         &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
+        child_kp.public_key().id(),
         &parent_scope,
         link_timestamp,
-    );
+    )
+    .unwrap();
     let child = make_chain_bound_plain_capability(
         &kernel,
         "cap-escalated-child",
@@ -1602,23 +1768,29 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
 
     let root_to_parent = make_chain_bound_delegation_link(
         &root.id,
-        &root_kp,
-        &parent_kp.public_key(),
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(root_kp.clone())),
+        parent_kp.public_key().id(),
         &delegable_scope,
         current_unix_timestamp(),
-    );
-    let parent = CapabilityToken::sign(
+    )
+    .unwrap();
+    let snapshot = kernel.authority_snapshot();
+    let parent = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "cap-max-depth-parent".to_string(),
-            issuer: kernel.config.keypair.public_key(),
-            subject: parent_kp.public_key(),
+            issuer: snapshot
+                .authorities()
+                .key_id(AuthorityRole::Capability)
+                .unwrap(),
+            subject: parent_kp.public_key().id(),
             scope: delegable_scope.clone(),
             issued_at: current_unix_timestamp(),
             expires_at: current_unix_timestamp() + 300,
             delegation_chain: vec![root_to_parent.clone()],
             aggregate_invocation_budget: None,
         },
-        &kernel.config.keypair,
+        KeySet::from_untrusted_keys([root_kp.public_key()]).unwrap(),
+        snapshot.authorities().capability(),
     )
     .unwrap();
     seed_store
@@ -1637,11 +1809,12 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
     let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let parent_to_child = make_chain_bound_delegation_link(
         &parent.id,
-        &parent_kp,
-        &child_kp.public_key(),
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
+        child_kp.public_key().id(),
         &delegable_scope,
         current_unix_timestamp(),
-    );
+    )
+    .unwrap();
     let child = make_chain_bound_plain_capability(
         &kernel,
         "cap-max-depth-child",
