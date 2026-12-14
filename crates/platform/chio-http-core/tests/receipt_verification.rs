@@ -162,7 +162,9 @@ fn receipt_verification_uses_the_resolved_key_not_the_embedded_key() -> TestResu
     let keys = receipt_keys()?;
     // A valid signature by the key the receipt embeds is refused when that key is not pinned.
     let self_signed = signed(&stranger(), "self-signed")?;
-    assert!(self_signed.verify_integrity_embedded_key()?);
+    let stranger_pin =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, stranger().public_key())])?;
+    verify_http_receipt(&self_signed, &stranger_pin)?;
     assert!(matches!(
         verify_http_receipt(&self_signed, &keys),
         Err(ReceiptVerifyError::UntrustedSigner)

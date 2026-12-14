@@ -9,6 +9,7 @@ use chio_core_types::capability::{
     token::{CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
 use chio_core_types::crypto::sha256_hex;
+use chio_core_types::DisjointRoleKeys;
 
 use chio_test_support::prelude::*;
 
@@ -1610,7 +1611,14 @@ fn deny_by_default_requires_matching_tool_grant() {
 }
 #[test]
 fn sign_transport_deny_receipt_signs_final_scope_deny() {
-    let authority = authority();
+    let receipt_key = Keypair::generate();
+    let mut signers = role_signers();
+    signers.receipt = role_signer(AuthorityRole::Receipt, &receipt_key);
+    let authority = ephemeral_builder()
+        .build(signers, "policy-hash".to_string())
+        .test_unwrap();
+    let pinned = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_key.public_key())])
+        .test_unwrap();
     let verdict = Verdict::deny_with_status(
         "request body exceeds limit",
         "chio_tower_request_body_limit_guard",
@@ -1627,7 +1635,7 @@ fn sign_transport_deny_receipt_signs_final_scope_deny() {
         })
         .test_unwrap();
 
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(crate::verify_http_receipt(&receipt, &pinned).is_ok());
     assert!(receipt.is_denied());
     assert_eq!(receipt.response_status, 413);
     assert_eq!(receipt.request_id, "req-transport-deny");

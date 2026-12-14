@@ -1302,10 +1302,10 @@ fn validate_capability_token(
     let Some(pinned) = trusted_issuers.iter().find(|key| key.id() == token.issuer) else {
         return Err("capability issuer is not trusted".to_string().into());
     };
-    let signature_valid = token
+    let verified = token
         .verify_signature(pinned)
         .map_err(|e| format!("capability signature verification failed: {e}"))?;
-    if !signature_valid {
+    if !verified {
         return Err("capability signature verification failed"
             .to_string()
             .into());

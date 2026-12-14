@@ -324,18 +324,35 @@ impl ChioEvaluator {
     }
 }
 
-/// Fresh Receipt and Dispatch signers; `capability` holds the Capability
-/// slot, so tokens it signs are the authority's own.
+#[cfg(test)]
+fn test_receipt_key() -> chio_core_types::crypto::Keypair {
+    chio_core_types::crypto::Keypair::from_seed(&[0x5a; 32])
+}
+
+/// Signers for a test authority: the shared test Receipt key, a fresh
+/// Dispatch key, and `capability` in the Capability slot, so tokens it signs
+/// are the authority's own.
 #[cfg(test)]
 pub(crate) fn test_signers(capability: &chio_core_types::crypto::Keypair) -> HttpAuthoritySigners {
     use chio_core_types::crypto::Keypair;
     let signer =
         |role, keypair: &Keypair| RoleSigner::new(role, std::sync::Arc::new(keypair.clone()));
     HttpAuthoritySigners {
-        receipt: signer(AuthorityRole::Receipt, &Keypair::generate()),
+        receipt: signer(AuthorityRole::Receipt, &test_receipt_key()),
         dispatch: signer(AuthorityRole::Dispatch, &Keypair::generate()),
         capability: signer(AuthorityRole::Capability, capability),
     }
+}
+
+/// Verifies `receipt` under the pinned test Receipt key, never the key the
+/// receipt carries.
+#[cfg(test)]
+pub(crate) fn test_receipt_verifies(receipt: &HttpReceipt) -> bool {
+    chio_core_types::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        test_receipt_key().public_key(),
+    )])
+    .is_ok_and(|keys| chio_http_core::verify_http_receipt(receipt, &keys).is_ok())
 }
 
 fn extract_presented_capability<'a>(
@@ -646,10 +663,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("evaluation failed: {e}"));
 
         assert!(result.verdict.is_allowed());
-        assert!(result
-            .receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&result.receipt));
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -814,14 +828,17 @@ mod tests {
         .allow_ephemeral(true)
         .build()?;
 
-        // A receipt signed by a different kernel keypair carries a foreign
-        // kernel_key, so converting it under the sink keypair cannot produce a
+        // A receipt signed by a different kernel Receipt key carries a foreign
+        // kernel_key, so converting it under the sink signer cannot produce a
         // signed core receipt.
-        let foreign_evaluator = ChioEvaluator::new_ephemeral(
-            test_signers(&Keypair::generate()),
-            "foreign-policy".to_string(),
-        )
-        .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
+        let mut foreign_signers = test_signers(&Keypair::generate());
+        foreign_signers.receipt = RoleSigner::new(
+            AuthorityRole::Receipt,
+            std::sync::Arc::new(Keypair::generate()),
+        );
+        let foreign_evaluator =
+            ChioEvaluator::new_ephemeral(foreign_signers, "foreign-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let foreign = evaluate(
             &foreign_evaluator,
             "GET",
@@ -866,10 +883,7 @@ mod tests {
 
         assert!(result.verdict.is_denied());
         assert_eq!(result.receipt.response_status, 403);
-        assert!(result
-            .receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&result.receipt));
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -1141,8 +1155,6 @@ mod tests {
             http_status_scope(receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_FINAL)
         );
-        assert!(receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&receipt));
     }
 }

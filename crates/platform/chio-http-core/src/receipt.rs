@@ -23,8 +23,8 @@ use chio_core_types::receipt::{
     receipt_body_ref,
 };
 use chio_core_types::{
-    canonical_json_bytes, ensure_schema_role, sha256_hex, Error, Hash, KeyId, RoleKeyResolver,
-    Sha256State,
+    canonical_json_bytes, ensure_schema_role, sha256_hex, DisjointRoleKeys, Error, Hash, KeyId,
+    RoleKeyResolver, Sha256State,
 };
 
 use crate::method::HttpMethod;
@@ -263,30 +263,6 @@ impl HttpReceipt {
         }
     }
 
-    /// Verify the receipt signature against the embedded kernel key.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> chio_core_types::Result<bool> {
-        let body = self.body();
-        if body.validate_authority_semantics().is_err() {
-            return Ok(false);
-        }
-        if compute_http_receipt_id(&body)? != self.id {
-            return Ok(false);
-        }
-        match verify_wrapped(
-            &self.kernel_key,
-            CHIO_HTTP_RECEIPT_SCHEMA,
-            &body,
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
     /// Recompute the content-addressed HTTP receipt id.
     pub fn recompute_id(&self) -> chio_core_types::Result<String> {
         compute_http_receipt_id(&self.body())
@@ -368,7 +344,9 @@ impl HttpReceipt {
     /// signed by the same Receipt-role signer that signed this receipt.
     pub fn to_chio_receipt(&self, signer: &RoleSigner) -> chio_core_types::Result<ChioReceipt> {
         ensure_receipt_role(signer)?;
-        if !self.verify_integrity_embedded_key()? || signer.public_key()? != self.kernel_key {
+        // Verify under the signer's own key, never the key the receipt carries.
+        let own = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, signer.public_key()?)])?;
+        if verify_http_receipt(self, &own).is_err() {
             return Err(chio_core_types::Error::InvalidSignature(
                 "HTTP evidence projection requires an authentic receipt and its matching signer"
                     .into(),
@@ -377,24 +355,29 @@ impl HttpReceipt {
         ChioReceipt::sign(self.chio_receipt_body()?, signer)
     }
 
-    /// Verify both signatures, signer equality, and the complete canonical projection.
-    /// Signer trust must be established separately.
+    /// Verify both signatures under the Receipt key `keys` pins for the
+    /// projected signer, signer equality, and the complete canonical projection.
     pub fn verify_chio_receipt_projection(
         &self,
         projected: &ChioReceipt,
+        keys: &dyn RoleKeyResolver,
     ) -> chio_core_types::Result<bool> {
-        if self.kernel_key.id() != projected.signer || !self.verify_integrity_embedded_key()? {
+        if self.kernel_key.id() != projected.signer {
             return Ok(false);
         }
-        if !projected
-            .verify_signature(&self.kernel_key)
-            .map_err(|error| {
-                chio_core_types::Error::InvalidSignature(format!(
+        match verify_http_receipt(self, keys) {
+            Ok(_) => {}
+            Err(ReceiptVerifyError::Canonical(error)) => return Err(error),
+            Err(_) => return Ok(false),
+        }
+        match verify_chio_receipt(projected, keys) {
+            Ok(_) => {}
+            Err(ReceiptVerifyError::Canonical(error)) => {
+                return Err(chio_core_types::Error::InvalidSignature(format!(
                     "HTTP evidence outer signature verification failed: {error}"
-                ))
-            })?
-        {
-            return Ok(false);
+                )))
+            }
+            Err(_) => return Ok(false),
         }
         let expected = prepare_receipt_body_for_signing(self.chio_receipt_body()?)?;
         Ok(canonical_json_bytes(&expected)? == canonical_json_bytes(&projected.body())?)
@@ -531,7 +514,9 @@ pub fn verify_http_receipt<'a>(
     if compute_http_receipt_id(&body).map_err(ReceiptVerifyError::Canonical)? != receipt.id {
         return Err(ReceiptVerifyError::ReceiptIdMismatch);
     }
-    if !is_lower_hex_64(&receipt.content_hash) {
+    // A transport deny receipt carries no request content hash; any hash
+    // present must be lowercase SHA-256 hex.
+    if !receipt.content_hash.is_empty() && !is_lower_hex_64(&receipt.content_hash) {
         return Err(ReceiptVerifyError::ParameterHashMismatch);
     }
     let body_ref = http_receipt_body_ref(receipt).map_err(ReceiptVerifyError::Canonical)?;
@@ -650,6 +635,15 @@ mod tests {
         Keypair::generate()
     }
 
+    fn pinned(keypair: &Keypair) -> DisjointRoleKeys {
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair.public_key())]).test_unwrap()
+    }
+
+    /// Verifies under the test signer's pinned Receipt key.
+    fn verifies(receipt: &HttpReceipt, keypair: &Keypair) -> bool {
+        verify_http_receipt(receipt, &pinned(keypair)).is_ok()
+    }
+
     fn signer(keypair: &Keypair) -> RoleSigner {
         RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()))
     }
@@ -691,7 +685,7 @@ mod tests {
             evidence: vec![],
             response_status: 200,
             timestamp: 1700000000,
-            content_hash: "deadbeef".to_string(),
+            content_hash: sha256_hex(b"request"),
             policy_hash: "cafebabe".to_string(),
             trust_level: TrustLevel::Mediated,
             capability_id: None,
@@ -705,7 +699,7 @@ mod tests {
         let kp = test_keypair();
         let body = sample_body(&kp);
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
         assert!(receipt.is_allowed());
         assert!(!receipt.is_denied());
     }
@@ -718,7 +712,7 @@ mod tests {
         body.response_status = 403;
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
         assert!(receipt.is_denied());
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
     }
 
     #[test]
@@ -752,7 +746,7 @@ mod tests {
             )
             .test_unwrap();
 
-        assert!(!receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(!verifies(&receipt, &kp));
     }
 
     #[test]
@@ -776,7 +770,7 @@ mod tests {
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
         let json = serde_json::to_string(&receipt).test_unwrap();
         let back: HttpReceipt = serde_json::from_str(&json).test_unwrap();
-        assert!(back.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&back, &kp));
     }
 
     #[test]
@@ -796,7 +790,7 @@ mod tests {
             },
         ];
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
         assert_eq!(receipt.evidence.len(), 2);
         assert_eq!(receipt.evidence[0].guard_name, "PolicyGuard");
         assert!(receipt.evidence[0].verdict);
@@ -811,7 +805,7 @@ mod tests {
             "tags": ["production", "v2"]
         }));
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
         let meta = receipt.metadata.as_ref().test_unwrap();
         assert_eq!(meta["trace_id"], "abc123");
     }
@@ -822,11 +816,13 @@ mod tests {
         let mut body = sample_body(&kp);
         body.capability_id = Some("cap-xyz-789".to_string());
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
         assert_eq!(receipt.capability_id.as_deref(), Some("cap-xyz-789"));
         let chio_receipt = receipt.to_chio_receipt(&signer(&kp)).test_unwrap();
         assert_eq!(chio_receipt.capability_id, "cap-xyz-789");
-        assert!(chio_receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(chio_receipt
+            .verify_signature(&kp.public_key())
+            .test_unwrap());
     }
 
     #[test]
@@ -841,7 +837,9 @@ mod tests {
         let receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
         let chio_receipt = receipt.to_chio_receipt(&signer(&kp)).test_unwrap();
         assert!(
-            chio_receipt.verify_integrity_embedded_key().test_unwrap(),
+            chio_receipt
+                .verify_signature(&kp.public_key())
+                .test_unwrap(),
             "converted receipt signature must verify"
         );
         assert!(
@@ -857,7 +855,7 @@ mod tests {
         let mut receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
         // Tamper with the response status
         receipt.response_status = 500;
-        assert!(!receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(!verifies(&receipt, &kp));
     }
 
     #[test]
@@ -871,7 +869,7 @@ mod tests {
             http_status_scope(receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_FINAL)
         );
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
     }
 
     #[test]
@@ -883,7 +881,7 @@ mod tests {
         let mut receipt = HttpReceipt::sign(body, &signer(&kp)).test_unwrap();
         receipt.metadata = Some(http_status_metadata_final(Some("decision-001")));
 
-        assert!(!receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(!verifies(&receipt, &kp));
     }
 
     #[test]
@@ -897,10 +895,10 @@ mod tests {
         let projected = receipt.to_chio_receipt(&signer(&kp)).test_unwrap();
         let original = &projected.metadata.as_ref().test_unwrap()["chio_http_receipt_v1"];
         assert_eq!(original, &serde_json::to_value(&receipt).test_unwrap());
-        assert!(projected.verify_integrity_embedded_key().test_unwrap());
+        assert!(projected.verify_signature(&kp.public_key()).test_unwrap());
         assert!(projected.action.verify_hash().test_unwrap());
         assert!(receipt
-            .verify_chio_receipt_projection(&projected)
+            .verify_chio_receipt_projection(&projected, &pinned(&kp))
             .test_unwrap());
     }
 
@@ -914,7 +912,7 @@ mod tests {
         let other = HttpReceipt::sign(other_body, &signer(&kp)).test_unwrap();
         projected.signature = other.to_chio_receipt(&signer(&kp)).test_unwrap().signature;
         assert!(matches!(
-            receipt.verify_chio_receipt_projection(&projected),
+            receipt.verify_chio_receipt_projection(&projected, &pinned(&kp)),
             Ok(false)
         ));
     }
@@ -931,7 +929,7 @@ mod tests {
             .test_unwrap()
             .signature;
         assert!(matches!(
-            receipt.verify_chio_receipt_projection(&projected),
+            receipt.verify_chio_receipt_projection(&projected, &pinned(&kp)),
             Ok(false)
         ));
     }
@@ -964,7 +962,7 @@ mod tests {
             reason: "reported by operator".into(),
         };
         let observation = HttpReceipt::sign(body.clone(), &signer(&kp)).test_unwrap();
-        assert!(observation.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&observation, &kp));
         assert!(!observation.is_authorized());
         let projection = observation.to_chio_receipt(&signer(&kp)).test_unwrap();
         assert_eq!(projection.receipt_kind, ReceiptKind::AdvisoryEvaluation);
@@ -989,7 +987,7 @@ mod tests {
     fn http_receipt_signs_and_verifies_through_the_wrapper() {
         let kp = test_keypair();
         let receipt = HttpReceipt::sign(sample_body(&kp), &signer(&kp)).test_unwrap();
-        assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(verifies(&receipt, &kp));
         verify_wrapped(
             &kp.public_key(),
             CHIO_HTTP_RECEIPT_SCHEMA,
@@ -1018,6 +1016,6 @@ mod tests {
             ),
             Err(Error::SignatureRejected)
         ));
-        assert!(!receipt.verify_integrity_embedded_key().test_unwrap());
+        assert!(!verifies(&receipt, &kp));
     }
 }

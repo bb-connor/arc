@@ -16,11 +16,12 @@ Receipt, Dispatch, and Capability signers hold three distinct keys.
 ```rust
 use std::collections::HashMap;
 use std::sync::Arc;
-use chio_core_types::{AuthorityRole, RoleSigner};
-use chio_http_core::{CallerIdentity, HttpAuthority, HttpAuthorityInput,
-    HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod, Keypair};
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+use chio_http_core::{verify_http_receipt, CallerIdentity, HttpAuthority,
+    HttpAuthorityInput, HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod, Keypair};
 
-let signer = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+let key = |seed| Keypair::from_seed(&[seed; 32]);
+let signer = |role, seed| RoleSigner::new(role, Arc::new(key(seed)));
 let authority = HttpAuthority::builder()
     .allow_ephemeral_receipt_log(true)
     .allow_ephemeral_revocation_store(true)
@@ -41,7 +42,9 @@ let result = authority.evaluate(HttpAuthorityInput {
     policy: HttpAuthorityPolicy::SessionAllow,
 })?;
 assert!(result.verdict.is_allowed());
-assert!(result.receipt.verify_integrity_embedded_key()?);
+// Verify under the pinned Receipt key, never the key the receipt carries.
+let pinned = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key(5).public_key())])?;
+verify_http_receipt(&result.receipt, &pinned)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -60,9 +63,10 @@ extensions. `evaluate` prepares and signs a decision receipt. Invalid
 presented capabilities deny even otherwise session-allowed requests.
 
 `ChioHttpRequest::content_hash` canonically binds method, route pattern,
-actual path, query, and supplied body hash. `HttpReceipt::verify_integrity_embedded_key`
-checks authority semantics, recomputed receipt ID, and the embedded kernel
-signature; consumers independently pin that kernel key.
+actual path, query, and supplied body hash. `verify_http_receipt` checks
+authority semantics, the signature under the Receipt key the caller pins for
+the signer's KeyId, and the recomputed receipt ID. The key the receipt
+carries is never used to verify it.
 
 ## Status
 

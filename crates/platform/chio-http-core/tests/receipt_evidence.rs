@@ -1,15 +1,20 @@
 use chio_core_types::receipt::kinds::{
     BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
-use chio_core_types::{AuthorityRole, RoleSigner};
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_http_core::{
-    canonical_json_bytes, sha256_hex, HttpMethod, HttpReceipt, HttpReceiptBody, Keypair, Verdict,
+    canonical_json_bytes, sha256_hex, verify_http_receipt, HttpMethod, HttpReceipt,
+    HttpReceiptBody, Keypair, Verdict,
 };
 use chio_test_support::prelude::*;
 use serde_json::Value;
 
 fn keypair() -> Keypair {
     Keypair::from_seed(&[89; 32])
+}
+
+fn pinned() -> Result<DisjointRoleKeys, chio_core_types::Error> {
+    DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, keypair().public_key())])
 }
 
 fn signer() -> RoleSigner {
@@ -61,11 +66,11 @@ fn explicit_null_metadata_preserves_http_body_roundtrip() -> Result<(), Box<dyn 
 fn explicit_null_metadata_preserves_http_signature_roundtrip(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let receipt = HttpReceipt::sign(body(Some(Value::Null)), &signer())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    verify_http_receipt(&receipt, &pinned()?)?;
     let encoded = serde_json::to_vec(&receipt)?;
     let decoded: HttpReceipt = serde_json::from_slice(&encoded)?;
     assert_eq!(decoded.metadata, Some(Value::Null));
-    assert!(decoded.verify_integrity_embedded_key()?);
+    verify_http_receipt(&decoded, &pinned()?)?;
     Ok(())
 }
 
@@ -75,7 +80,7 @@ fn absent_metadata_preserves_http_signature_roundtrip() -> Result<(), Box<dyn st
     let encoded = serde_json::to_vec(&receipt)?;
     let decoded: HttpReceipt = serde_json::from_slice(&encoded)?;
     assert_eq!(decoded.metadata, None);
-    assert!(decoded.verify_integrity_embedded_key()?);
+    verify_http_receipt(&decoded, &pinned()?)?;
     Ok(())
 }
 
@@ -85,7 +90,7 @@ fn adding_null_metadata_invalidates_http_signature() -> Result<(), Box<dyn std::
     let mut value = serde_json::to_value(&receipt)?;
     value["metadata"] = Value::Null;
     let decoded: HttpReceipt = serde_json::from_value(value)?;
-    assert!(matches!(decoded.verify_integrity_embedded_key(), Ok(false)));
+    assert!(verify_http_receipt(&decoded, &pinned()?).is_err());
     Ok(())
 }
 
@@ -95,6 +100,6 @@ fn removing_null_metadata_invalidates_http_signature() -> Result<(), Box<dyn std
     let mut value = serde_json::to_value(&receipt)?;
     value.as_object_mut().test_unwrap().remove("metadata");
     let decoded: HttpReceipt = serde_json::from_value(value)?;
-    assert!(matches!(decoded.verify_integrity_embedded_key(), Ok(false)));
+    assert!(verify_http_receipt(&decoded, &pinned()?).is_err());
     Ok(())
 }

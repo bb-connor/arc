@@ -879,10 +879,8 @@ mod tests {
             "413 receipt must record a Deny verdict"
         );
         assert!(
-            receipt
-                .verify_integrity_embedded_key()
-                .unwrap_or_else(|e| panic!("verify failed: {e}")),
-            "413 receipt signature must verify under embedded kernel key"
+            crate::evaluator::test_receipt_verifies(&receipt),
+            "413 receipt signature must verify under the pinned test Receipt key"
         );
 
         // The receipt id header must mirror the body so out-of-band auditors
@@ -918,10 +916,8 @@ mod tests {
         assert_eq!(parsed.id, receipt.id);
         assert_eq!(parsed.response_status, 413);
         assert!(
-            parsed
-                .verify_integrity_embedded_key()
-                .unwrap_or_else(|e| panic!("verify failed: {e}")),
-            "deserialised receipt body must verify under the embedded kernel key"
+            crate::evaluator::test_receipt_verifies(&parsed),
+            "deserialised receipt body must verify under the pinned test Receipt key"
         );
     }
 

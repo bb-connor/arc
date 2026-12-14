@@ -8,11 +8,12 @@ use chio_core_types::{
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    AuthorityRole, Keypair, RoleSigner,
+    AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner,
 };
 use chio_http_core::{
-    http_authority_tool_grant, CallerIdentity, HttpAuthority, HttpAuthorityInput,
-    HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod, Verdict, HTTP_AUTHORITY_SERVER_ID,
+    http_authority_tool_grant, verify_http_receipt, CallerIdentity, HttpAuthority,
+    HttpAuthorityInput, HttpAuthorityPolicy, HttpAuthoritySigners, HttpMethod, Verdict,
+    HTTP_AUTHORITY_SERVER_ID,
 };
 use chio_security_types::clock::FixedClock;
 use chio_test_support::prelude::*;
@@ -22,9 +23,19 @@ fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
 }
 
 /// Fresh Receipt and Dispatch signers; `capability` holds the Capability slot.
+fn receipt_key() -> Keypair {
+    Keypair::from_seed(&[43; 32])
+}
+
+/// The Receipt key the test authority signs with, pinned for verification.
+fn verifies(receipt: &chio_http_core::HttpReceipt) -> bool {
+    DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_key().public_key())])
+        .is_ok_and(|keys| verify_http_receipt(receipt, &keys).is_ok())
+}
+
 fn signers(capability: &Keypair) -> HttpAuthoritySigners {
     HttpAuthoritySigners {
-        receipt: role_signer(AuthorityRole::Receipt, &Keypair::generate()),
+        receipt: role_signer(AuthorityRole::Receipt, &receipt_key()),
         dispatch: role_signer(AuthorityRole::Dispatch, &Keypair::generate()),
         capability: role_signer(AuthorityRole::Capability, capability),
     }
@@ -128,7 +139,7 @@ fn bound_projection_denies(session: Option<&str>, policy: HttpAuthorityPolicy) {
     );
     assert!(prepared.capability_id.is_none());
     let receipt = authority.sign_decision_receipt(&prepared).test_unwrap();
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(verifies(&receipt));
     assert!(receipt.capability_id.is_none());
 }
 
@@ -172,7 +183,7 @@ fn security_binding_projection_preserves_unbound_capability() {
         result.receipt.capability_id.as_deref(),
         Some(token.id.as_str())
     );
-    assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(verifies(&result.receipt));
 }
 
 #[test]
@@ -193,5 +204,5 @@ fn security_binding_projection_preserves_dpop_refusal() {
         .test_unwrap();
     assert!(matches!(&result.verdict, Verdict::Deny { reason, .. }
         if reason.contains("proof-required capabilities require kernel-mediated dispatch")));
-    assert!(result.receipt.verify_integrity_embedded_key().test_unwrap());
+    assert!(verifies(&result.receipt));
 }
