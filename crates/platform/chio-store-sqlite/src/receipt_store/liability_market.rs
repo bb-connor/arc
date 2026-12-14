@@ -275,7 +275,7 @@ impl SqliteReceiptStore {
         verify_signed_export(request, export_keys.as_ref())?;
         request
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let request_owned = request.clone();
@@ -376,7 +376,7 @@ impl SqliteReceiptStore {
         verify_signed_export(response, export_keys.as_ref())?;
         response
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let response_owned = response.clone();
@@ -517,7 +517,7 @@ impl SqliteReceiptStore {
         verify_signed_export(placement, export_keys.as_ref())?;
         placement
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let placement_owned = placement.clone();
@@ -674,7 +674,7 @@ impl SqliteReceiptStore {
         verify_signed_export(authority, export_keys.as_ref())?;
         authority
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let authority_owned = authority.clone();
@@ -768,7 +768,7 @@ impl SqliteReceiptStore {
         verify_signed_export(coverage, export_keys.as_ref())?;
         coverage
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let coverage_owned = coverage.clone();
@@ -881,7 +881,7 @@ impl SqliteReceiptStore {
         verify_signed_export(decision, export_keys.as_ref())?;
         decision
             .body
-            .validate()
+            .validate(export_keys.as_ref())
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
 
         let decision_owned = decision.clone();

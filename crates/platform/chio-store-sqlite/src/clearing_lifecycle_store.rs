@@ -79,7 +79,8 @@ impl SqliteClearingLifecycleStore {
             Some(self.dispute_resolver.as_ref()),
             self.settlement_outcome_verifier.as_deref(),
         )?;
-        if replay.authorized_at_unix_ms() > trusted_now_unix_ms {
+        // Claims from the verified proof, compared against trusted inputs only.
+        if replay.claimed_authorized_at_unix_ms()? > trusted_now_unix_ms {
             return Err(ClearingError::AuthorityVerification.into());
         }
         let proof_digest = replay.proof_digest()?;
@@ -89,7 +90,7 @@ impl SqliteClearingLifecycleStore {
             replay,
         )?;
         let checkpoint = replay
-            .admission_checkpoint()
+            .claimed_admission_checkpoint()
             .map(
                 |(store_id, sequence, digest)| EconomicStageAdmissionCheckpoint {
                     store_id,
