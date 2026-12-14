@@ -23,7 +23,7 @@ use super::verify::{
 };
 use super::{parse_chain_hash, parse_evm_address, reject, require_authenticated_allocation_hold};
 use crate::{
-    scale_chio_amount_to_token_minor_units, EvmBondSnapshot, PreparedBondImpair, PreparedEvmCall,
+    scale_chio_amount_to_token_minor_units, EvmBondSnapshot, PreparedBondSettlement, PreparedEvmCall,
     SettlementChainConfig, SettlementError,
 };
 
@@ -476,8 +476,6 @@ pub struct FindingImpairmentIntent {
     pub vault_id: String,
     /// `evidenceHash` the vault consumes exactly once.
     pub evidence_hash: String,
-    /// Proof root the vault verifies the action against.
-    pub merkle_root: String,
     /// Total slashed, in the enforcement currency.
     pub amount: MonetaryAmount,
     /// The same total in settlement-token minor units.
@@ -488,14 +486,14 @@ pub struct FindingImpairmentIntent {
 
 /// A frozen intent paired with the prepared call that satisfies it.
 ///
-/// This is preparation, not publication. [`PreparedBondImpair`] deliberately
-/// does not implement `PreparedEvmSubmission`, and the impair selector sits in
-/// the guarded money-exit set, so the generic submit path refuses it: the call
-/// can only leave through a durable publisher.
+/// This is preparation, not publication. [`PreparedBondSettlement`]
+/// deliberately does not implement `PreparedEvmSubmission`, and the settlement
+/// selector sits in the guarded money-exit set, so the generic submit path
+/// refuses it: the call can only leave through a durable publisher.
 #[derive(Debug, Clone)]
 pub struct PlannedFindingImpairment {
     intent: FindingImpairmentIntent,
-    prepared: PreparedBondImpair,
+    prepared: PreparedBondSettlement,
 }
 
 impl PlannedFindingImpairment {
@@ -507,7 +505,7 @@ impl PlannedFindingImpairment {
 
     /// The prepared vault call.
     #[must_use]
-    pub const fn prepared(&self) -> &PreparedBondImpair {
+    pub const fn prepared(&self) -> &PreparedBondSettlement {
         &self.prepared
     }
 
@@ -584,12 +582,12 @@ pub fn plan_finding_impairment(
     if chain.chain_id != config.chain_id
         || parse_evm_address(&chain.contract_address, "chain_anchor.contract_address")?
             != parse_evm_address(
-                &config.root_registry_contract,
-                "config.root_registry_contract",
+                &config.anchor_registry_contract,
+                "config.anchor_registry_contract",
             )?
     {
         return Err(reject(
-            "bond evidence does not match the configured chain and root registry",
+            "bond evidence does not match the configured chain and anchor registry",
         ));
     }
     let configured = parse_evm_address(&config.operator_address, "config.operator_address")?;
@@ -600,8 +598,8 @@ pub fn plan_finding_impairment(
             "bond evidence operator address does not match config operator_address",
         ));
     }
-    if vault_snapshot.released
-        || vault_snapshot.expired
+    if vault_snapshot.settled
+        || vault_snapshot.withdrawn
         || vault_snapshot.observed_at == 0
         || vault_snapshot.observed_at > vault_snapshot.expires_at
     {

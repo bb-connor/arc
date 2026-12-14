@@ -388,10 +388,10 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
                     })),
                     trust_level: TrustLevel::Mediated,
                     tenant_id: None,
-                    kernel_key: kernel_key.public_key(),
-                    bbs_projection_version: None,
+                    signer: kernel_key.public_key().id(),
+                    subject: None,
                 },
-                &kernel_key,
+                &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_key.clone())),
             )
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))
         };
@@ -845,11 +845,11 @@ Some(ChannelError::AuthorityVerification)
         disputed_effective.admitted_dispute_digest(),
         Some(admitted_dispute_digest.as_str())
     );
-    let stale_action = channel_close_frost_action(&stale_effective, 4)?;
-    let disputed_action = channel_close_frost_action(&disputed_effective, 4)?;
+    let stale_action = channel_close_quorum_action(&stale_effective, 4)?;
+    let disputed_action = channel_close_quorum_action(&disputed_effective, 4)?;
     assert_eq!(
         disputed_action.domain(),
-        chio_core::federation::frost::FrostAuthorizationDomain::ChannelClose
+        chio_federation::quorum_cert::QuorumAuthorizationDomain::ChannelClose
     );
     assert_ne!(
         stale_action
@@ -859,7 +859,7 @@ Some(ChannelError::AuthorityVerification)
             .action_digest()
             .map_err(|_| ChannelError::AuthorityVerification)?
     );
-    let chio_core::federation::frost::FrostActionPreimageV1::ChannelClose(disputed_action) =
+    let chio_federation::quorum_cert::QuorumActionPreimageV1::ChannelClose(disputed_action) =
         disputed_action
     else {
         return Err(ChannelError::AuthorityVerification);

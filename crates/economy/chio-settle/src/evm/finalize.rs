@@ -1,6 +1,28 @@
 //! EVM dispatch finalization and runtime settlement receipt builders.
 
+use chio_core::credit::TrustedCapitalAuthority;
+use chio_core::crypto::RoleKeyResolver;
+use chio_core::web3::anchors::Web3OperatorPins;
+
 use super::*;
+
+/// Independent authorities a settlement receipt is validated against.
+#[derive(Clone, Copy)]
+pub struct SettlementReceiptTrust<'a> {
+    pub operator: &'a Web3OperatorPins,
+    pub keys: &'a dyn RoleKeyResolver,
+    pub capital: &'a TrustedCapitalAuthority,
+}
+
+impl SettlementReceiptTrust<'_> {
+    pub(crate) fn validate(
+        &self,
+        receipt: &Web3SettlementExecutionReceiptArtifact,
+    ) -> Result<(), SettlementError> {
+        validate_web3_settlement_execution_receipt(receipt, self.operator, self.keys, self.capital)
+            .map_err(|error| SettlementError::Verification(error.to_string()))
+    }
+}
 
 pub fn finalize_escrow_dispatch(
     prepared: &PreparedEscrowCreate,
@@ -49,6 +71,7 @@ pub fn finalize_bond_lock(
 }
 
 pub fn build_failure_receipt(
+    trust: SettlementReceiptTrust<'_>,
     dispatch: &Web3SettlementDispatchArtifact,
     execution_receipt_id: String,
     settlement_reference: String,
@@ -79,12 +102,13 @@ pub fn build_failure_receipt(
             "Runtime-marked failure after bounded retry or validation exhaustion.".to_string(),
         ),
     };
-    validate_web3_settlement_execution_receipt(&receipt)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    trust.validate(&receipt)?;
     Ok(receipt)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_reversal_receipt(
+    trust: SettlementReceiptTrust<'_>,
     dispatch: &Web3SettlementDispatchArtifact,
     execution_receipt_id: String,
     settlement_reference: String,
@@ -121,7 +145,6 @@ pub fn build_reversal_receipt(
                 .to_string(),
         ),
     };
-    validate_web3_settlement_execution_receipt(&receipt)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    trust.validate(&receipt)?;
     Ok(receipt)
 }

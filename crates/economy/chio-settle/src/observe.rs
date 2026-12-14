@@ -1,9 +1,7 @@
 use chio_core::web3::anchors::{AnchorInclusionProof, OracleConversionEvidence};
 use chio_core::web3::settlement::{
-    validate_web3_settlement_execution_receipt, Web3SettlementDispatchArtifact,
-    Web3SettlementExecutionReceiptArtifact, Web3SettlementIdentityRegistryEvidence,
-    Web3SettlementIdentityRegistryEvidenceBinding, Web3SettlementLifecycleState,
-    CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
+    Web3SettlementDispatchArtifact, Web3SettlementExecutionReceiptArtifact,
+    Web3SettlementLifecycleState, CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
 };
 use chio_egress_contract::{client_builder_with_contract, send_with_contract};
 use serde::{Deserialize, Serialize};
@@ -12,6 +10,7 @@ use serde_json::{json, Value};
 use crate::evm::{
     confirm_transaction, read_bond_snapshot, read_escrow_snapshot,
     scale_token_minor_units_to_chio_amount, EscrowSnapshot, EvmBondSnapshot, EvmTransactionReceipt,
+    SettlementReceiptTrust,
 };
 use crate::{SettlementChainConfig, SettlementError};
 
@@ -51,7 +50,7 @@ pub enum SettlementRecoveryAction {
     ResubmitAfterReorg,
     ExecuteRefund,
     ManualReview,
-    ExpireBond,
+    WithdrawBond,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,8 +94,6 @@ pub struct ExecutionProjectionInput<'a> {
     pub observed_at: Option<u64>,
     pub observed_amount: chio_core::capability::scope::MonetaryAmount,
     pub anchor_proof: Option<&'a AnchorInclusionProof>,
-    pub identity_registry_evidence: Option<Web3SettlementIdentityRegistryEvidence>,
-    pub identity_registry_evidence_binding: Option<Web3SettlementIdentityRegistryEvidenceBinding>,
     pub oracle_evidence: Option<&'a OracleConversionEvidence>,
     pub failure_reason: Option<String>,
     pub reversal_of: Option<String>,
@@ -152,6 +149,7 @@ pub async fn inspect_finality_for_receipt(
 
 pub async fn project_escrow_execution_receipt(
     config: &SettlementChainConfig,
+    trust: SettlementReceiptTrust<'_>,
     input: ExecutionProjectionInput<'_>,
 ) -> Result<EscrowExecutionProjection, SettlementError> {
     let escrow_snapshot = read_escrow_snapshot(config, &input.dispatch.escrow_id).await?;
@@ -219,16 +217,15 @@ pub async fn project_escrow_execution_receipt(
         lifecycle_state,
         settlement_reference: input.settlement_reference,
         reconciled_anchor_proof: input.anchor_proof.cloned(),
-        identity_registry_evidence: input.identity_registry_evidence,
-        identity_registry_evidence_binding: input.identity_registry_evidence_binding,
+        identity_registry_evidence: None,
+        identity_registry_evidence_binding: None,
         oracle_evidence: input.oracle_evidence.cloned(),
         settled_amount,
         reversal_of: input.reversal_of.clone(),
         failure_reason,
         note: input.note.clone(),
     };
-    validate_web3_settlement_execution_receipt(&receipt)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    trust.validate(&receipt)?;
 
     let recovery_action = recovery_action_for_projection(finality.status, lifecycle_state);
 
@@ -246,24 +243,20 @@ pub async fn observe_bond(
 ) -> Result<BondLifecycleObservation, SettlementError> {
     let snapshot = read_bond_snapshot(config, vault_id).await?;
     let time_expired = snapshot.observed_at > snapshot.expires_at;
-    let status = if snapshot.expired || time_expired {
-        BondLifecycleStatus::Expired
-    } else if snapshot.released {
-        BondLifecycleStatus::Released
-    } else if snapshot.slashed_minor_units > 0 {
+    // A bond settles once. Withdraw returns the remainder after settlement or expiry.
+    let status = if snapshot.settled && snapshot.slashed_minor_units > 0 {
         BondLifecycleStatus::Impaired
+    } else if snapshot.settled || snapshot.withdrawn {
+        BondLifecycleStatus::Released
+    } else if time_expired {
+        BondLifecycleStatus::Expired
     } else {
         BondLifecycleStatus::Active
     };
-    let recovery_action = if time_expired && !snapshot.expired {
-        Some(SettlementRecoveryAction::ExpireBond)
-    } else if matches!(
-        status,
-        BondLifecycleStatus::Active | BondLifecycleStatus::Expired
-    ) {
-        None
+    let recovery_action = if !snapshot.withdrawn && (snapshot.settled || time_expired) {
+        Some(SettlementRecoveryAction::WithdrawBond)
     } else {
-        Some(SettlementRecoveryAction::ManualReview)
+        None
     };
     Ok(BondLifecycleObservation {
         chain_id: config.chain_id.clone(),
@@ -396,11 +389,13 @@ fn lifecycle_state_for_projection(
     if finality_status != SettlementFinalityStatus::Finalized {
         return Web3SettlementLifecycleState::EscrowLocked;
     }
-    if escrow_snapshot.refunded {
-        return Web3SettlementLifecycleState::TimedOut;
-    }
-    if escrow_snapshot.released_minor_units == 0 {
-        Web3SettlementLifecycleState::Failed
+    // A refund after settlement returns only the unreleased remainder.
+    if !escrow_snapshot.settled {
+        if escrow_snapshot.refunded {
+            Web3SettlementLifecycleState::TimedOut
+        } else {
+            Web3SettlementLifecycleState::Failed
+        }
     } else if escrow_snapshot.released_minor_units < escrow_snapshot.deposited_minor_units {
         Web3SettlementLifecycleState::PartiallySettled
     } else {
@@ -519,20 +514,7 @@ mod tests {
 
     fn sample_config(rpc_url: &str) -> SettlementChainConfig {
         SettlementChainConfig {
-            chain_id: "eip155:31337".to_string(),
             network_name: "Ganache".to_string(),
-            rpc_url: rpc_url.to_string(),
-            egress_contract: crate::settlement_devnet_rpc_egress_contract(rpc_url)
-                .test_expect("devnet egress contract"),
-            escrow_contract: "0x69011eD3D9792Ea93595EeBd919EE621764B19e0".to_string(),
-            bond_vault_contract: "0x621c302d6EC93b7186bEF18dF5D6436C6ea30125".to_string(),
-            identity_registry_contract: "0x0eAFb60DD4F4b3863eb5490752238aC37A625dc6".to_string(),
-            root_registry_contract: "0x3a167ACFC3348a8f8df11BF383aF3cA86a8A2B42".to_string(),
-            operator_address: "0x8d6d63c22D114C18C2a0dA6Db0A8972Ed9C40343".to_string(),
-            settlement_token_symbol: "mUSDC".to_string(),
-            settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string(),
-            oracle: crate::SettlementOracleConfig::default(),
-            evidence_substrate: crate::SettlementEvidenceConfig::default(),
             policy: crate::SettlementPolicyConfig {
                 chio_minor_unit_decimals: 2,
                 token_minor_unit_decimals: 6,
@@ -563,9 +545,7 @@ mod tests {
                     },
                 ],
             },
-            kernel_authority: crate::SettlementKernelAuthority {
-                trusted_keys: vec![chio_core::crypto::Keypair::from_seed(&[7u8; 32]).public_key()],
-            },
+            ..crate::evm::tests::sample_config_with_rpc_url(rpc_url.to_string())
         }
     }
 
@@ -601,47 +581,13 @@ mod tests {
     }
 
     fn sample_dispatch() -> Web3SettlementDispatchArtifact {
-        let mut dispatch: Web3SettlementDispatchArtifact = serde_json::from_str(include_str!(
-            "../../../../docs/standards/CHIO_WEB3_SETTLEMENT_DISPATCH_EXAMPLE.json"
-        ))
-        .test_expect("dispatch example should parse");
+        let mut dispatch = crate::evm::tests::sample_dispatch();
         dispatch.escrow_id =
             "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
         dispatch.settlement_path = Web3SettlementPath::DualSignature;
         dispatch.support_boundary.anchor_proof_required = false;
         dispatch.support_boundary.oracle_evidence_required_for_fx = false;
         dispatch
-    }
-
-    fn sample_identity_registry_evidence(
-        dispatch: &Web3SettlementDispatchArtifact,
-        config: &SettlementChainConfig,
-    ) -> Web3SettlementIdentityRegistryEvidence {
-        Web3SettlementIdentityRegistryEvidence {
-            chain_id: dispatch.chain_id.clone(),
-            identity_registry_contract: config.identity_registry_contract.clone(),
-            operator_address: config.operator_address.clone(),
-            block_number: 120,
-            block_hash: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                .to_string(),
-            observed_at: 1_743_292_850,
-            operator_key_hash: dispatch.operator_key_hash.clone(),
-            settlement_key: dispatch.beneficiary_address.clone(),
-            registered_at: 1_743_292_700,
-            operator_epoch: 1,
-            active: true,
-        }
-    }
-
-    fn sample_identity_registry_evidence_binding(
-        dispatch: &Web3SettlementDispatchArtifact,
-        config: &SettlementChainConfig,
-    ) -> Web3SettlementIdentityRegistryEvidenceBinding {
-        Web3SettlementIdentityRegistryEvidenceBinding {
-            identity_registry_contract: config.identity_registry_contract.clone(),
-            operator_address: config.operator_address.clone(),
-            settlement_key: dispatch.beneficiary_address.clone(),
-        }
     }
 
     fn escrow_result(released_minor_units: u64) -> Value {
@@ -657,12 +603,15 @@ mod tests {
                         .test_unwrap(),
                     maxAmount: U256::from(1_500_000_u64),
                     deadline: U256::from(1_700_050_000_u64),
-                    operator: Address::from_str("0x1000000000000000000000000000000000000004",)
-                        .test_unwrap(),
-                    operatorKeyHash: B256::from([0xaa; 32]),
+                    operatorKeyId: B256::from([0xaa; 32]),
+                    releaseKeyIdentifier: alloy_primitives::FixedBytes::from([0x01; 16]),
+                    releaseKey: B256::from([0x02; 32]),
+                    releaseKeyOfferDigest: B256::from([0x03; 32]),
                 },
                 deposited: U256::from(1_500_000_u64),
                 released: U256::from(released_minor_units),
+                settled: released_minor_units > 0,
+                claimed: false,
                 refunded: false,
             })
         )))
@@ -1055,12 +1004,15 @@ mod tests {
                             .test_unwrap(),
                         maxAmount: U256::from(1_500_000_u64),
                         deadline: U256::from(1_700_003_000_u64),
-                        operator: Address::from_str("0x1000000000000000000000000000000000000004",)
-                            .test_unwrap(),
-                        operatorKeyHash: B256::from([0x22; 32]),
+                        operatorKeyId: B256::from([0x22; 32]),
+                        releaseKeyIdentifier: alloy_primitives::FixedBytes::from([0x01; 16]),
+                        releaseKey: B256::from([0x02; 32]),
+                        releaseKeyOfferDigest: B256::from([0x03; 32]),
                     },
                     deposited: U256::from(1_500_000_u64),
                     released: U256::from(250_000_u64),
+                    settled: false,
+                    claimed: false,
                     refunded: true,
                 })
             ))),
@@ -1081,8 +1033,10 @@ mod tests {
         ]);
         let config = sample_config(server.base_url());
 
+        let trust = crate::evm::tests::ReceiptTrustFixture::new();
         let projection = project_escrow_execution_receipt(
             &config,
+            trust.trust(),
             ExecutionProjectionInput {
                 dispatch: &dispatch,
                 tx_hash: "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -1091,8 +1045,6 @@ mod tests {
                 observed_at: Some(1_743_292_900),
                 observed_amount: dispatch.settlement_amount.clone(),
                 anchor_proof: None,
-                identity_registry_evidence: None,
-                identity_registry_evidence_binding: None,
                 oracle_evidence: None,
                 failure_reason: None,
                 reversal_of: None,
@@ -1122,7 +1074,15 @@ mod tests {
 
     #[tokio::test]
     async fn project_escrow_execution_receipt_projects_partial_settlement() {
-        let dispatch = sample_dispatch();
+        // A settled receipt reconciles the anchored governed receipt.
+        let mut dispatch = sample_dispatch();
+        dispatch.settlement_path = Web3SettlementPath::MerkleProof;
+        dispatch.support_boundary.anchor_proof_required = true;
+        let anchor_proof =
+            crate::evm::tests::anchor_proof_for(&crate::evm::tests::AnchorContent {
+                execution_receipt_id: "exec-2",
+                settlement_reference: "settlement-2",
+            });
         let server = MockJsonRpcServer::spawn(vec![
             rpc_result(json!(encode_hex(
                 IChioEscrow::getEscrowCall::abi_encode_returns(&IChioEscrow::getEscrowReturn {
@@ -1138,12 +1098,15 @@ mod tests {
                             .test_unwrap(),
                         maxAmount: U256::from(1_500_000_u64),
                         deadline: U256::from(1_700_050_000_u64),
-                        operator: Address::from_str("0x1000000000000000000000000000000000000004",)
-                            .test_unwrap(),
-                        operatorKeyHash: B256::from([0x44; 32]),
+                        operatorKeyId: B256::from([0x44; 32]),
+                        releaseKeyIdentifier: alloy_primitives::FixedBytes::from([0x01; 16]),
+                        releaseKey: B256::from([0x02; 32]),
+                        releaseKeyOfferDigest: B256::from([0x03; 32]),
                     },
                     deposited: U256::from(1_500_000_u64),
                     released: U256::from(750_000_u64),
+                    settled: true,
+                    claimed: false,
                     refunded: false,
                 })
             ))),
@@ -1164,8 +1127,10 @@ mod tests {
         ]);
         let config = sample_config(server.base_url());
 
+        let trust = crate::evm::tests::ReceiptTrustFixture::new();
         let projection = project_escrow_execution_receipt(
             &config,
+            trust.trust(),
             ExecutionProjectionInput {
                 dispatch: &dispatch,
                 tx_hash: "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -1176,13 +1141,7 @@ mod tests {
                     units: dispatch.settlement_amount.units / 2,
                     currency: dispatch.settlement_amount.currency.clone(),
                 },
-                anchor_proof: None,
-                identity_registry_evidence: Some(sample_identity_registry_evidence(
-                    &dispatch, &config,
-                )),
-                identity_registry_evidence_binding: Some(
-                    sample_identity_registry_evidence_binding(&dispatch, &config),
-                ),
+                anchor_proof: Some(&anchor_proof),
                 oracle_evidence: None,
                 failure_reason: Some("partial release".to_string()),
                 reversal_of: None,
@@ -1228,12 +1187,15 @@ mod tests {
                             .test_unwrap(),
                         maxAmount: U256::from(1_500_000_u64),
                         deadline: U256::from(1_700_050_000_u64),
-                        operator: Address::from_str("0x1000000000000000000000000000000000000004",)
-                            .test_unwrap(),
-                        operatorKeyHash: B256::from([0x88; 32]),
+                        operatorKeyId: B256::from([0x88; 32]),
+                        releaseKeyIdentifier: alloy_primitives::FixedBytes::from([0x01; 16]),
+                        releaseKey: B256::from([0x02; 32]),
+                        releaseKeyOfferDigest: B256::from([0x03; 32]),
                     },
                     deposited: U256::from(1_500_000_u64),
                     released: U256::from(750_000_u64),
+                    settled: true,
+                    claimed: false,
                     refunded: false,
                 })
             ))),
@@ -1255,8 +1217,10 @@ mod tests {
         let mut config = sample_config(server.base_url());
         config.policy.tiers[0].dispute_window_secs = 3_600;
 
+        let trust = crate::evm::tests::ReceiptTrustFixture::new();
         let projection = project_escrow_execution_receipt(
             &config,
+            trust.trust(),
             ExecutionProjectionInput {
                 dispatch: &dispatch,
                 tx_hash: "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
@@ -1268,12 +1232,6 @@ mod tests {
                     currency: dispatch.settlement_amount.currency.clone(),
                 },
                 anchor_proof: None,
-                identity_registry_evidence: Some(sample_identity_registry_evidence(
-                    &dispatch, &config,
-                )),
-                identity_registry_evidence_binding: Some(
-                    sample_identity_registry_evidence_binding(&dispatch, &config),
-                ),
                 oracle_evidence: None,
                 failure_reason: None,
                 reversal_of: None,
@@ -1325,8 +1283,10 @@ mod tests {
         let mut config = sample_config(server.base_url());
         config.policy.tiers[0].min_confirmations = 2;
 
+        let trust = crate::evm::tests::ReceiptTrustFixture::new();
         let projection = project_escrow_execution_receipt(
             &config,
+            trust.trust(),
             ExecutionProjectionInput {
                 dispatch: &dispatch,
                 tx_hash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1335,12 +1295,6 @@ mod tests {
                 observed_at: Some(1_743_292_900),
                 observed_amount: dispatch.settlement_amount.clone(),
                 anchor_proof: None,
-                identity_registry_evidence: Some(sample_identity_registry_evidence(
-                    &dispatch, &config,
-                )),
-                identity_registry_evidence_binding: Some(
-                    sample_identity_registry_evidence_binding(&dispatch, &config),
-                ),
                 oracle_evidence: None,
                 failure_reason: None,
                 reversal_of: None,
@@ -1371,6 +1325,7 @@ mod tests {
 
     #[tokio::test]
     async fn observe_bond_classifies_statuses_and_recovery_actions() {
+        // (settled, withdrawn, slashed, observed_at, status, recovery)
         let cases = [
             (
                 false,
@@ -1386,15 +1341,15 @@ mod tests {
                 0_u64,
                 1_700_000_000_u64,
                 BondLifecycleStatus::Released,
-                Some(SettlementRecoveryAction::ManualReview),
+                Some(SettlementRecoveryAction::WithdrawBond),
             ),
             (
-                false,
+                true,
                 false,
                 5_u64,
                 1_700_000_000_u64,
                 BondLifecycleStatus::Impaired,
-                Some(SettlementRecoveryAction::ManualReview),
+                Some(SettlementRecoveryAction::WithdrawBond),
             ),
             (
                 false,
@@ -1402,21 +1357,29 @@ mod tests {
                 0_u64,
                 1_700_100_001_u64,
                 BondLifecycleStatus::Expired,
-                Some(SettlementRecoveryAction::ExpireBond),
+                Some(SettlementRecoveryAction::WithdrawBond),
             ),
             (
                 false,
                 true,
                 0_u64,
                 1_700_100_001_u64,
-                BondLifecycleStatus::Expired,
+                BondLifecycleStatus::Released,
+                None,
+            ),
+            (
+                true,
+                true,
+                5_u64,
+                1_700_100_001_u64,
+                BondLifecycleStatus::Impaired,
                 None,
             ),
         ];
 
         for (
-            released,
-            expired,
+            settled,
+            withdrawn,
             slashed_minor_units,
             observed_at,
             expected_status,
@@ -1447,16 +1410,17 @@ mod tests {
                                 reserveRequirementAmount: U256::from(250_u64),
                                 expiresAt: U256::from(1_700_100_000_u64),
                                 reserveRequirementRatioBps: 2_500_u16,
-                                operator: Address::from_str(
-                                    "0x1000000000000000000000000000000000000003",
-                                )
-                                .test_unwrap(),
-                                operatorKeyHash: B256::from([0x77; 32]),
+                                operatorKeyId: B256::from([0x77; 32]),
+                                releaseKeyIdentifier: alloy_primitives::FixedBytes::from(
+                                    [0x01; 16],
+                                ),
+                                releaseKey: B256::from([0x02; 32]),
+                                releaseKeyOfferDigest: B256::from([0x03; 32]),
                             },
                             lockedAmount: U256::from(1_000_u64),
                             slashedAmount: U256::from(slashed_minor_units),
-                            released,
-                            expired,
+                            settled,
+                            withdrawn,
                         }
                     )
                 ))),
