@@ -26,7 +26,7 @@ mod clock;
 use chio_security_types::clock::Clock;
 pub use clock::{AcpAuditError, AcpClock};
 mod input;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::KeyId;
 pub use input::{AcpFrameReader, AcpMessage, MAX_ACP_MESSAGE_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

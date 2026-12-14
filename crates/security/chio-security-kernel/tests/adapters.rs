@@ -8,9 +8,7 @@ use chio_core::capability::caveat::{
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::receipt::security::ActiveDefenseReceiptBody;
-use chio_core::{
-    canonical_json_bytes, sha256, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend,
-};
+use chio_core::{canonical_json_bytes, sha256, Keypair, PublicKey, Signer};
 use chio_core_types::{SignedDeclassificationGrant, SignedSecurityEvent};
 use chio_flow::{
     canonical_request_hash, information_label_hash, verify_declassification,
@@ -246,15 +244,15 @@ struct FailingSigner {
     key: Keypair,
 }
 
-impl SigningBackend for FailingSigner {
+impl Signer for FailingSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         Ok(self.key.public_key())
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         _: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<Signature, chio_core::Error> {
+    ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
         Err(chio_core::Error::InvalidSignature(
             "injected tripwire signing failure".to_string(),
         ))
@@ -669,8 +667,8 @@ struct PinnedWorkloadAuthority {
 }
 
 impl CapabilityAuthority for PinnedWorkloadAuthority {
-    fn authority_public_key(&self) -> Result<PublicKey, chio_kernel::KernelError> {
-        Ok(self.issuer.public_key())
+    fn authority_key_id(&self) -> Result<chio_core::KeyId, chio_kernel::KernelError> {
+        Ok(self.issuer.public_key().id())
     }
 
     fn workload_binding(&self) -> Option<CapabilityAuthorityWorkloadBinding> {
@@ -686,15 +684,18 @@ impl CapabilityAuthority for PinnedWorkloadAuthority {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "unused-pinned-workload-capability".to_string(),
-                issuer: self.issuer.public_key(),
-                subject: subject.clone(),
+                issuer: self.issuer.public_key().id(),
+                subject: subject.id(),
                 scope,
                 issued_at: 1,
                 expires_at: 1_u64.saturating_add(ttl_seconds),
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &self.issuer,
+            &chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                Arc::new(self.issuer.clone()),
+            ),
         )
         .map_err(|error| chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
@@ -787,15 +788,18 @@ fn request() -> ToolCallRequest {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-a".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope(),
             issued_at: 1,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(keypair.clone()),
+        ),
     )
     .test_unwrap();
     ToolCallRequest {
@@ -897,7 +901,7 @@ fn tripwire_publisher(events: Arc<FakeEvents>) -> Arc<TripwireEventPublisher> {
         TripwireEventPublisher::new(
             events,
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),
@@ -919,7 +923,7 @@ fn tripwire_publisher_with_receipts(
         TripwireEventPublisher::new(
             events,
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),
@@ -1080,13 +1084,13 @@ fn pinned_workload_capability_requires_exact_signed_live_context() {
         context_generation: 7,
         workload_id: workload.workload_id.clone(),
         server_id: workload.server_id.clone(),
-        workload_signer_public_key: workload.signer_public_key.to_hex(),
+        workload_signer_public_key: workload.signer_public_key.to_text(),
     };
     request.capability = CapabilityToken::sign_with_security_binding(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: request.capability.subject.clone(),
+            issuer: issuer.public_key().id(),
+            subject: request.capability.subject,
             scope: scope(),
             issued_at: 1,
             expires_at: u64::MAX,
@@ -1094,7 +1098,10 @@ fn pinned_workload_capability_requires_exact_signed_live_context() {
             aggregate_invocation_budget: None,
         },
         binding,
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(issuer.clone()),
+        ),
     )
     .test_unwrap();
     kernel.set_capability_authority(Box::new(PinnedWorkloadAuthority { issuer, workload }));
@@ -1352,7 +1359,7 @@ fn tripwire_receipt_outage_is_explicit_and_never_allows_dispatch() {
         TripwireEventPublisher::new(
             events.clone(),
             Arc::new(FixedClock(100)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             producer(),
             RecordId::new("security-kernel-test-key-v1").test_unwrap(),
             RecordId::new("security-kernel-test-policy-v1").test_unwrap(),

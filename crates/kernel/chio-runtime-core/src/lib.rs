@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex};
 use chio_core_types::{receipt::lineage::SignedExportEnvelope, PublicKey};
 use chio_kernel::{
     KernelError, RuntimeAdmissionContext as KernelRuntimeAdmissionContext,
@@ -51,6 +51,23 @@ mod types;
 mod validation;
 #[cfg(feature = "work")]
 pub mod work;
+
+/// Verify an OperatorConfig export under one independently configured key.
+/// The signer is selected by the caller from local configuration before this
+/// call; the envelope never supplies the key.
+pub(crate) fn verify_operator_config_export<T>(
+    envelope: &SignedExportEnvelope<T>,
+    pinned: &PublicKey,
+) -> chio_core_types::Result<chio_core_types::receipt::lineage::VerifiedExport<T>>
+where
+    T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
+{
+    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::OperatorConfig,
+        pinned.clone(),
+    )])?;
+    envelope.clone().verify(&keys)
+}
 
 pub use admission::RuntimeAdmissionInput;
 pub(crate) use admission::{
@@ -141,11 +158,9 @@ pub use serde_io::{
     runtime_recovery_drill_report_json, runtime_request_binding_from_json,
     runtime_run_contract_from_json, runtime_scheduler_tick_report_json,
     runtime_supervisor_profile_from_json, runtime_trusted_verifier_keys_from_json,
-    runtime_workflow_run_report_json, sign_runtime_admission_report,
-    signed_runtime_admission_report_from_json, signed_runtime_admission_report_json,
-    signed_runtime_peer_weights_from_json, signed_runtime_pheromone_policy_from_json,
-    signed_runtime_pheromone_query_report_from_json, signed_runtime_pheromone_query_report_json,
-    signed_runtime_verifier_trust_bundle_from_json, verify_signed_runtime_admission_report,
+    runtime_workflow_run_report_json, signed_runtime_peer_weights_from_json,
+    signed_runtime_pheromone_policy_from_json, signed_runtime_pheromone_query_report_from_json,
+    signed_runtime_pheromone_query_report_json, signed_runtime_verifier_trust_bundle_from_json,
 };
 pub use store::{
     InMemoryRuntimeAdmissionStore, JsonRuntimeAdmissionStore, JsonRuntimeTrustFloorStateStore,
@@ -194,9 +209,9 @@ pub use types::{
     RuntimeRunContract, RuntimeRunLease, RuntimeSchedulerTickReport, RuntimeStepEvidence,
     RuntimeSupervisorProfile, RuntimeTrustFloorEntry, RuntimeTrustFloorState,
     RuntimeTrustedVerifierKey, RuntimeTrustedVerifierKeysDocument, RuntimeVerifierTrustBundle,
-    RuntimeWorkflowRunReport, SignedRuntimeAdmissionReport, SignedRuntimePeerWeights,
-    SignedRuntimePheromonePolicy, SignedRuntimePheromoneQueryReport,
-    SignedRuntimeVerifierTrustBundle, TreatyRuntimeArtifactRecord, TreatyScope, WeightsBindingMode,
+    RuntimeWorkflowRunReport, SignedRuntimePeerWeights, SignedRuntimePheromonePolicy,
+    SignedRuntimePheromoneQueryReport, SignedRuntimeVerifierTrustBundle,
+    TreatyRuntimeArtifactRecord, TreatyScope, WeightsBindingMode,
 };
 pub(crate) use validation::{ensure_sha256_hash, is_sha256_hex, rejected};
 pub use validation::{
