@@ -75,7 +75,7 @@ fn scorecard_summary() -> CreditScorecardSummary {
         mixed_currency_book: false,
         confidence: CreditScorecardConfidence::High,
         band: CreditScorecardBand::Prime,
-        overall_score: 0.95,
+        overall_score_ppm: chio_reputation::Ppm::from_const(950_000),
         anomaly_count: 0,
         probationary: false,
     }
@@ -90,7 +90,7 @@ fn credit_scorecard_signed_by_a_subject_key_is_refused() -> TestResult {
         support_boundary: CreditScorecardSupportBoundary::default(),
         summary: scorecard_summary(),
         reputation: CreditScorecardReputationContext {
-            effective_score: 0.95,
+            effective_score_ppm: chio_reputation::Ppm::from_const(950_000),
             probationary: false,
             resolved_tier: None,
             imported_signal_count: 0,

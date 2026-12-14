@@ -61,6 +61,7 @@ pub use risk_reports::{
 pub use store_binding::{IouEnvelopeStore, IouEnvelopeStoreError};
 
 use serde::{Deserialize, Serialize};
+use chio_reputation::Ppm;
 
 #[cfg(test)]
 use crate::appraisal::AttestationVerifierFamily;
@@ -460,8 +461,8 @@ impl Default for CreditScorecardSupportBoundary {
 pub struct CreditScorecardDimension {
     pub kind: CreditScorecardDimensionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub score: Option<f64>,
-    pub weight: f64,
+    pub score_ppm: Option<Ppm>,
+    pub weight_ppm: Ppm,
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence_refs: Vec<CreditScorecardEvidenceReference>,
@@ -492,7 +493,7 @@ pub struct CreditScorecardAnomaly {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CreditScorecardReputationContext {
-    pub effective_score: f64,
+    pub effective_score_ppm: Ppm,
     pub probationary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_tier: Option<String>,
@@ -511,7 +512,7 @@ pub struct CreditScorecardSummary {
     pub mixed_currency_book: bool,
     pub confidence: CreditScorecardConfidence,
     pub band: CreditScorecardBand,
-    pub overall_score: f64,
+    pub overall_score_ppm: Ppm,
     pub anomaly_count: u64,
     pub probationary: bool,
 }

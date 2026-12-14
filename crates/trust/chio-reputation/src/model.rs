@@ -91,6 +91,14 @@ impl Ppm {
         }
     }
 
+    /// A literal value for a `const` item, so an out-of-range literal fails
+    /// the build rather than a run. Use [`Ppm::new`] for any runtime value.
+    #[must_use]
+    pub const fn from_const(value: u32) -> Self {
+        assert!(value <= Self::MAX, "parts-per-million literal exceeds 1000000");
+        Self(value)
+    }
+
     /// The integer parts per million.
     #[must_use]
     pub const fn get(self) -> u32 {

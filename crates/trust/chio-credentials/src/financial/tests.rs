@@ -123,7 +123,7 @@ fn signed_underwriting_decision(
                 policy: UnderwritingDecisionPolicy::default(),
                 outcome: UnderwritingDecisionOutcome::Approve,
                 risk_class: UnderwritingRiskClass::Baseline,
-                suggested_ceiling_factor: Some(1.0),
+                suggested_ceiling_factor_ppm: Some(chio_reputation::Ppm::from_const(1_000_000)),
                 findings: Vec::new(),
                 input,
             },
@@ -132,7 +132,7 @@ fn signed_underwriting_decision(
             supersedes_decision_id: None,
             budget: UnderwritingBudgetRecommendation {
                 action: UnderwritingBudgetAction::Preserve,
-                ceiling_factor: Some(1.0),
+                ceiling_factor_ppm: Some(chio_reputation::Ppm::from_const(1_000_000)),
                 rationale: "test".to_string(),
             },
             premium: UnderwritingPremiumQuote {

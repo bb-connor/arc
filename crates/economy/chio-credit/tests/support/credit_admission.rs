@@ -112,7 +112,7 @@ impl PreparedCreditAdmission {
                         mixed_currency_book: false,
                         confidence: CreditScorecardConfidence::High,
                         band: CreditScorecardBand::Prime,
-                        overall_score: 1.0,
+                        overall_score_ppm: chio_reputation::Ppm::from_const(1_000_000),
                         anomaly_count: 0,
                         probationary: false,
                     },
