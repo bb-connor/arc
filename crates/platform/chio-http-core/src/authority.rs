@@ -352,7 +352,9 @@ impl HttpAuthorityBuilder {
         store: Arc<dyn chio_kernel::QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn chio_kernel::tool_outcome::QualifiedToolOutcomeStore>,
         fence: chio_kernel::admission_operation::StoreMutationFence,
-        original_authorities: Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+        original_authorities: Arc<
+            dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities,
+        >,
         original_tool_recoveries: Arc<dyn chio_kernel::OriginalToolRecoveries>,
     ) -> Self {
         self.durable_admission = Some(DurableAdmissionStores {
