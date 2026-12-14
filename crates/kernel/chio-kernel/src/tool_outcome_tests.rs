@@ -1128,8 +1128,8 @@ fn admission_receipt_derives_action_and_output_bindings_from_terminal_evidence()
                 metadata: Some(json!({ ADMISSION_RECEIPT_METADATA_KEY: metadata.clone() })),
                 trust_level: Default::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
             &keypair,
         )

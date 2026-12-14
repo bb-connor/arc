@@ -7,8 +7,8 @@ use chio_security_types::{ResponseApprovalRequirement, ResponseExecutionMode, Re
 
 use super::active_response_coordinator::validate_executable_response_plan_value;
 use super::{
-    ActiveResponseAdmissionRequest, ActiveResponseArtifactAuthorityAttestation,
-    ActiveResponseAuthorizationRequest, ChioKernel, KernelError, VerifiedActiveResponseBindings,
+    ActiveResponseAdmissionRequest, ActiveResponseAuthorizationRequest, ChioKernel, KernelError,
+    VerifiedActiveResponseBindings,
 };
 use crate::threshold_approval::ThresholdApprovalProposal;
 
@@ -16,7 +16,6 @@ pub(super) trait ActiveResponseApprovalInputs {
     fn response_plan(&self) -> &ResponsePlan;
     fn authorization(&self) -> &ActiveResponseAuthorizationRequest;
     fn admission_artifact_ref(&self) -> &AdmissionArtifactRef;
-    fn artifact_authority_attestation(&self) -> &ActiveResponseArtifactAuthorityAttestation;
     fn threshold_proposal_option(&self) -> &Option<ThresholdApprovalProposal>;
     fn approval_tokens(&self) -> &[GovernedApprovalToken];
     fn threshold_proposal(&self) -> Option<&ThresholdApprovalProposal> {
@@ -34,9 +33,6 @@ impl ActiveResponseApprovalInputs for ActiveResponseAdmissionRequest {
     fn admission_artifact_ref(&self) -> &AdmissionArtifactRef {
         self.admission_artifact_ref()
     }
-    fn artifact_authority_attestation(&self) -> &ActiveResponseArtifactAuthorityAttestation {
-        self.artifact_authority_attestation()
-    }
     fn threshold_proposal_option(&self) -> &Option<ThresholdApprovalProposal> {
         self.threshold_proposal_option()
     }
@@ -50,7 +46,6 @@ pub struct ActiveResponseSimulationRequest {
     response_plan: ResponsePlan,
     authorization: ActiveResponseAuthorizationRequest,
     admission_artifact_ref: AdmissionArtifactRef,
-    artifact_authority_attestation: ActiveResponseArtifactAuthorityAttestation,
     threshold_proposal: Option<ThresholdApprovalProposal>,
     approval_tokens: Vec<GovernedApprovalToken>,
 }
@@ -60,7 +55,6 @@ impl ActiveResponseSimulationRequest {
         response_plan: ResponsePlan,
         authorization: ActiveResponseAuthorizationRequest,
         admission_artifact_ref: AdmissionArtifactRef,
-        artifact_authority_attestation: ActiveResponseArtifactAuthorityAttestation,
         threshold_proposal: Option<ThresholdApprovalProposal>,
         approval_tokens: Vec<GovernedApprovalToken>,
     ) -> Result<Self, KernelError> {
@@ -74,7 +68,6 @@ impl ActiveResponseSimulationRequest {
             response_plan,
             authorization,
             admission_artifact_ref,
-            artifact_authority_attestation,
             threshold_proposal,
             approval_tokens,
         })
@@ -94,9 +87,6 @@ impl ActiveResponseApprovalInputs for ActiveResponseSimulationRequest {
     }
     fn admission_artifact_ref(&self) -> &AdmissionArtifactRef {
         &self.admission_artifact_ref
-    }
-    fn artifact_authority_attestation(&self) -> &ActiveResponseArtifactAuthorityAttestation {
-        &self.artifact_authority_attestation
     }
     fn threshold_proposal_option(&self) -> &Option<ThresholdApprovalProposal> {
         &self.threshold_proposal
@@ -141,7 +131,6 @@ impl ChioKernel {
         let now = self.read_authority_time()?.get();
         let bindings =
             self.verify_active_response_authorization_at(&live, &request.authorization, now)?;
-        self.verify_active_response_artifact_authority_attestation(request, &bindings, now)?;
         let requirement = self.resolve_active_response_requirement_in(&live, &bindings)?;
         self.validate_live_active_response_executor_roles(requirement.executor_authority())?;
         let approval_set_hash = match requirement.approval_requirement() {

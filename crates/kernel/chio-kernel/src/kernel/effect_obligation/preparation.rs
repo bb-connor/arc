@@ -1,13 +1,10 @@
 //! Inputs that must be valid and bounded before a non-durable effect starts.
 
-mod native;
-
 use super::*;
 use crate::kernel::receipt_identity::{
     with_identity_disposition, IdentityDisposition, ReceiptTenant,
 };
 use crate::kernel::responses::PreparedResponse;
-use native::NativeAllowCustody;
 
 pub(super) const FAULT_RESERVE_HEADROOM: usize = 64 * 1024;
 const FAULT_REASON: &str = "post-effect finalization failed; output withheld";
@@ -157,12 +154,26 @@ impl PostEffectInputs<'_> {
 pub(in crate::kernel) struct PreparedPostEffect {
     ordinary: Option<OrdinarySelection>,
     pub(super) cancellation: Option<super::cancellation::Reservation>,
-    native_allow: NativeAllowCustody,
     pub(super) original: RecoveryBinding,
-    pub(super) binding: DischargeBinding,
+    pub(in crate::kernel) binding: DischargeBinding,
     pub(super) evaluation_timestamp: u64,
     pub(super) fault: Option<PreparedFaultReceipt>,
     pub(super) slot: Option<EvidenceSlot>,
+}
+
+impl PreparedPostEffect {
+    pub(super) fn is_ordinary(&self) -> bool {
+        self.ordinary.is_some()
+            && self.binding.operation_id.is_none()
+            && self.slot.is_some()
+            && self.fault.is_some()
+            && self.binding.namespace.len() == 64
+            && self
+                .binding
+                .namespace
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
 }
 
 pub(in crate::kernel) struct PostEffectPreparation<'a> {
@@ -242,7 +253,6 @@ impl ChioKernel {
                 ordinary: None,
                 cancellation: None,
                 original,
-                native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
                 evaluation_timestamp: input.evaluation_started_at / 1_000,
                 fault: None,
@@ -367,7 +377,6 @@ impl ChioKernel {
             ordinary: Some(selection),
             cancellation: Some(cancellation),
             original,
-            native_allow: NativeAllowCustody::Open,
             binding,
             evaluation_timestamp: input.evaluation_started_at / 1_000,
             fault: Some(PreparedFaultReceipt {
@@ -376,32 +385,6 @@ impl ChioKernel {
             }),
             slot: Some(slot),
         })
-    }
-}
-
-pub(super) fn fault_response(receipt: ChioReceipt, request_id: &str) -> PreparedResponse {
-    PreparedResponse::terminal(
-        fault_tool_call_response(receipt, request_id),
-        crate::kernel::responses::ReceiptRecordMode::WithFederation,
-    )
-}
-
-fn fault_tool_call_response(receipt: ChioReceipt, request_id: &str) -> ToolCallResponse {
-    let reason = match receipt.decision.as_ref() {
-        Some(Decision::Cancelled { reason }) => reason.clone(),
-        Some(Decision::Allow | Decision::Deny { .. } | Decision::Incomplete { .. }) | None => {
-            FAULT_REASON.into()
-        }
-    };
-    ToolCallResponse {
-        request_id: request_id.to_owned(),
-        verdict: Verdict::Deny,
-        output: None,
-        reason: Some(reason.clone()),
-        terminal_state: OperationTerminalState::Cancelled { reason },
-        receipt,
-        execution_nonce: None,
-        denial_code: None,
     }
 }
 

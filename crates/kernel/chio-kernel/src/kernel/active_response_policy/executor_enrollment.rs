@@ -105,8 +105,7 @@ impl ChioKernel {
         let other_signers = self
             .governed_approvers
             .iter()
-            .chain(threshold_policy_authorities)
-            .chain(&self.active_response_submission_authority);
+            .chain(threshold_policy_authorities);
         #[cfg(feature = "finding-market")]
         let other_signers = other_signers.chain(&self.finding_pool_allocation_authority);
         reject_other_signers(executor.subject(), other_signers)

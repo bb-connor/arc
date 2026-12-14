@@ -38,7 +38,7 @@ use crate::threshold_approval::{
 use super::active_response_admission::{
     ActiveResponseAuthorizationRequest, VerifiedActiveResponseBindings,
 };
-use super::active_response_artifact::{self, ActiveResponseArtifactAuthorityAttestation};
+use super::active_response_artifact;
 use super::active_response_operation_binding::{
     active_response_dispatch_operation_version, build_active_response_operation_anchor,
     derive_active_response_operation_request_binding_hash, ActiveResponseOperationAnchor,
