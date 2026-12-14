@@ -152,7 +152,7 @@ fn stored_seal_is_verified_again_after_reopen() {
     );
     drop(reopened);
 
-    // A stored seal that no longer verifies refuses the state: it is never
+    // A stored seal that no longer verifies refuses the store: it is never
     // skipped.
     let updated = rusqlite::Connection::open(&path)
         .test_unwrap()
@@ -162,9 +162,10 @@ fn stored_seal_is_verified_again_after_reopen() {
         )
         .test_unwrap();
     assert_eq!(updated, 1);
-    let reopened = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    // Opening replays the retained history under its seals, so the store
+    // refuses to open.
     assert!(matches!(
-        reopened.load_state(),
+        SqliteKeyLogStore::open(&path, fixture.policy()),
         Err(KeyringError::SealRejected(
             "seal does not verify under the delegated key"
         ))

@@ -42,6 +42,11 @@ pub struct KeyLogPolicy {
     /// evidence: outside the configuration binding.
     pub(crate) bootstrap_enrolment: Option<SignedOperatorEnrolment>,
     pub(crate) bootstrap_enrolment_revocations: Vec<SignedOperatorEnrolment>,
+    /// The cold root's verdict on each seal above, taken once at install
+    /// so replay does not re-verify SLH-DSA signatures. The policy's keys
+    /// and cold root do not change after construction.
+    pub(crate) bootstrap_enrolment_sealed: bool,
+    pub(crate) bootstrap_revocations_sealed: Vec<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -119,6 +124,8 @@ impl KeyLogPolicy {
             max_checkpoint_future_skew,
             bootstrap_enrolment: None,
             bootstrap_enrolment_revocations: Vec::new(),
+            bootstrap_enrolment_sealed: false,
+            bootstrap_revocations_sealed: Vec::new(),
         })
     }
 
@@ -258,6 +265,11 @@ impl KeyLogPolicy {
         if self.bootstrap_enrolment.is_some() {
             return Err(KeyringError::DuplicateIdentifier);
         }
+        self.bootstrap_enrolment_sealed = enrolment.verify(&self.cold_root).is_ok();
+        self.bootstrap_revocations_sealed = revocations
+            .iter()
+            .map(|revocation| revocation.verify(&self.cold_root).is_ok())
+            .collect();
         self.bootstrap_enrolment = Some(enrolment);
         self.bootstrap_enrolment_revocations = revocations;
         Ok(self)
