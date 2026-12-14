@@ -6,20 +6,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
-);
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-    "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-);
+const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
+const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[7, 11];
+const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
+
+/// `pk1.` public keys of fixture seeds (each seed is 32 copies of one
+/// byte), comma separated.
+fn fixture_keys(seeds: &[u8]) -> String {
+    seeds
+        .iter()
+        .map(|&seed| {
+            chio_core_types::Keypair::from_seed(&[seed; 32])
+                .public_key()
+                .to_text()
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 #[test]
 fn proof_room_help_succeeds() -> Result<(), Box<dyn Error>> {
@@ -54,15 +57,15 @@ fn proof_room_verify_only_writes_doctor_report() -> Result<(), Box<dyn Error>> {
     let output = Command::new(env!("CARGO_BIN_EXE_chio-proof-room"))
         .env(
             "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-            PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+            &fixture_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
         )
         .env(
             "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
-            PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS,
+            &fixture_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS),
         )
         .env(
             "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-            TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS,
+            &fixture_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
         )
         .args([
             "--bundle",

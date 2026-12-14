@@ -20,37 +20,15 @@ pub(crate) const TEST_RECEIPT_SEED: [u8; 32] = [23; 32];
 pub(crate) const STANDARD_WEBHOOKS_VERIFIER_SECRET: &str =
     "chio-agent-web-standard-webhooks-fixture-secret-v1";
 const STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP: u64 = 1_770_508_800;
-pub(crate) const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &str = concat!(
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-    "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-    "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-    "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-    "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-);
-pub(crate) const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
-pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
-);
-pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-    "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-);
-pub(crate) const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &str =
-    "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a";
+pub(crate) const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &[u8] = &[31, 43, 37, 18, 41];
+pub(crate) const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
+pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
+pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[7, 11];
+pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
+pub(crate) const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &[u8] = &[7];
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &[u8] = &[9];
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &[u8] = &[7];
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &[u8] = &[13];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str =
     "chio.official-web3-contracts";
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
@@ -65,6 +43,16 @@ pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: 
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
+
+/// `pk1.` public keys of fixture seeds (each seed is 32 copies of one
+/// byte), comma separated.
+pub(crate) fn fixture_keys(seeds: &[u8]) -> String {
+    seeds
+        .iter()
+        .map(|&seed| Keypair::from_seed(&[seed; 32]).public_key().to_text())
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 pub(crate) fn configure_agent_web_fixture_secret() {
     static NEXT_REPLAY_STORE: AtomicU64 = AtomicU64::new(0);
@@ -91,7 +79,7 @@ pub(crate) fn configure_agent_web_fixture_secret() {
     );
     std::env::set_var(
         "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
+        &fixture_keys(AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS),
     );
     configure_proof_room_fixture_trust();
 }
@@ -111,7 +99,7 @@ fn standard_webhooks_clock_env() -> (String, String) {
 pub(crate) fn configure_proof_room_fixture_trust() {
     std::env::set_var(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+        &fixture_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
     );
     std::env::set_var(
         "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
@@ -119,31 +107,31 @@ pub(crate) fn configure_proof_room_fixture_trust() {
     );
     std::env::set_var(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS,
+        &fixture_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
     );
     std::env::set_var(
         "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+        &fixture_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
     );
     std::env::set_var(
         "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS,
+        &fixture_keys(COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS),
     );
     std::env::set_var(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
-        SWARM_FIXTURE_TRUSTED_WITNESS_KEYS,
+        &fixture_keys(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS),
     );
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS,
+        &fixture_keys(PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS),
     );
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS,
+        &fixture_keys(PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS),
     );
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS,
+        &fixture_keys(PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS),
     );
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID",
@@ -188,14 +176,17 @@ pub(crate) fn proof_room_fixture_trusted_bundle_signer_keys() -> String {
     let test_bundle_signer = Keypair::from_seed(&TEST_SIGNATURE_SEED)
         .public_key()
         .to_text();
-    format!("{PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS},{test_bundle_signer}")
+    format!(
+        "{},{test_bundle_signer}",
+        fixture_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS)
+    )
 }
 
 pub(crate) fn swarm_fixture_trusted_witness_keys(
 ) -> Result<chio_core_types::crypto::DisjointRoleKeys, Box<dyn Error>> {
     Ok(chio_core_types::crypto::DisjointRoleKeys::from_pins([(
         chio_core_types::crypto::AuthorityRole::Swarm,
-        chio_core_types::PublicKey::from_text(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS)?,
+        chio_core_types::PublicKey::from_text(&fixture_keys(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS))?,
     )])?)
 }
 
