@@ -37,7 +37,7 @@ baseline is present, and the keylog example configs agree with the units.
 ## Install
 
 1. Install the binaries from the Linux x86_64 release archive, whose
-   `native-runtime.json` identifies all ten executables, their build targets
+   `native-runtime.json` identifies all nine executables, their build targets
    and SHA-256 digests. Each executable has a corresponding
    `<name>-<target>.cyclonedx.json` dependency inventory in that archive.
    Verify the release archive's signature and checksum
@@ -46,8 +46,7 @@ baseline is present, and the keylog example configs agree with the units.
    ```bash
    jq -r '.binaries[] | "\(.sha256)  \(.name)"' native-runtime.json | sha256sum -c -
    install -m 0755 chio chio-keylog-witness chio-keylog-audit \
-     chio-secret-brokerd chio-active-response-authorityd \
-     chio-cage-init chio-broker-mcp /usr/local/bin/
+     chio-secret-brokerd chio-cage-init chio-broker-mcp /usr/local/bin/
    ```
 
    The archive includes this `reference-runtime` directory and the
@@ -58,9 +57,9 @@ baseline is present, and the keylog example configs agree with the units.
    enforcement requires the signed profile and the supported Linux kernel;
    installing these files does not provision credentials or enable responses.
 
-   The broker and active-response authority consume binary credential files
-   through inherited descriptors. Their supervisor bindings append the actual
-   descriptor options to the daemon command, without putting key bytes in the
+   The broker consumes binary credential files through inherited
+   descriptors. Its supervisor binding appends the actual descriptor options
+   to the daemon command, without putting key bytes in the
    environment or argument list:
 
    ```bash
@@ -69,13 +68,9 @@ baseline is present, and the keylog example configs agree with the units.
      --credential-fd signing-key-fd=signing-key \
      --ready-unix-socket /run/chio/broker.sock \
      -- chio-secret-brokerd --config /etc/chio/broker.json
-   chio security supervise --credentials-dir /run/credentials/chio-active-response.service \
-     --credential-fd signing-key-fd=signing-key \
-     --ready-unix-socket /run/chio/response-authority.sock \
-     -- chio-active-response-authorityd --config /etc/chio/response-authority.json
    ```
 
-   Use the socket paths from the provisioned daemon configurations and declare
+   Use the socket path from the provisioned daemon configuration and declare
    these credential names with `LoadCredential=` in the operator's units. Each
    file must be private, singly linked and owned by the service user, or a
    root-owned credential on systemd's read-only memory filesystem whose ACL
@@ -353,7 +348,7 @@ executables from a committed checkout and stage them into an empty directory:
 ```bash
 rustup target add x86_64-unknown-linux-musl
 cargo build --locked --release --target x86_64-unknown-linux-gnu \
-  -p chio-cli -p chio-secret-broker -p chio-active-response-authority -p chio-keyring --bins
+  -p chio-cli -p chio-secret-broker -p chio-keyring --bins
 cargo build --locked --release --target x86_64-unknown-linux-musl \
   -p chio-cage-init --bin chio-cage-init --features real-linux-enforcement
 cargo build --locked --release --target x86_64-unknown-linux-musl \
@@ -386,13 +381,8 @@ a local source build does not carry those release attestations.
 
 ## Not supervised here
 
-- `chio-active-response-authorityd` requires the coordinated deployment
-  preparation described above. Its response client is not yet wired into a
-  production host binary. The launcher must start both children behind a
-  readiness barrier, bind their exact process IDs in the canonical deployment
-  configuration, and build the immutable store before either begins serving.
-  The packaged broker unit is separate: it connects to the process host's
-  production admission authority and preserves the configured durable state
-  across restarts.
+- The packaged broker unit connects to the process host's production
+  admission authority and preserves the configured durable state across
+  restarts.
 - The relay units under `docs/release/chio-pheromone-relay/systemd/`, which
   are unchanged.
