@@ -22,8 +22,6 @@ evidence references. An active match is a detection signal with
 - `materialize.rs` owns filesystem identity, path checks, ownership proofs,
   staging locks, publication, and quarantine-before-removal cleanup.
 - `matcher.rs` implements observation validation and detection classifications.
-- `watermark.rs` implements issuance, canonical token encoding, verification,
-  candidate advisories, and observation persistence results.
 
 ## Data and control flow
 
@@ -48,16 +46,9 @@ no-replace rename and synchronizes directories. Cleanup validates the receipt
 and ownership proof, moves the file into a quarantine directory, verifies it
 again, and removes that owned entry. Exact retries validate existing content.
 
-`WatermarkIssuer::issue` resolves a verified source context, checks clock and key
-policy, requires an unexpired matchable registry marker, and reserves its sequence
-before signing. `WatermarkVerifier::scan_text` finds bounded candidates, verifies each,
-resolves registry state, and records attribution through an observation store.
-Each verified token is recorded under an observation id derived from the scan id
-and its token digest, so distinct tokens in one output are distinct observations
-and a retry of the same scan returns each first observation.
-Observation-store failure remains explicit even when a verified active hit exists.
-Without an active hit, a verified inactive watermark whose observation is not
-recorded fails the scan with `ObservationUnrecorded` carrying the store failure kind.
+The signed watermark surface (`chio.signed-watermark-envelope.v1`) is deleted,
+so `DecoySurface` cannot name it. The registry refuses to seal or open any
+envelope that carries a public marker reference.
 
 ## Trust and invariants
 
@@ -71,13 +62,8 @@ or a bounded set of retired keys whose overlap windows permit reads.
 registry availability, integrity, and lifecycle failures from a clear lookup.
 Only direct presentation sets the immediate-denial flag for an active match.
 
-Watermarks bind tenant, application, session, receipt, tool, sequence, marker,
-key, and time window. Canonical base64url JSON and signature checks precede
-acceptance. Scanning is bounded to 4 MiB of text and 32 candidates; individual
-envelopes have a 16 KiB encoded-size limit. Malformed candidates remain advisory.
-
 The store trait owns transaction atomicity and durability for sealed registry
-updates. Sequence and observation stores own their persistence contracts.
+updates.
 File materialization requires Unix, working locks, extended attributes, and
 supported no-replace rename behavior. Non-Unix entrypoints return `Unsupported`.
 Apple directory custody also rejects extended ACL authority.
@@ -85,16 +71,16 @@ Apple directory custody also rejects extended ACL authority.
 ## Dependencies
 
 `chio-security-types` supplies lifecycle and persistence contracts.
-`chio-core-types` supplies canonical JSON and signing interfaces.
+`chio-core-types` supplies canonical JSON.
 `chacha20poly1305`, `hmac`, `sha2`, `rand_core`, and `zeroize` support envelope
 custody. `rustix` provides descriptor operations and filesystem locking;
-`chio-file-custody` supplies Apple ACL checks. `base64` encodes watermarks.
+`chio-file-custody` supplies Apple ACL checks.
 
 ## Verification
 
 Integration tests cover legal and illegal lifecycle edges, sealed-row privacy,
 tenant separation, concurrent CAS, key overlap, materializer cleanup and retry,
-watermark replay, malformed candidates, and observation-store failures.
+and refusal of retired public marker references.
 Materializer concurrency tests exercise simultaneous publication; Apple ACL
 fixtures are platform gated. Run `cargo test -p chio-decoy` on the target host.
 The README uses the pure `transition` API and creates no registry or file.
