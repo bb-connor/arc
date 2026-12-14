@@ -13,7 +13,7 @@ use dashmap::DashMap;
 
 use super::authorities::{
     publication::{publish_reload, publish_roots, select_request, AuthorityPublicationError},
-    KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
+    CurrentCheckpointSigner, KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
 };
 use super::*;
 use chio_core_types::capability::attenuation::ScopeHash;
@@ -1048,7 +1048,7 @@ impl ChioKernel {
         if self.checkpoint_batch_size > 0 && receipt_store.supports_kernel_signed_checkpoints() {
             let background_enabled = receipt_store
                 .enable_background_checkpoints(
-                    self.config.keypair.clone(),
+                    CurrentCheckpointSigner::role_signer(Arc::clone(&self.authorities)),
                     self.checkpoint_batch_size,
                 )
                 .map_err(|error| {
