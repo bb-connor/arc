@@ -1,8 +1,8 @@
 use chio_core::canonical_json_bytes;
+use chio_core::crypto::{sign_wrapped, verify_wrapped, KeyId, PublicKey, Signature, Signer};
 use chio_core::hashing::Hash;
 use chio_core::merkle::{leaf_hash, MerkleProof, MerkleTree};
 use chio_core::signed_artifact::CHIO_ANCHOR_BATCH_V1_SCHEMA;
-use chio_core::{verify_wrapped, CanonicalBytes, Keypair, PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use crate::witness::{
@@ -50,7 +50,9 @@ pub struct AnchorBatchBody {
     pub inclusions: Vec<AnchorBatchInclusion>,
     pub witness: AnchorBatchWitness,
     pub issued_at: u64,
-    pub signer_key: PublicKey,
+    /// Key id of the batch signer. The verifier compares it with the key it
+    /// pinned before any signature check.
+    pub signer: KeyId,
     /// Required on the wire and always serialized. The body signature
     /// covers the canonical bytes including `witnessState`, so every
     /// signer emits it explicitly and a body without it is refused.
@@ -66,20 +68,37 @@ pub struct AnchorBatch {
 }
 
 impl AnchorBatch {
-    pub fn sign(body: AnchorBatchBody, keypair: &Keypair) -> Result<Self, AnchorError> {
+    pub fn sign(body: AnchorBatchBody, signer: &dyn Signer) -> Result<Self, AnchorError> {
         validate_anchor_batch_body(&body)?;
-        let signature = CanonicalBytes::from_serializable(&body)
-            .and_then(|canonical| keypair.sign_wrapped(CHIO_ANCHOR_BATCH_V1_SCHEMA, &canonical))
+        let selected = signer
+            .public_key()
             .map_err(|error| AnchorError::Serialization(error.to_string()))?;
-        Ok(Self { body, signature })
+        if selected.id() != body.signer {
+            return Err(AnchorError::SignerUntrusted(selected.id().to_hex()));
+        }
+        let (outcome, _) = sign_wrapped(signer, CHIO_ANCHOR_BATCH_V1_SCHEMA, &body)
+            .map_err(|error| AnchorError::Serialization(error.to_string()))?;
+        if outcome.public_key != selected {
+            return Err(AnchorError::SignerUntrusted(
+                outcome.public_key.id().to_hex(),
+            ));
+        }
+        Ok(Self {
+            body,
+            signature: outcome.signature,
+        })
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool, AnchorError> {
+    /// Verify the signature under `pinned`, the batch signer key from the
+    /// caller's configuration. A batch naming any other signer is refused
+    /// before the signature is checked.
+    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool, AnchorError> {
+        if self.body.signer != pinned.id() {
+            return Err(AnchorError::SignerUntrusted(self.body.signer.to_hex()));
+        }
         validate_anchor_batch_body(&self.body)?;
         match verify_wrapped(
-            &self.body.signer_key,
+            pinned,
             CHIO_ANCHOR_BATCH_V1_SCHEMA,
             &self.body,
             &self.signature,
@@ -96,13 +115,16 @@ pub fn build_anchor_batch(
     checkpoint_ids: Vec<String>,
     witness: AnchorBatchWitness,
     issued_at: u64,
-    keypair: &Keypair,
+    signer: &dyn Signer,
 ) -> Result<AnchorBatch, AnchorError> {
     let started_at = std::time::Instant::now();
     let result = (|| {
-        let body =
-            build_anchor_batch_body(checkpoint_ids, witness, issued_at, keypair.public_key())?;
-        AnchorBatch::sign(body, keypair)
+        let signer_id = signer
+            .public_key()
+            .map_err(|error| AnchorError::Serialization(error.to_string()))?
+            .id();
+        let body = build_anchor_batch_body(checkpoint_ids, witness, issued_at, signer_id)?;
+        AnchorBatch::sign(body, signer)
     })();
     let elapsed_nanos = u64::try_from(started_at.elapsed().as_nanos()).unwrap_or(u64::MAX);
     let outcome = if result.is_ok() {
@@ -119,7 +141,7 @@ pub fn build_anchor_batch_body(
     checkpoint_ids: Vec<String>,
     mut witness: AnchorBatchWitness,
     issued_at: u64,
-    signer_key: PublicKey,
+    signer: KeyId,
 ) -> Result<AnchorBatchBody, AnchorError> {
     if checkpoint_ids.is_empty() {
         return Err(AnchorError::InvalidInput(
@@ -153,14 +175,15 @@ pub fn build_anchor_batch_body(
         inclusions,
         witness,
         issued_at,
-        signer_key,
+        signer,
         witness_state: WitnessState::Pending,
     })
 }
 
-/// Verify the batch root, inclusion proofs, witness binding, and signature.
-pub fn verify_anchor_batch(batch: &AnchorBatch) -> Result<(), AnchorError> {
-    if !batch.verify_integrity_embedded_key()? {
+/// Verify the batch root, inclusion proofs, witness binding, and signature
+/// under `pinned`, the batch signer key from the caller's configuration.
+pub fn verify_anchor_batch(batch: &AnchorBatch, pinned: &PublicKey) -> Result<(), AnchorError> {
+    if !batch.verify_signature(pinned)? {
         return Err(AnchorError::Verification(
             "anchor batch signature verification failed".to_string(),
         ));
@@ -185,6 +208,7 @@ pub fn verify_anchor_batch(batch: &AnchorBatch) -> Result<(), AnchorError> {
 /// for callers that intentionally treat witness state as non-binding.
 pub fn verify_anchor_batch_with_witness_policy(
     batch: &AnchorBatch,
+    pinned: &PublicKey,
     policy: &WitnessPolicy,
     now: i64,
 ) -> Result<(), AnchorError> {
@@ -195,7 +219,7 @@ pub fn verify_anchor_batch_with_witness_policy(
     if policy.require_public_witness {
         return Err(AnchorError::SyncRouteRequiresAdvisoryPolicy);
     }
-    verify_anchor_batch(batch)?;
+    verify_anchor_batch(batch, pinned)?;
     evaluate_witness_policy(batch, &batch.body.witness_state, policy, now)
         .map_err(witness_policy_to_anchor_error)
 }
@@ -212,12 +236,13 @@ pub fn verify_anchor_batch_with_witness_policy(
 /// freshness.
 pub async fn verify_anchor_batch_with_witness_policy_async(
     batch: &AnchorBatch,
+    pinned: &PublicKey,
     policy: &WitnessPolicy,
     now: i64,
     client: Option<&dyn AnchorWitnessClient>,
     previously_verified_witnesses: &VerifiedWitnessCache,
 ) -> Result<(), AnchorError> {
-    verify_anchor_batch(batch)?;
+    verify_anchor_batch(batch, pinned)?;
     evaluate_witness_policy_with_verifier(
         batch,
         &batch.body.witness_state,
@@ -297,6 +322,7 @@ fn validate_anchor_batch_body(body: &AnchorBatchBody) -> Result<(), AnchorError>
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use chio_core::crypto::Keypair;
 
     #[test]
     fn anchor_batch_roundtrip_and_negative_roots() {
@@ -316,23 +342,31 @@ mod tests {
             checkpoint_ids,
             placeholder_witness,
             1710000000,
-            kp.public_key(),
+            kp.public_key().id(),
         )
         .unwrap();
         let batch = AnchorBatch::sign(body, &kp).unwrap();
-        verify_anchor_batch(&batch).unwrap();
+        verify_anchor_batch(&batch, &kp.public_key()).unwrap();
 
         let mut forged = batch.clone();
         forged.body.tree_root = Hash::zero();
-        assert!(verify_anchor_batch(&forged).is_err());
+        assert!(verify_anchor_batch(&forged, &kp.public_key()).is_err());
 
         let mut misordered = batch.clone();
         misordered.body.inclusions.swap(0, 1);
-        assert!(verify_anchor_batch(&misordered).is_err());
+        assert!(verify_anchor_batch(&misordered, &kp.public_key()).is_err());
 
-        let mut impersonated = batch;
+        let mut impersonated = batch.clone();
         impersonated.body.witness.root = Hash::zero();
-        assert!(verify_anchor_batch(&impersonated).is_err());
+        assert!(verify_anchor_batch(&impersonated, &kp.public_key()).is_err());
+
+        // A valid batch from a signer the verifier did not pin is refused
+        // before its signature is checked.
+        let other = Keypair::generate();
+        assert!(matches!(
+            verify_anchor_batch(&batch, &other.public_key()),
+            Err(AnchorError::SignerUntrusted(_))
+        ));
     }
 
     #[test]
@@ -348,7 +382,7 @@ mod tests {
             vec!["checkpoint-a".to_string()],
             witness,
             1710000000,
-            kp.public_key(),
+            kp.public_key().id(),
         )
         .unwrap();
         let batch = AnchorBatch::sign(body, &kp).unwrap();
