@@ -407,7 +407,7 @@ fn verify_bundle_signers(
     }
     for checkpoint in &bundle.checkpoints {
         if keys
-            .resolve(AuthorityRole::Checkpoint, &checkpoint.body.kernel_key.id())
+            .resolve(AuthorityRole::Checkpoint, &checkpoint.body.signer)
             .is_none()
         {
             return Err(BundleVerifyError::trust_missing(UNTRUSTED_SIGNER));
@@ -715,7 +715,7 @@ pub fn verify_inclusion_proofs(
                     proof.receipt_seq
                 ))
             })?;
-        if !kernels.same_kernel(&receipt.signer, &checkpoint.body.kernel_key.id()) {
+        if !kernels.same_kernel(&receipt.signer, &checkpoint.body.signer) {
             return Err(BundleVerifyError::signature(
                 "receipt signer does not match its checkpoint signer",
             ));
