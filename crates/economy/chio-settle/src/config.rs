@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 use std::net::{IpAddr, Ipv6Addr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chio_core::canonical::JsonObject;
 use chio_core::crypto::KeyId;
@@ -221,9 +221,12 @@ pub struct SettlementChainConfig {
     pub egress_contract: HttpEgressContract,
     pub escrow_contract: String,
     pub bond_vault_contract: String,
-    pub identity_registry_contract: String,
-    pub root_registry_contract: String,
+    pub anchor_registry_contract: String,
+    /// Chain account that submits transactions. The RPC node or wallet holds its key.
     pub operator_address: String,
+    /// The operator's Subject key. It is the only source of `operatorKeyId` on chain.
+    pub operator_key_id: KeyId,
+    pub release_key_store: SettlementReleaseKeyStoreConfig,
     pub settlement_token_symbol: String,
     pub settlement_token_address: String,
     pub oracle: SettlementOracleConfig,
@@ -245,9 +248,10 @@ struct SettlementChainConfigFields {
     egress_contract: HttpEgressContract,
     escrow_contract: String,
     bond_vault_contract: String,
-    identity_registry_contract: String,
-    root_registry_contract: String,
+    anchor_registry_contract: String,
     operator_address: String,
+    operator_key_id: KeyId,
+    release_key_store: SettlementReleaseKeyStoreConfig,
     settlement_token_symbol: String,
     settlement_token_address: String,
     #[serde(default)]
@@ -275,9 +279,10 @@ impl TryFrom<JsonObject<SettlementChainConfigFields>> for SettlementChainConfig 
             egress_contract: fields.egress_contract,
             escrow_contract: fields.escrow_contract,
             bond_vault_contract: fields.bond_vault_contract,
-            identity_registry_contract: fields.identity_registry_contract,
-            root_registry_contract: fields.root_registry_contract,
+            anchor_registry_contract: fields.anchor_registry_contract,
             operator_address: fields.operator_address,
+            operator_key_id: fields.operator_key_id,
+            release_key_store: fields.release_key_store,
             settlement_token_symbol: fields.settlement_token_symbol,
             settlement_token_address: fields.settlement_token_address,
             oracle: fields.oracle,
@@ -289,6 +294,32 @@ impl TryFrom<JsonObject<SettlementChainConfigFields>> for SettlementChainConfig 
         };
         config.validate_authorities()?;
         Ok(config)
+    }
+}
+
+/// Location of the `chio_lms` one-time key store owned by the process that
+/// authorizes releases. Both paths are required and have no default. The
+/// service refuses to start when the store does not open.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SettlementReleaseKeyStoreConfig {
+    pub database_path: PathBuf,
+    pub marker_path: PathBuf,
+}
+
+impl SettlementReleaseKeyStoreConfig {
+    pub fn validate(&self) -> Result<(), SettlementError> {
+        if self.database_path.as_os_str().is_empty() || self.marker_path.as_os_str().is_empty() {
+            return Err(SettlementError::invalid_input(
+                "settlement config release_key_store requires database_path and marker_path",
+            ));
+        }
+        if self.database_path == self.marker_path {
+            return Err(SettlementError::invalid_input(
+                "settlement config release_key_store paths must differ",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -366,11 +397,22 @@ impl SettlementKernelAuthority {
 }
 
 fn validate_settlement_authorities(
+    operator: &KeyId,
     kernel: &SettlementKernelAuthority,
     capital: &BTreeSet<KeyId>,
     bond: &BTreeSet<KeyId>,
 ) -> Result<(), SettlementError> {
     kernel.validate()?;
+    if *operator == KeyId::from_bytes([0; 32]) {
+        return Err(SettlementError::invalid_input(
+            "settlement config operator_key_id must not be zero",
+        ));
+    }
+    if kernel.trusts(operator) || capital.contains(operator) || bond.contains(operator) {
+        return Err(SettlementError::invalid_input(
+            "settlement operator must be distinct from receipt, capital and bond issuers",
+        ));
+    }
     for (name, ids) in [
         ("trusted_capital_issuers", capital),
         ("trusted_bond_issuers", bond),
@@ -396,6 +438,7 @@ impl SettlementChainConfig {
     /// Enforce the same authority boundary for parsed and programmatic configurations.
     pub fn validate_authorities(&self) -> Result<(), SettlementError> {
         validate_settlement_authorities(
+            &self.operator_key_id,
             &self.kernel_authority,
             &self.trusted_capital_issuers,
             &self.trusted_bond_issuers,
@@ -410,12 +453,8 @@ impl SettlementChainConfig {
             (self.escrow_contract.as_str(), "escrow_contract"),
             (self.bond_vault_contract.as_str(), "bond_vault_contract"),
             (
-                self.identity_registry_contract.as_str(),
-                "identity_registry_contract",
-            ),
-            (
-                self.root_registry_contract.as_str(),
-                "root_registry_contract",
+                self.anchor_registry_contract.as_str(),
+                "anchor_registry_contract",
             ),
             (self.operator_address.as_str(), "operator_address"),
             (
@@ -433,6 +472,7 @@ impl SettlementChainConfig {
                 )));
             }
         }
+        self.release_key_store.validate()?;
         self.oracle.validate()?;
         self.evidence_substrate.validate()?;
         self.policy.validate()?;
@@ -539,8 +579,7 @@ fn rpc_host_is_loopback(host: &str) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DevnetContracts {
-    pub identity_registry: String,
-    pub root_registry: String,
+    pub anchor_registry: String,
     pub escrow: String,
     pub bond_vault: String,
     pub price_resolver: String,
@@ -557,8 +596,6 @@ pub struct DevnetMocks {
 #[serde(deny_unknown_fields)]
 pub struct DevnetAccounts {
     pub admin: String,
-    pub operator: String,
-    pub delegate: String,
     pub beneficiary: String,
     pub depositor: String,
     pub principal: String,
@@ -573,9 +610,6 @@ pub struct LocalDevnetDeployment {
     pub chain_id: String,
     pub rpc_url: String,
     pub deployed_at: String,
-    pub operator_address: String,
-    pub operator_epoch: u64,
-    pub delegate_address: String,
     pub settlement_token_symbol: String,
     pub settlement_token_address: String,
     pub contracts: DevnetContracts,
@@ -603,13 +637,20 @@ impl LocalDevnetDeployment {
             .map_err(Into::into)
     }
 
+    /// The deployment names contracts only. The caller selects the chain
+    /// account, the operator Subject key and the release key store.
     pub fn into_chain_config(
         self,
+        operator_address: String,
+        operator_key_id: KeyId,
+        release_key_store: SettlementReleaseKeyStoreConfig,
         kernel_authority: SettlementKernelAuthority,
         trusted_capital_issuers: BTreeSet<KeyId>,
         trusted_bond_issuers: BTreeSet<KeyId>,
     ) -> Result<SettlementChainConfig, SettlementError> {
+        release_key_store.validate()?;
         validate_settlement_authorities(
+            &operator_key_id,
             &kernel_authority,
             &trusted_capital_issuers,
             &trusted_bond_issuers,
@@ -622,9 +663,10 @@ impl LocalDevnetDeployment {
             egress_contract,
             escrow_contract: self.contracts.escrow,
             bond_vault_contract: self.contracts.bond_vault,
-            identity_registry_contract: self.contracts.identity_registry,
-            root_registry_contract: self.contracts.root_registry,
-            operator_address: self.operator_address,
+            anchor_registry_contract: self.contracts.anchor_registry,
+            operator_address,
+            operator_key_id,
+            release_key_store,
             settlement_token_symbol: self.settlement_token_symbol,
             settlement_token_address: self.settlement_token_address,
             oracle: SettlementOracleConfig {
@@ -652,6 +694,30 @@ mod tests {
     const RECEIPT_ID: KeyId = KeyId::from_bytes([0xa7; 32]);
     const CAPITAL_ID: KeyId = KeyId::from_bytes([0xb8; 32]);
     const BOND_ID: KeyId = KeyId::from_bytes([0xc9; 32]);
+    const OPERATOR_ID: KeyId = KeyId::from_bytes([0xd1; 32]);
+    const OPERATOR_ADDRESS: &str = "0x5000000000000000000000000000000000000001";
+
+    fn sample_release_key_store() -> SettlementReleaseKeyStoreConfig {
+        SettlementReleaseKeyStoreConfig {
+            database_path: PathBuf::from("/var/lib/chio/release-keys.sqlite"),
+            marker_path: PathBuf::from("/var/lib/chio/release-keys.marker"),
+        }
+    }
+
+    fn load_devnet(
+        kernel_authority: SettlementKernelAuthority,
+        trusted_capital_issuers: BTreeSet<KeyId>,
+        trusted_bond_issuers: BTreeSet<KeyId>,
+    ) -> Result<SettlementChainConfig, SettlementError> {
+        sample_deployment().into_chain_config(
+            OPERATOR_ADDRESS.to_string(),
+            OPERATOR_ID,
+            sample_release_key_store(),
+            kernel_authority,
+            trusted_capital_issuers,
+            trusted_bond_issuers,
+        )
+    }
 
     fn sample_kernel_authority() -> SettlementKernelAuthority {
         SettlementKernelAuthority {
@@ -666,14 +732,10 @@ mod tests {
             chain_id: "eip155:31337".to_string(),
             rpc_url: "http://127.0.0.1:8545".to_string(),
             deployed_at: "2026-04-02T00:00:00Z".to_string(),
-            operator_address: "0x5000000000000000000000000000000000000001".to_string(),
-            operator_epoch: 1,
-            delegate_address: "0x5000000000000000000000000000000000000002".to_string(),
             settlement_token_symbol: "USDC".to_string(),
             settlement_token_address: "0x6000000000000000000000000000000000000001".to_string(),
             contracts: DevnetContracts {
-                identity_registry: "0x1000000000000000000000000000000000000001".to_string(),
-                root_registry: "0x1000000000000000000000000000000000000002".to_string(),
+                anchor_registry: "0x1000000000000000000000000000000000000002".to_string(),
                 escrow: "0x1000000000000000000000000000000000000003".to_string(),
                 bond_vault: "0x1000000000000000000000000000000000000004".to_string(),
                 price_resolver: "0x1000000000000000000000000000000000000005".to_string(),
@@ -692,9 +754,10 @@ mod tests {
                 .test_unwrap(),
             escrow_contract: "0x1000000000000000000000000000000000000001".to_string(),
             bond_vault_contract: "0x2000000000000000000000000000000000000001".to_string(),
-            identity_registry_contract: "0x3000000000000000000000000000000000000001".to_string(),
-            root_registry_contract: "0x4000000000000000000000000000000000000001".to_string(),
-            operator_address: "0x5000000000000000000000000000000000000001".to_string(),
+            anchor_registry_contract: "0x4000000000000000000000000000000000000001".to_string(),
+            operator_address: OPERATOR_ADDRESS.to_string(),
+            operator_key_id: OPERATOR_ID,
+            release_key_store: sample_release_key_store(),
             settlement_token_symbol: "USDC".to_string(),
             settlement_token_address: "0x6000000000000000000000000000000000000001".to_string(),
             oracle: SettlementOracleConfig::default(),
@@ -780,15 +843,14 @@ mod tests {
 
     #[test]
     fn local_devnet_refuses_empty_kernel_authority_at_load() {
-        let error = sample_deployment()
-            .into_chain_config(
-                SettlementKernelAuthority {
-                    trusted_receipt_signers: BTreeSet::new(),
-                },
-                BTreeSet::from([CAPITAL_ID]),
-                BTreeSet::from([BOND_ID]),
-            )
-            .test_unwrap_err();
+        let error = load_devnet(
+            SettlementKernelAuthority {
+                trusted_receipt_signers: BTreeSet::new(),
+            },
+            BTreeSet::from([CAPITAL_ID]),
+            BTreeSet::from([BOND_ID]),
+        )
+        .test_unwrap_err();
         assert_eq!(error.to_string(), EMPTY_KERNEL_AUTHORITY);
     }
 
@@ -959,13 +1021,12 @@ mod tests {
                     .to_string(),
                 expected
             );
-            let error = sample_deployment()
-                .into_chain_config(
-                    config.kernel_authority,
-                    config.trusted_capital_issuers,
-                    config.trusted_bond_issuers,
-                )
-                .test_unwrap_err();
+            let error = load_devnet(
+                config.kernel_authority,
+                config.trusted_capital_issuers,
+                config.trusted_bond_issuers,
+            )
+            .test_unwrap_err();
             assert_eq!(error.to_string(), expected);
         }
     }
@@ -1002,13 +1063,18 @@ mod tests {
 
     #[test]
     fn local_devnet_maps_price_resolver_as_reference_contract() {
-        let config = sample_deployment()
-            .into_chain_config(
-                sample_kernel_authority(),
-                BTreeSet::from([CAPITAL_ID]),
-                BTreeSet::from([BOND_ID]),
-            )
-            .test_unwrap();
+        let config = load_devnet(
+            sample_kernel_authority(),
+            BTreeSet::from([CAPITAL_ID]),
+            BTreeSet::from([BOND_ID]),
+        )
+        .test_unwrap();
+        assert_eq!(config.operator_key_id, OPERATOR_ID);
+        assert_eq!(config.release_key_store, sample_release_key_store());
+        assert_eq!(
+            config.anchor_registry_contract,
+            "0x1000000000000000000000000000000000000002"
+        );
         assert_eq!(config.kernel_authority, sample_kernel_authority());
         assert_eq!(config.trusted_capital_issuers, BTreeSet::from([CAPITAL_ID]));
         assert_eq!(config.trusted_bond_issuers, BTreeSet::from([BOND_ID]));
@@ -1071,5 +1137,36 @@ mod tests {
                 "unexpected devnet egress error for {rpc_url}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn operator_must_be_a_distinct_nonzero_key_id() {
+        for operator in [KeyId::from_bytes([0; 32]), RECEIPT_ID, CAPITAL_ID, BOND_ID] {
+            let mut config = sample_chain_config();
+            config.operator_key_id = operator;
+            assert!(config.validate().is_err(), "operator {operator:?} accepted");
+            let encoded = serde_json::to_value(&config).test_unwrap();
+            assert!(serde_json::from_value::<SettlementChainConfig>(encoded).is_err());
+        }
+    }
+
+    #[test]
+    fn release_key_store_paths_must_be_present_and_distinct() {
+        let mut config = sample_chain_config();
+        config.release_key_store.marker_path = config.release_key_store.database_path.clone();
+        assert!(config.validate().is_err());
+        config.release_key_store.marker_path = PathBuf::new();
+        assert!(config.validate().is_err());
+        let error = sample_deployment()
+            .into_chain_config(
+                OPERATOR_ADDRESS.to_string(),
+                OPERATOR_ID,
+                config.release_key_store,
+                sample_kernel_authority(),
+                BTreeSet::from([CAPITAL_ID]),
+                BTreeSet::from([BOND_ID]),
+            )
+            .test_unwrap_err();
+        assert!(error.to_string().contains("release_key_store"));
     }
 }

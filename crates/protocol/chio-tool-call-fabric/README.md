@@ -40,15 +40,12 @@ executing tools or forwarding verdict-dependent output.
 
 - `ToolInvocation::validate` checks provider/principal consistency, identities,
   canonical object arguments, and optional admitted bridge-tool binding.
-- `verify_signed_provenance` checks algorithm agreement, exact canonical bytes,
-  and the signature against the envelope public key.
 - `StreamPhase::transition` rejects invalid transitions and bounds appended
   buffered bytes with its default ceiling.
 
 ## Status
 
-Implemented shared contracts and stream state machine. Standalone provenance
-verification returns the signing key; callers decide whether that key is trusted.
+Implemented shared contracts and stream state machine.
 The schema-subsumption property currently checks structural fields.
 
 ## Related

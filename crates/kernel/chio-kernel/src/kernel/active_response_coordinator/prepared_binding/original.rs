@@ -226,7 +226,7 @@ fn authorization_seconds(
     original_at_ms: u64,
     dispatch_at_ms: u64,
     operator_evaluated_at: u64,
-    windows: [std::ops::Range<u64>; 3],
+    windows: [std::ops::Range<u64>; 2],
 ) -> Result<u64, KernelError> {
     if original_at_ms == 0
         || dispatch_at_ms != original_at_ms
@@ -311,7 +311,6 @@ impl FreshActiveResponseCommit {
         let at = verified.authorized_at_unix_ms;
         let plan = request.response_plan();
         let submission = &request.authorization().submission_proof().body;
-        let artifact = &request.artifact_authority_attestation().body;
         let seconds = authorization_seconds(
             at,
             evidence.dispatch_authorization().body.authorized_at_unix_ms,
@@ -319,7 +318,6 @@ impl FreshActiveResponseCommit {
             [
                 plan.created_at_unix_ms..plan.expires_at_unix_ms,
                 submission.issued_at_unix_ms..submission.expires_at_unix_ms,
-                artifact.issued_at_unix_ms..artifact.expires_at_unix_ms,
             ],
         )?;
         let governed = request

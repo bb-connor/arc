@@ -29,16 +29,10 @@
   "proof_bundle_required": true,
   "dispute_windows": [
     {
-      "settlement_path": "dual_signature",
+      "settlement_path": "release_authorization",
       "challenge_window_secs": 600,
       "recovery_window_secs": 3600,
       "dispute_policy": "off_chain_arbitration"
-    },
-    {
-      "settlement_path": "merkle_proof",
-      "challenge_window_secs": 900,
-      "recovery_window_secs": 86400,
-      "dispute_policy": "timeout_refund"
     }
   ],
   "finality_rules": [

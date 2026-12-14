@@ -310,22 +310,6 @@
       "proof_manifest_ref": "manifest.workflow.preflight_planning_only"
     },
     {
-      "id": "claim.disclosure.crypto_context_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-disclosure/v1/crypto-context-report.schema.json",
-      "summary": "The disclosure verifier first verifies the BBS selective disclosure proof, then rejects unless the verification context binds the proof subject, issuer key state, revocation snapshot, nonce, audience, holder binding, algorithm policy, and transparency state.",
-      "introduced_in": "crypto-context-v1",
-      "proof_manifest_ref": "manifest.disclosure.crypto_context_bound"
-    },
-    {
-      "id": "claim.disclosure.profile_context_policy_enforced",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-disclosure/v1/verifier-privacy-profile.schema.json",
-      "summary": "A verified disclosure context report includes verifier-owned privacy profile enforcement for allowed proof mechanisms, issuer keys, key epochs, status freshness, no-replay nonce policy, allowed algorithms, holder binding, and minimum transparency state.",
-      "introduced_in": "crypto-context-v1",
-      "proof_manifest_ref": "manifest.disclosure.profile_context_policy_enforced"
-    },
-    {
       "id": "claim.disclosure.lineage_subgraph_bound",
       "status": "enforced",
       "schema_artifact": "spec/schemas/chio-lineage/v1/signed-subgraph.schema.json",
@@ -636,22 +620,6 @@
       "summary": "Settlement-reliability credentials fail closed at decoding and verification until the authenticated obligation and reconciliation proof substrate is available.",
       "introduced_in": "financial-credentials-v1",
       "proof_manifest_ref": "manifest.fincred.settlement_reliability.fail_closed"
-    },
-    {
-      "id": "claim.fincred.source_manifest.credential_set_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-trust/v1/financial-agent-passport-source-manifest.schema.json",
-      "summary": "The signed V2 source manifest binds the exact credential set, subject, validity, roots, enterprise provenance, and issuer-asserted trust tier; redundant passport fields must match it exactly.",
-      "introduced_in": "financial-credentials-v1",
-      "proof_manifest_ref": "manifest.fincred.source_manifest.credential_set_bound"
-    },
-    {
-      "id": "claim.fincred.presentation_challenge.signed_exact",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-trust/v1/financial-passport-presentation-challenge.schema.json",
-      "summary": "A V2 presentation challenge carries a domain-separated body digest and verifier signature, and holders reject digest, signer, signature, or unknown-field tampering before disclosure.",
-      "introduced_in": "financial-credentials-v1",
-      "proof_manifest_ref": "manifest.fincred.presentation_challenge.signed_exact"
     },
     {
       "id": "claim.finding.delivery_digest_bound",

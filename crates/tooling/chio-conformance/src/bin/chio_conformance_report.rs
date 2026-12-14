@@ -6,6 +6,11 @@ use chio_conformance::{
 };
 
 fn main() {
+    if let Err(error) = init_process_tls() {
+        eprintln!("chio-conformance-report: {error}");
+        std::process::exit(2);
+    }
+
     if let Err(error) = run() {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -45,5 +50,38 @@ fn next_path(
         },
         Some(flag) => Err(format!("expected {expected_flag}, got {flag}").into()),
         None => Err(format!("expected {expected_flag}").into()),
+    }
+}
+
+/// Install the `External` TLS provider as the process default before any
+/// client is built, so a library that builds its own rustls config from the
+/// default cannot offer a classical-only group, and announce every operator
+/// extra trust anchor on standard error. A failure in either step stops the
+/// process.
+fn init_process_tls() -> Result<(), chio_tls::TlsError> {
+    chio_tls::install_process_default()?;
+    let fingerprints = chio_tls::operator_extra_root_fingerprints()?;
+    if let Some(notice) = chio_tls::extra_roots_notice(&fingerprints) {
+        eprintln!("chio-conformance-report: {notice}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod process_tls_tests {
+    use chio_tls::rustls::crypto::CryptoProvider;
+    use chio_tls::rustls::NamedGroup;
+
+    #[test]
+    fn main_installs_the_external_tls_default() -> Result<(), Box<dyn std::error::Error>> {
+        super::init_process_tls()?;
+        let installed = CryptoProvider::get_default().ok_or("no process default provider")?;
+        let groups: Vec<NamedGroup> = installed
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups, chio_tls::Profile::External.key_exchange_groups());
+        Ok(())
     }
 }

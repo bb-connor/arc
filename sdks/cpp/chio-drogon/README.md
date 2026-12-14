@@ -37,6 +37,8 @@ int main() {
 }
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 `ChioMiddleware` is a Drogon middleware, not a filter. For route-level registration, use the fully qualified name `chio::drogon::ChioMiddleware` in Drogon route registration.
 
 ## Behavior

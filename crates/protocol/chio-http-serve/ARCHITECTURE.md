@@ -52,6 +52,14 @@ SIGTERM handling is Unix-specific; Ctrl-C handling is available across platforms
 Signal-install failures log and leave the affected branch pending. TLS handshakes
 have a five-second deadline and never downgrade to plaintext.
 
+Each TLS listener has one `ListenerProfile`, and `chio-tls` builds its server
+configuration. `Chio` (the default) serves other Chio processes: TLS 1.3,
+`MLKEM1024` only, and an ML-DSA-87 identity. `Public` serves browsers and third
+parties: TLS 1.3 with `X25519MLKEM768` or `secp384r1MLKEM1024` only. Neither
+profile negotiates TLS 1.2 or a classical-only group. An identity that does not
+fit the profile is refused before the listener binds, and every finished
+handshake is checked against the profile before a request is read.
+
 `run_until_drained` serves without a drain timer until shutdown arrives. A clean
 completion yields Clean; a post-signal deadline yields Forced and drops the owned
 serve future before flushing. Serve I/O errors return immediately. After either
@@ -63,13 +71,16 @@ must be established in the handler and flush must permit concurrent writers.
 
 Axum supplies Router and Listener traits. Tower supplies load shedding and
 concurrency control; tower-http supplies timeouts. Tokio supplies signals, channels,
-sockets, and timers. Rustls with AWS-LC and tokio-rustls supply server TLS.
+sockets, and timers. `chio-tls` builds the rustls server configuration; tokio-rustls
+runs the handshake.
 
 ## Verification
 
 `src/tests.rs` covers timeout, overload, body extraction, connection permits, manual
 shutdown, and drain outcomes. `src/transport_tests.rs` covers TLS identity,
-handshake behavior, and transport configuration.
+handshake behavior, transport configuration, and the refusals each profile owes:
+TLS 1.2 only, classical-only groups, the other profile's clients, and a key the
+profile does not accept.
 
 Run focused library tests from the workspace root:
 

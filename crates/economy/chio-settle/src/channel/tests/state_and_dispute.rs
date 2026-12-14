@@ -51,21 +51,15 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         channel_state_expected_version: 1,
         lifecycle_fence: 2,
     };
-    let reservation = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            trust.payer_id.clone(),
-            trust.payer_key_epoch,
-            &payer_key,
-        )?,
-        authority_signature: ChannelSignatureV1::sign(
-            &reservation_body,
-            authority.authority_id.clone(),
+    let reservation = sign_reservation(
+        reservation_body,
+        (&trust.payer_id, trust.payer_key_epoch, &payer_key),
+        (
+            &authority.authority_id,
             authority.authority_key_epoch,
             &authority_key,
-        )?,
-        body: reservation_body,
-    };
+        ),
+    )?;
     let available = ChannelLifecycleViewV1 {
         schema: CHANNEL_LIFECYCLE_SCHEMA.to_owned(),
         channel_id: open.artifact().body.channel_id.clone(),
@@ -108,21 +102,15 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         alternate_body.next_sequence,
         &alternate_body.prior_state_digest,
     )?;
-    let alternate = SignedChannelReservationV1 {
-        payer_signature: ChannelSignatureV1::sign(
-            &alternate_body,
-            trust.payer_id.clone(),
-            trust.payer_key_epoch,
-            &payer_key,
-        )?,
-        authority_signature: ChannelSignatureV1::sign(
-            &alternate_body,
-            authority.authority_id.clone(),
+    let alternate = sign_reservation(
+        alternate_body,
+        (&trust.payer_id, trust.payer_key_epoch, &payer_key),
+        (
+            &authority.authority_id,
             authority.authority_key_epoch,
             &authority_key,
-        )?,
-        body: alternate_body,
-    };
+        ),
+    )?;
     let alternate =
         verify_channel_reservation_proposal(&alternate, &admitted_open, prior, &authority, &trust)?;
     let reservation = verify_channel_reservation_proposal(
@@ -388,10 +376,10 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
                     })),
                     trust_level: TrustLevel::Mediated,
                     tenant_id: None,
-                    kernel_key: kernel_key.public_key(),
-                    bbs_projection_version: None,
+                    signer: kernel_key.public_key().id(),
+                    subject: None,
                 },
-                &kernel_key,
+                &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_key.clone())),
             )
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))
         };
@@ -845,11 +833,11 @@ Some(ChannelError::AuthorityVerification)
         disputed_effective.admitted_dispute_digest(),
         Some(admitted_dispute_digest.as_str())
     );
-    let stale_action = channel_close_frost_action(&stale_effective, 4)?;
-    let disputed_action = channel_close_frost_action(&disputed_effective, 4)?;
+    let stale_action = channel_close_quorum_action(&stale_effective, 4)?;
+    let disputed_action = channel_close_quorum_action(&disputed_effective, 4)?;
     assert_eq!(
         disputed_action.domain(),
-        chio_core::federation::frost::FrostAuthorizationDomain::ChannelClose
+        chio_federation::quorum_cert::QuorumAuthorizationDomain::ChannelClose
     );
     assert_ne!(
         stale_action
@@ -859,7 +847,7 @@ Some(ChannelError::AuthorityVerification)
             .action_digest()
             .map_err(|_| ChannelError::AuthorityVerification)?
     );
-    let chio_core::federation::frost::FrostActionPreimageV1::ChannelClose(disputed_action) =
+    let chio_federation::quorum_cert::QuorumActionPreimageV1::ChannelClose(disputed_action) =
         disputed_action
     else {
         return Err(ChannelError::AuthorityVerification);
@@ -989,5 +977,159 @@ fn channel_snapshot_rejects_resource_clocks_ahead_of_signed_view() -> Result<(),
             Some(ChannelError::AuthorityVerification)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn reservation_payer_and_authority_signatures_cannot_be_swapped() -> Result<(), ChannelError> {
+    let fixture = verified_channel_fixture()?;
+    let terminal = terminal_advance_fixture()?;
+    let payer_key = fixture.payer_key;
+    let trust = fixture.trust;
+    let open = fixture.open;
+    let prior = open.initial_state();
+    let authority = terminal.reservation_authority.clone();
+    let authority_key = Keypair::from_seed(&[33; 32]);
+    let body = terminal.reservation.artifact().body.clone();
+    let available = ChannelLifecycleViewV1 {
+        schema: CHANNEL_LIFECYCLE_SCHEMA.to_owned(),
+        channel_id: open.artifact().body.channel_id.clone(),
+        status: ChannelLifecycleStatusV1::Open,
+        latest_state_digest: prior.body().digest()?,
+        latest_sequence: prior.body().seq,
+        state_version: 1,
+        lifecycle_fence: 2,
+        pending_close_body_digest: None,
+        admitted_dispute_digest: None,
+        live_reservation_id: None,
+        operation_id: None,
+    };
+    let available_escrow = ChannelEscrowReservationViewV1 {
+        schema: CHANNEL_ESCROW_RESERVATION_SCHEMA.to_owned(),
+        channel_id: open.artifact().body.channel_id.clone(),
+        open_digest: open.artifact().digest()?,
+        escrow_reference: open.intent().body.escrow_reference.clone(),
+        status: ChannelEscrowReservationStatusV1::Open,
+        version: 2,
+        lifecycle_fence: available.lifecycle_fence,
+        pending_close_body_digest: None,
+    };
+    let available_view = anchored_channel_view(
+        &trust.settlement_authority_scope_id,
+        &available,
+        &available_escrow,
+        1_500,
+    )?;
+    let admitted_open = verify_admitted_channel_open(&open, &available_view)?;
+    let payer = (trust.payer_id.as_str(), trust.payer_key_epoch, &payer_key);
+    let authority_slot = (
+        authority.authority_id.as_str(),
+        authority.authority_key_epoch,
+        &authority_key,
+    );
+    let verify = |signed: &SignedChannelReservationV1| {
+        verify_channel_reservation_proposal(signed, &admitted_open, prior, &authority, &trust)
+            .map(|_| ())
+    };
+
+    let valid = sign_reservation(body.clone(), payer, authority_slot)?;
+    verify(&valid)?;
+
+    // Swapping the two detached signatures between slots is refused.
+    let mut swapped = valid.clone();
+    std::mem::swap(
+        &mut swapped.payer_signature,
+        &mut swapped.authority_signature,
+    );
+    assert_eq!(verify(&swapped), Err(ChannelError::AuthorityVerification));
+
+    // Each key signing the identical object under the other slot's domain is
+    // refused: the domains differ even though the payload bytes match.
+    let object = crate::channel::reservation::reservation_signing_object(
+        &body,
+        (
+            &trust.payer_id,
+            trust.payer_key_epoch,
+            &payer_key.public_key(),
+        ),
+        (
+            &authority.authority_id,
+            authority.authority_key_epoch,
+            &authority_key.public_key(),
+        ),
+    );
+    let mut payer_in_authority_domain = valid.clone();
+    payer_in_authority_domain.payer_signature = ChannelSignatureV1::sign_detached(
+        CHANNEL_RESERVATION_AUTHORITY_SIGNATURE_SCHEMA,
+        &object,
+        trust.payer_id.clone(),
+        trust.payer_key_epoch,
+        &payer_key,
+    )?;
+    assert_eq!(
+        verify(&payer_in_authority_domain),
+        Err(ChannelError::AuthorityVerification)
+    );
+    let mut authority_in_payer_domain = valid.clone();
+    authority_in_payer_domain.authority_signature = ChannelSignatureV1::sign_detached(
+        CHANNEL_RESERVATION_PAYER_SIGNATURE_SCHEMA,
+        &object,
+        authority.authority_id.clone(),
+        authority.authority_key_epoch,
+        &authority_key,
+    )?;
+    assert_eq!(
+        verify(&authority_in_payer_domain),
+        Err(ChannelError::AuthorityVerification)
+    );
+
+    // The unsigned body id is never a signing domain.
+    assert!(matches!(
+        ChannelSignatureV1::sign_detached(
+            CHANNEL_RESERVATION_SCHEMA,
+            &object,
+            trust.payer_id.clone(),
+            trust.payer_key_epoch,
+            &payer_key,
+        ),
+        Err(ChannelError::Canonicalization(_))
+    ));
+
+    // A payer that signed a different authority binding does not verify.
+    let mut other_binding = valid.clone();
+    other_binding.payer_signature = sign_reservation(
+        body.clone(),
+        payer,
+        (
+            authority.authority_id.as_str(),
+            authority.authority_key_epoch + 1,
+            &authority_key,
+        ),
+    )?
+    .payer_signature;
+    assert_eq!(verify(&other_binding), Err(ChannelError::AuthorityVerification));
+
+    // One key cannot fill both slots.
+    assert_eq!(
+        sign_reservation(
+            body.clone(),
+            payer,
+            (
+                authority.authority_id.as_str(),
+                authority.authority_key_epoch,
+                &payer_key,
+            ),
+        )
+        .err(),
+        Some(ChannelError::AuthorityVerification)
+    );
+
+    // Signatures from two otherwise valid proposals cannot be mixed.
+    let mut alternate_body = body.clone();
+    alternate_body.request_id = "request-2".to_owned();
+    let alternate = sign_reservation(alternate_body, payer, authority_slot)?;
+    let mut mixed = valid.clone();
+    mixed.authority_signature = alternate.authority_signature;
+    assert_eq!(verify(&mixed), Err(ChannelError::AuthorityVerification));
     Ok(())
 }

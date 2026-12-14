@@ -339,7 +339,6 @@ impl ChioKernel {
         }
         let executor_identity = self.active_response_executor_identity()?;
         self.ensure_active_response_finding_authority_ready()?;
-        self.ensure_active_response_submission_authority_configured()?;
         let operation_store = self.admission_operation_store.as_ref().ok_or_else(|| {
             KernelError::Internal("durable admission operation store is unavailable".to_string())
         })?;
@@ -400,16 +399,6 @@ impl ChioKernel {
             ));
         }
         Ok(())
-    }
-
-    /// Resolve policy from kernel-verified plan bindings without dispatching.
-    pub(crate) fn resolve_active_response_requirement(
-        &self,
-        bindings: &VerifiedActiveResponseBindings,
-    ) -> Result<VerifiedActiveResponseRequirement, KernelError> {
-        self.require_governed_active_response_plans_enabled()?;
-        self.validate_installed_executor_roles()?;
-        self.resolve_active_response_requirement_in(&self.authority_snapshot(), bindings)
     }
 
     pub(super) fn resolve_active_response_requirement_in(

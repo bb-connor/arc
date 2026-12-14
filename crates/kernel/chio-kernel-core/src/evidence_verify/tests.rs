@@ -18,8 +18,31 @@ use crate::test_keys::PinnedRoleKeys;
 /// Fixed issuance time for every checkpoint these tests build.
 const ISSUED_AT_SECS: u64 = 1_792_234_800;
 
+std::thread_local! {
+    static MINTED_KEYS: core::cell::RefCell<Vec<PublicKey>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+/// Record a key these tests sign checkpoints with. A checkpoint names its
+/// signer by id only; `signer_key` answers with the minted key.
+pub(super) fn remember(keypair: &Keypair) {
+    MINTED_KEYS.with(|keys| keys.borrow_mut().push(keypair.public_key()));
+}
+
+/// The minted key behind a checkpoint's signer id.
+pub(super) fn signer_key(checkpoint: &KernelCheckpoint) -> PublicKey {
+    MINTED_KEYS.with(|keys| {
+        keys.borrow()
+            .iter()
+            .find(|key| key.id() == checkpoint.body.signer)
+            .cloned()
+            .expect("checkpoint signer was minted by this test")
+    })
+}
+
 /// `keypair` bound to the `Checkpoint` role.
 pub(super) fn checkpoint_role(keypair: &Keypair) -> RoleSigner {
+    remember(keypair);
     RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(keypair.clone()))
 }
 
@@ -31,11 +54,16 @@ fn signing(role: &RoleSigner) -> CheckpointSigningContext<'_> {
 }
 
 /// A resolver pinning every key in `keys` for the `Checkpoint` role.
-pub(super) fn trusting<'k, I>(keys: I) -> PinnedRoleKeys
+pub(super) fn trusting<I>(keys: I) -> PinnedRoleKeys
 where
-    I: IntoIterator<Item = &'k PublicKey>,
+    I: IntoIterator,
+    I::Item: core::borrow::Borrow<PublicKey>,
 {
-    PinnedRoleKeys::pinned(AuthorityRole::Checkpoint, keys.into_iter().cloned())
+    PinnedRoleKeys::pinned(
+        AuthorityRole::Checkpoint,
+        keys.into_iter()
+            .map(|key| core::borrow::Borrow::borrow(&key).clone()),
+    )
 }
 
 pub(super) fn build_checkpoint(
@@ -99,7 +127,7 @@ fn build_checkpoint_with_chain_frontier(
 }
 
 #[test]
-fn checkpoint_signature_refuses_kernel_key_outside_trusted_set(
+fn checkpoint_signature_refuses_signer_outside_trusted_set(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let signer = Keypair::generate();
     let checkpoint = build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &signer)?;
@@ -122,7 +150,7 @@ fn checkpoint_signature_refuses_kernel_key_outside_trusted_set(
 }
 
 #[test]
-fn checkpoint_validates_under_trusted_kernel_key() -> Result<(), Box<dyn std::error::Error>> {
+fn checkpoint_validates_under_trusted_signer() -> Result<(), Box<dyn std::error::Error>> {
     let signer = Keypair::generate();
     let checkpoint = build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &signer)?;
     let other = Keypair::generate().public_key();
@@ -168,7 +196,7 @@ fn build_checkpoint_signature_verifies() {
     let kp = Keypair::generate();
     let batch = make_receipt_bytes(10);
     let cp = build_checkpoint(1, 1, 10, &batch, &kp).expect("build_checkpoint failed");
-    verify_checkpoint_signature(&cp, &trusting([&cp.body.kernel_key]))
+    verify_checkpoint_signature(&cp, &trusting([&signer_key(&cp)]))
         .expect("signature should be valid");
 }
 
@@ -231,11 +259,12 @@ fn build_checkpoint_wrong_key_fails_verification() {
     let kp2 = Keypair::generate();
     let batch = make_receipt_bytes(5);
     let mut cp = build_checkpoint(1, 1, 5, &batch, &kp1).expect("build_checkpoint failed");
-    // Replace the kernel_key with a different key -- signature no longer matches.
-    cp.body.kernel_key = kp2.public_key();
+    // Replace the signer with a different key id -- signature no longer matches.
+    remember(&kp2);
+    cp.body.signer = kp2.public_key().id();
     assert!(
         matches!(
-            verify_checkpoint_signature(&cp, &trusting([&cp.body.kernel_key])),
+            verify_checkpoint_signature(&cp, &trusting([&signer_key(&cp)])),
             Err(CheckpointError::InvalidSignature)
         ),
         "tampered key should fail"
@@ -248,7 +277,7 @@ fn build_checkpoint_single_receipt() {
     let batch = make_receipt_bytes(1);
     let cp = build_checkpoint(1, 1, 1, &batch, &kp).expect("build_checkpoint failed");
     assert_eq!(cp.body.tree_size, 1);
-    verify_checkpoint_signature(&cp, &trusting([&cp.body.kernel_key]))
+    verify_checkpoint_signature(&cp, &trusting([&signer_key(&cp)]))
         .expect("single-receipt checkpoint should have valid signature");
 }
 
@@ -284,7 +313,7 @@ fn build_checkpoint_single_receipt_merkle_root_equals_leaf_hash() {
         "single-receipt checkpoint merkle_root must equal leaf_hash of the receipt bytes"
     );
     assert_eq!(cp.body.tree_size, 1);
-    verify_checkpoint_signature(&cp, &trusting([&cp.body.kernel_key]))
+    verify_checkpoint_signature(&cp, &trusting([&signer_key(&cp)]))
         .expect("single-receipt checkpoint signature should verify");
 }
 
@@ -309,7 +338,7 @@ fn build_checkpoint_with_previous_sets_continuity_hash() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -323,7 +352,7 @@ fn build_checkpoint_with_previous_sets_continuity_hash() {
         Some(expected_previous_checkpoint_sha256.as_str())
     );
     assert!(
-        verify_checkpoint_continuity(&first, &second, &trusting([&first.body.kernel_key]))
+        verify_checkpoint_continuity(&first, &second, &trusting([&signer_key(&first)]))
             .expect("continuity verification"),
         "second checkpoint should extend the first"
     );
@@ -344,13 +373,13 @@ fn build_checkpoint_with_chain_frontier_accepts_canonical_successor() -> Result<
         &make_receipt_bytes(3),
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
     )?;
 
-    validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))?;
+    validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))?;
     assert!(second.body.chain_root.is_some());
     Ok(())
 }
@@ -373,7 +402,7 @@ fn build_checkpoint_with_chain_frontier_rejects_a_rootless_predecessor(
         &make_receipt_bytes(3),
         &keypair,
         Some(
-            &validate_checkpoint(&detached, &trusting([&detached.body.kernel_key]))
+            &validate_checkpoint(&detached, &trusting([&signer_key(&detached)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
@@ -400,7 +429,7 @@ fn build_checkpoint_with_chain_frontier_rejects_invalid_predecessor() -> Result<
     assert!(matches!(
         validate_checkpoint(
             &invalid_signature,
-            &trusting([&invalid_signature.body.kernel_key])
+            &trusting([&signer_key(&invalid_signature)])
         ),
         Err(CheckpointError::InvalidSignature)
     ));
@@ -409,7 +438,7 @@ fn build_checkpoint_with_chain_frontier_rejects_invalid_predecessor() -> Result<
     invalid_body.body.tree_size = invalid_body.body.tree_size.saturating_add(1);
     invalid_body.signature = sign_checkpoint_body(&keypair, &invalid_body.body);
     let signed_invalid_body =
-        verify_checkpoint_signature(&invalid_body, &trusting([&invalid_body.body.kernel_key]))?;
+        verify_checkpoint_signature(&invalid_body, &trusting([&signer_key(&invalid_body)]))?;
     let result = build_checkpoint_with_chain_frontier(
         2,
         4,
@@ -443,7 +472,7 @@ fn build_checkpoint_with_chain_frontier_rejects_discontinuous_successor(
         &make_receipt_bytes(3),
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
@@ -461,7 +490,7 @@ fn build_checkpoint_with_chain_frontier_rejects_discontinuous_successor(
         &make_receipt_bytes(2),
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
@@ -481,7 +510,7 @@ fn build_checkpoint_with_chain_frontier_rejects_discontinuous_successor(
         &make_receipt_bytes(1),
         &keypair,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
@@ -511,7 +540,7 @@ fn build_checkpoint_with_chain_frontier_rejects_successor_overflow() -> Result<(
         Some(
             &validate_checkpoint(
                 &maximum_sequence,
-                &trusting([&maximum_sequence.body.kernel_key]),
+                &trusting([&signer_key(&maximum_sequence)]),
             )
             .expect("verified predecessor"),
         ),
@@ -533,7 +562,7 @@ fn build_checkpoint_with_chain_frontier_rejects_successor_overflow() -> Result<(
         &make_receipt_bytes(1),
         &keypair,
         Some(
-            &validate_checkpoint(&maximum_batch, &trusting([&maximum_batch.body.kernel_key]))
+            &validate_checkpoint(&maximum_batch, &trusting([&signer_key(&maximum_batch)]))
                 .expect("verified predecessor"),
         ),
         &frontier,
@@ -558,7 +587,7 @@ fn build_checkpoint_transparency_derives_publications_and_witnesses() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -567,7 +596,7 @@ fn build_checkpoint_transparency_derives_publications_and_witnesses() {
 
     let transparency = validate_checkpoint_transparency(
         &[first.clone(), second.clone()],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect("summary");
 
@@ -610,9 +639,7 @@ fn transparency_verifies_each_checkpoint_once_for_a_large_prefix() {
             &keypair,
             checkpoints
                 .last()
-                .map(|previous| {
-                    validate_checkpoint(previous, &trusting([&previous.body.kernel_key]))
-                })
+                .map(|previous| validate_checkpoint(previous, &trusting([&signer_key(&previous)])))
                 .transpose()
                 .expect("verified predecessor")
                 .as_ref(),
@@ -628,11 +655,7 @@ fn transparency_verifies_each_checkpoint_once_for_a_large_prefix() {
     let inspections_before = checkpoint_equivocation_inspection_count_for_test();
     let transparency = validate_checkpoint_transparency(
         &checkpoints,
-        &trusting(
-            checkpoints
-                .iter()
-                .map(|checkpoint| &checkpoint.body.kernel_key),
-        ),
+        &trusting(checkpoints.iter().map(|checkpoint| signer_key(checkpoint))),
     )
     .expect("validate checkpoint prefix");
     let verification_count =
@@ -655,7 +678,7 @@ fn transparency_verifies_each_checkpoint_once_for_a_large_prefix() {
     let inspections_before = checkpoint_equivocation_inspection_count_for_test();
     let conflict_summary = build_checkpoint_transparency(
         &[checkpoints[0].clone(), conflicting],
-        &trusting([&checkpoints[0].body.kernel_key]),
+        &trusting([&signer_key(&checkpoints[0])]),
     )
     .expect("derive conflicting transparency");
     let inspection_count = checkpoint_equivocation_inspection_count_for_test() - inspections_before;
@@ -674,7 +697,7 @@ fn transparency_verifies_each_checkpoint_once_for_a_large_prefix() {
         &trusting(
             duplicate_checkpoints
                 .iter()
-                .map(|checkpoint| &checkpoint.body.kernel_key),
+                .map(|checkpoint| signer_key(checkpoint)),
         ),
     )
     .expect("derive duplicate checkpoint transparency");
@@ -704,7 +727,7 @@ fn validate_checkpoint_transparency_rejects_duplicate_signed_checkpoints() {
         &make_receipt_bytes(2),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -713,7 +736,7 @@ fn validate_checkpoint_transparency_rejects_duplicate_signed_checkpoints() {
 
     let error = validate_checkpoint_transparency(
         &[first.clone(), first.clone(), second],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect_err("duplicate signed checkpoints must fail closed");
     assert!(
@@ -729,12 +752,12 @@ fn validate_checkpoint_transparency_requires_the_first_receipt_prefix() {
     let keypair = Keypair::generate();
     let checkpoint = build_checkpoint(1, 5, 5, &make_receipt_bytes(1), &keypair)
         .expect("build signed late-starting checkpoint");
-    validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect("single-checkpoint integrity remains valid");
 
     let error = validate_checkpoint_transparency(
         core::slice::from_ref(&checkpoint),
-        &trusting([&checkpoint.body.kernel_key]),
+        &trusting([&signer_key(&checkpoint)]),
     )
     .expect_err("transparency must reject a prefix that starts after receipt one");
     assert!(
@@ -753,7 +776,7 @@ fn validate_checkpoint_rejects_zero_time_and_malformed_predecessor_digest() {
 
     let mut zero_time = checkpoint.clone();
     zero_time.body.issued_at = 0;
-    let error = validate_checkpoint(&zero_time, &trusting([&zero_time.body.kernel_key]))
+    let error = validate_checkpoint(&zero_time, &trusting([&signer_key(&zero_time)]))
         .expect_err("zero issued_at must fail closed");
     assert!(error
         .to_string()
@@ -763,7 +786,7 @@ fn validate_checkpoint_rejects_zero_time_and_malformed_predecessor_digest() {
     malformed_predecessor.body.previous_checkpoint_sha256 = Some("not-a-digest".to_string());
     let error = validate_checkpoint(
         &malformed_predecessor,
-        &trusting([&malformed_predecessor.body.kernel_key]),
+        &trusting([&signer_key(&malformed_predecessor)]),
     )
     .expect_err("malformed predecessor digest must fail closed");
     assert!(error
@@ -809,7 +832,7 @@ fn build_trust_anchored_checkpoint_publication_records_binding() {
             trust_anchor_ref: "chio_checkpoint_witness_chain".to_string(),
             signer_cert_ref: "did:web:chio.example#checkpoint-signer".to_string(),
             publication_profile_version: "phase4-preview.v1".to_string(),
-        }, &trusting([&checkpoint.body.kernel_key]),
+        }, &trusting([&signer_key(&checkpoint)]),
     )
     .expect("build trust-anchored publication");
 
@@ -844,7 +867,7 @@ fn verify_checkpoint_transparency_records_rejects_duplicate_publication_coverage
         &make_receipt_bytes(2),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -852,7 +875,7 @@ fn verify_checkpoint_transparency_records_rejects_duplicate_publication_coverage
     .expect("second checkpoint");
     let derived = validate_checkpoint_transparency(
         &[first.clone(), second.clone()],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect("transparency");
     let supplied = CheckpointTransparencySummary {
@@ -868,7 +891,7 @@ fn verify_checkpoint_transparency_records_rejects_duplicate_publication_coverage
     let error = verify_checkpoint_transparency_records(
         &[first.clone(), second],
         &supplied,
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect_err("duplicate publication coverage should fail");
     assert!(
@@ -898,7 +921,7 @@ fn build_trust_anchored_checkpoint_publication_rejects_invalid_binding() {
             trust_anchor_ref: "chio_checkpoint_witness_chain".to_string(),
             signer_cert_ref: "".to_string(),
             publication_profile_version: "phase4-preview.v1".to_string(),
-        }, &trusting([&checkpoint.body.kernel_key]),
+        }, &trusting([&signer_key(&checkpoint)]),
     )
     .expect_err("blank signer certificate ref must be rejected");
     assert!(error.to_string().contains("publication_identity.identity"));
@@ -927,7 +950,7 @@ fn trust_anchor_binding_validation_precedes_checkpoint_validation() {
             trust_anchor_ref: "chio_checkpoint_witness_chain".to_string(),
             signer_cert_ref: "".to_string(),
             publication_profile_version: "phase4-preview.v1".to_string(),
-        }, &trusting([&checkpoint.body.kernel_key]),
+        }, &trusting([&signer_key(&checkpoint)]),
     )
     .expect_err("invalid binding must be rejected before the checkpoint");
     assert!(error.to_string().contains("publication_identity.identity"));
@@ -955,7 +978,7 @@ fn build_trust_anchored_checkpoint_publication_rejects_mismatched_local_log_iden
             signer_cert_ref: "did:web:chio.example#checkpoint-signer".to_string(),
             publication_profile_version: "phase4-preview.v1".to_string(),
         },
-        &trusting([&checkpoint.body.kernel_key]),
+        &trusting([&signer_key(&checkpoint)]),
     )
     .expect_err("mismatched local log identity must be rejected");
     assert!(error.to_string().contains("does not match log_id"));
@@ -970,7 +993,7 @@ fn detect_checkpoint_equivocation_reports_conflicting_sequence() {
         .expect("conflicting checkpoint");
 
     let equivocation =
-        detect_checkpoint_equivocation(&first, &conflicting, &trusting([&first.body.kernel_key]))
+        detect_checkpoint_equivocation(&first, &conflicting, &trusting([&signer_key(&first)]))
             .expect("equivocation detection")
             .expect("expected conflict");
     assert_eq!(
@@ -990,7 +1013,7 @@ fn pairwise_checkpoint_equivocations(
             if let Some(equivocation) = detect_checkpoint_equivocation(
                 checkpoint,
                 conflicting,
-                &trusting([&checkpoint.body.kernel_key]),
+                &trusting([&signer_key(&checkpoint)]),
             )
             .expect("pairwise equivocation detection")
             {
@@ -1092,11 +1115,7 @@ fn indexed_equivocation_matches_pairwise_orientation_and_priority() {
         let expected = pairwise_checkpoint_equivocations(&checkpoints);
         let actual = build_checkpoint_transparency(
             &checkpoints,
-            &trusting(
-                checkpoints
-                    .iter()
-                    .map(|checkpoint| &checkpoint.body.kernel_key),
-            ),
+            &trusting(checkpoints.iter().map(|checkpoint| signer_key(checkpoint))),
         )
         .expect("indexed transparency")
         .equivocations;
@@ -1118,7 +1137,7 @@ fn checkpoint_rejects_same_log_same_tree_size_fork() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -1144,7 +1163,7 @@ fn checkpoint_rejects_same_log_same_tree_size_fork() {
 
     let error = validate_checkpoint_transparency(
         &[first.clone(), second, fork],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect_err("same-log same-tree-size fork should fail");
     assert!(
@@ -1167,7 +1186,7 @@ fn validate_checkpoint_predecessor_rejects_chain_commitment_downgrade() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -1176,9 +1195,8 @@ fn validate_checkpoint_predecessor_rejects_chain_commitment_downgrade() {
     second.body.chain_root = None;
     second.signature = sign_checkpoint_body(&kp, &second.body);
 
-    let error =
-        validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))
-            .expect_err("downgrade should fail");
+    let error = validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))
+        .expect_err("downgrade should fail");
     assert!(
         error
             .to_string()
@@ -1195,7 +1213,7 @@ fn validate_checkpoint_rejects_first_checkpoint_chain_root_mismatch() {
     checkpoint.body.chain_root = Some(Hash::zero());
     checkpoint.signature = sign_checkpoint_body(&kp, &checkpoint.body);
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("checkpoint should be invalid");
     assert!(
         error
@@ -1237,7 +1255,7 @@ fn validate_checkpoint_rejects_a_first_checkpoint_without_chain_root() {
     checkpoint.body.chain_root = None;
     checkpoint.signature = sign_checkpoint_body(&kp, &checkpoint.body);
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("checkpoint 1 needs its chain root");
     assert_eq!(
         error.to_string(),
@@ -1253,7 +1271,7 @@ fn validate_checkpoint_rejects_retired_statement_schema() {
     checkpoint.body.schema = "chio.checkpoint_statement.v2".to_string();
     checkpoint.signature = sign_checkpoint_body(&kp, &checkpoint.body);
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("retired schema must be refused");
     assert_eq!(
         error.to_string(),
@@ -1327,7 +1345,7 @@ fn kernel_checkpoint_serde_roundtrip() {
     assert_eq!(cp.body.tree_size, restored.body.tree_size);
     assert_eq!(cp.signature.to_text(), restored.signature.to_text());
     // Verify signature still works after roundtrip.
-    verify_checkpoint_signature(&restored, &trusting([&restored.body.kernel_key]))
+    verify_checkpoint_signature(&restored, &trusting([&signer_key(&restored)]))
         .expect("roundtripped checkpoint signature should verify");
 }
 
@@ -1338,7 +1356,7 @@ fn validate_checkpoint_rejects_zero_checkpoint_seq() {
     let mut checkpoint = build_checkpoint(1, 1, 3, &batch, &kp).expect("build failed");
     checkpoint.body.checkpoint_seq = 0;
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("checkpoint should be invalid");
     assert!(
         error
@@ -1355,7 +1373,7 @@ fn validate_checkpoint_rejects_tampered_signature() {
     let mut checkpoint = build_checkpoint(1, 1, 3, &batch, &kp).expect("build failed");
     checkpoint.body.issued_at = checkpoint.body.issued_at.saturating_add(1);
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("checkpoint should be invalid");
     assert!(
         matches!(error, CheckpointError::InvalidSignature),
@@ -1371,7 +1389,7 @@ fn validate_checkpoint_rejects_tree_size_that_does_not_match_entry_range() {
     checkpoint.body.tree_size = 2;
     checkpoint.signature = sign_checkpoint_body(&kp, &checkpoint.body);
 
-    let error = validate_checkpoint(&checkpoint, &trusting([&checkpoint.body.kernel_key]))
+    let error = validate_checkpoint(&checkpoint, &trusting([&signer_key(&checkpoint)]))
         .expect_err("checkpoint should be invalid");
     assert!(
         error
@@ -1392,14 +1410,14 @@ fn validate_checkpoint_predecessor_accepts_contiguous_batches() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
     )
     .expect("build failed");
 
-    validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))
+    validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))
         .expect("continuity should hold");
 }
 
@@ -1412,9 +1430,8 @@ fn validate_checkpoint_predecessor_rejects_batch_gap() {
         Some(checkpoint_body_sha256(&first.body).expect("predecessor digest"));
     second.signature = sign_checkpoint_body(&kp, &second.body);
 
-    let error =
-        validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))
-            .expect_err("continuity should fail");
+    let error = validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))
+        .expect_err("continuity should fail");
     assert!(
         error.to_string().contains("does not immediately follow"),
         "unexpected error: {error}"
@@ -1432,7 +1449,7 @@ fn validate_checkpoint_predecessor_rejects_wrong_predecessor_digest() {
         &make_receipt_bytes(3),
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -1441,9 +1458,8 @@ fn validate_checkpoint_predecessor_rejects_wrong_predecessor_digest() {
     second.body.previous_checkpoint_sha256 = Some("00".repeat(32));
     second.signature = sign_checkpoint_body(&kp, &second.body);
 
-    let error =
-        validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))
-            .expect_err("continuity should fail");
+    let error = validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))
+        .expect_err("continuity should fail");
     assert!(
         error
             .to_string()
@@ -1458,9 +1474,8 @@ fn validate_checkpoint_predecessor_rejects_missing_predecessor_digest() {
     let first = build_checkpoint(1, 1, 3, &make_receipt_bytes(3), &kp).expect("build failed");
     let second = build_checkpoint(2, 4, 6, &make_receipt_bytes(3), &kp).expect("build failed");
 
-    let error =
-        validate_checkpoint_predecessor(&first, &second, &trusting([&first.body.kernel_key]))
-            .expect_err("continuity should fail");
+    let error = validate_checkpoint_predecessor(&first, &second, &trusting([&signer_key(&first)]))
+        .expect_err("continuity should fail");
     assert!(
         error.to_string().contains("missing predecessor digest"),
         "unexpected error: {error}"
@@ -1479,7 +1494,7 @@ fn validate_checkpoint_transparency_rejects_predecessor_fork() {
         &[b"three".to_vec(), b"four".to_vec()],
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -1492,7 +1507,7 @@ fn validate_checkpoint_transparency_rejects_predecessor_fork() {
         &[b"five".to_vec(), b"six".to_vec()],
         &kp,
         Some(
-            &validate_checkpoint(&second, &trusting([&second.body.kernel_key]))
+            &validate_checkpoint(&second, &trusting([&signer_key(&second)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first, &second]),
@@ -1504,7 +1519,7 @@ fn validate_checkpoint_transparency_rejects_predecessor_fork() {
 
     let error = validate_checkpoint_transparency(
         &[first.clone(), second, fork],
-        &trusting([&first.body.kernel_key]),
+        &trusting([&signer_key(&first)]),
     )
     .expect_err("forked checkpoint set should fail");
     assert!(
@@ -1527,7 +1542,7 @@ fn validate_checkpoint_transparency_rejects_truncated_predecessor_chain() {
         &[b"three".to_vec(), b"four".to_vec()],
         &kp,
         Some(
-            &validate_checkpoint(&first, &trusting([&first.body.kernel_key]))
+            &validate_checkpoint(&first, &trusting([&signer_key(&first)]))
                 .expect("verified predecessor"),
         ),
         &chain_leaves(&[&first]),
@@ -1536,7 +1551,7 @@ fn validate_checkpoint_transparency_rejects_truncated_predecessor_chain() {
 
     let error = validate_checkpoint_transparency(
         core::slice::from_ref(&second),
-        &trusting([&second.body.kernel_key]),
+        &trusting([&signer_key(&second)]),
     )
     .expect_err("a checkpoint set with an unresolved predecessor must fail closed");
     assert!(
@@ -1793,7 +1808,7 @@ fn checkpoint_carrying_a_trusted_key_but_signed_by_another_key_fails_signature()
     let attacker = Keypair::generate();
     let mut checkpoint =
         build_checkpoint(1, 1, 1, &make_receipt_bytes(1), &attacker).expect("checkpoint");
-    checkpoint.body.kernel_key = trusted.public_key();
+    checkpoint.body.signer = trusted.public_key().id();
     checkpoint.signature = sign_checkpoint_body(&attacker, &checkpoint.body);
 
     assert!(matches!(

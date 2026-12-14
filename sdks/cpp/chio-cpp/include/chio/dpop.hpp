@@ -10,7 +10,7 @@ namespace chio {
 
 struct DpopProof {
   std::string body_json;
-  std::string signature_hex;
+  std::string signature;
 
   std::string to_json() const;
 };
@@ -20,7 +20,6 @@ struct DpopSignParams {
   std::string tool_server;
   std::string tool_name;
   std::string action_args_json;
-  std::string agent_seed_hex;
   std::string nonce;
   std::uint64_t issued_at = 0;
 };
@@ -35,7 +34,7 @@ struct DpopReplayAuthority {
 };
 
 // Obtain the replay authority from authenticated configuration.
-// Signing neither reserves a nonce nor permits execution.
+// ABI 2 refuses issuance until a typed Subject signer is available.
 Result<DpopProof> sign_dpop_proof(const DpopSignParams& params,
                                 const DpopReplayAuthority& authority);
 

@@ -136,7 +136,7 @@ fn anchor_proof(receipt: ChioReceipt) -> AnchorInclusionProof {
         key_binding_certificate: signed_binding(&config),
         chain_anchor: Some(Web3ChainAnchorRecord {
             chain_id: config.chain_id,
-            contract_address: config.root_registry_contract,
+            contract_address: config.anchor_registry_contract,
             operator_address: config.operator_address,
             tx_hash: chain_hash(0xaa),
             block_number: 21_000_001,

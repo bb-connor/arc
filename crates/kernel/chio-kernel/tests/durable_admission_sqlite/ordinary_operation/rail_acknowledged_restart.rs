@@ -111,7 +111,7 @@ fn sqlite_restart_after_capture_acknowledgement_fault_redrives_once() -> Result<
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
         let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(keypair.clone()),
+            kernel_config(keypair.clone())?,
             Arc::new(PanicAfterAcknowledgement {
                 source: chio_test_support::clock::clock(),
                 acknowledged: acknowledged.clone(),
@@ -200,7 +200,7 @@ fn sqlite_restart_after_capture_acknowledgement_fault_redrives_once() -> Result<
         .ok_or("budget usage reconciled with the settlement intent")?;
     assert_eq!(reconciled.total_cost_realized_spend, 5);
     let mut recovered =
-        ChioKernel::new_with_clock(kernel_config(keypair), chio_test_support::clock::clock());
+        ChioKernel::new_with_clock(kernel_config(keypair)?, chio_test_support::clock::clock());
     recovered.set_durable_admission_store(
         operations.clone(),
         Arc::new(authority.tool_outcome_store()),

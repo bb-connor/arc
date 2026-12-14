@@ -27,6 +27,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 `.env` writes, `.git/**` reads, `rm -rf /`, and `git push --force` are
 all denied by the bundled default policy before the call reaches the
 sidecar.

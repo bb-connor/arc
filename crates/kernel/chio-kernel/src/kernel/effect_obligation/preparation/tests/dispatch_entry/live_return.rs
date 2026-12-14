@@ -126,10 +126,6 @@ fn changed_payment_and_unsupported_live_metadata_never_reach_signer() -> TestRes
         Ok(())
     })?;
     refuses_before_signing(|inputs| {
-        inputs.prepared.native_allow = NativeAllowCustody::Transferred;
-        Ok(())
-    })?;
-    refuses_before_signing(|inputs| {
         inputs.prepared.evaluation_timestamp += 1;
         Ok(())
     })?;
@@ -150,8 +146,6 @@ fn changed_payment_and_unsupported_live_metadata_never_reach_signer() -> TestRes
 fn live_return_uses_the_held_snapshot_and_recovery_refuses_the_replacement() -> TestResult {
     let a = FaultAdmission::with_limits(Some(1), None)?;
     let mut inputs = entry_inputs(&a, PaymentAuthorizationState::Held)?;
-    // Both ordinary evaluation paths close Allow before entering dispatch.
-    inputs.prepared.hold_native_allow();
     inputs.arm_cancellation(&a.kernel)?;
     let replacement = TestReceiptSlot::new();
     let roles = KernelAuthorities::new(

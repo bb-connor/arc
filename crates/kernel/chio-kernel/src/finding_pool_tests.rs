@@ -1065,62 +1065,82 @@ fn kernel_with_keys_and_store(
     kernel
 }
 
-fn kernel_without_receipt_store(kernel_key_seed: u8, pool_authority_seed: u8) -> ChioKernel {
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: Keypair::from_seed(&[kernel_key_seed; 32]),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 1,
-            policy_hash: "finding-pool-terminal-test".to_owned(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: HotPathDeadlineConfig::default(),
+fn finding_market_config(
+    kernel_key_seed: u8,
+    pool_authority_seed: u8,
+    policy_hash: &str,
+    retention_config: Option<crate::RetentionConfig>,
+) -> KernelConfig {
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    // Ordinary slots rotate with the kernel seed; the FindingPool slot is the
+    // independent pool mutation receipt authority.
+    let role = |role, seed: u8, salt: u8| {
+        let mut bytes = [seed; 32];
+        bytes[0] = salt;
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&bytes)))
+    };
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role(AuthorityRole::Receipt, kernel_key_seed, kernel_key_seed),
+            dispatch: role(AuthorityRole::Dispatch, kernel_key_seed, 2),
+            capability: role(AuthorityRole::Capability, kernel_key_seed, 3),
+            checkpoint: Some(role(AuthorityRole::Checkpoint, kernel_key_seed, 4)),
+            finding_pool: Some(RoleSigner::new(
+                AuthorityRole::FindingPool,
+                Arc::new(Keypair::from_seed(&[pool_authority_seed; 32])),
+            )),
+            exempt_dsse: None,
         },
-        chio_test_support::clock::clock(),
-    );
-    assert!(kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[pool_authority_seed; 32]))
-        .is_ok());
-    kernel
+        AuthorityProfile::CheckpointingFindingMarket,
+    )
+    .unwrap_or_else(|error| panic!("install finding market test slots: {error}"));
+    KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
+        max_delegation_depth: 1,
+        policy_hash: policy_hash.to_owned(),
+        allow_sampling: false,
+        allow_sampling_tool_use: false,
+        allow_elicitation: false,
+        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        require_web3_evidence: false,
+        allow_ephemeral_receipt_log: true,
+        allow_ephemeral_revocation_store: true,
+        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        retention_config,
+        memory_budget: MemoryBudgetConfig::defaults(),
+        deadlines: HotPathDeadlineConfig::default(),
+    }
+}
+
+fn finding_market_kernel(config: KernelConfig) -> ChioKernel {
+    ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
+        .unwrap_or_else(|error| panic!("construct finding market test kernel: {error}"))
+}
+
+fn kernel_without_receipt_store(kernel_key_seed: u8, pool_authority_seed: u8) -> ChioKernel {
+    finding_market_kernel(finding_market_config(
+        kernel_key_seed,
+        pool_authority_seed,
+        "finding-pool-terminal-test",
+        None,
+    ))
 }
 
 #[test]
 fn finding_pool_rejects_unqualified_retention_archive() {
     let ledger = Arc::new(RecordingLedger::default());
     let sink_id = format!("receipt-sink:{:p}", Arc::as_ptr(&ledger));
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: Keypair::from_seed(&[93; 32]),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 1,
-            policy_hash: "finding-pool-retention-test".to_owned(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: Some(crate::RetentionConfig::default()),
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    );
-    assert!(kernel
-        .set_finding_pool_receipt_authority(Keypair::from_seed(&[94; 32]))
-        .is_ok());
+    let mut kernel = finding_market_kernel(finding_market_config(
+        93,
+        94,
+        "finding-pool-retention-test",
+        Some(crate::RetentionConfig::default()),
+    ));
     assert!(kernel
         .set_receipt_store_handle(Arc::new(RecordingReceiptStore::new(sink_id)))
         .is_ok());
@@ -1231,32 +1251,6 @@ fn pool_allocation_authority_rejects_non_ed25519_and_weak_keys_at_configuration(
         Ok(())
     );
     assert_eq!(kernel.finding_pool_allocation_authority(), Some(&valid));
-}
-
-#[test]
-fn pool_receipt_authority_validation_rejects_invalid_keys() {
-    let mut p256_bytes = [0_u8; 65];
-    p256_bytes[0] = 0x04;
-    let p256 = PublicKey::from_p256_sec1(&p256_bytes)
-        .unwrap_or_else(|error| panic!("construct P-256 test key: {error}"));
-    assert_eq!(
-        crate::kernel::validate_finding_pool_receipt_authority(&p256),
-        Err(FindingPoolLedgerError::InvalidReceiptAuthority)
-    );
-
-    let weak =
-        PublicKey::from_hex("0100000000000000000000000000000000000000000000000000000000000000")
-            .unwrap_or_else(|error| panic!("construct weak Ed25519 test key: {error}"));
-    assert_eq!(
-        crate::kernel::validate_finding_pool_receipt_authority(&weak),
-        Err(FindingPoolLedgerError::InvalidReceiptAuthority)
-    );
-
-    let valid = Keypair::from_seed(&[94; 32]).public_key();
-    assert_eq!(
-        crate::kernel::validate_finding_pool_receipt_authority(&valid),
-        Ok(())
-    );
 }
 
 #[test]
@@ -2294,19 +2288,17 @@ fn stable_pool_receipt_authority_survives_ordinary_kernel_key_rotation() {
         )
         .is_ok_and(|applied| applied));
 
-    let stable_key = Keypair::from_seed(&[92_u8; 32]).public_key();
-    let ordinary_rotated_key = Keypair::from_seed(&[93_u8; 32]).public_key();
+    let stable_key = Keypair::from_seed(&[92_u8; 32]).public_key().id();
+    let ordinary_rotated_key = Keypair::from_seed(&[93_u8; 32]).public_key().id();
     let outbox = ledger
         .outbox
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     assert_eq!(outbox.len(), 2);
+    assert!(outbox.iter().all(|receipt| receipt.signer == stable_key));
     assert!(outbox
         .iter()
-        .all(|receipt| receipt.kernel_key == stable_key));
-    assert!(outbox
-        .iter()
-        .all(|receipt| receipt.kernel_key != ordinary_rotated_key));
+        .all(|receipt| receipt.signer != ordinary_rotated_key));
 }
 
 #[test]

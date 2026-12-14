@@ -1018,7 +1018,9 @@ pub fn run_episode(seed: u64) -> Result<EpisodeSummary, String> {
     let readiness_polls = Arc::new(AtomicU64::new(0));
     let server_starts = Arc::new(AtomicU64::new(0));
 
-    let mut kernel = ChioKernel::new_with_clock(kernel_config(), chio_test_support::clock::clock());
+    let mut kernel =
+        ChioKernel::new_with_clock(kernel_config()?, chio_test_support::clock::clock())
+            .map_err(|error| error.to_string())?;
     configure_ephemeral_dst_kernel(&mut kernel)?;
     let receipt_handle: Arc<dyn ReceiptStore> = receipt_store.clone();
     kernel
@@ -1613,10 +1615,13 @@ fn remove_sqlite_files(path: &Path) {
     }
 }
 
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+fn kernel_config() -> Result<KernelConfig, String> {
+    Ok(KernelConfig {
+        authorities: crate::role_authorities::role_authorities(Keypair::generate())
+            .map_err(|error| error.to_string())?,
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "dst-policy".to_string(),
         allow_sampling: false,
@@ -1631,7 +1636,7 @@ fn kernel_config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 fn configure_ephemeral_dst_kernel(kernel: &mut ChioKernel) -> Result<(), String> {

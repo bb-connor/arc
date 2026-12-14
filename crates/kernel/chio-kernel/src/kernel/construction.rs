@@ -13,7 +13,7 @@ use dashmap::DashMap;
 
 use super::authorities::{
     publication::{publish_reload, publish_roots, select_request, AuthorityPublicationError},
-    KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
+    CurrentCheckpointSigner, KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
 };
 use super::*;
 use chio_core_types::capability::attenuation::ScopeHash;
@@ -267,8 +267,9 @@ impl ChioKernel {
     }
 
     /// Select once at admission and retain this snapshot until completion.
+    /// A host passes it to [`Self::reload_authorities`] as the original.
     #[must_use]
-    pub(crate) fn authority_snapshot(&self) -> Arc<KernelAuthoritySnapshot> {
+    pub fn authority_snapshot(&self) -> Arc<KernelAuthoritySnapshot> {
         select_request(&self.authorities)
     }
 
@@ -280,9 +281,20 @@ impl ChioKernel {
         LocalCapabilityAuthority::new_with_clock(snapshot, self.clock.clone())
     }
 
-    /// Publish only against the exact snapshot used to prepare this change.
-    /// A stale writer must reconsider the new policy before attempting again.
-    pub(crate) fn reload_authorities(
+    /// Rotate the kernel's signing slots and trust policy (w3a D2).
+    ///
+    /// The host builds the complete candidate, validated as at construction,
+    /// and publishes it only against `original`, the snapshot it read with
+    /// [`Self::authority_snapshot`]. If another writer published first, this
+    /// fails and the host must reconsider the new policy before retrying.
+    /// Requests admitted before the swap finish under their own snapshot.
+    /// Old keys verify afterwards only when listed in `verify_only_keys` (D4).
+    ///
+    /// # Errors
+    /// Refuses an invalid candidate, a stale `original`, or a Receipt slot
+    /// the installed settlement drain does not accept. On error the previous
+    /// snapshot keeps serving.
+    pub fn reload_authorities(
         &self,
         original: &Arc<KernelAuthoritySnapshot>,
         authorities: Arc<KernelAuthorities>,
@@ -432,7 +444,6 @@ impl ChioKernel {
             capability_issuance_admission_authority: None,
             active_response_requirement_resolver: None,
             active_response_finding_authority: None,
-            active_response_submission_authority: None,
             active_response_executor: None,
             active_response_executor_generation_floor: 0,
             governed_active_response_plans_enabled: false,
@@ -1048,7 +1059,7 @@ impl ChioKernel {
         if self.checkpoint_batch_size > 0 && receipt_store.supports_kernel_signed_checkpoints() {
             let background_enabled = receipt_store
                 .enable_background_checkpoints(
-                    self.config.keypair.clone(),
+                    CurrentCheckpointSigner::role_signer(Arc::clone(&self.authorities)),
                     self.checkpoint_batch_size,
                 )
                 .map_err(|error| {

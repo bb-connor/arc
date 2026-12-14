@@ -57,6 +57,7 @@ impl ChioKernel {
                     self.build_deny_response_with_metadata_and_payee_binding(
                         ResponseAuthority::authenticated(
                             cleanup.original_signing.0,
+                            cleanup.tenant,
                             cleanup.original_signing.1,
                         ),
                         cleanup.request,

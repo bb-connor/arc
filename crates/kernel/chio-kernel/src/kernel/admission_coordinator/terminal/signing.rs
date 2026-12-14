@@ -147,10 +147,10 @@ impl<'a> TerminalEvidence<'a> {
         let mut expected = None;
         for constraint in &selected.grant.constraints {
             match constraint {
-                Constraint::OutputDigestSha256(value) => {
-                    if expected.replace(value.as_str()).is_some() {
-                        return Err(mismatch());
-                    }
+                Constraint::OutputDigestSha256(value)
+                    if expected.replace(value.as_str()).is_some() =>
+                {
+                    return Err(mismatch())
                 }
                 // Only the ordinary delivery contract is handled here. A
                 // mutable finding status requires its own original evidence.

@@ -1219,8 +1219,16 @@ fn subject_signs_passport_presentation_responses_and_verifier_policy() {
         assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
     }
     // Ruled role table, D1 flow whole: the financial response goes with its
-    // challenge.
+    // challenge, and neither is registered.
     assert_no_role("chio.financial-agent-passport-presentation-response.v1");
+}
+
+#[test]
+fn subject_signs_the_holder_key_binding() {
+    let schema_id = "chio.holder-key-binding.v1";
+    assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
+    assert!(refuses(AuthorityRole::ExemptJws, schema_id), "{schema_id}");
+    assert!(refuses(AuthorityRole::Capability, schema_id), "{schema_id}");
 }
 
 #[test]
@@ -1408,7 +1416,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 130),
+        (Subject, 131),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1436,7 +1444,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 293);
+    assert_eq!(schema_role_rows().len(), 294);
 }
 
 #[test]
@@ -1714,9 +1722,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (293, 2, 0, 96, 49, 1)
+        (294, 2, 0, 85, 49, 1)
     );
-    assert_eq!(registry.len(), 441);
+    assert_eq!(registry.len(), 431);
 }
 
 #[test]
