@@ -10,18 +10,14 @@ use std::sync::Arc;
 use chio_core_types::crypto::{
     AuthorityRole, KeyId, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
-use chio_kernel_core::{
-    CheckpointSigner, NativeCleanupSigner, NativeReceiptSigner, ReceiptSigner, ReceiptSigningError,
-};
+use chio_kernel_core::{CheckpointSigner, NativeCleanupSigner, ReceiptSigner, ReceiptSigningError};
 
 use super::effect_obligation::cancellation::{FaultAttempt, ReturnAttempt};
-use super::evaluation::receipt_permit::NativeAllowPermit;
 use super::kernel_drop_guard::CleanupFault;
 
 mod federation;
 mod frozen;
 mod issuance;
-pub(crate) mod lease;
 mod lineage;
 pub(crate) mod publication;
 mod seeds;
@@ -276,14 +272,6 @@ impl KernelAuthorities {
                 role: self.receipt.signer.role(),
             }
         })
-    }
-
-    /// The role backend stays private. Only the native grant owner can
-    /// supply the one-use permit for this signer.
-    pub(in crate::kernel) fn native_receipt(
-        &self,
-    ) -> Result<NativeReceiptSigner<'_, NativeAllowPermit>, ReceiptSigningError> {
-        NativeReceiptSigner::new(&self.receipt.signer, NativeAllowPermit::project)
     }
 
     /// The original classified dispatch alone can supply this attempt.

@@ -47,6 +47,12 @@ impl TestOriginalReceipt {
         &self.receipt
     }
 
+    pub(crate) fn receipt_signer(
+        &self,
+    ) -> Result<ReceiptSigner<'_>, crate::kernel::authorities::KernelAuthoritiesError> {
+        self.original.authorities().receipt()
+    }
+
     pub(crate) fn authority(
         &self,
         binding: &AdmissionOperationBindingV1,
@@ -62,7 +68,7 @@ impl TestOriginalReceipt {
         capabilities: &AdmissionProjectionCapabilities,
     ) -> TestResult<SignedAdmissionTerminalProjectionV1> {
         let authority = self.authority(source.binding(), AdmissionAuthorityUse::Fresh)?;
-        let signer = self.original.authorities().receipt()?;
+        let signer = self.receipt_signer()?;
         Ok(SignedAdmissionTerminalProjectionV1::from_verified(
             source,
             projection,

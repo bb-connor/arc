@@ -1063,7 +1063,7 @@ fn submit_unknown_terminal(
     use crate::kernel::responses::{PreparedResponse, ReceiptRecordMode};
 
     with_post_effect_inputs(kernel, dispatch, |owner, inputs| {
-        let admission = inputs.prepared.ordinary_binding().unwrap().clone();
+        let admission = inputs.prepared.binding.clone();
         let verified = inputs.verified;
         let request = inputs.request;
         let original = RecoveryBinding::new(

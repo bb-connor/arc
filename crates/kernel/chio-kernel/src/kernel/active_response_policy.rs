@@ -402,16 +402,6 @@ impl ChioKernel {
         Ok(())
     }
 
-    /// Resolve policy from kernel-verified plan bindings without dispatching.
-    pub(crate) fn resolve_active_response_requirement(
-        &self,
-        bindings: &VerifiedActiveResponseBindings,
-    ) -> Result<VerifiedActiveResponseRequirement, KernelError> {
-        self.require_governed_active_response_plans_enabled()?;
-        self.validate_installed_executor_roles()?;
-        self.resolve_active_response_requirement_in(&self.authority_snapshot(), bindings)
-    }
-
     pub(super) fn resolve_active_response_requirement_in(
         &self,
         snapshot: &KernelAuthoritySnapshot,

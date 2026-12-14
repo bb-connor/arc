@@ -2194,11 +2194,6 @@ impl ChioKernel {
                 );
             }
         };
-        if durable_admission.is_none() {
-            // No independently authenticated session and grant permit has
-            // crossed this boundary. Keep native Allow custody closed.
-            prepared_post_effect.hold_native_allow();
-        }
         let obligation = match crate::kernel::effect_obligation::PostEffectObligation::enter(
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
