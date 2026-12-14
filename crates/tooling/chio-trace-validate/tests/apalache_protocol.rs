@@ -53,15 +53,15 @@ exit 12
     let oracle = ApalacheOracle::new(&checker, 10)?;
 
     let good = support::good_trace()?;
-    let observations = decode_observations(&good.ndjson, &[good.observer_key])?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&good.ndjson)?;
+    let projection = project_revocation_trace(&observations, &good.receipt_keys)?;
     let report = validate_projection_with(&projection, &oracle)?;
     assert_eq!(report.status, ValidationStatus::Passed);
     assert_eq!(report.checker, "Apalache 0.50.1");
 
     let bad = support::bad_trace()?;
-    let observations = decode_observations(&bad.ndjson, &[bad.observer_key])?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&bad.ndjson)?;
+    let projection = project_revocation_trace(&observations, &bad.receipt_keys)?;
     let report = validate_projection_with(&projection, &oracle)?;
     assert_eq!(report.status, ValidationStatus::Failed);
     assert_eq!(report.divergence.map(|value| value.step), Some(3));
@@ -101,8 +101,8 @@ exit 12
     let oracle = ApalacheOracle::new(&checker, 10)?;
 
     let fixture = support::good_trace()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&fixture.ndjson)?;
+    let projection = project_revocation_trace(&observations, &fixture.receipt_keys)?;
     let error = validate_projection_with(&projection, &oracle)
         .err()
         .ok_or_else(|| TraceError::Apalache("incomplete ITF witness was accepted".to_string()))?;

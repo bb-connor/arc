@@ -3,8 +3,8 @@
 //! Typed callers already own their inputs, so this is not an original-wire or
 //! fixed-RSS promise. Before cloning or authority checks, a receipt is limited
 //! to 1 MiB of raw string bytes, 1,048,576 structural nodes and nesting depth 128.
-//! Signature text length is checked without allocation before serde can render
-//! it. The counting serializer then enforces the logical canonical 1 MiB per
+//! ML-DSA-87 signatures have one fixed text length, far below the per-receipt
+//! limit, so no signature can exceed it. The counting serializer then enforces the logical canonical 1 MiB per
 //! receipt and 128 MiB aggregate limits. It emits no receipt buffer; only bounded
 //! crypto strings and canonical numeric scalar temporaries are rendered.
 //!
@@ -15,7 +15,9 @@ use super::{
     ComplianceBundleError, ComplianceCertificateError, ComplianceCoverage, ComplianceReceiptEntry,
     MAX_CERTIFICATE_RECEIPTS, MAX_RECEIPT_BYTES, MAX_RECEIPT_SET_BYTES,
 };
-use chio_core::{canonical::canonical_json_bytes, crypto::Signature, receipt::decision::Decision};
+use chio_core::{
+    canonical::canonical_json_bytes, crypto::SIGNATURE_TEXT_LEN, receipt::decision::Decision,
+};
 use serde::Serialize;
 use serde_json::{ser::Formatter, Value};
 use std::io::{self, Write};
@@ -76,19 +78,10 @@ impl ShapeBudget {
     }
 }
 
-fn signature(signature: &Signature) -> Result<(), ComplianceBundleError> {
-    if signature
-        .encoded_text_len()
-        .is_none_or(|length| length > MAX_RECEIPT_BYTES)
-    {
-        return Err(ComplianceBundleError::CapacityExceeded);
-    }
-    Ok(())
-}
+const _: () = assert!(SIGNATURE_TEXT_LEN <= MAX_RECEIPT_BYTES);
 
 fn receipt_shape(entry: &ComplianceReceiptEntry) -> Result<(), ComplianceBundleError> {
     let receipt = &entry.receipt;
-    signature(&receipt.signature)?;
     let mut budget = ShapeBudget::new();
     for value in [
         &receipt.id,
@@ -128,19 +121,6 @@ fn receipt_shape(entry: &ComplianceReceiptEntry) -> Result<(), ComplianceBundleE
         }
         None | Some(Decision::Allow) => {}
     }
-    if let Some(bbs) = &receipt.bbs_signature {
-        for value in [
-            &bbs.schema,
-            &bbs.projection_version,
-            &bbs.algorithm,
-            &bbs.ciphersuite,
-            &bbs.issuer_fingerprint,
-            &bbs.issuer_public_key_hex,
-            &bbs.signature_hex,
-        ] {
-            budget.string(value)?;
-        }
-    }
     budget.json(&receipt.action.parameters, 0)?;
     if let Some(metadata) = &receipt.metadata {
         budget.json(metadata, 0)?;
@@ -159,7 +139,6 @@ fn coverage_shape(
         ..
     } = coverage
     {
-        signature(&checkpoint.signature)?;
         budget.string(session_id)?;
         if let Some(tenant) = tenant_id {
             budget.string(tenant)?;
@@ -198,7 +177,6 @@ pub(super) fn preflight_set(
 pub(crate) fn preflight_certificate(
     cert: &crate::ComplianceCertificate,
 ) -> Result<(), ComplianceCertificateError> {
-    signature(&cert.signature)?;
     preflight_body(&cert.body)
 }
 

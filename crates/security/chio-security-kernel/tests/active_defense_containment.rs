@@ -1,12 +1,14 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::capability::attenuation::scope_hash;
+use chio_core::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner, Signer};
 use chio_guards::InternalNetworkGuard;
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, MemoryBudgetConfig, NestedFlowBridge,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, MemoryBudgetConfig, NestedFlowBridge,
     SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection,
     Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
@@ -43,12 +45,49 @@ impl ToolServerConnection for CountingServer {
     }
 }
 
+fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
 fn kernel_with_request(
     arguments: serde_json::Value,
 ) -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
+    let scope = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "active-defense-server".to_string(),
+            tool_name: "http_request".to_string(),
+            operations: vec![Operation::Invoke],
+            constraints: Vec::new(),
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let issuer = role_signer(AuthorityRole::Capability);
+    let issuer_id = issuer
+        .public_key()
+        .unwrap_or_else(|error| panic!("issuer key: {error:?}"))
+        .id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: issuer,
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap_or_else(|error| panic!("kernel authorities: {error:?}"));
+    let root = scope_hash(&scope).unwrap_or_else(|error| panic!("scope hash: {error:?}"));
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer_id, root)]),
         max_delegation_depth: 5,
         policy_hash: "active-defense-posture-policy".to_string(),
         allow_sampling: false,
@@ -63,25 +102,13 @@ fn kernel_with_request(
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .unwrap_or_else(|error| panic!("kernel: {error:?}"));
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingServer {
         invocations: Arc::clone(&invocations),
     }));
     let subject = Keypair::generate();
-    let scope = ChioScope {
-        grants: vec![ToolGrant {
-            server_id: "active-defense-server".to_string(),
-            tool_name: "http_request".to_string(),
-            operations: vec![Operation::Invoke],
-            constraints: Vec::new(),
-            max_invocations: None,
-            max_cost_per_invocation: None,
-            max_total_cost: None,
-            dpop_required: None,
-        }],
-        ..ChioScope::default()
-    };
     let capability = kernel
         .issue_capability(&subject.public_key(), scope, 300)
         .unwrap_or_else(|error| panic!("issue capability: {error}"));
