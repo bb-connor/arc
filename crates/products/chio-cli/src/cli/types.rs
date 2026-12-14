@@ -766,6 +766,12 @@ pub(crate) enum Commands {
         command: CertCommands,
     },
 
+    /// Issue certificates for Chio-to-Chio TLS.
+    Pki {
+        #[command(subcommand)]
+        command: PkiCommands,
+    },
+
     /// Guard development lifecycle: scaffold, build, and inspect WASM guards.
     Guard {
         #[command(subcommand)]
@@ -1115,6 +1121,72 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PkiCommands {
+    /// Create a new ML-DSA-87 root certificate and key.
+    InitRoot {
+        #[arg(long)]
+        common_name: String,
+        #[arg(long, default_value_t = 365)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Issue an ML-DSA-87 leaf certificate that lives at most 7 days.
+    IssueLeaf {
+        #[arg(long)]
+        root_cert: PathBuf,
+        #[arg(long)]
+        root_key: PathBuf,
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        #[arg(long, value_enum, default_value_t = PkiLeafUsage::Server)]
+        usage: PkiLeafUsage,
+        #[arg(long, default_value_t = 7)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Create a self-signed ML-DSA-87 certificate that a client trusts by SHA-256 pin, and print the pin.
+    PinnedLeaf {
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        /// 1 to 90.
+        #[arg(long, default_value_t = 30)]
+        validity_days: u64,
+        /// Certificate file, DER.
+        #[arg(long)]
+        out_cert: PathBuf,
+        /// Private key file, PKCS#8 DER, created with mode 0600.
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Write a P-384 key and a certificate request for a browser-facing listener.
+    PublicCsr {
+        #[arg(long = "dns", required = true)]
+        dns_names: Vec<String>,
+        #[arg(long)]
+        out_key: PathBuf,
+        #[arg(long)]
+        out_csr: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum PkiLeafUsage {
+    Server,
+    Client,
+    Both,
 }
 
 #[derive(clap::Args)]

@@ -13,6 +13,7 @@ mod lineage_cmd;
 mod market_cmd;
 mod output;
 mod pheromone;
+mod pki;
 mod policy_analysis;
 mod proof;
 mod receipt_evidence;
@@ -37,6 +38,7 @@ use certify_cert::{dispatch_cert, dispatch_certify};
 use did_passport::{dispatch_did, dispatch_passport};
 use finding_cmd::dispatch_finding;
 pub(crate) use output::write_cli_error;
+use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
 use proof::{dispatch_commerce, dispatch_proof};
 use receipt_evidence::{dispatch_evidence, dispatch_receipt};
@@ -329,6 +331,7 @@ pub(crate) fn run() {
         Commands::Commerce { command } => dispatch_commerce(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
         Commands::Cert { command } => dispatch_cert(command, json_output, authority_seed_file),
+        Commands::Pki { command } => dispatch_pki(command, json_output),
         Commands::Reputation { command } => dispatch_reputation(
             command,
             json_output,

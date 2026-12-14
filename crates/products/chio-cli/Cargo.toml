@@ -62,6 +62,7 @@ chio-listing = { workspace = true }
 chio-log-redact = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-manifest = { workspace = true }
+chio-pki = { workspace = true }
 chio-policy = { workspace = true }
 chio-process = { workspace = true, features = ["worker-server", "mailboxes"] }
 chio-proof-room = { workspace = true }
