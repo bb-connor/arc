@@ -241,7 +241,7 @@ pub struct FindingPurchaseResult {
 
 impl FindingPurchaseResult {
     fn validate_payer_binding(payer: &str, payer_key: &PublicKey) -> Result<(), String> {
-        if payer != payer_key.to_hex() {
+        if payer != payer_key.id().to_hex() {
             return Err("purchase payer does not bind its signed payer key".to_owned());
         }
         Ok(())
@@ -1117,7 +1117,7 @@ pub(crate) async fn handle_purchase_finding(
             "purchase executor returned an invalid terminal",
         );
     }
-    let payer_hex = result.payer_key.to_hex();
+    let payer_hex = result.payer_key.id().to_hex();
     let public_request = FindingPublicPurchaseRequestBinding {
         request_id: &request.request_id,
         finding_id: &request.finding_id,
@@ -1252,15 +1252,15 @@ mod tests {
     fn purchase_payer_text_must_name_the_signed_payer_key() {
         let payer_key = Keypair::from_seed(&[1; 32]).public_key();
         let other_key = Keypair::from_seed(&[2; 32]).public_key();
-        assert_eq!(payer_key.to_hex().len(), 64);
+        assert_eq!(payer_key.id().to_hex().len(), 64);
         assert_ne!(payer_key, other_key);
         assert_eq!(
-            FindingPurchaseResult::validate_payer_binding(&payer_key.to_hex(), &payer_key),
+            FindingPurchaseResult::validate_payer_binding(&payer_key.id().to_hex(), &payer_key),
             Ok(())
         );
 
-        let payer = other_key.to_hex();
-        assert_ne!(payer, payer_key.to_hex());
+        let payer = other_key.id().to_hex();
+        assert_ne!(payer, payer_key.id().to_hex());
         assert_eq!(
             FindingPurchaseResult::validate_payer_binding(&payer, &payer_key),
             Err("purchase payer does not bind its signed payer key".to_owned())

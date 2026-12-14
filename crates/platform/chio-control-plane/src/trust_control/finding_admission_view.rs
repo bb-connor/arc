@@ -36,7 +36,7 @@ pub(super) fn live_admission_epoch(
 pub(super) fn terminal_authority_pin(policy: &FindingAuthorityKeyPolicy) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: policy.authority_id.clone(),
-        key_hex: policy.key.to_hex(),
+        key_hex: policy.key.to_text(),
         key_epoch: policy.key_epoch,
         valid_from: policy.valid_from,
         valid_until: policy.valid_until,

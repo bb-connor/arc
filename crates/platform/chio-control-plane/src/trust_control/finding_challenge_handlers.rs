@@ -487,7 +487,7 @@ pub(crate) async fn handle_get_finding_challenge(
                 });
                 if authenticated
                     .as_ref()
-                    .map(|buyer| buyer.public_key().to_hex())
+                    .map(|buyer| buyer.public_key().id().to_hex())
                     != record.challenger_hex
                 {
                     return plain_http_error(

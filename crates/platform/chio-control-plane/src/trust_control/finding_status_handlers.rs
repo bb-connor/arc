@@ -198,7 +198,7 @@ pub fn build_operator_voluntary_retraction(
     if status_operator.public_key() != expected_operator {
         return Err("status operator key does not match the configured pin".to_owned());
     }
-    let source_authority_id = seller.public_key().to_hex();
+    let source_authority_id = seller.public_key().id().to_hex();
     let source_receipt = SignedExportEnvelope::sign(
         FindingVoluntaryRetractionReceipt {
             schema: FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA.to_owned(),

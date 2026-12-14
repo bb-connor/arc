@@ -62,9 +62,6 @@ fn validate_authority_request(
     if body.client != config.trusted_client {
         return Err(rejected("client"));
     }
-    if request.signature.algorithm() != config.trusted_client.algorithm() {
-        return Err(rejected("algorithm"));
-    }
     let canonical = active_response_authority_request_signing_body(body)?;
     if chio_core::crypto::verify_wrapped_bytes(
         &config.trusted_client,

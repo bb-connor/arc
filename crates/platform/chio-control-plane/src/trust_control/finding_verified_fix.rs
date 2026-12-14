@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sign_wrapped_for_identity, Keypair, PublicKey, SigningBackend};
+use chio_core::crypto::{sign_wrapped_for_identity, Keypair, PublicKey, Signer};
 use chio_core::merkle::MerkleTree;
 use chio_core::message::{
     ExecutionNonce, NonceBinding, SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA,
@@ -925,7 +925,7 @@ fn build_profile(
         }],
         bbs_projection_issuer: FindingBbsIssuerPolicy {
             issuer_fingerprint: "local-cognition-market-bbs".to_owned(),
-            key_hex: production_key.to_hex(),
+            key_hex: production_key.to_text(),
             registry_ref: "local/cognition-market/bbs".to_owned(),
             key_epoch: 1,
             valid_from: issued_at,
@@ -1279,7 +1279,7 @@ fn build_listing(
 }
 
 fn build_evidence_receipts(
-    kernel: &dyn SigningBackend,
+    kernel: &dyn Signer,
     issued_at: u64,
     payload: &VerifiedFixPayload,
 ) -> Result<Vec<ChioReceipt>, String> {
@@ -1321,7 +1321,7 @@ fn build_evidence_receipts(
             kernel_key: kernel_key.clone(),
             bbs_projection_version: None,
         };
-        ChioReceipt::sign_with_backend(body, kernel).map_err(string_error)
+        ChioReceipt::sign(body, kernel).map_err(string_error)
     })
     .collect()
 }
@@ -1363,7 +1363,7 @@ fn mediated_spend_metadata(index: u32) -> serde_json::Value {
 
 fn signed_nonce(
     receipt: &ChioReceipt,
-    kernel: &dyn SigningBackend,
+    kernel: &dyn Signer,
 ) -> Result<SignedExecutionNonce, String> {
     let budget = BudgetAuthorityReceiptRef::from_receipt(receipt)
         .ok_or_else(|| "receipt budget authority metadata is missing".to_owned())?;

@@ -1,5 +1,5 @@
-use chio_core::crypto::verify_wrapped_bytes;
-use chio_core::{canonical_json_bytes, sha256_hex, PublicKey, SigningBackend};
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes};
+use chio_core::{canonical_json_bytes, sha256_hex, PublicKey, Signer};
 use chio_kernel::AuthoritativeCorrelatedFindingEvidence;
 use chio_secure_ipc::{read_bounded_frame, write_bounded_frame};
 #[cfg(target_os = "linux")]
@@ -34,7 +34,7 @@ use crate::security::event_consumer::{
 pub struct ProductionActiveResponseAuthorityClient {
     clock: Arc<dyn Clock>,
     config: ProductionActiveResponseAuthorityFileConfig,
-    client_signer: Arc<dyn SigningBackend>,
+    client_signer: Arc<dyn Signer>,
     client_identity: PublicKey,
     #[cfg(all(test, target_os = "linux"))]
     allow_same_process_peer_for_test: bool,
@@ -49,7 +49,7 @@ impl ProductionActiveResponseAuthorityClient {
 
     pub fn new(
         config: ProductionActiveResponseAuthorityFileConfig,
-        client_signer: Arc<dyn SigningBackend>,
+        client_signer: Arc<dyn Signer>,
     ) -> Result<Self, String> {
         config.validate()?;
         let signer_key = Self::validate_signer_and_role_separation(&config, &client_signer)?;
@@ -73,7 +73,7 @@ impl ProductionActiveResponseAuthorityClient {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn new_for_test_with_same_process_policy(
         config: ProductionActiveResponseAuthorityFileConfig,
-        client_signer: Arc<dyn SigningBackend>,
+        client_signer: Arc<dyn Signer>,
         allow_same_process_peer_for_test: bool,
     ) -> Result<Self, String> {
         config.validate()?;
@@ -89,7 +89,7 @@ impl ProductionActiveResponseAuthorityClient {
 
     fn validate_signer_and_role_separation(
         config: &ProductionActiveResponseAuthorityFileConfig,
-        client_signer: &Arc<dyn SigningBackend>,
+        client_signer: &Arc<dyn Signer>,
     ) -> Result<PublicKey, String> {
         let signer_key = client_signer
             .public_key()
@@ -192,24 +192,13 @@ impl ProductionActiveResponseAuthorityClient {
             operation,
         };
         let canonical = active_response_authority_request_signing_body(&body)?;
-        let signed = self
-            .client_signer
-            .sign_wrapped_for_identity(
-                &expected_client,
-                ACTIVE_RESPONSE_AUTHORITY_REQUEST_SCHEMA,
-                &canonical,
-            )
-            .map_err(|_| PortError::unavailable())?;
-        if signed.public_key != expected_client
-            || signed.algorithm != expected_client.algorithm()
-            || verify_wrapped_bytes(
-                &expected_client,
-                ACTIVE_RESPONSE_AUTHORITY_REQUEST_SCHEMA,
-                &canonical,
-                &signed.signature,
-            )
-            .is_err()
-        {
+        let signed = sign_wrapped_bytes(
+            self.client_signer.as_ref(),
+            ACTIVE_RESPONSE_AUTHORITY_REQUEST_SCHEMA,
+            &canonical,
+        )
+        .map_err(|_| PortError::unavailable())?;
+        if signed.public_key != expected_client {
             return Err(PortError::integrity_failure());
         }
         Ok(SignedActiveResponseAuthorityRequest {

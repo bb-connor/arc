@@ -221,11 +221,9 @@ impl FindingChallengeCoordinator {
         outcome
             .validate()
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
-        let signed = SignedFindingChallengeOutcome::sign_with_backend(
-            outcome,
-            self.evaluator_authority.as_ref(),
-        )
-        .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let signed =
+            SignedFindingChallengeOutcome::sign(outcome, self.evaluator_authority.as_ref())
+                .map_err(|_| ChallengeCoordinatorError::Signing)?;
         let outcome_envelope_json =
             canonical_json_bytes(&signed).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         let outcome_envelope_sha256 = sha256_hex(&outcome_envelope_json);
@@ -311,7 +309,12 @@ impl FindingChallengeCoordinator {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
         let outcome: SignedFindingChallengeOutcome =
-            chio_core::canonical::UntrustedJsonText::from_wire(&retained.outcome_envelope_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            chio_core::canonical::UntrustedJsonText::from_wire(
+                &retained.outcome_envelope_json,
+                64 * 1024 * 1024,
+            )
+            .and_then(|input| input.decode_signed())
+            .map_err(ChallengeCoordinatorError::from)?;
         let canonical =
             canonical_json_bytes(&outcome).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         if canonical != retained.outcome_envelope_json

@@ -262,7 +262,7 @@ impl ActiveDefenseRuntime {
 mod tests {
     use super::*;
     use crate::policy;
-    use chio_core::{Ed25519Backend, Keypair};
+    use chio_core::Keypair;
     use chio_flow::FlowDenial;
     use chio_kernel::{Guard, GuardContext, GuardDecision, KernelError};
     use chio_security_kernel::{
@@ -371,7 +371,7 @@ mod tests {
             TripwireEventPublisher::new(
                 Arc::new(AcceptingIngress),
                 Arc::new(SystemClock),
-                Arc::new(Ed25519Backend::new(Keypair::from_seed(&[37; 32]))),
+                Arc::new(Keypair::from_seed(&[37; 32])),
                 ProducerId::new("control-plane-active-defense").expect("producer id"),
                 RecordId::new("control-plane-active-defense-key-v1").expect("key id"),
                 RecordId::new("control-plane-active-defense-policy-v1").expect("policy id"),

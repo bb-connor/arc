@@ -1,13 +1,13 @@
 //! Structure-aware corpus exercises the same decoder used after peer admission.
 use super::*;
-use chio_core::{canonical_json_bytes, Ed25519Backend, Keypair, SigningBackend};
+use chio_core::{canonical_json_bytes, Keypair, Signer};
 
 pub fn response_authority_protocol(data: &[u8]) {
     let outcome = drive(data).map_err(|error| error.to_string());
     assert_eq!(outcome, Ok(()), "valid authority corpus failed");
 }
 fn drive(data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-    let signer = Ed25519Backend::new(Keypair::from_seed(&[23; 32]));
+    let signer = Keypair::from_seed(&[23; 32]);
     let config = ActiveResponseAuthorityProtocolServerConfig {
         expected_client_peer: PeerIdentity {
             process_id: 2,

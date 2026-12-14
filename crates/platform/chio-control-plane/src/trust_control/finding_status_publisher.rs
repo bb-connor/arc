@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chio_core::crypto::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{Keypair, Signer};
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input,
@@ -40,7 +40,7 @@ pub struct FindingStatusEpochPublisher {
     store: SqliteFindingStatusStore,
     operator: FindingStatusOperatorPin,
     service_bond: FindingStatusServiceBond,
-    operator_signer: Arc<dyn SigningBackend>,
+    operator_signer: Arc<dyn Signer>,
     max_epoch_age_secs: u64,
 }
 
@@ -64,7 +64,7 @@ impl FindingStatusEpochPublisher {
             store,
             operator,
             service_bond,
-            Arc::new(Ed25519Backend::new(operator_keypair)),
+            Arc::new(operator_keypair),
             max_epoch_age_secs,
         )
     }
@@ -74,7 +74,7 @@ impl FindingStatusEpochPublisher {
         store: SqliteFindingStatusStore,
         operator: FindingStatusOperatorPin,
         service_bond: FindingStatusServiceBond,
-        operator_signer: Arc<dyn SigningBackend>,
+        operator_signer: Arc<dyn Signer>,
         max_epoch_age_secs: u64,
     ) -> Result<Self, String> {
         authorization(&operator)?
@@ -196,7 +196,7 @@ impl FindingStatusEpochPublisher {
             valid_until,
         };
         body.status_epoch_id = compute_status_epoch_id(&body).map_err(|error| error.to_string())?;
-        let signed = SignedExportEnvelope::sign_with_backend(body, self.operator_signer.as_ref())
+        let signed = SignedExportEnvelope::sign(body, self.operator_signer.as_ref())
             .map_err(|error| error.to_string())?;
         signed.body.validate().map_err(|error| error.to_string())?;
         Ok(signed)

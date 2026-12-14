@@ -1838,7 +1838,7 @@ mod config_and_public_tests {
             authority_status_for_config(&config).test_expect("authority status from seed file");
         assert!(status.configured);
         assert_eq!(status.backend.as_deref(), Some("seed_file"));
-        let authority_public_key = authority_keypair.public_key().to_hex();
+        let authority_public_key = authority_keypair.public_key().to_text();
         assert_eq!(
             status.public_key.as_deref(),
             Some(authority_public_key.as_str())

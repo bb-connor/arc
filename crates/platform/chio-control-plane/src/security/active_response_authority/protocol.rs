@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 #[cfg(target_os = "linux")]
 use chio_core::{canonical_json_bytes, sha256_hex};
-use chio_core::{PublicKey, SigningBackend};
+use chio_core::{PublicKey, Signer};
 use chio_secure_ipc::PeerIdentity;
 #[cfg(target_os = "linux")]
 use chio_secure_ipc::{read_bounded_frame, write_bounded_frame};
@@ -130,7 +130,7 @@ pub struct ActiveResponseAuthorityProtocolServer {
     #[cfg(target_os = "linux")]
     config: ActiveResponseAuthorityProtocolServerConfig,
     #[cfg(target_os = "linux")]
-    authority_signer: Arc<dyn SigningBackend>,
+    authority_signer: Arc<dyn Signer>,
     #[cfg(target_os = "linux")]
     authority_identity: PublicKey,
     #[cfg(target_os = "linux")]
@@ -150,7 +150,7 @@ impl ActiveResponseAuthorityProtocolServer {
 
     pub fn new(
         config: ActiveResponseAuthorityProtocolServerConfig,
-        authority_signer: Arc<dyn SigningBackend>,
+        authority_signer: Arc<dyn Signer>,
         handler: Arc<dyn ActiveResponseAuthorityHandler>,
     ) -> Result<Self, String> {
         config.validate()?;
@@ -185,7 +185,7 @@ impl ActiveResponseAuthorityProtocolServer {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn new_for_test_with_same_process_policy(
         config: ActiveResponseAuthorityProtocolServerConfig,
-        authority_signer: Arc<dyn SigningBackend>,
+        authority_signer: Arc<dyn Signer>,
         handler: Arc<dyn ActiveResponseAuthorityHandler>,
         allow_same_process_peer_for_test: bool,
     ) -> Result<Self, String> {
@@ -205,7 +205,7 @@ impl ActiveResponseAuthorityProtocolServer {
 
     fn validate_signer_and_role_separation(
         config: &ActiveResponseAuthorityProtocolServerConfig,
-        authority_signer: &Arc<dyn SigningBackend>,
+        authority_signer: &Arc<dyn Signer>,
     ) -> Result<PublicKey, String> {
         let authority_identity = authority_signer
             .public_key()
@@ -291,24 +291,13 @@ impl ActiveResponseAuthorityProtocolServer {
         };
         let canonical_signing_body = active_response_authority_response_signing_body(&body)
             .map_err(ServeFailure::Internal)?;
-        let signed = self
-            .authority_signer
-            .sign_wrapped_for_identity(
-                &self.authority_identity,
-                ACTIVE_RESPONSE_AUTHORITY_RESPONSE_SCHEMA,
-                &canonical_signing_body,
-            )
-            .map_err(|_| ServeFailure::Internal(PortError::unavailable()))?;
-        if signed.public_key != self.authority_identity
-            || signed.algorithm != self.authority_identity.algorithm()
-            || chio_core::crypto::verify_wrapped_bytes(
-                &self.authority_identity,
-                ACTIVE_RESPONSE_AUTHORITY_RESPONSE_SCHEMA,
-                &canonical_signing_body,
-                &signed.signature,
-            )
-            .is_err()
-        {
+        let signed = chio_core::crypto::sign_wrapped_bytes(
+            self.authority_signer.as_ref(),
+            ACTIVE_RESPONSE_AUTHORITY_RESPONSE_SCHEMA,
+            &canonical_signing_body,
+        )
+        .map_err(|_| ServeFailure::Internal(PortError::unavailable()))?;
+        if signed.public_key != self.authority_identity {
             return Err(ServeFailure::Internal(PortError::integrity_failure()));
         }
         let response = SignedActiveResponseAuthorityResponse {
@@ -398,7 +387,7 @@ impl ActiveResponseAuthorityProtocolServer {
             &self.authority_identity,
             &draft,
         )?;
-        let authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
+        let authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign(
             draft.authority_attestation_body,
             self.authority_signer.as_ref(),
         )

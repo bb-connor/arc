@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::{Constraint, FindingSettlementSelector, Operation};
-use chio_core::crypto::{sha256_hex, Ed25519Backend, Keypair, PublicKey, SigningBackend};
+use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signer};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
 use chio_core::receipt::metadata::{
@@ -255,8 +255,8 @@ pub struct FindingPurchaseCoordinator {
     admissions: SqliteFindingMarketStore,
     operations: SqliteAdmissionOperationStore,
     outcomes: SqliteToolOutcomeStore,
-    purchase_authority: Arc<dyn SigningBackend>,
-    failed_delivery_authority: Arc<dyn SigningBackend>,
+    purchase_authority: Arc<dyn Signer>,
+    failed_delivery_authority: Arc<dyn Signer>,
     authority_status: Arc<dyn FindingAuthorityStatusResolver>,
     authority_status_pin: FindingAuthorityPin,
     status_feed_operator: FindingStatusOperatorPin,
@@ -300,9 +300,9 @@ impl FindingPurchaseCoordinator {
             admissions,
             operations,
             outcomes,
-            Arc::new(Ed25519Backend::new(purchase_authority)),
+            Arc::new(purchase_authority),
             purchase_pin,
-            Arc::new(Ed25519Backend::new(failed_delivery_authority)),
+            Arc::new(failed_delivery_authority),
             failed_delivery_pin,
             authority_status,
             authority_status_pin,
@@ -325,9 +325,9 @@ impl FindingPurchaseCoordinator {
         admissions: SqliteFindingMarketStore,
         operations: SqliteAdmissionOperationStore,
         outcomes: SqliteToolOutcomeStore,
-        purchase_authority: Arc<dyn SigningBackend>,
+        purchase_authority: Arc<dyn Signer>,
         purchase_pin: &PublicKey,
-        failed_delivery_authority: Arc<dyn SigningBackend>,
+        failed_delivery_authority: Arc<dyn Signer>,
         failed_delivery_pin: &PublicKey,
         authority_status: Arc<dyn FindingAuthorityStatusResolver>,
         authority_status_pin: &FindingAuthorityPin,
@@ -528,7 +528,7 @@ impl FindingPurchaseCoordinator {
             .resolve(
                 &super::service_types::FindingAuthorityPin {
                     authority_id: policy.authority_id.clone(),
-                    key_hex: policy.key.to_hex(),
+                    key_hex: policy.key.to_text(),
                     key_epoch: policy.key_epoch,
                     valid_from: policy.valid_from,
                     valid_until: policy.valid_until,
@@ -836,7 +836,7 @@ impl FindingPurchaseCoordinator {
         if bid.signer_key != *payer {
             return Err(PurchaseCoordinatorError::BidBinding);
         }
-        let buyer_signature = chio_core::crypto::Signature::from_hex(buyer_ask_signature)
+        let buyer_signature = chio_core::crypto::Signature::from_text(buyer_ask_signature)
             .map_err(|_| PurchaseCoordinatorError::BuyerSignature)?;
         if !verify_buyer_ask(payer, &ask.body, &buyer_signature) {
             return Err(PurchaseCoordinatorError::BuyerSignature);
@@ -1176,7 +1176,7 @@ impl FindingPurchaseCoordinator {
             ask_digest,
             reserved_amount: ask.body.quoted_price.clone(),
         };
-        SignedReservationReceipt::sign_with_backend(receipt, self.purchase_authority.as_ref())
+        SignedReservationReceipt::sign(receipt, self.purchase_authority.as_ref())
             .map_err(|_| PurchaseCoordinatorError::Signing)
     }
 
@@ -1533,7 +1533,7 @@ impl FindingPurchaseCoordinator {
         }
         let accepted_bid_envelope_sha256 = &terminal.delivery.accepted_bid_envelope_sha256;
         let delivery_receipt_id = &receipt.id;
-        let buyer = PublicKey::from_hex(&reservation.payer_hex)
+        let buyer = chio_core::crypto::KeyId::from_hex(&reservation.payer_hex)
             .map_err(|_| PurchaseCoordinatorError::Store("payer key malformed".to_owned()))?;
         let payout_destination = reservation.payout_destination.clone();
         validate_evm_payout_destination(&payout_destination)
@@ -1615,11 +1615,8 @@ impl FindingPurchaseCoordinator {
             now,
             "purchase",
         )?;
-        let signed = SignedFindingPurchaseRecord::sign_with_backend(
-            record,
-            self.purchase_authority.as_ref(),
-        )
-        .map_err(|_| PurchaseCoordinatorError::Signing)?;
+        let signed = SignedFindingPurchaseRecord::sign(record, self.purchase_authority.as_ref())
+            .map_err(|_| PurchaseCoordinatorError::Signing)?;
         let record_json =
             canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
         let record_sha256 = sha256_hex(&record_json);
@@ -1734,7 +1731,7 @@ impl FindingPurchaseCoordinator {
         );
         let deny_checkpoint_sha256 = checkpoint_body_sha256(&checkpoint.body)
             .map_err(|error| PurchaseCoordinatorError::CheckpointEvidence(error.to_string()))?;
-        let buyer = PublicKey::from_hex(&reservation.payer_hex)
+        let buyer = chio_core::crypto::KeyId::from_hex(&reservation.payer_hex)
             .map_err(|_| PurchaseCoordinatorError::Store("payer key malformed".to_owned()))?;
         let mut artifact = FindingFailedDelivery {
             schema: FINDING_FAILED_DELIVERY_SCHEMA_V1.to_owned(),
@@ -1807,11 +1804,9 @@ impl FindingPurchaseCoordinator {
             now,
             "failed-delivery",
         )?;
-        let signed = SignedFindingFailedDelivery::sign_with_backend(
-            artifact,
-            self.failed_delivery_authority.as_ref(),
-        )
-        .map_err(|_| PurchaseCoordinatorError::Signing)?;
+        let signed =
+            SignedFindingFailedDelivery::sign(artifact, self.failed_delivery_authority.as_ref())
+                .map_err(|_| PurchaseCoordinatorError::Signing)?;
         let record_json =
             canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
         let record_sha256 = sha256_hex(&record_json);

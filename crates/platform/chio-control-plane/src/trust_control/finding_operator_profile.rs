@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Component, Path};
 
-use chio_core::crypto::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{Keypair, Signer};
 use serde::{Deserialize, Serialize};
 
 use super::finding_operator_purchase::{
@@ -79,7 +79,7 @@ pub struct FindingOperatorPaths {
     pub reports_directory: String,
 }
 
-/// Private Ed25519 seeds for every disjoint market role.
+/// Private ML-DSA-87 seeds for every disjoint market role.
 ///
 /// This type deliberately omits `Debug` so accidental structured logging does
 /// not disclose the profile's signing material.
@@ -140,7 +140,7 @@ pub struct FindingOperatorAuthoringKeys {
     pub verifier_report: Keypair,
     pub collateral: Keypair,
     pub fee_schedule_operator: Keypair,
-    pub production_kernel: Box<dyn SigningBackend>,
+    pub production_kernel: Box<dyn Signer>,
     pub delivery_receipt: Keypair,
     pub replay_receipt: Keypair,
     pub checkpoint: Keypair,
@@ -219,12 +219,12 @@ impl FindingOperatorProfile {
             if keypair.public_key() != expected {
                 return Err(format!("{label} seed does not match its market pin"));
             }
-            if !public_keys.insert(keypair.public_key().to_hex()) {
+            if !public_keys.insert(keypair.public_key().id().to_hex()) {
                 return Err("finding operator private roles must use distinct keys".to_owned());
             }
         }
         let kernel = canonical_keypair(&self.secrets.kernel, "kernel")?;
-        if !public_keys.insert(kernel.public_key().to_hex()) {
+        if !public_keys.insert(kernel.public_key().id().to_hex()) {
             return Err("kernel key must be distinct from every market role".to_owned());
         }
         if self.buyers.is_empty() {
@@ -244,7 +244,7 @@ impl FindingOperatorProfile {
                 return Err("buyer principals and bearer tokens must be distinct".to_owned());
             }
             let buyer_key = canonical_keypair(&buyer.signing_seed, "buyer")?;
-            if !public_keys.insert(buyer_key.public_key().to_hex()) {
+            if !public_keys.insert(buyer_key.public_key().id().to_hex()) {
                 return Err("buyer key must be distinct from every operator role".to_owned());
             }
             chio_finding::canonical_evm_payout_destination(&buyer.payout_destination)
@@ -301,10 +301,7 @@ impl FindingOperatorProfile {
                 &self.secrets.fee_schedule_operator,
                 "fee schedule operator",
             )?,
-            production_kernel: Box::new(Ed25519Backend::new(canonical_keypair(
-                &self.secrets.kernel,
-                "kernel",
-            )?)),
+            production_kernel: Box::new(canonical_keypair(&self.secrets.kernel, "kernel")?),
             delivery_receipt: canonical_keypair(&self.secrets.audit_authority, "delivery receipt")?,
             replay_receipt: canonical_keypair(
                 &self.secrets.audit_randomness_witness,

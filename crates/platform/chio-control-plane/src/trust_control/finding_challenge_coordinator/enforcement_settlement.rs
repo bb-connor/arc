@@ -105,7 +105,10 @@ impl FindingChallengeCoordinator {
     /// durable head rather than from the call, so the signed authorization
     /// can only ever point at the allocation and vault the liability was
     /// opened against.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     fn finalize_enforcement(
         &self,
         record: &FindingLiabilityRecord,
@@ -344,7 +347,7 @@ impl FindingChallengeCoordinator {
             .validate()
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         self.require_live_role(&self.finalization_pin, now, now, "finalization")?;
-        let signed = SignedFindingChallengeEnforcement::sign_with_backend(
+        let signed = SignedFindingChallengeEnforcement::sign(
             enforcement,
             self.finalization_authority.as_ref(),
         )
@@ -451,7 +454,10 @@ impl FindingChallengeCoordinator {
     /// historical admission, and this coordinator's own penalty key. A
     /// key that appears only in an unadmitted artifact never joins that
     /// set, so a self-signed governance case cannot authorize a slash.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     fn mint_penalty(
         &self,
         branch: FindingPenaltyBranch,
@@ -523,9 +529,8 @@ impl FindingChallengeCoordinator {
             &trusted,
         )
         .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        let penalty =
-            SignedOpenMarketPenalty::sign_with_backend(artifact, self.penalty_authority.as_ref())
-                .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let penalty = SignedOpenMarketPenalty::sign(artifact, self.penalty_authority.as_ref())
+            .map_err(|_| ChallengeCoordinatorError::Signing)?;
         let penalty_envelope_sha256 = self.envelope_digest(&penalty)?;
         let request = OpenMarketPenaltyEvaluationRequest {
             fee_schedule: governance.fee_schedule.clone(),

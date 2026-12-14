@@ -235,9 +235,9 @@ impl EnterpriseVerifierVerificationPolicy {
                     "trusted_signer_keys[{index}] must not be empty"
                 )));
             }
-            PublicKey::from_hex(signer_key).map_err(|error| {
+            PublicKey::from_text(signer_key).map_err(|error| {
                 EnterpriseVerifierVerificationError::InvalidPolicy(format!(
-                    "trusted_signer_keys[{index}] must be valid ed25519 public keys: {error}"
+                    "trusted_signer_keys[{index}] must be ML-DSA-87 pk1 public keys: {error}"
                 ))
             })?;
         }
@@ -292,12 +292,12 @@ impl RuntimeAttestationVerifierAdapter for EnterpriseVerifierAdapter {
         {
             return Err(EnterpriseVerifierVerificationError::InvalidSignature);
         }
-        let signer_key_hex = signed_evidence.signer_key.to_hex();
+        let signer_key_text = signed_evidence.signer_key.to_text();
         if !self
             .policy
             .trusted_signer_keys
             .iter()
-            .any(|allowed| allowed == &signer_key_hex)
+            .any(|allowed| allowed == &signer_key_text)
         {
             return Err(EnterpriseVerifierVerificationError::UntrustedSigner {
                 signer_key: signer_key_hex,

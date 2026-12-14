@@ -144,7 +144,13 @@ impl FindingChallengeCoordinator {
                 .ok_or_else(|| {
                     ChallengeCoordinatorError::UnknownPurchaseRecord(purchase_key.clone())
                 })?;
-            let signed: SignedFindingPurchaseRecord = chio_core::canonical::UntrustedJsonText::from_wire(&row.record_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            let signed: SignedFindingPurchaseRecord =
+                chio_core::canonical::UntrustedJsonText::from_wire(
+                    &row.record_json,
+                    64 * 1024 * 1024,
+                )
+                .and_then(|input| input.decode_signed())
+                .map_err(ChallengeCoordinatorError::from)?;
             self.verify_purchase_record_from_retained_admission(identity, &signed, now)?;
             let record: &FindingPurchaseRecord = &signed.body;
             if record.finding_id != identity.finding_id
@@ -245,7 +251,13 @@ impl FindingChallengeCoordinator {
                 .ok_or_else(|| {
                     ChallengeCoordinatorError::UnknownPurchaseRecord(purchase_key.clone())
                 })?;
-            let signed: SignedFindingPurchaseRecord = chio_core::canonical::UntrustedJsonText::from_wire(&row.record_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            let signed: SignedFindingPurchaseRecord =
+                chio_core::canonical::UntrustedJsonText::from_wire(
+                    &row.record_json,
+                    64 * 1024 * 1024,
+                )
+                .and_then(|input| input.decode_signed())
+                .map_err(ChallengeCoordinatorError::from)?;
             self.verify_purchase_record_from_retained_admission(identity, &signed, now)?;
         }
         Ok(())
@@ -300,7 +312,7 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
         let standing_pin = FindingAuthorityPin {
             authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_hex(),
+            key_hex: policy.key.to_text(),
             key_epoch: policy.key_epoch,
             valid_from: policy.valid_from,
             valid_until: policy.valid_until,
@@ -364,7 +376,7 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         let retained_pin = FindingAuthorityPin {
             authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_hex(),
+            key_hex: policy.key.to_text(),
             key_epoch: policy.key_epoch,
             valid_from: policy.valid_from,
             valid_until: policy.valid_until,
