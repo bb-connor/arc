@@ -1,6 +1,61 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
+use crate::role_seeds::role_signer;
+use chio_core_types::crypto::{AuthorityRole, Keypair};
+
+/// Deterministic role seeds for tests only. They match the seeds the
+/// committed fixtures were generated from.
+fn test_seeds_json() -> serde_json::Value {
+    let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+    serde_json::json!({
+        "schema": LOOPBACK_ROLE_SEEDS_SCHEMA,
+        "leaseAuthoritySeedHex": hex(11),
+        "governanceAuthoritySeedHex": hex(12),
+        "revocationAuthoritySeedHex": hex(13),
+        "runtimePolicyIssuerSeedHex": hex(42),
+        "buyerDsseSeedHex": hex(14),
+        "buyerReceiptSeedHex": hex(15),
+        "vendors": [
+            {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
+            {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
+            {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
+        ],
+    })
+}
+
+fn test_seeds() -> LoopbackRoleSeeds {
+    LoopbackRoleSeeds::from_json(&test_seeds_json().to_string()).expect("test role seeds parse")
+}
+
+#[test]
+fn role_seeds_reject_shared_seed_across_roles() {
+    let mut json = test_seeds_json();
+    json["buyerReceiptSeedHex"] = json["vendors"][0]["receiptSeedHex"].clone();
+    let Err(error) = LoopbackRoleSeeds::from_json(&json.to_string()) else {
+        panic!("a seed shared by two role holders was accepted");
+    };
+    assert!(error.to_string().contains("distinct"));
+}
+
+#[test]
+fn role_seeds_reject_misordered_vendor_and_bad_hex() {
+    let mut misordered = test_seeds_json();
+    misordered["vendors"][0]["vendorId"] = "vendor-b".into();
+    assert!(LoopbackRoleSeeds::from_json(&misordered.to_string()).is_err());
+
+    let mut short = test_seeds_json();
+    short["leaseAuthoritySeedHex"] = "0b".into();
+    assert!(LoopbackRoleSeeds::from_json(&short.to_string()).is_err());
+
+    let mut not_hex = test_seeds_json();
+    not_hex["governanceAuthoritySeedHex"] = "zz".repeat(32).into();
+    assert!(LoopbackRoleSeeds::from_json(&not_hex.to_string()).is_err());
+
+    let mut wrong_schema = test_seeds_json();
+    wrong_schema["schema"] = "chio.attest-loopback.role-seeds.v0".into();
+    assert!(LoopbackRoleSeeds::from_json(&wrong_schema.to_string()).is_err());
+}
 fn resign_bilateral_envelope_unanimous_deny(
     envelope: &mut DsseEnvelope,
     buyer_key: &Keypair,
@@ -54,7 +109,8 @@ fn refresh_workflow_step_parent_chain(steps: &mut [StepRecord]) -> Result<(), Ch
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 
 fn rebuild_verifier_material(package: &mut ChioProofPackage) -> ChioVerifierTrustBundle {
-    let document = refresh_verifier_material_for_package(package).expect("trust bundle rebuilds");
+    let document = refresh_verifier_material_for_package(&test_seeds(), package)
+        .expect("trust bundle rebuilds");
     ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses")
 }
 
@@ -101,7 +157,7 @@ fn runtime_vendor_helper_reports_unknown_step() {
 
 #[test]
 fn runtime_artifacts_from_package_rejects_fixture_length_mismatch() {
-    let mut package = fresh_proof_package().expect("fresh package builds");
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     package.bilateral_envelopes.pop();
 
     let error = runtime_artifacts_from_package(&package)
@@ -115,10 +171,10 @@ fn runtime_artifacts_from_package_rejects_fixture_length_mismatch() {
 
 #[test]
 fn fresh_package_verifies() {
-    let package = fresh_proof_package().expect("fresh package builds");
+    let package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     let context = verification_context();
     let report = verify_package(&package, &trust_bundle, &context).expect("fresh package verifies");
     assert!(report.accepted);
@@ -131,8 +187,8 @@ fn fresh_package_verifies() {
 #[test]
 fn authority_issuance_request_hashes_signed_receipt_body_for_governance(
 ) -> Result<(), ChioPackageError> {
-    let package = fresh_proof_package()?;
-    let request = authority_issuance_request()?;
+    let package = fresh_proof_package(&test_seeds())?;
+    let request = authority_issuance_request(&test_seeds())?;
     let destructive_step = request
         .steps
         .iter()
@@ -153,8 +209,8 @@ fn authority_issuance_request_hashes_signed_receipt_body_for_governance(
 #[test]
 fn authority_issuance_request_for_package_uses_package_receipt_hashes(
 ) -> Result<(), ChioPackageError> {
-    let package = fresh_proof_package()?;
-    let request = authority_issuance_request_for_package(&package)?;
+    let package = fresh_proof_package(&test_seeds())?;
+    let request = authority_issuance_request_for_package(&test_seeds(), &package)?;
 
     for request_step in &request.steps {
         let workflow_step = package
@@ -204,7 +260,7 @@ fn authority_issuance_request_for_package_uses_package_receipt_hashes(
 #[test]
 fn authority_profile_pins_fixture_runtime_policy_signer() -> Result<(), ChioPackageError> {
     let fixture_runtime_policy_key = Keypair::from_seed(&[42; 32]);
-    let profile = authority_profile_document()?;
+    let profile = authority_profile_document(&test_seeds())?;
 
     assert_eq!(
         profile.runtime_policy_issuer_public_keys,
@@ -215,7 +271,7 @@ fn authority_profile_pins_fixture_runtime_policy_signer() -> Result<(), ChioPack
 
 #[test]
 fn runtime_artifact_package_uses_supplied_envelopes_and_steps() {
-    let baseline = fresh_proof_package().expect("fresh package builds");
+    let baseline = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     let mut artifacts = runtime_artifacts_from_package(&baseline).expect("runtime artifacts");
     artifacts[0].bilateral_envelope.signatures.reverse();
     let supplied_envelope_hash =
@@ -232,7 +288,8 @@ fn runtime_artifact_package_uses_supplied_envelopes_and_steps() {
     .expect("steps canonicalize");
     let supplied_signature_order = artifacts[0].bilateral_envelope.signatures.clone();
 
-    let package = proof_package_from_runtime_artifacts(artifacts).expect("package builds");
+    let package =
+        proof_package_from_runtime_artifacts(&test_seeds(), artifacts).expect("package builds");
 
     assert_eq!(
         package.bilateral_envelopes[0].signatures,
@@ -250,8 +307,8 @@ fn runtime_artifact_package_uses_supplied_envelopes_and_steps() {
             .expect("steps canonicalize");
     assert_eq!(packaged_steps, supplied_steps);
 
-    let trust_bundle_document =
-        verifier_trust_bundle_document_for_package(&package).expect("trust bundle builds");
+    let trust_bundle_document = verifier_trust_bundle_document_for_package(&test_seeds(), &package)
+        .expect("trust bundle builds");
     let trust_bundle = ChioVerifierTrustBundle::from_document(trust_bundle_document).unwrap();
     let context = verification_context();
     let report = verify_package(&package, &trust_bundle, &context)
@@ -261,31 +318,31 @@ fn runtime_artifact_package_uses_supplied_envelopes_and_steps() {
 
 #[test]
 fn runtime_artifact_package_rejects_step_dsse_hash_mismatch() {
-    let baseline = fresh_proof_package().expect("fresh package builds");
+    let baseline = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     let mut artifacts = runtime_artifacts_from_package(&baseline).expect("runtime artifacts");
     artifacts[0].workflow_step.bilateral_dsse_sha256 = Some("0".repeat(64));
 
-    let error = proof_package_from_runtime_artifacts(artifacts).unwrap_err();
+    let error = proof_package_from_runtime_artifacts(&test_seeds(), artifacts).unwrap_err();
 
     assert!(error.to_string().contains("DSSE hash"));
 }
 
 #[test]
 fn runtime_artifact_package_rejects_step_consistency_anchor_mismatch() {
-    let baseline = fresh_proof_package().expect("fresh package builds");
+    let baseline = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     let mut artifacts = runtime_artifacts_from_package(&baseline).expect("runtime artifacts");
     artifacts[0].workflow_step.consistency_anchor =
         Some("chio:consistency:wf-chio-refund-001:wrong".to_string());
     refresh_runtime_parent_chain(&mut artifacts);
 
-    let error = proof_package_from_runtime_artifacts(artifacts).unwrap_err();
+    let error = proof_package_from_runtime_artifacts(&test_seeds(), artifacts).unwrap_err();
 
     assert!(error.to_string().contains("consistency anchor"));
 }
 
 #[test]
 fn runtime_receipt_package_rejects_cross_workflow_action_payload() -> Result<(), ChioPackageError> {
-    let baseline = fresh_proof_package()?;
+    let baseline = fresh_proof_package(&test_seeds())?;
     let mut receipts = baseline.tool_receipts;
     let mut body = receipts[0].body();
     body.action = ToolCallAction::from_parameters(serde_json::json!({
@@ -294,10 +351,10 @@ fn runtime_receipt_package_rejects_cross_workflow_action_payload() -> Result<(),
         "tool": VENDORS[0].tool_name,
     }))
     .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
-    receipts[0] = ChioReceipt::sign(body, &vendor_receipt_signer(&VENDORS[0]))
+    receipts[0] = ChioReceipt::sign(body, &test_seeds().vendor_receipt_signer(0)?)
         .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
 
-    let Err(error) = proof_package_from_runtime_receipts(receipts) else {
+    let Err(error) = proof_package_from_runtime_receipts(&test_seeds(), receipts) else {
         return Err(ChioPackageError::Inconsistent(
             "cross-workflow receipt was accepted".to_string(),
         ));
@@ -309,10 +366,10 @@ fn runtime_receipt_package_rejects_cross_workflow_action_payload() -> Result<(),
 
 #[test]
 fn missing_ladder_ref_fails_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package
         .workflow_intersection
         .pairwise_intersection_refs
@@ -324,10 +381,10 @@ fn missing_ladder_ref_fails_closed() {
 
 #[test]
 fn package_peer_pin_not_present_in_trust_bundle_fails_closed() {
-    let package = fresh_proof_package().unwrap();
+    let package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle document is
     // derived from this package.
-    let mut document = verifier_trust_bundle_document_for_package(&package).unwrap();
+    let mut document = verifier_trust_bundle_document_for_package(&test_seeds(), &package).unwrap();
     document
         .peers
         .retain(|binding| binding.kernel_id != "did:chio:vendor-a");
@@ -340,10 +397,10 @@ fn package_peer_pin_not_present_in_trust_bundle_fails_closed() {
 
 #[test]
 fn workflow_intersection_hash_mismatch_fails_closed() {
-    let package = fresh_proof_package().unwrap();
+    let package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle document is
     // derived from this package.
-    let mut document = verifier_trust_bundle_document_for_package(&package).unwrap();
+    let mut document = verifier_trust_bundle_document_for_package(&test_seeds(), &package).unwrap();
     document.workflow_intersections[0].sha256 = "f".repeat(64);
     let trust_bundle = ChioVerifierTrustBundle::from_document(document).unwrap();
     let context = verification_context();
@@ -353,10 +410,10 @@ fn workflow_intersection_hash_mismatch_fails_closed() {
 
 #[test]
 fn stale_lease_fails_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package.capability_leases[0].body.expires_at_unix_ms = GENERATED_AT_UNIX_MS;
     package.lease_scope_bindings[0].expires_at_unix_ms = GENERATED_AT_UNIX_MS;
     package.capability_leases[0].body.scope_digest = package.lease_scope_bindings[0]
@@ -364,7 +421,7 @@ fn stale_lease_fails_closed() {
         .expect("scope digest rebuilds");
     package.capability_leases[0] = SignedExportEnvelope::sign(
         package.capability_leases[0].body.clone(),
-        &role_signer(AuthorityRole::Capability, BUYER_SEED),
+        &role_signer(AuthorityRole::Capability, &test_seeds().lease_authority),
     )
     .expect("lease re-signs");
     let context = verification_context();
@@ -374,10 +431,10 @@ fn stale_lease_fails_closed() {
 
 #[test]
 fn mismatched_governance_receipt_fails_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package.governance_receipts[0].body.workflow_id = "wf-other".to_string();
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
@@ -386,12 +443,12 @@ fn mismatched_governance_receipt_fails_closed() {
 
 #[test]
 fn tampered_step_parent_hash_fails_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package.workflow_receipt.steps[1].parent_receipt_sha256 = Some("0".repeat(64));
-    resign_workflow_receipt(&mut package).expect("workflow resigns");
+    resign_workflow_receipt(&test_seeds(), &mut package).expect("workflow resigns");
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
     assert!(
@@ -402,10 +459,10 @@ fn tampered_step_parent_hash_fails_closed() {
 
 #[test]
 fn bad_vendor_signature_fails_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package.workflow_receipt.vendor_signatures[0].signature = Keypair::from_seed(&[99; 32])
         .sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
@@ -419,10 +476,10 @@ fn bad_vendor_signature_fails_closed() {
 
 #[test]
 fn unsupported_claims_fail_closed() {
-    let mut package = fresh_proof_package().unwrap();
+    let mut package = fresh_proof_package(&test_seeds()).unwrap();
     // Hedged signatures differ per build, so the trust bundle is
     // derived from this package before any mutation.
-    let trust_bundle = trust_bundle_for(&package);
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
     package.claims.zkvm = true;
     let context = verification_context();
     let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
@@ -450,10 +507,10 @@ fn committed_fixtures_verify() {
 
 #[test]
 fn step_tool_receipt_mismatch_fails_closed() {
-    let mut package = fresh_proof_package().expect("fresh package builds");
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     package.workflow_receipt.steps[0].tool_receipt_id =
         package.workflow_receipt.steps[1].tool_receipt_id.clone();
-    resign_workflow_receipt(&mut package).expect("workflow resigns");
+    resign_workflow_receipt(&test_seeds(), &mut package).expect("workflow resigns");
     let context = verification_context();
     let trust_bundle = rebuild_verifier_material(&mut package);
 
@@ -463,9 +520,9 @@ fn step_tool_receipt_mismatch_fails_closed() {
 
 #[test]
 fn step_output_hash_mismatch_fails_closed() {
-    let mut package = fresh_proof_package().expect("fresh package builds");
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     package.workflow_receipt.steps[0].output_hash = Some("0".repeat(64));
-    resign_workflow_receipt(&mut package).expect("workflow resigns");
+    resign_workflow_receipt(&test_seeds(), &mut package).expect("workflow resigns");
     let context = verification_context();
     let trust_bundle = rebuild_verifier_material(&mut package);
 
@@ -475,10 +532,10 @@ fn step_output_hash_mismatch_fails_closed() {
 
 #[test]
 fn step_consistency_anchor_mismatch_fails_closed() {
-    let mut package = fresh_proof_package().expect("fresh package builds");
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     package.workflow_receipt.steps[0].consistency_anchor =
         Some("chio:consistency:wf-chio-refund-001:wrong".to_string());
-    resign_workflow_receipt(&mut package).expect("workflow resigns");
+    resign_workflow_receipt(&test_seeds(), &mut package).expect("workflow resigns");
     let context = verification_context();
     let trust_bundle = rebuild_verifier_material(&mut package);
 
@@ -488,9 +545,10 @@ fn step_consistency_anchor_mismatch_fails_closed() {
 
 #[test]
 fn bilateral_envelope_deny_verdict_fails_package_verification() {
-    let mut package = fresh_proof_package().expect("fresh package builds");
-    let buyer_key = Keypair::from_seed(&BUYER_DSSE_SEED);
-    let vendor_key = Keypair::from_seed(&VENDOR_A_SEED);
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let seeds = test_seeds();
+    let buyer_key = keypair(&seeds.buyer_dsse);
+    let vendor_key = keypair(&seeds.vendors[0].dsse);
     resign_bilateral_envelope_unanimous_deny(
         &mut package.bilateral_envelopes[0],
         &buyer_key,
@@ -501,7 +559,7 @@ fn bilateral_envelope_deny_verdict_fails_package_verification() {
         Some(canonical_sha256(&package.bilateral_envelopes[0]).expect("envelope hash computes"));
     refresh_workflow_step_parent_chain(&mut package.workflow_receipt.steps)
         .expect("step parent chain refreshes");
-    resign_workflow_receipt(&mut package).expect("workflow resigns");
+    resign_workflow_receipt(&test_seeds(), &mut package).expect("workflow resigns");
     let context = verification_context();
     let trust_bundle = rebuild_verifier_material(&mut package);
 
@@ -517,9 +575,13 @@ fn bilateral_envelope_deny_verdict_fails_package_verification() {
     );
 }
 
-fn trust_bundle_for(package: &ChioProofPackage) -> ChioVerifierTrustBundle {
+fn trust_bundle_for(
+    seeds: &LoopbackRoleSeeds,
+    package: &ChioProofPackage,
+) -> ChioVerifierTrustBundle {
     ChioVerifierTrustBundle::from_document(
-        verifier_trust_bundle_document_for_package(package).expect("trust bundle document builds"),
+        verifier_trust_bundle_document_for_package(seeds, package)
+            .expect("trust bundle document builds"),
     )
     .expect("trust bundle builds")
 }
