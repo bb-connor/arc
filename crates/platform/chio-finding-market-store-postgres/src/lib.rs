@@ -25,14 +25,11 @@ use zeroize::Zeroize as _;
 mod aggregates;
 mod auth;
 mod catalog;
-mod checkpoints;
 mod domain;
 mod http;
-mod import;
 mod job_leases;
 mod ports;
 mod replication;
-mod retention;
 mod runtime_boundary;
 mod spend;
 mod tenant;
@@ -50,39 +47,18 @@ pub use auth::{
     SignedHostedPrincipalLifecycleEvent, HOSTED_PRINCIPAL_LIFECYCLE_SCHEMA,
 };
 pub use catalog::{HostedDomainPage, HostedDomainWrite};
-pub use checkpoints::{
-    HostedAggregateCheckpointBody, HostedAggregateCheckpointRecord,
-    SignedHostedAggregateCheckpoint, HOSTED_AGGREGATE_CHECKPOINT_SCHEMA,
-};
 pub use chio_finding_market_port::{HostedAggregateKind, HostedMarketDomainEventKind};
 pub use domain::{
     HostedCommerceSettlementPacket, HostedCommerceSettlementStatus, HostedDomainAuthority,
     HostedDomainContext, HostedDomainIdentity, HostedDomainPin, HostedDomainScope, HostedDomainUse,
     HostedMarketDomainArtifact, HostedMarketDomainEvent, HostedMarketDomainProjection,
 };
-pub use import::{
-    HostedSqliteImportBatchBody, HostedSqliteImportEntry, HostedSqliteImportOutcome,
-    SignedHostedSqliteImportBatch, HOSTED_SQLITE_IMPORT_BATCH_SCHEMA,
-};
 pub use replication::{
     HostedAuthorityMode, HostedAuthorityState, HostedAuthorityTransitionBody,
-    HostedAuthorityTransitionOperation, HostedMarketAuthority, HostedPrincipalReplicationEventBody,
-    HostedPrincipalRollbackOutboxRecord, HostedReplicationCheckBody, HostedReplicationEventBody,
-    HostedRollbackOutboxEntry, HostedRollbackOutboxRecord, PostgresFindingMarketReplicator,
-    SignedHostedAuthorityTransition, SignedHostedPrincipalReplicationEvent,
-    SignedHostedReplicationCheck, SignedHostedReplicationEvent, HOSTED_AUTHORITY_TRANSITION_SCHEMA,
-    HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA, HOSTED_REPLICATION_CHECK_SCHEMA,
-    HOSTED_REPLICATION_EVENT_SCHEMA,
-};
-pub use retention::{
-    HostedArchiveManifestBody, HostedGcReceiptBody, HostedJournalCheckpointBody,
-    HostedJournalCommitment, HostedLegalHoldAction, HostedLegalHoldBody, HostedQuotaAlertBody,
-    HostedRestoreVerificationBody, HostedRetentionResourceKind, HostedRetentionTarget,
-    PostgresFindingMarketRetention, SignedHostedArchiveManifest, SignedHostedGcReceipt,
-    SignedHostedJournalCheckpoint, SignedHostedLegalHold, SignedHostedQuotaAlert,
-    SignedHostedRestoreVerification, HOSTED_ARCHIVE_MANIFEST_SCHEMA, HOSTED_GC_RECEIPT_SCHEMA,
-    HOSTED_JOURNAL_CHECKPOINT_SCHEMA, HOSTED_LEGAL_HOLD_SCHEMA, HOSTED_QUOTA_ALERT_SCHEMA,
-    HOSTED_RESTORE_VERIFICATION_SCHEMA,
+    HostedAuthorityTransitionOperation, HostedMarketAuthority, HostedPrincipalRollbackOutboxRecord,
+    HostedReplicationCheckBody, HostedRollbackOutboxEntry, HostedRollbackOutboxRecord,
+    PostgresFindingMarketReplicator, SignedHostedAuthorityTransition, SignedHostedReplicationCheck,
+    HOSTED_AUTHORITY_TRANSITION_SCHEMA, HOSTED_REPLICATION_CHECK_SCHEMA,
 };
 pub use spend::{HostedSpendReservation, HostedSpendState};
 pub use tenant::HostedTenantLimits;
@@ -91,7 +67,6 @@ pub use transactions::HostedPurchaseRecoveryOutcome;
 const MIGRATION_LOCK_NAME: &str = "chio.finding.market.migrations.v1";
 const MAX_JOB_ID_BYTES: usize = 256;
 const MAX_JOB_KIND_BYTES: usize = 96;
-const GC_JOB_TOMBSTONE_CONSTRAINT: &str = "chio_finding_market_jobs_gc_tombstone_v1";
 const MAX_LEASE_OWNER_BYTES: usize = 256;
 const MAX_ERROR_CODE_BYTES: usize = 128;
 const MAX_CLAIM_BATCH: u32 = 100;
@@ -127,8 +102,6 @@ pub enum HostedMarketStoreError {
     DigestMismatch,
     #[error("hosted market durable state failed to decode: {0}")]
     Decode(&'static str),
-    #[error("hosted market retention target is protected by an active hold")]
-    RetentionHeld,
     #[error("hosted market PostgreSQL migration ledger drifted")]
     MigrationDrift,
     #[error("hosted market PostgreSQL operation is unavailable")]
@@ -548,7 +521,7 @@ impl PostgresFindingMarketStore {
         .bind(now)
         .execute(&mut *transaction)
         .await
-        .map_err(map_job_insert_error)?;
+        .map_err(unavailable)?;
         transaction.commit().await.map_err(unavailable)?;
         Ok(HostedJobWriteOutcome::Inserted)
     }
@@ -678,17 +651,6 @@ impl PostgresFindingMarketStore {
             .await
             .map_err(unavailable)?;
         Ok(transaction)
-    }
-}
-
-fn map_job_insert_error(error: sqlx::Error) -> HostedMarketStoreError {
-    match &error {
-        sqlx::Error::Database(database_error)
-            if database_error.constraint() == Some(GC_JOB_TOMBSTONE_CONSTRAINT) =>
-        {
-            HostedMarketStoreError::Conflict
-        }
-        _ => HostedMarketStoreError::Unavailable,
     }
 }
 

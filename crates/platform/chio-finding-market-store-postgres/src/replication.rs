@@ -13,9 +13,6 @@ use super::{
     SignedHostedPrincipalLifecycleEvent,
 };
 
-pub const HOSTED_REPLICATION_EVENT_SCHEMA: &str = "chio.finding.hosted-replication-event.v1";
-pub const HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA: &str =
-    "chio.finding.hosted-principal-replication-event.v1";
 pub const HOSTED_REPLICATION_CHECK_SCHEMA: &str = "chio.finding.hosted-replication-check.v1";
 pub const HOSTED_AUTHORITY_TRANSITION_SCHEMA: &str = "chio.finding.hosted-authority-transition.v1";
 
@@ -81,49 +78,6 @@ pub struct HostedAuthorityState {
     pub configuration_revision: String,
     pub transition_sha256: Option<String>,
     pub updated_at: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HostedReplicationEventBody {
-    pub schema: String,
-    pub tenant_id: String,
-    pub source_authority: HostedMarketAuthority,
-    pub authority_epoch: u64,
-    pub sequence: u64,
-    pub event_kind: HostedMarketDomainEventKind,
-    pub aggregate_id: String,
-    pub event_id: String,
-    pub expected_revision: u64,
-    pub expected_event_sha256: Option<String>,
-    pub artifact_signer_key: Option<PublicKey>,
-    pub payload: serde_json::Value,
-    pub committed_at: u64,
-}
-
-pub type SignedHostedReplicationEvent = SignedExportEnvelope<HostedReplicationEventBody>;
-
-impl SignedExportPayload for HostedReplicationEventBody {
-    const SCHEMA_ID: &'static str = HOSTED_REPLICATION_EVENT_SCHEMA;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HostedPrincipalReplicationEventBody {
-    pub schema: String,
-    pub tenant_id: String,
-    pub source_authority: HostedMarketAuthority,
-    pub authority_epoch: u64,
-    pub sequence: u64,
-    pub lifecycle_event: SignedHostedPrincipalLifecycleEvent,
-    pub committed_at: u64,
-}
-
-pub type SignedHostedPrincipalReplicationEvent =
-    SignedExportEnvelope<HostedPrincipalReplicationEventBody>;
-
-impl SignedExportPayload for HostedPrincipalReplicationEventBody {
-    const SCHEMA_ID: &'static str = HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -321,186 +275,8 @@ impl PostgresFindingMarketReplicator {
         runtime_boundary::verify_replicator_role(&self.pool).await
     }
 
-    pub async fn apply_replication_event(
-        &self,
-        tenant: &HostedTenantId,
-        expected_source_signer: &PublicKey,
-        event: &SignedHostedReplicationEvent,
-    ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        validate_signed(
-            tenant,
-            expected_source_signer,
-            event,
-            HOSTED_REPLICATION_EVENT_SCHEMA,
-            &event.body.schema,
-        )?;
-        let body = &event.body;
-        if body.source_authority != HostedMarketAuthority::Sqlite
-            || body.authority_epoch == 0
-            || body.sequence == 0
-            || body.committed_at == 0
-        {
-            return Err(HostedMarketStoreError::Invalid("replication event"));
-        }
-        if let Some(expected) = body.expected_event_sha256.as_deref() {
-            validate_digest(expected, "replication expected head")?;
-        }
-        let payload_json = canonical_json_bytes(&body.payload)
-            .map_err(|_| HostedMarketStoreError::Invalid("replication payload"))?;
-        let artifact_authority_id =
-            if body.event_kind == HostedMarketDomainEventKind::PenaltyAssessed {
-                body.payload
-                    .get("body")
-                    .and_then(|value| value.get("issuedBy"))
-                    .and_then(serde_json::Value::as_str)
-            } else {
-                None
-            };
-        let domain_event = HostedMarketDomainEvent::from_canonical_payload(
-            body.event_kind,
-            body.aggregate_id.clone(),
-            body.event_id.clone(),
-            payload_json,
-            body.artifact_signer_key.as_ref(),
-            artifact_authority_id,
-        )?;
-        let payload_sha256 = sha256_hex(domain_event.payload_json());
-        let revision = body
-            .expected_revision
-            .checked_add(1)
-            .ok_or(HostedMarketStoreError::Invalid("replication revision"))?;
-        let domain_event_sha256 = aggregate_event_digest(
-            tenant,
-            body.event_kind.aggregate_kind(),
-            &body.aggregate_id,
-            revision,
-            &body.event_id,
-            body.event_kind.event_kind(),
-            body.expected_event_sha256.as_deref(),
-            &payload_sha256,
-            body.committed_at,
-        )?;
-        let envelope = signed_bytes(event, "replication event")?;
-        let replication_event_sha256 = sha256_hex(&envelope);
-        let mut transaction = begin(&self.pool, tenant).await?;
-        let outcome: i16 = sqlx::query_scalar(
-            r#"SELECT chio_finding_market_apply_replication_event(
-                $1, $2, $3, $4, $5, $6, $7, $8, $9,
-                $10, $11, $12, $13, $14, $15, $16, $17, $18
-            )"#,
-        )
-        .bind(tenant.as_str())
-        .bind(replication_event_sha256)
-        .bind(body.source_authority.label())
-        .bind(checked_i64(body.authority_epoch, "authority epoch")?)
-        .bind(checked_i64(body.sequence, "replication sequence")?)
-        .bind(body.event_kind.aggregate_kind().label())
-        .bind(&body.aggregate_id)
-        .bind(checked_nonnegative_i64(
-            body.expected_revision,
-            "replication revision",
-        )?)
-        .bind(body.expected_event_sha256.as_deref())
-        .bind(&body.event_id)
-        .bind(body.event_kind.event_kind())
-        .bind(body.event_kind.artifact_schema())
-        .bind(&payload_sha256)
-        .bind(domain_event.payload_json())
-        .bind(domain_event_sha256)
-        .bind(event.signer_key.to_hex())
-        .bind(envelope)
-        .bind(checked_i64(body.committed_at, "replication time")?)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(unavailable)?;
-        let outcome = match outcome {
-            0 => HostedJobWriteOutcome::Inserted,
-            1 => HostedJobWriteOutcome::ExactReplay,
-            2 => return Err(HostedMarketStoreError::Conflict),
-            _ => return Err(HostedMarketStoreError::Unavailable),
-        };
-        transaction.commit().await.map_err(unavailable)?;
-        Ok(outcome)
-    }
-
-    pub async fn apply_principal_replication_event(
-        &self,
-        tenant: &HostedTenantId,
-        expected_source_signer: &PublicKey,
-        expected_principal_signer: &PublicKey,
-        event: &SignedHostedPrincipalReplicationEvent,
-    ) -> Result<HostedJobWriteOutcome, HostedMarketStoreError> {
-        validate_signed(
-            tenant,
-            expected_source_signer,
-            event,
-            HOSTED_PRINCIPAL_REPLICATION_EVENT_SCHEMA,
-            &event.body.schema,
-        )?;
-        let body = &event.body;
-        if body.source_authority != HostedMarketAuthority::Sqlite
-            || body.authority_epoch == 0
-            || body.sequence == 0
-            || body.committed_at == 0
-            || body.committed_at != body.lifecycle_event.body.created_at
-        {
-            return Err(HostedMarketStoreError::Invalid(
-                "principal replication event",
-            ));
-        }
-        let principal_envelope = super::auth::validate_principal_lifecycle_event(
-            tenant,
-            expected_principal_signer,
-            &body.lifecycle_event,
-        )?;
-        let principal_event_sha256 = sha256_hex(&principal_envelope);
-        let replication_envelope = signed_bytes(event, "principal replication event")?;
-        let replication_event_sha256 = sha256_hex(&replication_envelope);
-        let lifecycle = &body.lifecycle_event.body;
-        let mut transaction = begin(&self.pool, tenant).await?;
-        let outcome: i16 = sqlx::query_scalar(
-            r#"SELECT chio_finding_market_apply_principal_replication_event(
-                $1, $2, $3, $4, $5, $6, $7, $8, $9,
-                $10, $11, $12, $13, $14, $15, $16, $17
-            )"#,
-        )
-        .bind(tenant.as_str())
-        .bind(replication_event_sha256)
-        .bind(body.source_authority.label())
-        .bind(checked_i64(body.authority_epoch, "authority epoch")?)
-        .bind(checked_i64(body.sequence, "replication sequence")?)
-        .bind(principal_event_sha256)
-        .bind(&lifecycle.principal_id)
-        .bind(lifecycle.operation.as_str())
-        .bind(lifecycle.role.as_str())
-        .bind(lifecycle.capability_public_key_hex.as_deref())
-        .bind(
-            lifecycle
-                .overlap_expires_at
-                .map(|value| checked_i64(value, "principal key overlap"))
-                .transpose()?,
-        )
-        .bind(lifecycle.previous_event_sha256.as_deref())
-        .bind(body.lifecycle_event.signer_key.to_hex())
-        .bind(principal_envelope)
-        .bind(event.signer_key.to_hex())
-        .bind(replication_envelope)
-        .bind(checked_i64(body.committed_at, "replication time")?)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(unavailable)?;
-        let outcome = match outcome {
-            0 => HostedJobWriteOutcome::Inserted,
-            1 => HostedJobWriteOutcome::ExactReplay,
-            2 => return Err(HostedMarketStoreError::Conflict),
-            _ => return Err(HostedMarketStoreError::Unavailable),
-        };
-        transaction.commit().await.map_err(unavailable)?;
-        Ok(outcome)
-    }
-
     /// Verify against the tenant's configured checker before opening a
-    /// transaction. Storage remains unavailable under the v1 raw-key schema.
+    /// transaction, then record the check under the checker's `KeyId`.
     pub async fn append_replication_check(
         &self,
         tenant: &HostedTenantId,
@@ -511,7 +287,7 @@ impl PostgresFindingMarketReplicator {
         let body = verified.body();
         let envelope = signed_bytes(check, "replication check")?;
         let check_sha256 = sha256_hex(&envelope);
-        let signer_key_hex = replication_signer_hex_v1(verified.signer())?;
+        let signer_key_id = replication_signer_key_id(verified.signer());
 
         let mut transaction = begin(&self.pool, tenant).await?;
         let state = load_authority_state(&mut transaction, tenant).await?;
@@ -547,7 +323,7 @@ impl PostgresFindingMarketReplicator {
             body.security_counter_count,
             "security counters",
         )?)
-        .bind(signer_key_hex)
+        .bind(signer_key_id)
         .bind(&envelope)
         .bind(checked_i64(body.checked_at, "replication check time")?)
         .fetch_one(&mut *transaction)
@@ -1197,12 +973,10 @@ fn expected_postgres_projection<'a>(
     Ok(digest)
 }
 
-// Migration 0001 and argument 11 of its append function require a legacy
-// raw public key. An ML-DSA KeyId is a digest, even if its text fits the
-// column. Only a separately reviewed typed storage contract can replace this
-// refusal. The v1 append must never receive a substitute key.
-fn replication_signer_hex_v1(_signer: &KeyId) -> Result<String, HostedMarketStoreError> {
-    Err(HostedMarketStoreError::Configuration)
+// Migration 0001 stores the checker's 32-byte `KeyId` as 64 lowercase hex
+// characters in `signer_key_id`; the full key stays in the envelope's pin.
+fn replication_signer_key_id(signer: &KeyId) -> String {
+    signer.to_hex()
 }
 
 #[cfg(test)]
@@ -1426,17 +1200,16 @@ mod replication_projection_tests {
             ));
 
             // The replay commitment still includes the signature. The SQL
-            // boundary is closed independently of successful verification.
+            // row records the checker by `KeyId`, never by raw key.
             let envelope = signed_bytes(&check, "replication check")?;
             assert_eq!(envelope, canonical_json_bytes(&check)?);
             assert_ne!(
                 sha256_hex(&envelope),
                 sha256_hex(&canonical_json_bytes(&input)?)
             );
-            assert!(matches!(
-                replication_signer_hex_v1(verified.signer()),
-                Err(HostedMarketStoreError::Configuration)
-            ));
+            let stored = replication_signer_key_id(verified.signer());
+            assert_eq!(stored.len(), 64);
+            assert_eq!(stored, check.signer.to_hex());
         }
         Ok(())
     }
